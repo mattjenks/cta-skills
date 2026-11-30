@@ -529,3 +529,30 @@ def test_supersede_cli_reads_stdin(tmp_path, monkeypatch, capsys):
     assert kb_audit.main(["supersede", str(kb / "MEMORY.md"), "1"]) == 0
     led = kb_audit.load_ledger(cfg)
     assert led["superseded"][0]["text"] == "The tool uses v1" and led["superseded"][0]["line"] == 1
+
+
+def test_fix_worktree_refuses_foreign_dir(tmp_path):
+    import pytest
+    kb = kb_with_origin(tmp_path)
+    cfg = make_cfg(kb, reports_dir=tmp_path / "local")
+    plain = write(tmp_path / "local" / "kb-fix" / "2026-11-29" / "f.txt")
+    with pytest.raises(ValueError):
+        kb_audit.fix_worktree(cfg, date(2026, 11, 29))
+    assert plain.exists()
+    other = init_repo(tmp_path / "other")
+    write(other / "a.md")
+    git(other, "add", "-A")
+    git(other, "commit", "-q", "-m", "i")
+    git(other, "worktree", "add", "-q", "-b", "kb-fix/2026-11-30", str(tmp_path / "local" / "kb-fix" / "2026-11-30"))
+    with pytest.raises(ValueError):
+        kb_audit.fix_worktree(cfg, date(2026, 11, 30))
+
+
+def test_fix_worktree_refuses_wrong_branch(tmp_path):
+    import pytest
+    kb = kb_with_origin(tmp_path)
+    cfg = make_cfg(kb, reports_dir=tmp_path / "local")
+    wt = kb_audit.fix_worktree(cfg, date(2026, 11, 29))
+    git(wt, "checkout", "-q", "-b", "elsewhere")
+    with pytest.raises(ValueError):
+        kb_audit.fix_worktree(cfg, date(2026, 11, 29))

@@ -370,6 +370,17 @@ def _git_ok(cwd: Path, *args: str) -> bool:
     return done.returncode == 0
 
 
+def _common_dir(path: Path) -> Path | None:
+    out = _git(path, "rev-parse", "--git-common-dir")
+    if not out or not out.strip():
+        return None
+    found = Path(out.strip())
+    try:
+        return (found if found.is_absolute() else path / found).resolve()
+    except OSError:
+        return None
+
+
 def fix_worktree(cfg, today: date) -> Path:
     """The kb-fix worktree `<reports_dir>/kb-fix/<date>` on branch `kb-fix/<date>`, made from the
     KB's default branch. Created or reused; the live KB checkout is never touched."""
@@ -378,7 +389,10 @@ def fix_worktree(cfg, today: date) -> Path:
     day = today.isoformat()
     path = learn_config.local_dir(cfg) / "kb-fix" / day
     branch = f"kb-fix/{day}"
-    if path.is_dir() and _git(path, "rev-parse", "--is-inside-work-tree") is not None:
+    if path.exists() and (not path.is_dir() or any(path.iterdir())):
+        if (_common_dir(path) is None or _common_dir(path) != _common_dir(cfg.kb)
+                or (_git(path, "rev-parse", "--abbrev-ref", "HEAD") or "").strip() != branch):
+            raise ValueError("the kb-fix path exists but is not this KB's worktree on " + branch)
         return path
     _git_ok(cfg.kb, "fetch", "--quiet", "origin")
     path.parent.mkdir(parents=True, exist_ok=True)

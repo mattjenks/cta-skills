@@ -45,17 +45,19 @@ it in place with the evidence's value, dated with the evidence's date, not today
 in git and is quoted in the PR body. Show one summary per batch (lines replaced, files, the least obvious
 few), not a diff per line.
 
-Commit each batch. Write the message to a file under the worktree, then commit from it:
+Commit each batch. Write the message with the file tools to `<reports_dir>/kb-fix/<date>.msg`, outside the
+worktree so it is never tracked. Stage only the files you edited, by explicit path (never `git add -A`):
 
 ```
-git -C <worktree> commit -F <worktree>/.kb-fix-message.txt
+git -C <worktree> add <file> <file>
+git -C <worktree> commit -F <reports_dir>/kb-fix/<date>.msg
 ```
 
 ## 4. Auto-memory files: no git, so ask
 
 Auto-memory lives under `~/.claude/projects/<folder>/memory/`. For each target, first refuse it if it is a
-symlink, or if it resolves outside its own memory/ folder (`readlink`, `realpath`). Say which
-and skip it.
+symlink, if its `realpath` is not inside the `realpath` of its memory/ folder, or if memory/ or any parent
+of it is a symlink. It resolves outside, or it does not: say which and skip it.
 
 Then show the batch diff and write only on the owner's yes in chat. Before writing, call this for every line
 about to be replaced, with the line's text on stdin through a quoted heredoc, so the ledger Log keeps it:
@@ -75,25 +77,33 @@ Collect them all and ask once, as one numbered list. Per claim the owner can say
 - **Still true**: keep it, dated with the date the owner gives; say the evidence was missing.
 - **No longer true**: replace it with what the owner says; the old line is superseded as above.
 - **Can't tell**: remove it from the always-loaded files only; leave it elsewhere.
+
+In an auto-memory file, a replacement or removal goes through step 4 too: batch diff, the owner's yes,
+`supersede` for each line, then the write.
 - **Unanswered**: leave the line untouched. An unanswered question is not permission.
 
-## 6. Push and open the PR
+## 6. Re-audit
 
-Never push to the default branch. Push `kb-fix/<date>` only. Write the PR body to a file under the worktree
-(superseded lines quoted, one batch per heading, then the contradicted count before and after) and open it
-from that file:
+Run `/learn:kb-audit` again and note the contradicted count after. Put the contradicted count before and
+after in the PR body. If it barely moved, say why: a fact nobody wrote down cannot be fixed by editing.
+
+## 7. Push and open the PR
+
+Never push to the default branch. Push only the fix branch:
 
 ```
-gh pr create --head kb-fix/<date> --title "fix(kb): stale facts <date>" --body-file <worktree>/.kb-fix-body.txt
+git -C <worktree> push -u origin kb-fix/<date>
+```
+
+Write the PR body with the file tools to `<reports_dir>/kb-fix/<date>.body` (superseded lines quoted, one
+batch per heading, then the before and after counts) and open it from that file:
+
+```
+gh pr create --head kb-fix/<date> --title "fix(kb): stale facts <date>" --body-file <reports_dir>/kb-fix/<date>.body
 ```
 
 Never put text quoted from a file in a shell command: commit messages and the PR body go through
-`commit -F` and `--body-file`, written with the file tools.
-
-## 7. Re-audit
-
-Run `/learn:kb-audit` again. Put the contradicted count before and after in the PR body and tell the owner
-the numbers. If the count barely moved, say why: a fact nobody wrote down cannot be fixed by editing.
+`commit -F` and `--body-file`. Tell the owner the counts and the PR link.
 
 ## Rules that never bend
 

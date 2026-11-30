@@ -317,3 +317,17 @@ def test_kb_fix_credits_its_source():
 def test_kb_fix_has_an_eval():
     cases = [p for p in (SKILLS / "kb-fix" / "evals").iterdir() if (p / "case.yaml").is_file()]
     assert len(cases) >= 1
+
+
+def test_kb_fix_reaudits_before_the_pr():
+    body = text("kb-fix")
+    assert body.index("Re-audit") < body.index("gh pr create")
+    assert body.index("git -C <worktree> push -u origin kb-fix/<date>") < body.index("gh pr create")
+    assert "git add -A" in body and re.search(r"never `git add -A`", body)
+    assert ".msg" in body and ".body" in body
+
+
+def test_kb_fix_dates_and_one_list():
+    has("kb-fix", r"evidence's date, not today's", r"one numbered list", r"Still true", r"No longer true",
+        r"Can't tell", r"Unanswered")
+    has("kb-fix", r"`realpath`", r"parent")
