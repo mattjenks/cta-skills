@@ -333,3 +333,10 @@ def test_kb_fix_dates_and_one_list():
     has("kb-fix", r"evidence's date, not today's", r"one numbered list", r"Still true", r"No longer true",
         r"Can't tell", r"Unanswered")
     has("kb-fix", r"`realpath`", r"projects root", r"Never check\s+above the projects root")
+
+
+def test_task_prompt_audits_before_report():
+    body = (SKILLS / "schedule" / "references" / "task-prompt.md").read_text()
+    assert "/learn:kb-audit" in body
+    assert body.index("/learn:kb-audit") < body.index("/learn:report")
+    assert re.search(r"audit.*fail.*(does not|doesn't|never) stop.*report", body, re.I | re.S)
