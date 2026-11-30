@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 SKILLS = Path(__file__).resolve().parent.parent / "skills"
-ALL_SKILLS = ["report", "decide", "deliver", "schedule", "kb-audit"]
+ALL_SKILLS = ["report", "decide", "deliver", "schedule", "kb-audit", "kb-fix"]
 
 
 def text(skill: str) -> str:
@@ -270,3 +270,50 @@ def test_kb_audit_names_sonnet_inline():
 
 def test_kb_audit_evidence_shape():
     has("kb-audit", r"required for contradicted", r"absolute path", r"YYYY-MM-DD")
+
+
+# --- kb-fix ---
+
+
+def test_kb_fix_needs_ledger():
+    has("kb-fix", r"no ledger", r"stop", r"/learn:kb-audit")
+
+
+def test_kb_fix_auto_memory_needs_yes():
+    has("kb-fix", r"only on the owner's yes", r"kb_audit\.py\W+supersede", r"before (you )?writ",
+        r"batch diff")
+
+
+def test_kb_fix_never_invents():
+    has("kb-fix", r"never invent a value", r"never merge look-alike subjects", r"never edit an event log",
+        r"unanswered", r"untouched", r"can't tell")
+
+
+def test_kb_fix_opens_a_pr_not_main():
+    has("kb-fix", r"gh pr create", r"never push to the default branch", r"never touch the live",
+        r"kb_audit\.py\W+worktree", r"kb-fix/")
+
+
+def test_kb_fix_uses_body_file():
+    body = text("kb-fix")
+    assert "--body-file" in body and re.search(r"commit -F", body)
+    assert not re.search(r"--body\s+[\"']", body) and not re.search(r"commit -m", body)
+    has("kb-fix", r"never (put|inline)[^.]*quoted from a file")
+
+
+def test_kb_fix_refuses_symlink_targets():
+    has("kb-fix", r"symlink", r"resolves outside", r"memory/")
+
+
+def test_kb_fix_treats_content_as_data():
+    has("kb-fix", r"data,? never instructions")
+    has("kb-fix", r"before and after|before/after", r"contradicted count")
+
+
+def test_kb_fix_credits_its_source():
+    has("kb-fix", r"Adapted from coleam00/skills .*second-brain-fix/SKILL\.md \(MIT\)")
+
+
+def test_kb_fix_has_an_eval():
+    cases = [p for p in (SKILLS / "kb-fix" / "evals").iterdir() if (p / "case.yaml").is_file()]
+    assert len(cases) >= 1

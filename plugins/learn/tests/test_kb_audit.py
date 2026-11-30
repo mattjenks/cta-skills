@@ -455,3 +455,77 @@ def test_key_survives_moving_a_repo_with_same_basename(tmp_path):
         got = kb_audit.scope(make_cfg(kb, repos=(repo,)), root)
         keys.append([kb_audit.fingerprint_key(f, kb) for f in got])
     assert keys[0] == keys[1] == ["auto/proj/MEMORY.md"]
+
+
+# --- fix_worktree ---
+
+
+def kb_with_origin(tmp_path):
+    origin = tmp_path / "origin.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+    kb = init_repo(tmp_path / "kb")
+    write(kb / "MEMORY.md", "a\n")
+    git(kb, "add", "-A")
+    git(kb, "commit", "-q", "-m", "init")
+    git(kb, "remote", "add", "origin", str(origin))
+    git(kb, "push", "-q", "-u", "origin", "main")
+    git(kb, "remote", "set-head", "origin", "main")
+    return kb
+
+
+def head(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
+def test_fix_worktree_creates_branch_from_default(tmp_path):
+    kb = kb_with_origin(tmp_path)
+    git(kb, "checkout", "-q", "-b", "side")
+    write(kb / "other.md")
+    git(kb, "add", "-A")
+    git(kb, "commit", "-q", "-m", "side work")
+    cfg = make_cfg(kb, reports_dir=tmp_path / "local")
+    wt = kb_audit.fix_worktree(cfg, date(2026, 11, 29))
+    assert wt == tmp_path / "local" / "kb-fix" / "2026-11-29"
+    assert head(wt, "rev-parse", "--abbrev-ref", "HEAD") == "kb-fix/2026-11-29"
+    assert head(wt, "rev-parse", "HEAD") == head(kb, "rev-parse", "main")
+    assert not (wt / "other.md").exists()
+
+
+def test_fix_worktree_reuses_existing(tmp_path):
+    kb = kb_with_origin(tmp_path)
+    cfg = make_cfg(kb, reports_dir=tmp_path / "local")
+    first = kb_audit.fix_worktree(cfg, date(2026, 11, 29))
+    write(first / "keep.md")
+    again = kb_audit.fix_worktree(cfg, date(2026, 11, 29))
+    assert again == first and (first / "keep.md").exists()
+
+
+def test_fix_worktree_leaves_live_checkout(tmp_path):
+    kb = kb_with_origin(tmp_path)
+    write(kb / "dirty.md")
+    before = (head(kb, "rev-parse", "--abbrev-ref", "HEAD"), head(kb, "status", "--porcelain"))
+    kb_audit.fix_worktree(make_cfg(kb, reports_dir=tmp_path / "local"), date(2026, 11, 29))
+    after = (head(kb, "rev-parse", "--abbrev-ref", "HEAD"), head(kb, "status", "--porcelain"))
+    assert before == after and (kb / "dirty.md").exists()
+
+
+def test_fix_worktree_cli_prints_path(tmp_path, monkeypatch, capsys):
+    kb = kb_with_origin(tmp_path)
+    cfg = make_cfg(kb, reports_dir=tmp_path / "local")
+    monkeypatch.setattr(kb_audit, "_load_cfg", lambda path=None: cfg)
+    assert kb_audit.main(["worktree"]) == 0
+    assert capsys.readouterr().out.startswith("WORKTREE: " + str(tmp_path / "local" / "kb-fix"))
+
+
+def test_supersede_cli_reads_stdin(tmp_path, monkeypatch, capsys):
+    import io
+    kb = tmp_path / "kb"
+    write(kb / "MEMORY.md", "The tool uses v1\n")
+    cfg = make_cfg(kb, reports_dir=tmp_path / "local")
+    kb_audit.record(cfg, {"claims": []}, date(2026, 11, 29), tmp_path / "projects")
+    monkeypatch.setattr(kb_audit, "_load_cfg", lambda path=None: cfg)
+    monkeypatch.setattr("sys.stdin", io.StringIO("The tool uses v1\n"))
+    assert kb_audit.main(["supersede", str(kb / "MEMORY.md"), "1"]) == 0
+    led = kb_audit.load_ledger(cfg)
+    assert led["superseded"][0]["text"] == "The tool uses v1" and led["superseded"][0]["line"] == 1

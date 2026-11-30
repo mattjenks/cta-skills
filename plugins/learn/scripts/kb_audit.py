@@ -6,11 +6,14 @@
 
 Usage: kb_audit.py scope [--config PATH]
        kb_audit.py record [--config PATH]   (results JSON on stdin)
+       kb_audit.py worktree [--config PATH]
+       kb_audit.py supersede <file> <line> [--config PATH]   (the line's text on stdin)
 
 `scope` prints JSON `{"files": [{"path", "group", "size", "dates"}], "branch_changed": [...]}`.
 `record` validates the audit results, writes the ledger (`kb-audit.json` and `kb-audit.md`) and
 prints `LEDGER: <md path>`, a counts line and the top contradicted finding (never claim text); invalid input exits 2 and writes nothing.
-Symlinks and paths that resolve outside their own root are never listed. Git is called with argv
+`worktree` creates or reuses the kb-fix worktree and prints `WORKTREE: <path>`; `supersede` logs a line
+about to be replaced. Symlinks and paths that resolve outside their own root are never listed. Git is called with argv
 lists and a timeout.
 """
 
@@ -358,6 +361,39 @@ def supersede(cfg, file: str, line: int, text: str, today: date) -> None:
     _save(cfg, led)
 
 
+def _git_ok(cwd: Path, *args: str) -> bool:
+    try:
+        done = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True,
+                              timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
+def fix_worktree(cfg, today: date) -> Path:
+    """The kb-fix worktree `<reports_dir>/kb-fix/<date>` on branch `kb-fix/<date>`, made from the
+    KB's default branch. Created or reused; the live KB checkout is never touched."""
+    if cfg.kb is None:
+        raise ValueError("kb is not configured")
+    day = today.isoformat()
+    path = learn_config.local_dir(cfg) / "kb-fix" / day
+    branch = f"kb-fix/{day}"
+    if path.is_dir() and _git(path, "rev-parse", "--is-inside-work-tree") is not None:
+        return path
+    _git_ok(cfg.kb, "fetch", "--quiet", "origin")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if _git_ok(cfg.kb, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"):
+        args = ["worktree", "add", str(path), branch]
+    else:
+        base = _default_branch(cfg.kb)
+        if not _git_ok(cfg.kb, "rev-parse", "--verify", "--quiet", base):
+            base = "main"
+        args = ["worktree", "add", "-b", branch, str(path), base]
+    if not _git_ok(cfg.kb, *args):
+        raise ValueError("could not create the kb-fix worktree")
+    return path
+
+
 def _load_cfg(path: Path | None = None):
     return learn_config.load_learn_config(path)
 
@@ -369,8 +405,28 @@ def main(argv: list[str] | None = None) -> int:
     sc.add_argument("--config")
     rec = sub.add_parser("record")
     rec.add_argument("--config")
+    wt = sub.add_parser("worktree")
+    wt.add_argument("--config")
+    sup = sub.add_parser("supersede")
+    sup.add_argument("file")
+    sup.add_argument("line", type=int)
+    sup.add_argument("--config")
     args = ap.parse_args(argv)
     cfg = _load_cfg(Path(args.config) if args.config else None)
+    if args.cmd == "worktree":
+        try:
+            print(f"WORKTREE: {fix_worktree(cfg, date.today())}")
+        except ValueError as exc:
+            print(f"kb_audit worktree: {exc}", file=sys.stderr)
+            return 2
+        return 0
+    if args.cmd == "supersede":
+        try:
+            supersede(cfg, args.file, args.line, sys.stdin.read().rstrip("\n"), date.today())
+        except ValueError as exc:
+            print(f"kb_audit supersede: {exc}", file=sys.stderr)
+            return 2
+        return 0
     if args.cmd == "record":
         try:
             led = record(cfg, json.loads(sys.stdin.read()), date.today(), PROJECTS_ROOT)
