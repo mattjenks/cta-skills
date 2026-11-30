@@ -9,7 +9,7 @@ Usage: kb_audit.py scope [--config PATH]
 
 `scope` prints JSON `{"files": [{"path", "group", "size", "dates"}], "branch_changed": [...]}`.
 `record` validates the audit results, writes the ledger (`kb-audit.json` and `kb-audit.md`) and
-prints `LEDGER: <md path>`; invalid input exits 2 and writes nothing.
+prints `LEDGER: <md path>`, a counts line and the top contradicted finding (never claim text); invalid input exits 2 and writes nothing.
 Symlinks and paths that resolve outside their own root are never listed. Git is called with argv
 lists and a timeout.
 """
@@ -191,6 +191,17 @@ def _int(value: object, what: str) -> int:
     return value
 
 
+def _line_text(path: Path, line: int) -> str:
+    """The text of line `line` (1-based) of a scope file, trimmed; the audit never takes claim text from the model."""
+    try:
+        lines = path.read_text(errors="replace").splitlines()
+    except OSError as exc:
+        raise ValueError("scope file cannot be read") from exc
+    if line > len(lines) or not lines[line - 1].strip():
+        raise ValueError("claim line is out of range or empty")
+    return lines[line - 1].strip()[:MAX_CLAIM]
+
+
 def _evidence(raw: object, cfg, scope_paths: set[Path]) -> tuple[dict | None, Path | None]:
     if raw is None:
         return None, None
@@ -288,9 +299,7 @@ def record(cfg, results: dict, today: date, projects_root: Path = PROJECTS_ROOT)
         if status not in STATUSES:
             raise ValueError("status must be confirmed, contradicted or unsupported")
         line = _int(raw.get("line"), "line")
-        text = raw.get("claim")
-        if not isinstance(text, str) or not text.strip() or len(text) > MAX_CLAIM:
-            raise ValueError(f"claim must be 1 to {MAX_CLAIM} characters")
+        text = _line_text(by_path[key].path, line)
         evidence, ev_path = _evidence(raw.get("evidence"), cfg, scope_paths)
         if status == "contradicted" and evidence is None:
             raise ValueError("a contradicted claim must name its evidence")
@@ -347,11 +356,18 @@ def main(argv: list[str] | None = None) -> int:
     cfg = _load_cfg(Path(args.config) if args.config else None)
     if args.cmd == "record":
         try:
-            record(cfg, json.loads(sys.stdin.read()), date.today(), PROJECTS_ROOT)
+            led = record(cfg, json.loads(sys.stdin.read()), date.today(), PROJECTS_ROOT)
         except ValueError as exc:
             print(f"kb_audit record: {exc}", file=sys.stderr)
             return 2
         print(f"LEDGER: {learn_config.ledger_paths(cfg)[1]}")
+        run = led["log"][-1]
+        print(" ".join(f"{k}={run.get(k, 0)}" for k in
+                       ("contradicted", "unsupported", "confirmed", "deferred")))
+        top = next((f for f in led["findings"] if f["status"] == "contradicted"), None)
+        if top is not None:
+            ev = top["evidence"]
+            print(f"TOP: {top['file']}:{top['line']} contradicted by {ev['file']} ({ev['date']})")
         return 0
     files = scope(cfg, PROJECTS_ROOT)
     changed = sorted(branch_changed(cfg.kb)) if cfg.kb is not None else []

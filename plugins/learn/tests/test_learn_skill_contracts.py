@@ -228,7 +228,7 @@ def test_kb_audit_runs_scope_then_record():
 
 
 def test_kb_audit_judges_in_readonly_subagent():
-    has("kb-audit", r"subagent", r"only Read, Grep(,| and) (and )?Glob", r"no Bash",
+    has("kb-audit", r"subagent", r"only\s+Read, Grep(,| and) (and )?Glob", r"no Bash",
         r"parent (never|does not) reads?")
 
 
@@ -251,3 +251,22 @@ def test_kb_audit_credits_its_source():
 def test_kb_audit_has_two_evals():
     cases = [p for p in (SKILLS / "kb-audit" / "evals").iterdir() if (p / "case.yaml").is_file()]
     assert len(cases) >= 2
+
+
+def test_kb_audit_parent_sees_no_memory_text():
+    body = text("kb-audit")
+    assert not re.search(r"\bread (the )?(ledger|scope files?)\b(?! or)", body.split("## Rules")[0]
+                         .replace("never reads the ledger or any scope file", ""), re.I)
+    has("kb-audit", r"never reads the ledger", r"no claim text", r"report from that printed output")
+    shape = body[body.index('{"claims"'):]
+    shape = shape[:shape.index("```")]
+    assert '"claim"' not in shape and '"status"' in shape and '"evidence"' in shape
+
+
+def test_kb_audit_names_sonnet_inline():
+    has("kb-audit", r"subagent on the sonnet model")
+    assert "../" not in text("kb-audit")  # no cross-plugin link
+
+
+def test_kb_audit_evidence_shape():
+    has("kb-audit", r"required for contradicted", r"absolute path", r"YYYY-MM-DD")
