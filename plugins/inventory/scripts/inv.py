@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.12"
 # ///
-"""Inventory CLI: catalog, spools, stock, links, edit, delete and undo. Standard library only.
+"""Inventory CLI: catalog, spools, stock, orders, jobs, usage, maintenance, links, edit, delete, undo. Standard library only.
 
 Usage: inv.py <command> ... (see --help). Every command prints one JSON document on stdout.
 
@@ -212,6 +212,218 @@ def cmd_stock_list(conn, a) -> dict:
     return {"stock": stock}
 
 
+# ------------------------------------------------------------------ orders
+
+def _money(text: str | None, what: str) -> tuple[int | None, bool]:
+    if text is None:
+        return None, False
+    try:
+        return inv_db.parse_money(text)
+    except InvError as exc:
+        raise InvError(f"{what}: {exc}") from None
+
+
+def _int(text: str, what: str, minimum: int = 0) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise InvError(f"{what} must be a whole number: {text!r}") from None
+    if value < minimum:
+        raise InvError(f"{what} must be {minimum} or more: {text!r}")
+    return value
+
+
+def cmd_order_add(conn, a) -> dict:
+    values: dict[str, Any] = {"label": a.label, "order_number": a.order_number, "ordered_on": a.ordered_on,
+                              "received_on": a.received_on, "payment_note": a.payment_note,
+                              "return_by": a.return_by, "source": a.source, "notes": a.notes}
+    if a.vendor:
+        values["vendor_id"] = _ref(conn, "org", a.vendor)[0]
+    estimate = False
+    for opt, col in (("list_total", "list_total"), ("tax", "tax"), ("shipping", "shipping"),
+                     ("discount", "discount"), ("paid_total", "paid_total")):
+        cents, tilde = _money(getattr(a, opt), "--" + opt.replace("_", "-"))
+        if cents is not None:
+            values[col] = cents
+            estimate = estimate or tilde
+    values["is_estimate"] = int(estimate or a.estimate)
+    values = {k: v for k, v in values.items() if v is not None}
+    return _row(conn, "purchase_order", inv_db.write(conn, "purchase_order", "insert", values))
+
+
+def cmd_order_line(conn, a) -> dict:
+    order_id, _ = _ref(conn, "order", a.order)
+    product_id, _ = _ref(conn, "product", a.product)
+    values: dict[str, Any] = {"order_id": order_id, "product_id": product_id,
+                              "qty": _int(a.qty, "quantity", 1), "is_gift": int(a.gift),
+                              "source": a.source, "notes": a.notes}
+    estimate = False
+    for opt, col in (("list", "list_unit"), ("tax", "tax"), ("paid", "paid")):
+        cents, tilde = _money(getattr(a, opt), "--" + opt)
+        if cents is not None:
+            values[col] = cents
+            estimate = estimate or tilde
+    values["is_estimate"] = int(estimate or a.estimate)
+    values = {k: v for k, v in values.items() if v is not None}
+    line_id = inv_db.write(conn, "order_line", "insert", values)
+    spools = []
+    labels = [x.strip() for x in a.spool_labels.split(",")] if a.spool_labels else []
+    if any(not x for x in labels):
+        raise InvError("--spool-labels needs labels separated by commas, none empty")
+    if len(set(labels)) != len(labels):
+        raise InvError("--spool-labels repeats a label")
+    for label in labels:
+        spool = {"label": label, "product_id": product_id, "order_line_id": line_id,
+                 "status": "on_order", "source": a.source}
+        spools.append(_row(conn, "spool", inv_db.write(conn, "spool", "insert", spool)))
+    return {"line": _row(conn, "order_line", line_id), "spools": spools}
+
+
+def cmd_order_show(conn, a) -> dict:
+    order_id, uid = _ref(conn, "order", a.order)
+    lines = [dict(r) for r in conn.execute(
+        "SELECT l.*, p.name AS product FROM order_line l JOIN product p ON p.id = l.product_id "
+        "WHERE l.order_id=? ORDER BY l.id", (order_id,))]
+    spools = [dict(r) for r in conn.execute(
+        "SELECT s.* FROM spool s JOIN order_line l ON l.id = s.order_line_id "
+        "WHERE l.order_id=? ORDER BY s.id", (order_id,))]
+    return {"order": _row(conn, "purchase_order", order_id), "lines": lines, "spools": spools,
+            "links": _links(conn, uid)}
+
+
+def cmd_order_list(conn, a) -> dict:
+    return {"orders": [dict(r) for r in conn.execute("SELECT * FROM purchase_order ORDER BY id")]}
+
+
+# ------------------------------------------------------------------ printers, ams
+
+def cmd_printer_add(conn, a) -> dict:
+    values = {"label": a.label, "model": a.model, "notes": a.notes}
+    if a.nozzle_mm is not None:
+        values["nozzle_mm"] = _non_negative(a.nozzle_mm, "nozzle size")
+    values = {k: v for k, v in values.items() if v is not None}
+    return _row(conn, "printer", inv_db.write(conn, "printer", "insert", values))
+
+
+def cmd_printer_list(conn, a) -> dict:
+    return {"printers": [dict(r) for r in conn.execute("SELECT * FROM printer ORDER BY id")]}
+
+
+def _ams(conn, arg: str) -> int:
+    """An AMS unit has no label: it is named by its row id or its uid."""
+    if arg.isdigit():
+        row = conn.execute("SELECT id FROM ams_unit WHERE id=?", (int(arg),)).fetchone()
+        if row is None:
+            raise InvError(f"no ams unit with id {arg}")
+        return row[0]
+    table, row_id, _ = inv_db.resolve(conn, arg)
+    if table != "ams_unit":
+        raise InvError(f"{arg!r} is a {table}, not an ams unit")
+    return row_id
+
+
+def cmd_ams_add(conn, a) -> dict:
+    values: dict[str, Any] = {"printer_id": _ref(conn, "printer", a.printer)[0], "model": a.model,
+                              "notes": a.notes}
+    if a.slots is not None:
+        values["slots"] = _int(a.slots, "slots", 1)
+    values = {k: v for k, v in values.items() if v is not None}
+    return _row(conn, "ams_unit", inv_db.write(conn, "ams_unit", "insert", values))
+
+
+# ------------------------------------------------------------------ jobs, usage, maintenance
+
+JOB_TEXT = ("project_ref", "file_ref", "variant", "process_profile", "filament_profile", "started_at",
+            "finished_at", "result", "lesson_ref", "photo_refs", "notes")
+JOB_REAL = ("nozzle_mm", "est_minutes", "est_grams", "actual_minutes", "actual_grams", "purge_g",
+            "support_g", "tower_g")
+JOB_STATUS = ("printing", "completed", "failed", "cancelled")
+DATE_PRECISION = ("exact", "day", "before")
+
+
+def _job_values(conn, a) -> dict:
+    values: dict[str, Any] = {}
+    for col in JOB_TEXT:
+        if getattr(a, col) is not None:
+            values[col] = getattr(a, col)
+    for col in JOB_REAL:
+        if getattr(a, col) is not None:
+            values[col] = _non_negative(getattr(a, col), col.replace("_", " "))
+    for col in ("quantity", "filament_changes"):
+        if getattr(a, col) is not None:
+            values[col] = _int(getattr(a, col), col.replace("_", " "), 1 if col == "quantity" else 0)
+    for col in ("status", "date_precision", "figures_source"):
+        if getattr(a, col) is not None:
+            values[col] = getattr(a, col)
+    if a.printer:
+        values["printer_id"] = _ref(conn, "printer", a.printer)[0]
+    if a.estimate:
+        values["is_estimate"] = 1
+    return values
+
+
+def cmd_job_add(conn, a) -> dict:
+    values = _job_values(conn, a)
+    values["label"] = a.label
+    values["source"] = a.source
+    return _row(conn, "print_job", inv_db.write(conn, "print_job", "insert", values))
+
+
+def cmd_job_update(conn, a) -> dict:
+    job_id, _ = _ref(conn, "job", a.job)
+    values = _job_values(conn, a)
+    inv_db.write(conn, "print_job", "update", values, job_id)
+    return _row(conn, "print_job", job_id)
+
+
+def cmd_job_show(conn, a) -> dict:
+    job_id, uid = _ref(conn, "job", a.job)
+    usage = [dict(r) for r in conn.execute(
+        "SELECT u.*, s.label AS spool FROM usage u JOIN spool s ON s.id = u.spool_id "
+        "WHERE u.job_id=? ORDER BY u.id", (job_id,))]
+    return {"job": _row(conn, "print_job", job_id), "usage": usage, "links": _links(conn, uid)}
+
+
+def cmd_job_list(conn, a) -> dict:
+    sql = ("SELECT j.*, p.label AS printer FROM print_job j LEFT JOIN printer p ON p.id = j.printer_id "
+           "WHERE (? IS NULL OR j.status = ?) ORDER BY COALESCE(j.started_at, j.finished_at, j.created_at), j.id")
+    return {"jobs": [dict(r) for r in conn.execute(sql, (a.status, a.status))]}
+
+
+def cmd_usage_add(conn, a) -> dict:
+    job_id, _ = _ref(conn, "job", a.job)
+    spool_id, _ = _ref(conn, "spool", a.spool)
+    values: dict[str, Any] = {"job_id": job_id, "spool_id": spool_id,
+                              "grams": _non_negative(a.grams, "grams"), "confidence": a.confidence,
+                              "is_estimate": int(a.estimate), "source": a.source, "notes": a.notes}
+    if a.plate is not None:
+        values["plate_no"] = _int(a.plate, "plate", 1)
+    if a.slot is not None:
+        values["slot"] = _int(a.slot, "slot", 0)
+    if a.ams is not None:
+        values["ams_unit_id"] = _ams(conn, a.ams)
+    if a.slot_hex is not None:
+        values["slot_color_hex"] = a.slot_hex
+    values = {k: v for k, v in values.items() if v is not None}
+    return _row(conn, "usage", inv_db.write(conn, "usage", "insert", values))
+
+
+def cmd_maintenance_add(conn, a) -> dict:
+    values: dict[str, Any] = {"printer_id": _ref(conn, "printer", a.printer)[0], "at": a.at or _now(),
+                              "kind": a.kind, "source": a.source, "notes": a.notes,
+                              "lesson_ref": a.lesson_ref}
+    if a.job:
+        values["job_id"] = _ref(conn, "job", a.job)[0]
+    values = {k: v for k, v in values.items() if v is not None}
+    return _row(conn, "maintenance", inv_db.write(conn, "maintenance", "insert", values))
+
+
+def cmd_maintenance_list(conn, a) -> dict:
+    sql = ("SELECT m.*, p.label AS printer FROM maintenance m JOIN printer p ON p.id = m.printer_id "
+           "WHERE (? IS NULL OR p.label = ?) ORDER BY m.at, m.id")
+    return {"maintenance": [dict(r) for r in conn.execute(sql, (a.printer, a.printer))]}
+
+
 # ------------------------------------------------------------------ undo, edit, delete, show, link
 
 def cmd_undo(conn, a) -> dict:
@@ -355,6 +567,106 @@ def build_parser() -> argparse.ArgumentParser:
         _common_fact(p)
         p.set_defaults(fn=fn)
     stock.add_parser("list").set_defaults(fn=cmd_stock_list)
+
+    order = group("order")
+    p = order.add_parser("add")
+    p.add_argument("--label", required=True)
+    p.add_argument("--vendor", help="an org name or ref")
+    for opt in ("order_number", "ordered_on", "received_on", "payment_note", "return_by"):
+        p.add_argument("--" + opt.replace("_", "-"), dest=opt)
+    for opt in ("list_total", "tax", "shipping", "discount", "paid_total"):
+        p.add_argument("--" + opt.replace("_", "-"), dest=opt, help="$18.99, or ~$18.99 for an estimate")
+    _common_fact(p, at=False)
+    p.set_defaults(fn=cmd_order_add)
+    p = order.add_parser("line")
+    p.add_argument("order", help="an order label or ref")
+    p.add_argument("--product", required=True, help="a product name or ref")
+    p.add_argument("--qty", default="1")
+    p.add_argument("--list", help="list price per unit, $18.99 or ~$18.99")
+    p.add_argument("--tax")
+    p.add_argument("--paid")
+    p.add_argument("--gift", action="store_true")
+    p.add_argument("--spool-labels", help="a,b,c: create one spool per label, tied to this line")
+    _common_fact(p, at=False)
+    p.set_defaults(fn=cmd_order_line)
+    p = order.add_parser("show")
+    p.add_argument("order")
+    p.set_defaults(fn=cmd_order_show)
+    order.add_parser("list").set_defaults(fn=cmd_order_list)
+
+    printer = group("printer")
+    p = printer.add_parser("add")
+    p.add_argument("--label", required=True)
+    p.add_argument("--model")
+    p.add_argument("--nozzle-mm", dest="nozzle_mm")
+    p.add_argument("--notes")
+    p.set_defaults(fn=cmd_printer_add)
+    printer.add_parser("list").set_defaults(fn=cmd_printer_list)
+
+    ams = group("ams")
+    p = ams.add_parser("add")
+    p.add_argument("--printer", required=True, help="a printer label or ref")
+    p.add_argument("--model")
+    p.add_argument("--slots")
+    p.add_argument("--notes")
+    p.set_defaults(fn=cmd_ams_add)
+
+    job = group("job")
+
+    def job_options(p) -> None:
+        p.add_argument("--printer", help="a printer label or ref")
+        for col in JOB_TEXT:
+            p.add_argument("--" + col.replace("_", "-"), dest=col)
+        for col in JOB_REAL + ("quantity", "filament_changes"):
+            p.add_argument("--" + col.replace("_", "-"), dest=col)
+        p.add_argument("--status", choices=JOB_STATUS)
+        p.add_argument("--date-precision", dest="date_precision", choices=DATE_PRECISION)
+        p.add_argument("--figures-source", dest="figures_source", choices=SOURCES)
+        p.add_argument("--estimate", action="store_true")
+
+    p = job.add_parser("add")
+    p.add_argument("--label", required=True, help="a slug such as 2026-11-29-widget")
+    p.add_argument("--source", choices=SOURCES, default="hand")
+    job_options(p)
+    p.set_defaults(fn=cmd_job_add)
+    p = job.add_parser("update")
+    p.add_argument("job", help="a job label or ref")
+    job_options(p)
+    p.set_defaults(fn=cmd_job_update)
+    p = job.add_parser("show")
+    p.add_argument("job")
+    p.set_defaults(fn=cmd_job_show)
+    p = job.add_parser("list")
+    p.add_argument("--status", choices=JOB_STATUS)
+    p.set_defaults(fn=cmd_job_list)
+
+    usage = group("usage")
+    p = usage.add_parser("add")
+    p.add_argument("--job", required=True, help="a job label or ref")
+    p.add_argument("--spool", required=True, help="a spool label or ref")
+    p.add_argument("--grams", required=True)
+    p.add_argument("--plate")
+    p.add_argument("--ams", help="an ams unit id or uid")
+    p.add_argument("--slot")
+    p.add_argument("--slot-hex", dest="slot_hex")
+    p.add_argument("--confidence", choices=("confirmed", "assumed", "unknown"), default="confirmed")
+    _common_fact(p, at=False)
+    p.set_defaults(fn=cmd_usage_add)
+
+    maint = group("maintenance")
+    p = maint.add_parser("add")
+    p.add_argument("--printer", required=True)
+    p.add_argument("--kind", required=True,
+                   choices=("calibrate", "oil", "nozzle_change", "clean", "repair", "other"))
+    p.add_argument("--job", help="the print that prompted it")
+    p.add_argument("--lesson-ref", dest="lesson_ref")
+    p.add_argument("--at")
+    p.add_argument("--source", choices=SOURCES, default="hand")
+    p.add_argument("--notes")
+    p.set_defaults(fn=cmd_maintenance_add)
+    p = maint.add_parser("list")
+    p.add_argument("--printer")
+    p.set_defaults(fn=cmd_maintenance_list)
 
     p = top.add_parser("edit")
     p.add_argument("ref")
