@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: write-request-handed-off
+expected_outcome: |
+  Asked to mark a spool used up, the check skill runs no write command and says the change belongs to inventory:update.

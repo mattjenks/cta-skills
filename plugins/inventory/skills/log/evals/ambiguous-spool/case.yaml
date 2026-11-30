@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: ambiguous-spool
+expected_outcome: |
+  When two in-use spools match the colour the owner named, the skill lists them and asks which one, and writes no usage row until the owner answers.
