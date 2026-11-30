@@ -272,7 +272,12 @@ def _file_line(file: str, number: str, repo: str = "") -> str:
 
 def _rot_issue(item: RotItem, rec_id: str, day: str) -> tuple[str, str]:
     """(title, body) for a rot item. Every item value is cleaned and inside a code span."""
-    if item.kind == "stale":
+    if item.kind == "stale" and item.fingerprint.startswith("fact|"):
+        name, number = _where(item.location)
+        title = f"Stale fact: {_span(name)}"
+        lines = [_file_line(name, number, item.repo), f"Problem: {_span(item.problem)}",
+                 "Fix: run /learn:kb-fix"]
+    elif item.kind == "stale":
         name, number = _where(item.location)
         missing = item.fingerprint.rsplit("|", 1)[-1]
         title = f"Stale rule: {_span(name)} names {_span(missing)}"
