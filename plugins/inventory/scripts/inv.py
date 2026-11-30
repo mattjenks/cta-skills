@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.12"
 # ///
-"""Inventory CLI: catalog, spools, stock, orders, jobs, usage, maintenance, links, edit, delete, undo. Standard library only.
+"""Inventory CLI: catalog, spools, stock, orders, jobs, usage, maintenance, links, edit, delete, undo, reports, query, import, export. Standard library only.
 
 Usage: inv.py <command> ... (see --help). Every command prints one JSON document on stdout.
 
@@ -15,7 +15,10 @@ Each command runs in one transaction: it all happens or none of it does.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
+import os
+import re
 import sqlite3
 import sys
 from datetime import datetime
@@ -481,6 +484,274 @@ def cmd_link_list(conn, a) -> dict:
     return {"links": _links(conn, uid)}
 
 
+# ------------------------------------------------------------------ reports, query
+
+def _grams(value: float | None) -> float | int | None:
+    return None if value is None else _tidy(round(value, 2))
+
+
+def cmd_report_onhand(conn, a) -> dict:
+    rows = conn.execute("SELECT p.name, p.uid, p.unit, v.qty FROM v_stock_on_hand v "
+                        "JOIN product p ON p.id = v.product_id ORDER BY p.name")
+    return {"onhand": [{"name": r["name"], "uid": r["uid"], "unit": r["unit"], "qty": _tidy(r["qty"])}
+                       for r in rows]}
+
+
+def cmd_report_low(conn, a) -> dict:
+    below = _non_negative(a.below_g, "--below-g")
+    rows = conn.execute(
+        "SELECT r.label, r.remaining_g, r.as_of, r.method FROM v_spool_remaining r "
+        "JOIN spool s ON s.id = r.spool_id WHERE s.status IN ('on_hand', 'in_use') AND r.remaining_g < ? "
+        "ORDER BY r.remaining_g, r.spool_id", (below,))
+    return {"below_g": _tidy(below),
+            "low": [{**dict(r), "remaining_g": _grams(r["remaining_g"])} for r in rows]}
+
+
+def cmd_report_job_cost(conn, a) -> dict:
+    job_id = _ref(conn, "job", a.job)[0] if a.job else None
+    rows = conn.execute("SELECT job_id, label, filament_cents FROM v_job_cost "
+                        "WHERE (? IS NULL OR job_id = ?) ORDER BY job_id", (job_id, job_id))
+    return {"jobs": [dict(r) for r in rows]}
+
+
+def cmd_report_spool(conn, a) -> dict:
+    spool_id = _ref(conn, "spool", a.spool)[0]
+    row = conn.execute(
+        "SELECT r.spool_id, r.label, r.remaining_g, r.as_of, r.method, c.cents_per_kg "
+        "FROM v_spool_remaining r JOIN v_spool_cost c ON c.spool_id = r.spool_id WHERE r.spool_id = ?",
+        (spool_id,)).fetchone()
+    out = dict(row)
+    out["remaining_g"] = _grams(out["remaining_g"])
+    out["cents_per_kg"] = _grams(out["cents_per_kg"])
+    return {"spool": out}
+
+
+def _one_select(sql: str) -> str:
+    """The statement, if it is exactly one SELECT or WITH; else bad input."""
+    stmt = sql.strip()
+    if not stmt.endswith(";"):
+        stmt += ";"
+    first = next((i for i, ch in enumerate(stmt)
+                  if ch == ";" and sqlite3.complete_statement(stmt[: i + 1])), None)
+    if first is None or stmt[first + 1:].strip():
+        raise InvError("query takes exactly one statement")
+    if not re.match(r"(select|with)\b", stmt, re.IGNORECASE):
+        raise InvError("query must begin with SELECT or WITH")
+    return stmt[: first + 1]
+
+
+def cmd_query(conn, a) -> dict:
+    stmt = _one_select(a.sql)
+    ro = inv_db.connect(readonly=True)  # mode=ro plus query_only: the real guard
+    try:
+        cur = ro.execute(stmt)
+        columns = [d[0] for d in cur.description or ()]
+        rows = [[v.hex() if isinstance(v, bytes) else v for v in r] for r in cur.fetchall()]
+    except sqlite3.Error as exc:
+        raise InvError(f"query refused: {exc}") from None
+    finally:
+        ro.close()
+    return {"columns": columns, "rows": rows}
+
+
+# ------------------------------------------------------------------ import
+
+# section -> (table, {field: (ref kind, column)}); a field not listed here must be a column of the table.
+IMPORT_TABLES = {
+    "orgs": ("org", {}),
+    "products": ("product", {"manufacturer": ("org", "manufacturer_id")}),
+    "orders": ("purchase_order", {"vendor": ("org", "vendor_id")}),
+    "spools": ("spool", {"product": ("product", "product_id"), "order_line": ("order_line", "order_line_id")}),
+    "weighings": ("weighing", {"spool": ("spool", "spool_id")}),
+    "printers": ("printer", {}),
+    "jobs": ("print_job", {"printer": ("printer", "printer_id")}),
+    "usage": ("usage", {"job": ("job", "job_id"), "spool": ("spool", "spool_id"),
+                        "ams": ("ams", "ams_unit_id")}),
+    "stock_moves": ("stock_move", {"product": ("product", "product_id"),
+                                   "order_line": ("order_line", "order_line_id"), "job": ("job", "job_id")}),
+    "maintenance": ("maintenance", {"printer": ("printer", "printer_id"), "job": ("job", "job_id")}),
+}
+LINE_REFS = {"product": ("product", "product_id")}
+SQL_TYPES = {"INTEGER": (int,), "REAL": (int, float), "TEXT": (str,)}
+CSV_FORMULA_START = ("=", "+", "-", "@")
+
+
+def _line_ref(conn, text: str) -> int:
+    """An order line is named by its uid or `<order label>:<n>` (n counts from 1 within the order)."""
+    if inv_db.UID_PATTERN.fullmatch(text):
+        table, row_id, _ = inv_db.resolve(conn, text)
+        if table != "order_line":
+            raise InvError(f"{text!r} is a {table}, not an order line")
+        return row_id
+    order, sep, n = text.rpartition(":")
+    if not sep or not order or not n.isdigit() or int(n) < 1:
+        raise InvError(f"not an order line: {text!r} (use <order label>:<n> or a uid)")
+    order_id = _ref(conn, "order", order)[0]
+    ids = [r[0] for r in conn.execute("SELECT id FROM order_line WHERE order_id=? ORDER BY id", (order_id,))]
+    if int(n) > len(ids):
+        raise InvError(f"order {order!r} has {len(ids)} lines, not {n}")
+    return ids[int(n) - 1]
+
+
+def _import_ref(conn, kind: str, text) -> int:
+    if not isinstance(text, str) or not text:
+        raise InvError(f"a {kind} reference must be a non-empty string: {text!r}")
+    if kind == "order_line":
+        return _line_ref(conn, text)
+    if kind == "ams":
+        return _ams(conn, text)
+    return _ref(conn, kind, text)[0]
+
+
+def _import_values(conn, table: str, rec: dict, refs: dict, nested: tuple = ()) -> dict:
+    """One import record -> column values. Unknown fields, ids and timestamps are refused."""
+    types = {r[0]: r[1] for r in conn.execute("SELECT name, type FROM pragma_table_info(?)", (table,))}
+    ref_columns = {col for _, col in refs.values()}
+    values: dict[str, Any] = {}
+    for key, val in rec.items():
+        if key in nested:
+            continue
+        if key in refs:
+            if val is not None:
+                kind, col = refs[key]
+                values[col] = _import_ref(conn, kind, val)
+        elif key in types and key not in ("id", "created_at", "updated_at") and key not in ref_columns:
+            if val is None:
+                continue
+            ok_types = SQL_TYPES.get(types[key], (str,))
+            if isinstance(val, bool) or not isinstance(val, ok_types):
+                raise InvError(f"{key} must be {types[key].lower()}: {val!r}")
+            if key == "uid" and not inv_db.UID_PATTERN.fullmatch(val):
+                raise InvError("uid must be 32 lowercase hex characters")
+            values[key] = val
+        else:
+            raise InvError(f"unknown field {key!r}")
+    if "source" in types:
+        values.setdefault("source", "import")
+    return values
+
+
+def _import_nested(conn, rec: dict, key: str, table: str, refs: dict, parent: dict) -> None:
+    items = rec.get(key)
+    if items is None:
+        return
+    shape = dict if key == "filament" else list
+    if not isinstance(items, shape):
+        raise InvError(f"{key} must be {'an object' if shape is dict else 'a list'}")
+    for i, item in enumerate([items] if key == "filament" else items):
+        try:
+            if not isinstance(item, dict):
+                raise InvError("must be an object")
+            values = _import_values(conn, table, item, refs)
+            values.update(parent)
+            inv_db._write(conn, table, "insert", values, allow_uid=True)
+        except InvError as exc:
+            raise InvError(key if key == "filament" else f"{key}[{i}]" + f": {exc}") from None
+
+
+def _import_record(conn, section: str, rec: dict) -> None:
+    table, refs = IMPORT_TABLES[section]
+    nested = {"products": ("filament",), "orders": ("lines",)}.get(section, ())
+    values = _import_values(conn, table, rec, refs, nested)
+    row_id = inv_db._write(conn, table, "insert", values, allow_uid=True)
+    if section == "products":
+        _import_nested(conn, rec, "filament", "filament", {}, {"product_id": row_id})
+    elif section == "orders":
+        _import_nested(conn, rec, "lines", "order_line", LINE_REFS, {"order_id": row_id})
+
+
+def _import_link(conn, rec: dict) -> None:
+    extra = set(rec) - {"from", "to", "kind", "notes"}
+    if extra:
+        raise InvError(f"unknown field {sorted(extra)[0]!r}")
+    for key in ("from", "to", "kind"):
+        if not isinstance(rec.get(key), str) or not rec[key]:
+            raise InvError(f"{key} is required")
+    values = {"from_uid": inv_db.resolve(conn, rec["from"])[2], "to_uid": inv_db.resolve(conn, rec["to"])[2],
+              "kind": rec["kind"], "notes": rec.get("notes")}
+    inv_db._write(conn, "link", "insert", values)
+
+
+def cmd_import(conn, a) -> dict:
+    try:
+        data = json.loads(Path(a.file).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as exc:
+        raise InvError(f"cannot read {a.file}: {exc}") from None
+    except json.JSONDecodeError as exc:
+        raise InvError(f"{a.file} is not valid JSON: {exc}") from None
+    if not isinstance(data, dict):
+        raise InvError("import file must be a JSON object of lists")
+    unknown = [k for k in data if k not in IMPORT_TABLES and k != "links"]
+    if unknown:
+        raise InvError(f"unknown section {unknown[0]!r} (one of {', '.join([*IMPORT_TABLES, 'links'])})")
+    counts: dict[str, int] = {}
+    for section in (*IMPORT_TABLES, "links"):  # dependency order
+        items = data.get(section)
+        if items is None:
+            continue
+        if not isinstance(items, list):
+            raise InvError(f"{section} must be a list")
+        for i, rec in enumerate(items):
+            try:
+                if not isinstance(rec, dict):
+                    raise InvError("must be an object")
+                if section == "links":
+                    _import_link(conn, rec)
+                else:
+                    _import_record(conn, section, rec)
+            except InvError as exc:
+                name = next((k for k in ("label", "name") if isinstance(rec, dict) and k in rec), None)
+                who = f" ({name} {rec[name]!r})" if name else ""
+                raise InvError(f"import {section}[{i}]{who}: {exc}") from None
+        counts[section] = len(items)
+    return {"imported": counts}
+
+
+# ------------------------------------------------------------------ export
+
+def _csv_cell(value):
+    if isinstance(value, bytes):
+        return value.hex()
+    if isinstance(value, str) and value.startswith(CSV_FORMULA_START):
+        return "'" + value  # a spreadsheet would run it as a formula
+    return value
+
+
+def _dump_sql(name: str) -> str:
+    """`name` comes from sqlite_master, never from input; it is double-quoted all the same."""
+    return "SELECT * FROM " + inv_db._quote(name)
+
+
+def cmd_export(conn, a) -> dict:
+    folder = Path(a.csv)
+    names = [r[0] for r in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' "
+        "ORDER BY name")]
+    if folder.exists() and not folder.is_dir():
+        raise InvError(f"{folder} is not a folder")
+    clash = next((n for n in names if os.path.lexists(folder / f"{n}.csv")), None)
+    if clash:
+        raise InvError(f"export never overwrites: {folder / (clash + '.csv')} exists")
+    folder.mkdir(parents=True, exist_ok=True)
+    counts: dict[str, int] = {}
+    for name in names:
+        cur = conn.execute(_dump_sql(name))
+        path = folder / f"{name}.csv"
+        try:  # mode "x" fails on an existing file and on a symlink; 0600 keeps the data private
+            fh = open(path, "x", newline="", encoding="utf-8", opener=lambda p, f: os.open(p, f, 0o600))
+        except FileExistsError:
+            raise InvError(f"export never overwrites: {path} exists") from None
+        with fh:
+            writer = csv.writer(fh)
+            writer.writerow([d[0] for d in cur.description])
+            n = 0
+            for row in cur:
+                writer.writerow([_csv_cell(v) for v in row])
+                n += 1
+        counts[name] = n
+    return {"dir": str(folder), "exported": counts}
+
+
 # ------------------------------------------------------------------ parser
 
 def _common_fact(p, *, at: bool = True) -> None:
@@ -691,6 +962,27 @@ def build_parser() -> argparse.ArgumentParser:
     p = link.add_parser("list")
     p.add_argument("ref")
     p.set_defaults(fn=cmd_link_list)
+    report = group("report")
+    report.add_parser("onhand").set_defaults(fn=cmd_report_onhand)
+    p = report.add_parser("low")
+    p.add_argument("--below-g", dest="below_g", default="150")
+    p.set_defaults(fn=cmd_report_low)
+    p = report.add_parser("job-cost")
+    p.add_argument("job", nargs="?", help="a job label or ref; default every job")
+    p.set_defaults(fn=cmd_report_job_cost)
+    p = report.add_parser("spool")
+    p.add_argument("spool")
+    p.set_defaults(fn=cmd_report_spool)
+
+    p = top.add_parser("query")
+    p.add_argument("sql", help="one SELECT or WITH statement; read-only")
+    p.set_defaults(fn=cmd_query)
+    p = top.add_parser("import")
+    p.add_argument("file", help="a JSON file; all of it is imported or none of it")
+    p.set_defaults(fn=cmd_import)
+    p = top.add_parser("export")
+    p.add_argument("--csv", required=True, help="a folder; one CSV per table and view, never overwritten")
+    p.set_defaults(fn=cmd_export)
     return root
 
 
