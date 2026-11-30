@@ -150,12 +150,55 @@ def test_stale_ledger_item(tmp_path):
     assert [i.problem for i in items] == ["kb-audit has not run since 2026-11-13"]
 
 
+def test_stale_ledger_boundary(tmp_path):
+    cfg = _cfg(tmp_path)
+    _ledger(cfg, run="2026-11-15")  # 8 days before week.end
+    assert stale_facts.check(WEEK, cfg) == []
+    _ledger(cfg, run="2026-11-14")  # 9 days
+    assert [i.fingerprint for i in stale_facts.check(WEEK, cfg)] == ["fact|ledger"]
+
+
+def test_orphan_skipped_over_decoding_cap(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    _ledger(cfg)
+    root = tmp_path / "projects"
+    monkeypatch.setattr(stale_facts, "PROJECTS_ROOT", root)
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    (root / ("-" + str(tmp_path).strip("/").replace("/", "-").replace(".", "-") + "-a-b-kb")).mkdir(parents=True)
+    assert [i.location for i in stale_facts.check(WEEK, cfg)] == ["auto-memory for kb"]
+    monkeypatch.setattr(stale_facts, "MAX_DECODINGS", 1)
+    assert stale_facts.check(WEEK, cfg) == []
+
+
+def test_orphan_listed_when_pruning_ends_search(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    _ledger(cfg)
+    root = tmp_path / "projects"
+    monkeypatch.setattr(stale_facts, "PROJECTS_ROOT", root)
+    (root / "-q-w-e-r-t-y-u-i-kb").mkdir(parents=True)  # nothing starts with `q` at /
+    assert [i.location for i in stale_facts.check(WEEK, cfg)] == ["auto-memory for kb"]
+
+
+def test_report_build_includes_stale_fact(tmp_path, monkeypatch):
+    import gather
+    import report
+    cfg = _cfg(tmp_path)
+    _ledger(cfg, [_finding(cfg)])
+    monkeypatch.setattr(stale_facts, "PROJECTS_ROOT", tmp_path / "projects")
+    monkeypatch.setattr(gather, "gather", lambda c, end: Week(start=date(2026, 11, 16), end=end))
+    rep = report.build(cfg, date(2026, 11, 23))
+    assert [i.problem for i in rep.rot["stale"]] == ["contradicted by src/app.py (2026-11-01)"]
+
+
 def test_dismissed_fact_suppressed(tmp_path):
     cfg = _cfg(tmp_path)
     f = _finding(cfg)
     _ledger(cfg, [f])
-    found, totals, _ = rot.run_rot(WEEK, cfg, {f["fingerprint"]})
-    assert not [i for i in found["stale"] if i.fingerprint == f["fingerprint"]]
+    found, _, errors = rot.run_rot(WEEK, cfg, set())
+    assert errors == []
+    assert [i.fingerprint for i in found["stale"]] == [f["fingerprint"]]
+    found, _, errors = rot.run_rot(WEEK, cfg, {f["fingerprint"]})
+    assert errors == [] and found["stale"] == []
 
 
 def test_discovered():
