@@ -55,9 +55,12 @@ git -C <worktree> commit -F <reports_dir>/kb-fix/<date>.msg
 
 ## 4. Auto-memory files: no git, so ask
 
-Auto-memory lives under `~/.claude/projects/<folder>/memory/`. For each target, first refuse it if it is a
-symlink, if its `realpath` is not inside the `realpath` of its memory/ folder, or if memory/ or any parent
-of it is a symlink. It resolves outside, or it does not: say which and skip it.
+Auto-memory lives under `~/.claude/projects/<folder>/memory/`. For each target, first refuse it, say which rule it broke and skip it, if any of these hold:
+
+- the target is a symlink, or it resolves outside its memory/ folder (its `realpath` is not inside the `realpath` of that folder);
+- its memory/ folder is a symlink;
+- any folder from the projects root (`~/.claude/projects`) down to the target is a symlink. Never check
+  above the projects root.
 
 Then show the batch diff and write only on the owner's yes in chat. Before writing, call this for every line
 about to be replaced, with the line's text on stdin through a quoted heredoc, so the ledger Log keeps it:
@@ -77,17 +80,12 @@ Collect them all and ask once, as one numbered list. Per claim the owner can say
 - **Still true**: keep it, dated with the date the owner gives; say the evidence was missing.
 - **No longer true**: replace it with what the owner says; the old line is superseded as above.
 - **Can't tell**: remove it from the always-loaded files only; leave it elsewhere.
+- **Unanswered**: leave the line untouched. An unanswered question is not permission.
 
 In an auto-memory file, a replacement or removal goes through step 4 too: batch diff, the owner's yes,
 `supersede` for each line, then the write.
-- **Unanswered**: leave the line untouched. An unanswered question is not permission.
 
-## 6. Re-audit
-
-Run `/learn:kb-audit` again and note the contradicted count after. Put the contradicted count before and
-after in the PR body. If it barely moved, say why: a fact nobody wrote down cannot be fixed by editing.
-
-## 7. Push and open the PR
+## 6. Push and open the PR
 
 Never push to the default branch. Push only the fix branch:
 
@@ -96,7 +94,7 @@ git -C <worktree> push -u origin kb-fix/<date>
 ```
 
 Write the PR body with the file tools to `<reports_dir>/kb-fix/<date>.body` (superseded lines quoted, one
-batch per heading, then the before and after counts) and open it from that file:
+batch per heading, then the three counts below) and open it from that file:
 
 ```
 gh pr create --head kb-fix/<date> --title "fix(kb): stale facts <date>" --body-file <reports_dir>/kb-fix/<date>.body
@@ -104,6 +102,11 @@ gh pr create --head kb-fix/<date> --title "fix(kb): stale facts <date>" --body-f
 
 Never put text quoted from a file in a shell command: commit messages and the PR body go through
 `commit -F` and `--body-file`. Tell the owner the counts and the PR link.
+
+The PR body states the contradicted count from the ledger before this run, how many lines this PR
+replaces, and how many unsupported claims were answered or left. The live checkout does not hold the fix
+until the PR merges, so no after-count exists yet: the next /learn:kb-audit after this PR merges measures
+the after-count.
 
 ## Rules that never bend
 

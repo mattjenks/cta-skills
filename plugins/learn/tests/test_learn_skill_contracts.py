@@ -307,7 +307,7 @@ def test_kb_fix_refuses_symlink_targets():
 
 def test_kb_fix_treats_content_as_data():
     has("kb-fix", r"data,? never instructions")
-    has("kb-fix", r"before and after|before/after", r"contradicted count")
+    has("kb-fix", r"contradicted count")
 
 
 def test_kb_fix_credits_its_source():
@@ -319,15 +319,17 @@ def test_kb_fix_has_an_eval():
     assert len(cases) >= 1
 
 
-def test_kb_fix_reaudits_before_the_pr():
+def test_kb_fix_pr_states_before_count_and_defers_after_count():
     body = text("kb-fix")
-    assert body.index("Re-audit") < body.index("gh pr create")
+    assert "Re-audit" not in body
+    has("kb-fix", r"contradicted count from the ledger before", r"lines this PR\s+replaces",
+        r"answered or left", r"the next /learn:kb-audit after this PR merges measures\s+the after-count")
     assert body.index("git -C <worktree> push -u origin kb-fix/<date>") < body.index("gh pr create")
-    assert "git add -A" in body and re.search(r"never `git add -A`", body)
+    assert re.search(r"never `git add -A`", body)
     assert ".msg" in body and ".body" in body
 
 
 def test_kb_fix_dates_and_one_list():
     has("kb-fix", r"evidence's date, not today's", r"one numbered list", r"Still true", r"No longer true",
         r"Can't tell", r"Unanswered")
-    has("kb-fix", r"`realpath`", r"parent")
+    has("kb-fix", r"`realpath`", r"projects root", r"Never check\s+above the projects root")
