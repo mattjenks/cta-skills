@@ -5,8 +5,11 @@
 """Scope of the KB audit: which memory files an audit reads, and the dates git gives them.
 
 Usage: kb_audit.py scope [--config PATH]
+       kb_audit.py record [--config PATH]   (results JSON on stdin)
 
-Prints JSON `{"files": [{"path", "group", "size", "dates"}], "branch_changed": [...]}`.
+`scope` prints JSON `{"files": [{"path", "group", "size", "dates"}], "branch_changed": [...]}`.
+`record` validates the audit results, writes the ledger (`kb-audit.json` and `kb-audit.md`) and
+prints `LEDGER: <md path>`; invalid input exits 2 and writes nothing.
 Symlinks and paths that resolve outside their own root are never listed. Git is called with argv
 lists and a timeout.
 """
@@ -14,20 +17,28 @@ lists and a timeout.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Literal
 
+import candidates
 import learn_config
+import sanitize
 from rot import _common
 
 PROJECTS_ROOT = Path.home() / ".claude" / "projects"
 EXCLUDED = frozenset({"DECISIONS.md", "inbox.md"})
+STATUSES = ("confirmed", "contradicted", "unsupported")
+MAX_CLAIM = 500
+_NORM_DROP = re.compile(r"[^a-z0-9 ]")
 _HEADER = re.compile(r"^[0-9a-f]{40} \d+ (\d+)")
 
 
@@ -136,6 +147,175 @@ def branch_changed(kb: Path) -> set[str]:
     return {line for line in (out or "").splitlines() if line.strip()}
 
 
+def fingerprint(file: str, claim: str) -> str:
+    """`fact|<file>|<12 hex of sha256(normalized claim)>`; the line number is not part of it."""
+    norm = _NORM_DROP.sub("", re.sub(r"\s+", " ", str(claim).lower())).strip()
+    return f"fact|{sanitize.path(file)}|{hashlib.sha256(norm.encode()).hexdigest()[:12]}"
+
+
+def load_ledger(cfg) -> dict | None:
+    """The ledger, or None when it is missing, not JSON, or not version 1."""
+    try:
+        data = json.loads(learn_config.ledger_paths(cfg)[0].read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("version") != 1:
+        return None
+    return data
+
+
+def _under(path: Path, root: Path) -> bool:
+    try:
+        return path.resolve().is_relative_to(root.resolve())
+    except (OSError, RuntimeError):
+        return False
+
+
+def _int(value: object, what: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{what} must be a positive integer")
+    return value
+
+
+def _evidence(raw: object, cfg, scope_paths: set[Path]) -> tuple[dict | None, Path | None]:
+    if raw is None:
+        return None, None
+    if not isinstance(raw, dict) or not isinstance(raw.get("file"), str):
+        raise ValueError("evidence must be null or an object with a file")
+    base = Path(raw["file"])
+    if not base.is_absolute() and cfg.kb is not None:
+        base = cfg.kb / base
+    try:
+        resolved = base.resolve()
+    except (OSError, RuntimeError) as exc:
+        raise ValueError("evidence file does not resolve") from exc
+    roots = [p for p in (cfg.kb, *cfg.repos) if p is not None]
+    if resolved not in scope_paths and not any(_under(resolved, r) for r in roots):
+        raise ValueError("evidence file is outside the knowledge base and repos")
+    return ({"file": sanitize.path(raw["file"]), "line": _int(raw.get("line"), "evidence line"),
+             "date": sanitize.line(raw.get("date", ""))}, resolved)
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _fence(lines: list[str]) -> str:
+    longest = max((len(m) for t in lines for m in re.findall(r"`+", t)), default=0)
+    mark = "`" * max(3, longest + 1)
+    return "\n".join([mark, *lines, mark])
+
+
+def _render(led: dict) -> str:
+    run = led["run"]
+    out = ["# kb audit", "", "## Current State", ""]
+    out += [f"- **{f['path']}** ({run}): {f['contradicted']} contradicted, "
+            f"{f['unsupported']} unsupported." for f in led["files"]]
+    out += ["", "## Findings", ""]
+    for status in ("contradicted", "unsupported"):
+        for f in led["findings"]:
+            if f["status"] != status:
+                continue
+            ev = f.get("evidence")
+            tail = f" (evidence: {ev['file']}:{ev['line']}, {ev['date']})" if ev else ""
+            out.append(f"- {status}: {f['file']}:{f['line']}: {f['claim']}{tail}")
+    out += ["", "## Log", ""]
+    out += [f"- {r['date']}: {r['contradicted']} contradicted, {r['unsupported']} unsupported, "
+            f"{r['confirmed']} confirmed, {r.get('deferred', 0)} deferred." for r in led["log"]]
+    if led["superseded"]:
+        flat = [f"{r['date']} {r['file']}:{r['line']}: " + " ".join(str(r["text"]).splitlines())
+                for r in led["superseded"]]
+        out += ["", _fence(flat)]
+    return "\n".join(out) + "\n"
+
+
+def _save(cfg, led: dict) -> None:
+    js, md = learn_config.ledger_paths(cfg)
+    _write_atomic(js, json.dumps(led, indent=2) + "\n")
+    _write_atomic(md, _render(led))
+
+
+def record(cfg, results: dict, today: date, projects_root: Path = PROJECTS_ROOT) -> dict:
+    """Validate audit results and write the ledger. Raises ValueError, writing nothing, on bad input."""
+    if not isinstance(results, dict) or not isinstance(results.get("claims"), list):
+        raise ValueError("results must be an object with a claims list")
+    in_scope = scope(cfg, projects_root)
+    by_path = {f.path.resolve(): f for f in in_scope}
+    scope_paths = set(by_path)
+    changed = {(cfg.kb / p).resolve() for p in branch_changed(cfg.kb)} if cfg.kb is not None else set()
+    muted = candidates.suppressed(learn_config.decisions_path(cfg))
+    counts = {f.path.resolve(): {"contradicted": 0, "unsupported": 0, "confirmed": 0}
+              for f in in_scope}
+    findings: list[dict] = []
+    deferred = 0
+    for raw in results["claims"]:
+        if not isinstance(raw, dict):
+            raise ValueError("each claim must be an object")
+        if not isinstance(raw.get("file"), str) or not raw["file"]:
+            raise ValueError("claim file must be a string")
+        try:
+            key = Path(raw["file"]).resolve()
+        except (OSError, RuntimeError) as exc:
+            raise ValueError("claim file does not resolve") from exc
+        if key not in by_path:
+            raise ValueError("claim file is not in the audit scope")
+        status = raw.get("status")
+        if status not in STATUSES:
+            raise ValueError("status must be confirmed, contradicted or unsupported")
+        line = _int(raw.get("line"), "line")
+        text = raw.get("claim")
+        if not isinstance(text, str) or not text.strip() or len(text) > MAX_CLAIM:
+            raise ValueError(f"claim must be 1 to {MAX_CLAIM} characters")
+        evidence, ev_path = _evidence(raw.get("evidence"), cfg, scope_paths)
+        file = sanitize.path(str(by_path[key].path))
+        fp = fingerprint(file, text)
+        if fp in muted:
+            continue
+        if status == "contradicted" and ev_path is not None and ev_path in changed:
+            deferred += 1
+            continue
+        counts[key][status] += 1
+        if status != "confirmed":
+            findings.append({"fingerprint": fp, "status": status, "file": file, "line": line,
+                             "claim": sanitize.line(text), "evidence": evidence})
+    order = {"contradicted": 0, "unsupported": 1}
+    findings.sort(key=lambda f: order[f["status"]])
+    prior = load_ledger(cfg) or {}
+    totals = {s: sum(c[s] for c in counts.values()) for s in STATUSES}
+    led = {
+        "version": 1,
+        "run": today.isoformat(),
+        "files": [{"path": sanitize.path(str(by_path[k].path)), "group": by_path[k].group,
+                   **counts[k]} for k in counts],
+        "findings": findings,
+        "log": [*prior.get("log", []), {"date": today.isoformat(), **totals, "deferred": deferred}],
+        "superseded": list(prior.get("superseded", [])),
+    }
+    _save(cfg, led)
+    return led
+
+
+def supersede(cfg, file: str, line: int, text: str, today: date) -> None:
+    """Append a replaced line to the ledger so it can be restored; both files are rewritten."""
+    led = load_ledger(cfg)
+    if led is None:
+        raise ValueError("no ledger to record the superseded line in")
+    led["superseded"] = [*led.get("superseded", []),
+                         {"date": today.isoformat(), "file": file, "line": int(line), "text": text}]
+    _save(cfg, led)
+
+
 def _load_cfg(path: Path | None = None):
     return learn_config.load_learn_config(path)
 
@@ -145,8 +325,18 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sc = sub.add_parser("scope")
     sc.add_argument("--config")
+    rec = sub.add_parser("record")
+    rec.add_argument("--config")
     args = ap.parse_args(argv)
     cfg = _load_cfg(Path(args.config) if args.config else None)
+    if args.cmd == "record":
+        try:
+            record(cfg, json.loads(sys.stdin.read()), date.today(), PROJECTS_ROOT)
+        except ValueError as exc:
+            print(f"kb_audit record: {exc}", file=sys.stderr)
+            return 2
+        print(f"LEDGER: {learn_config.ledger_paths(cfg)[1]}")
+        return 0
     files = scope(cfg, PROJECTS_ROOT)
     changed = sorted(branch_changed(cfg.kb)) if cfg.kb is not None else []
     print(json.dumps({

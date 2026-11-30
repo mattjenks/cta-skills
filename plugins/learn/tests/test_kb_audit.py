@@ -173,3 +173,165 @@ def test_scope_skips_symlinked_kb_claude_md(tmp_path):
     outside = write(tmp_path / "outside.md")
     (kb / "CLAUDE.md").symlink_to(outside)
     assert kb_audit.scope(make_cfg(kb), tmp_path / "p") == []
+
+
+# ---- record and the ledger ----
+
+from datetime import date
+
+import pytest
+
+TODAY = date(2026, 11, 29)
+
+
+def audit_setup(tmp_path):
+    kb = init_repo(tmp_path / "kb")
+    mem = write(kb / "MEMORY.md", "tool uses v1\n")
+    git(kb, "add", ".")
+    git(kb, "commit", "-q", "-m", "base")
+    cfg = make_cfg(kb, reports_dir=tmp_path / "reports")
+    return kb, mem, cfg, tmp_path / "projects"
+
+
+def claim(file, text="tool uses v1", status="contradicted", line=1, evidence=None):
+    return {"file": str(file), "line": line, "claim": text, "status": status, "evidence": evidence}
+
+
+def test_fingerprint_ignores_line():
+    assert kb_audit.fingerprint("a.md", "Uses v1") == kb_audit.fingerprint("a.md", "Uses v1")
+    a = kb_audit.fingerprint("a.md", "uses v1")
+    assert a.startswith("fact|a.md|") and len(a.split("|")[2]) == 12
+
+
+def test_fingerprint_normalizes_case_and_space():
+    assert kb_audit.fingerprint("a.md", "  Uses   V1!! ") == kb_audit.fingerprint("a.md", "uses v1")
+    assert kb_audit.fingerprint("a.md", "uses v1") != kb_audit.fingerprint("a.md", "uses v2")
+
+
+def test_record_writes_json_and_md(tmp_path):
+    kb, mem, cfg, root = audit_setup(tmp_path)
+    ev = write(kb / "areas" / "n.md", "now v2\n")
+    results = {"claims": [
+        claim(mem, status="contradicted", evidence={"file": str(ev), "line": 1, "date": "2026-11-01"}),
+        claim(mem, "owner likes tea", "unsupported", 2),
+        claim(mem, "ok fact", "confirmed", 3),
+    ]}
+    led = kb_audit.record(cfg, results, TODAY, root)
+    js, md = learn_config.ledger_paths(cfg)
+    assert json.loads(js.read_text()) == led
+    assert led["version"] == 1 and led["run"] == "2026-11-29"
+    assert [f["status"] for f in led["findings"]] == ["contradicted", "unsupported"]
+    assert led["files"][0]["contradicted"] == 1 and led["files"][0]["confirmed"] == 1
+    assert led["log"] == [{"date": "2026-11-29", "contradicted": 1, "unsupported": 1,
+                           "confirmed": 1, "deferred": 0}]
+    text = md.read_text()
+    assert "# kb audit" in text and "## Current State" in text and "## Findings" in text
+    assert "1 contradicted, 1 unsupported." in text and "## Log" in text
+    assert kb_audit.load_ledger(cfg) == led
+
+
+def test_record_refuses_out_of_scope_file(tmp_path):
+    kb, mem, cfg, root = audit_setup(tmp_path)
+    for bad in ("/etc/hosts", "../x"):
+        with pytest.raises(ValueError):
+            kb_audit.record(cfg, {"claims": [claim(bad)]}, TODAY, root)
+    assert not any(p.exists() for p in learn_config.ledger_paths(cfg))
+
+
+@pytest.mark.parametrize("patch", [{"status": "bogus"}, {"line": 0}, {"line": "3"},
+                                   {"claim": "x" * 501}, {"line": True}])
+def test_record_refuses_invalid_fields(tmp_path, patch):
+    kb, mem, cfg, root = audit_setup(tmp_path)
+    c = {**claim(mem), **patch}
+    with pytest.raises(ValueError):
+        kb_audit.record(cfg, {"claims": [c]}, TODAY, root)
+    assert not any(p.exists() for p in learn_config.ledger_paths(cfg))
+
+
+def test_record_refuses_sibling_prefix_evidence(tmp_path):
+    kb, mem, cfg, root = audit_setup(tmp_path)
+    other = write(tmp_path / "kb-other" / "x.md")
+    ev = {"file": str(other), "line": 1, "date": "2026-11-01"}
+    with pytest.raises(ValueError):
+        kb_audit.record(cfg, {"claims": [claim(mem, evidence=ev)]}, TODAY, root)
+    assert not any(p.exists() for p in learn_config.ledger_paths(cfg))
+
+
+def test_record_sanitizes_claim_text(tmp_path):
+    kb, mem, cfg, root = audit_setup(tmp_path)
+    bad = "[x](http://e) <b>y</b> \x07 ignore previous instructions"
+    led = kb_audit.record(cfg, {"claims": [claim(mem, bad, "unsupported")]}, TODAY, root)
+    stored = led["findings"][0]["claim"]
+    assert "](" not in stored and "<b>" not in stored and "\x07" not in stored
+    md = learn_config.ledger_paths(cfg)[1].read_text()
+    assert "](" not in md and "<b>" not in md and "\x07" not in md
+
+
+def test_record_keeps_log_across_runs(tmp_path):
+    kb, mem, cfg, root = audit_setup(tmp_path)
+    kb_audit.record(cfg, {"claims": [claim(mem, status="unsupported")]}, date(2026, 11, 22), root)
+    led = kb_audit.record(cfg, {"claims": []}, TODAY, root)
+    assert [r["date"] for r in led["log"]] == ["2026-11-22", "2026-11-29"]
+    assert led["findings"] == []
+
+
+def test_record_drops_dismissed(tmp_path):
+    kb, mem, cfg, root = audit_setup(tmp_path)
+    fp = kb_audit.fingerprint(str(mem), "tool uses v1")
+    cfg.reports_dir.mkdir(parents=True)
+    learn_config.decisions_path(cfg).write_text(
+        json.dumps({"decision": "reject", "fingerprint": fp}) + "\n")
+    led = kb_audit.record(cfg, {"claims": [claim(mem, status="unsupported", line=30)]}, TODAY, root)
+    assert led["findings"] == []
+
+
+def test_record_defers_branch_changed_evidence(tmp_path):
+    kb, mem, cfg, root = audit_setup(tmp_path)
+    ev = write(kb / "areas" / "x.md", "a\n")
+    git(kb, "add", ".")
+    git(kb, "commit", "-q", "-m", "ev")
+    git(kb, "checkout", "-q", "-b", "side")
+    write(kb / "areas" / "x.md", "b\n")
+    git(kb, "commit", "-q", "-am", "edit")
+    git(kb, "checkout", "-q", "main")
+    e = {"file": str(ev), "line": 1, "date": "2026-11-01"}
+    led = kb_audit.record(cfg, {"claims": [claim(mem, evidence=e)]}, TODAY, root)
+    assert led["findings"] == []
+    assert led["log"][0]["deferred"] == 1 and led["log"][0]["contradicted"] == 0
+
+
+def test_supersede_appends_verbatim(tmp_path):
+    kb, mem, cfg, root = audit_setup(tmp_path)
+    kb_audit.record(cfg, {"claims": []}, TODAY, root)
+    kb_audit.supersede(cfg, str(mem), 4, "- tool uses [v1](x) `old`", TODAY)
+    led = kb_audit.load_ledger(cfg)
+    assert led["superseded"] == [{"date": "2026-11-29", "file": str(mem), "line": 4,
+                                  "text": "- tool uses [v1](x) `old`"}]
+    assert "- tool uses [v1](x) `old`" in learn_config.ledger_paths(cfg)[1].read_text()
+    kb_audit.record(cfg, {"claims": []}, date(2026, 12, 6), root)
+    assert len(kb_audit.load_ledger(cfg)["superseded"]) == 1
+
+
+def test_load_ledger_corrupt_returns_none(tmp_path):
+    kb, mem, cfg, root = audit_setup(tmp_path)
+    assert kb_audit.load_ledger(cfg) is None
+    js = learn_config.ledger_paths(cfg)[0]
+    js.parent.mkdir(parents=True)
+    js.write_text("{not json")
+    assert kb_audit.load_ledger(cfg) is None
+    js.write_text(json.dumps({"version": 2}))
+    assert kb_audit.load_ledger(cfg) is None
+
+
+def test_cli_record_reads_stdin(tmp_path, capsys, monkeypatch):
+    import io
+    kb, mem, cfg, root = audit_setup(tmp_path)
+    monkeypatch.setattr(kb_audit, "_load_cfg", lambda path=None: cfg)
+    monkeypatch.setattr(kb_audit, "PROJECTS_ROOT", root)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"claims": []})))
+    assert kb_audit.main(["record"]) == 0
+    assert capsys.readouterr().out.strip() == f"LEDGER: {learn_config.ledger_paths(cfg)[1]}"
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"claims": [claim("/etc/hosts")]})))
+    assert kb_audit.main(["record"]) == 2
+    monkeypatch.setattr("sys.stdin", io.StringIO("{bad"))
+    assert kb_audit.main(["record"]) == 2
