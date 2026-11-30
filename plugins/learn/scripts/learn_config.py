@@ -30,6 +30,7 @@ cta_config = _load_hooks_config()
 
 FALLBACK_REPO = re.compile(r"[\w.-]+/[\w.-]+")
 DEFAULT_REPORTS_DIR = Path.home() / ".local/share/cta/learn"
+DEFAULT_KB_AUDIT_FILES = ("MEMORY.md", "PREFERENCES.md", "priorities/*.md")
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,9 @@ class LearnConfig:
     repos: tuple[Path, ...] = ()
     delivery: Delivery = Delivery(None)
     reports_dir: Path = DEFAULT_REPORTS_DIR
+    persona: Path | None = None
+    context: tuple[Path, ...] = ()
+    kb_audit_files: tuple[str, ...] = DEFAULT_KB_AUDIT_FILES
     notes: tuple[str, ...] = ()
 
 
@@ -114,6 +118,25 @@ def _reports_dir(section: dict, notes: list[str]) -> Path:
             return path
     notes.append("config invalid: learn.reports_dir: must be an absolute folder or start with ~/ and have no '..'")
     return DEFAULT_REPORTS_DIR
+
+
+def _kb_audit_files(section: dict, notes: list[str]) -> tuple[str, ...]:
+    """`[learn.kb_audit] files`: relative globs with no '..'. One bad entry rejects the whole list."""
+    table = section.get("kb_audit")
+    if table is None:
+        return DEFAULT_KB_AUDIT_FILES
+    if not isinstance(table, dict):
+        notes.append("config invalid: learn.kb_audit.files: kb_audit must be a table")
+        return DEFAULT_KB_AUDIT_FILES
+    if "files" not in table:
+        return DEFAULT_KB_AUDIT_FILES
+    value = table["files"]
+    if (isinstance(value, list) and value
+            and all(isinstance(v, str) and v.strip() and not Path(v).is_absolute()
+                    and ".." not in Path(v).parts for v in value)):
+        return tuple(value)
+    notes.append("config invalid: learn.kb_audit.files: must be a list of relative paths with no '..'")
+    return DEFAULT_KB_AUDIT_FILES
 
 
 def load_learn_config(path: Path | None = None) -> LearnConfig:
@@ -177,6 +200,9 @@ def load_learn_config(path: Path | None = None) -> LearnConfig:
         repos=tuple(Path(p) for p in base.projects),
         delivery=delivery,
         reports_dir=_reports_dir(section, notes),
+        persona=base.persona,
+        context=tuple(base.context),
+        kb_audit_files=_kb_audit_files(section, notes),
         notes=tuple(notes),
     )
 
@@ -197,3 +223,8 @@ def local_dir(cfg: LearnConfig) -> Path:
 
 def decisions_path(cfg: LearnConfig) -> Path:
     return cfg.reports_dir / "decisions.jsonl"
+
+
+def ledger_paths(cfg: LearnConfig) -> tuple[Path, Path]:
+    """The kb audit ledger: (json, markdown) in the local reports folder."""
+    return local_dir(cfg) / "kb-audit.json", local_dir(cfg) / "kb-audit.md"
