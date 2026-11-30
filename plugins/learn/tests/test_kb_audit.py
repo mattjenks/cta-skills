@@ -210,14 +210,14 @@ def test_fingerprint_key_by_group(tmp_path):
     kb = tmp_path / "kb"
     persona = write(tmp_path / "pp" / "persona.md")
     kbf = kb_audit.ScopeFile(write(kb / "priorities" / "x.md"), "kb", 1)
-    auto = kb_audit.ScopeFile(write(tmp_path / "proj" / "m.md"), "auto", 1)
-    always = kb_audit.ScopeFile(persona, "always", 1)
+    auto = kb_audit.ScopeFile(write(tmp_path / "proj" / "m.md"), "auto", 1, "proj")
+    always = kb_audit.ScopeFile(persona, "always", 1, "pp")
     inkb = kb_audit.ScopeFile(write(kb / "CLAUDE.md"), "always", 1)
     assert kb_audit.fingerprint_key(kbf, kb) == "priorities/x.md"
-    assert kb_audit.fingerprint_key(auto, kb) == "auto/m.md"
-    assert kb_audit.fingerprint_key(always, kb) == "always/persona.md"
+    assert kb_audit.fingerprint_key(auto, kb) == "auto/proj/m.md"
+    assert kb_audit.fingerprint_key(always, kb) == "always/pp/persona.md"
     assert kb_audit.fingerprint_key(inkb, kb) == "CLAUDE.md"
-    assert kb_audit.fingerprint_key(always, None) == "always/persona.md"
+    assert kb_audit.fingerprint_key(always, None) == "always/pp/persona.md"
 
 
 def test_fingerprint_survives_moving_the_kb(tmp_path):
@@ -365,3 +365,32 @@ def test_cli_record_reads_stdin(tmp_path, capsys, monkeypatch):
     assert kb_audit.main(["record"]) == 2
     monkeypatch.setattr("sys.stdin", io.StringIO("{bad"))
     assert kb_audit.main(["record"]) == 2
+
+
+def test_keys_differ_across_repos_and_context_folders(tmp_path):
+    kb = tmp_path / "kb"
+    kb.mkdir()
+    r1, r2 = init_repo(tmp_path / "one"), init_repo(tmp_path / "two")
+    root = tmp_path / "projects"
+    for r in (r1, r2):
+        write(root / kb_audit.encode_project(r) / "memory" / "MEMORY.md")
+    c1 = write(tmp_path / "x" / "CLAUDE.md")
+    c2 = write(tmp_path / "y" / "CLAUDE.md")
+    got = kb_audit.scope(make_cfg(kb, repos=(r1, r2), context=(c1, c2)), root)
+    keys = [kb_audit.fingerprint_key(f, kb) for f in got]
+    assert len(keys) == 4 and len(set(keys)) == 4
+    fps = {kb_audit.fingerprint(k, "same claim") for k in keys}
+    assert len(fps) == 4
+
+
+def test_key_survives_moving_a_repo_with_same_basename(tmp_path):
+    kb = tmp_path / "kb"
+    kb.mkdir()
+    root = tmp_path / "projects"
+    keys = []
+    for parent in ("a", "b"):
+        repo = init_repo(tmp_path / parent / "proj")
+        write(root / kb_audit.encode_project(repo) / "memory" / "MEMORY.md")
+        got = kb_audit.scope(make_cfg(kb, repos=(repo,)), root)
+        keys.append([kb_audit.fingerprint_key(f, kb) for f in got])
+    assert keys[0] == keys[1] == ["auto/proj/MEMORY.md"]

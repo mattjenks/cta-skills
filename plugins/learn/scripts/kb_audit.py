@@ -47,6 +47,7 @@ class ScopeFile:
     path: Path
     group: Literal["always", "kb", "auto"]
     size: int
+    origin: str = ""
 
 
 def encode_project(path: Path) -> str:
@@ -68,7 +69,7 @@ def scope(cfg, projects_root: Path = PROJECTS_ROOT) -> list[ScopeFile]:
     found: list[ScopeFile] = []
     seen: set[Path] = set()
 
-    def add(path: Path, group: str) -> None:
+    def add(path: Path, group: str, origin: str = "") -> None:
         try:
             key = path.resolve()
             size = path.stat().st_size
@@ -76,14 +77,14 @@ def scope(cfg, projects_root: Path = PROJECTS_ROOT) -> list[ScopeFile]:
             return
         if key not in seen:
             seen.add(key)
-            found.append(ScopeFile(path, group, size))  # type: ignore[arg-type]
+            found.append(ScopeFile(path, group, size, origin))  # type: ignore[arg-type]
 
     always = [p for p in (cfg.persona, *cfg.context) if p is not None]
     for path in always:
         if path.is_file():
-            add(path, "always")
+            add(path, "always", path.parent.name)
     if cfg.kb is not None and _safe(cfg.kb / "CLAUDE.md", cfg.kb):
-        add(cfg.kb / "CLAUDE.md", "always")
+        add(cfg.kb / "CLAUDE.md", "always", cfg.kb.name)
 
     if cfg.kb is not None:
         for pattern in cfg.kb_audit_files:
@@ -100,7 +101,7 @@ def scope(cfg, projects_root: Path = PROJECTS_ROOT) -> list[ScopeFile]:
             continue
         for path in sorted(memory.glob("*.md")):
             if _safe(path, memory):
-                add(path, "auto")
+                add(path, "auto", project.name)
     return found
 
 
@@ -156,14 +157,14 @@ def fingerprint(file: str, claim: str) -> str:
 def fingerprint_key(scope_file: ScopeFile, kb: Path | None) -> str:
     """The file part of a fingerprint: stable when the KB or a project folder moves.
 
-    KB-relative for files under the KB, `auto/<name>` for auto-memory, else `always/<name>`."""
+    KB-relative for files under the KB, `auto/<origin>/<name>` for auto-memory, else `always/<origin>/<name>`."""
     if kb is not None:
         try:
             return sanitize.path(scope_file.path.resolve().relative_to(kb.resolve()).as_posix())
         except (ValueError, OSError):
             pass
     prefix = "auto" if scope_file.group == "auto" else "always"
-    return sanitize.path(f"{prefix}/{scope_file.path.name}")
+    return sanitize.path(f"{prefix}/{scope_file.origin}/{scope_file.path.name}")
 
 
 def load_ledger(cfg) -> dict | None:
