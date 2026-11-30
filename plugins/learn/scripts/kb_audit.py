@@ -153,6 +153,19 @@ def fingerprint(file: str, claim: str) -> str:
     return f"fact|{sanitize.path(file)}|{hashlib.sha256(norm.encode()).hexdigest()[:12]}"
 
 
+def fingerprint_key(scope_file: ScopeFile, kb: Path | None) -> str:
+    """The file part of a fingerprint: stable when the KB or a project folder moves.
+
+    KB-relative for files under the KB, `auto/<name>` for auto-memory, else `always/<name>`."""
+    if kb is not None:
+        try:
+            return sanitize.path(scope_file.path.resolve().relative_to(kb.resolve()).as_posix())
+        except (ValueError, OSError):
+            pass
+    prefix = "auto" if scope_file.group == "auto" else "always"
+    return sanitize.path(f"{prefix}/{scope_file.path.name}")
+
+
 def load_ledger(cfg) -> dict | None:
     """The ledger, or None when it is missing, not JSON, or not version 1."""
     try:
@@ -278,8 +291,10 @@ def record(cfg, results: dict, today: date, projects_root: Path = PROJECTS_ROOT)
         if not isinstance(text, str) or not text.strip() or len(text) > MAX_CLAIM:
             raise ValueError(f"claim must be 1 to {MAX_CLAIM} characters")
         evidence, ev_path = _evidence(raw.get("evidence"), cfg, scope_paths)
+        if status == "contradicted" and evidence is None:
+            raise ValueError("a contradicted claim must name its evidence")
         file = sanitize.path(str(by_path[key].path))
-        fp = fingerprint(file, text)
+        fp = fingerprint(fingerprint_key(by_path[key], cfg.kb), text)
         if fp in muted:
             continue
         if status == "contradicted" and ev_path is not None and ev_path in changed:

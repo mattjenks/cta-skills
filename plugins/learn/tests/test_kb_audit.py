@@ -197,10 +197,39 @@ def claim(file, text="tool uses v1", status="contradicted", line=1, evidence=Non
     return {"file": str(file), "line": line, "claim": text, "status": status, "evidence": evidence}
 
 
-def test_fingerprint_ignores_line():
-    assert kb_audit.fingerprint("a.md", "Uses v1") == kb_audit.fingerprint("a.md", "Uses v1")
-    a = kb_audit.fingerprint("a.md", "uses v1")
-    assert a.startswith("fact|a.md|") and len(a.split("|")[2]) == 12
+def test_fingerprint_ignores_line(tmp_path):
+    kb, mem, cfg, root = audit_setup(tmp_path)
+    one = kb_audit.record(cfg, {"claims": [claim(mem, status="unsupported", line=3)]}, TODAY, root)
+    two = kb_audit.record(cfg, {"claims": [claim(mem, status="unsupported", line=30)]},
+                          date(2026, 12, 6), root)
+    assert one["findings"][0]["line"] == 3 and two["findings"][0]["line"] == 30
+    assert one["findings"][0]["fingerprint"] == two["findings"][0]["fingerprint"]
+
+
+def test_fingerprint_key_by_group(tmp_path):
+    kb = tmp_path / "kb"
+    persona = write(tmp_path / "pp" / "persona.md")
+    kbf = kb_audit.ScopeFile(write(kb / "priorities" / "x.md"), "kb", 1)
+    auto = kb_audit.ScopeFile(write(tmp_path / "proj" / "m.md"), "auto", 1)
+    always = kb_audit.ScopeFile(persona, "always", 1)
+    inkb = kb_audit.ScopeFile(write(kb / "CLAUDE.md"), "always", 1)
+    assert kb_audit.fingerprint_key(kbf, kb) == "priorities/x.md"
+    assert kb_audit.fingerprint_key(auto, kb) == "auto/m.md"
+    assert kb_audit.fingerprint_key(always, kb) == "always/persona.md"
+    assert kb_audit.fingerprint_key(inkb, kb) == "CLAUDE.md"
+    assert kb_audit.fingerprint_key(always, None) == "always/persona.md"
+
+
+def test_fingerprint_survives_moving_the_kb(tmp_path):
+    kb, mem, cfg, root = audit_setup(tmp_path)
+    one = kb_audit.record(cfg, {"claims": [claim(mem, status="unsupported")]}, TODAY, root)
+    moved = tmp_path / "moved"
+    kb.rename(moved)
+    cfg2 = make_cfg(moved, reports_dir=tmp_path / "reports2")
+    two = kb_audit.record(cfg2, {"claims": [claim(moved / "MEMORY.md", status="unsupported")]},
+                          TODAY, root)
+    assert one["findings"][0]["file"] != two["findings"][0]["file"]
+    assert one["findings"][0]["fingerprint"] == two["findings"][0]["fingerprint"]
 
 
 def test_fingerprint_normalizes_case_and_space():
@@ -239,7 +268,8 @@ def test_record_refuses_out_of_scope_file(tmp_path):
 
 
 @pytest.mark.parametrize("patch", [{"status": "bogus"}, {"line": 0}, {"line": "3"},
-                                   {"claim": "x" * 501}, {"line": True}])
+                                   {"claim": "x" * 501}, {"line": True},
+                                   {"status": "contradicted", "evidence": None}])
 def test_record_refuses_invalid_fields(tmp_path, patch):
     kb, mem, cfg, root = audit_setup(tmp_path)
     c = {**claim(mem), **patch}
@@ -277,7 +307,7 @@ def test_record_keeps_log_across_runs(tmp_path):
 
 def test_record_drops_dismissed(tmp_path):
     kb, mem, cfg, root = audit_setup(tmp_path)
-    fp = kb_audit.fingerprint(str(mem), "tool uses v1")
+    fp = kb_audit.fingerprint("MEMORY.md", "tool uses v1")
     cfg.reports_dir.mkdir(parents=True)
     learn_config.decisions_path(cfg).write_text(
         json.dumps({"decision": "reject", "fingerprint": fp}) + "\n")
