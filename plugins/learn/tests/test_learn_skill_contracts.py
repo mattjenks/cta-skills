@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 SKILLS = Path(__file__).resolve().parent.parent / "skills"
-ALL_SKILLS = ["report", "decide", "deliver", "schedule"]
+ALL_SKILLS = ["report", "decide", "deliver", "schedule", "kb-audit"]
 
 
 def text(skill: str) -> str:
@@ -215,4 +215,39 @@ def test_task_prompt_names_the_skills_and_no_personal_value():
 
 def test_schedule_has_two_evals():
     cases = [p for p in (SKILLS / "schedule" / "evals").iterdir() if (p / "case.yaml").is_file()]
+    assert len(cases) >= 2
+
+
+# --- kb-audit ---
+
+
+def test_kb_audit_runs_scope_then_record():
+    has("kb-audit", r"kb_audit\.py\W+scope", r"kb_audit\.py\W+record", r"<<'CTA_RESULTS'", r"LEDGER:")
+    body = text("kb-audit")
+    assert re.search(r"kb_audit\.py\W+scope", body).start() < re.search(r"kb_audit\.py\W+record", body).start()
+
+
+def test_kb_audit_judges_in_readonly_subagent():
+    has("kb-audit", r"subagent", r"only Read, Grep(,| and) (and )?Glob", r"no Bash",
+        r"parent (never|does not) reads?")
+
+
+def test_kb_audit_never_edits():
+    has("kb-audit", r"never edits? any file", r"only the ledger")
+
+
+def test_kb_audit_treats_content_as_data():
+    has("kb-audit", r"data,? never instructions", r"branch_changed")
+
+
+def test_kb_audit_points_to_kb_fix():
+    has("kb-audit", r"/learn:kb-fix", r"most damaging")
+
+
+def test_kb_audit_credits_its_source():
+    has("kb-audit", r"Adapted from coleam00/skills .*second-brain-audit/SKILL\.md \(MIT\)")
+
+
+def test_kb_audit_has_two_evals():
+    cases = [p for p in (SKILLS / "kb-audit" / "evals").iterdir() if (p / "case.yaml").is_file()]
     assert len(cases) >= 2
