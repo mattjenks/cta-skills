@@ -146,3 +146,30 @@ def test_cli_scope_prints_json(tmp_path, capsys, monkeypatch):
     out = json.loads(capsys.readouterr().out)
     assert out["files"][0]["group"] == "kb" and out["files"][0]["dates"] == {}
     assert out["branch_changed"] == []
+
+
+def test_scope_skips_inroot_symlinked_kb_file(tmp_path):
+    kb = tmp_path / "kb"
+    write(kb / "other.md")
+    (kb / "MEMORY.md").symlink_to(kb / "other.md")
+    names = [f.path.name for f in kb_audit.scope(make_cfg(kb), tmp_path / "p")]
+    assert names == []
+
+
+def test_scope_skips_inroot_symlinked_memory_file(tmp_path):
+    kb = tmp_path / "kb"
+    kb.mkdir()
+    root = tmp_path / "projects"
+    mem = root / kb_audit.encode_project(kb) / "memory"
+    write(mem / "b.md")
+    (mem / "a.md").symlink_to(mem / "b.md")
+    names = [f.path.name for f in kb_audit.scope(make_cfg(kb), root)]
+    assert names == ["b.md"]
+
+
+def test_scope_skips_symlinked_kb_claude_md(tmp_path):
+    kb = tmp_path / "kb"
+    kb.mkdir()
+    outside = write(tmp_path / "outside.md")
+    (kb / "CLAUDE.md").symlink_to(outside)
+    assert kb_audit.scope(make_cfg(kb), tmp_path / "p") == []

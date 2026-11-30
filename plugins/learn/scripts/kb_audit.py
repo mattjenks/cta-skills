@@ -68,11 +68,11 @@ def scope(cfg, projects_root: Path = PROJECTS_ROOT) -> list[ScopeFile]:
             found.append(ScopeFile(path, group, size))  # type: ignore[arg-type]
 
     always = [p for p in (cfg.persona, *cfg.context) if p is not None]
-    if cfg.kb is not None:
-        always.append(cfg.kb / "CLAUDE.md")
     for path in always:
         if path.is_file():
             add(path, "always")
+    if cfg.kb is not None and _safe(cfg.kb / "CLAUDE.md", cfg.kb):
+        add(cfg.kb / "CLAUDE.md", "always")
 
     if cfg.kb is not None:
         for pattern in cfg.kb_audit_files:
