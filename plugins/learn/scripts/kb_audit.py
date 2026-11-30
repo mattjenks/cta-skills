@@ -191,6 +191,9 @@ def _int(value: object, what: str) -> int:
     return value
 
 
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
 def _line_text(path: Path, line: int) -> str:
     """The text of line `line` (1-based) of a scope file, trimmed; the audit never takes claim text from the model."""
     try:
@@ -217,8 +220,22 @@ def _evidence(raw: object, cfg, scope_paths: set[Path]) -> tuple[dict | None, Pa
     roots = [p for p in (cfg.kb, *cfg.repos) if p is not None]
     if resolved not in scope_paths and not any(_under(resolved, r) for r in roots):
         raise ValueError("evidence file is outside the knowledge base and repos")
-    return ({"file": sanitize.path(raw["file"]), "line": _int(raw.get("line"), "evidence line"),
-             "date": sanitize.line(raw.get("date", ""))}, resolved)
+    if base.is_symlink() or not resolved.is_file():
+        raise ValueError("evidence file must be an existing regular file")
+    day = raw.get("date")
+    if not isinstance(day, str) or not _DATE.fullmatch(day):
+        raise ValueError("evidence date must be YYYY-MM-DD")
+    try:
+        date.fromisoformat(day)
+    except ValueError as exc:
+        raise ValueError("evidence date must be YYYY-MM-DD") from exc
+    shown = str(resolved)
+    for root in roots:
+        if _under(resolved, root):
+            shown = resolved.relative_to(root.resolve()).as_posix()
+            break
+    return ({"file": sanitize.path(shown), "line": _int(raw.get("line"), "evidence line"),
+             "date": day}, resolved)
 
 
 def _write_atomic(path: Path, text: str) -> None:
