@@ -349,7 +349,7 @@ def main(argv: list[str] | None = None) -> int:
     rec = sub.add_parser("record")
     rec.add_argument("--all", action="store_true")
     rec.add_argument("--config")
-    rec.add_argument("--input", help="results JSON file; stdin when omitted")
+    rec.add_argument("--input", help="the results JSON file")
     args = ap.parse_args(argv)
     try:
         return _run(args)

@@ -270,9 +270,53 @@ def _file_line(file: str, number: str, repo: str = "") -> str:
     return out + (f", line {_span(number)}" if number else "")
 
 
-def _rot_issue(item: RotItem, rec_id: str, day: str) -> tuple[str, str]:
+def _rel_span(value: object) -> str:
+    """A root-relative path as a code span; an absolute, `~` or `..` path falls back to `_span`."""
+    text = sanitize.line(value)
+    if (not text or text.startswith(("/", "~")) or ".." in Path(text).parts
+            or ".." in text.split("/")):
+        return _span(value)
+    return "`" + text + "`"
+
+
+def _trusted_detail(detail: object, item: RotItem) -> dict | None:
+    """The ledger row only when it is a dict for this very item; a ledger file can be hand-edited."""
+    if isinstance(detail, dict) and detail.get("fingerprint") == item.fingerprint:
+        return detail
+    return None
+
+
+def _drift_issue(item: RotItem, detail: dict | None) -> tuple[str, list[str]]:
+    name, number = _where(item.location)
+    title = f"Rule drift: {_span(name)}"
+    shown = _rel_span(detail.get("rel")) if detail is not None else None
+    file_line = _file_line(name, number, item.repo)
+    if shown is not None:
+        file_line = file_line.replace(f"File: {_span(name)}", f"File: {shown}", 1)
+    lines = [file_line, f"Problem: {_span(item.problem)}"]
+    if detail is not None:
+        if isinstance(detail.get("rule"), str):
+            lines.append(f"Rule: {_span(detail['rule'])}")
+        ev = detail.get("evidence")
+        if isinstance(ev, dict):
+            text = f"Evidence: {_rel_span(ev.get('file'))}"
+            try:
+                at = int(ev.get("line"))
+            except (TypeError, ValueError):
+                at = 0
+            if at >= 1:
+                text += f", line {at}"
+            lines.append(f"{text}: {_span(ev.get('text'))}")
+    lines.append(f"Fix: {_span(item.fix)}")
+    return title, lines
+
+
+def _rot_issue(item: RotItem, rec_id: str, day: str,
+               detail: dict | None = None) -> tuple[str, str]:
     """(title, body) for a rot item. Every item value is cleaned and inside a code span."""
-    if item.kind == "stale" and item.fingerprint.startswith("fact|"):
+    if item.kind == "stale" and item.fingerprint.startswith("drift|"):
+        title, lines = _drift_issue(item, _trusted_detail(detail, item))
+    elif item.kind == "stale" and item.fingerprint.startswith("fact|"):
         name, number = _where(item.location)
         title = f"Stale fact: {_span(name)}"
         lines = [_file_line(name, number, item.repo), f"Problem: {_span(item.problem, '()')}",
@@ -320,7 +364,11 @@ def _decide_rot(cfg: LearnConfig, rep: report.Report, rec_id: str, decision: str
     note = reason
     if decision == "accept":
         repo, why = rot_repo(item, cfg)
-        title, body = _rot_issue(item, rec_id, rep.date)
+        detail = None
+        if item.fingerprint.startswith("drift|"):
+            import rules_drift
+            detail = rules_drift.finding(cfg, item.fingerprint)
+        title, body = _rot_issue(item, rec_id, rep.date, detail)
         url = _create_issue(repo, title, body)
         note = f"{reason}; {why}" if reason else why
     return {"id": rec_id, "date": rep.date, "kind": item.kind, "fingerprint": item.fingerprint,
