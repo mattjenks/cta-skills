@@ -9,8 +9,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PLUGINS = ROOT / "plugins"
 
-REQS = re.compile(r"reqs\.md")
-BARE_PLAN = re.compile(r"(?<![\w>.-])plan\.md")
+REQS = re.compile(r"reqs\\?\.md")
+BARE_PLAN = re.compile(r"(?<![\w>.-])plan\\?\.md")
 
 
 def _text_files():
