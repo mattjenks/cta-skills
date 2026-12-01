@@ -34,6 +34,7 @@ from pathlib import Path
 import ablate_map
 import gather
 import learn_config
+import sanitize
 from ablate_map import ALWAYS, Artifact, totals
 
 MAX_TASK_BYTES = 20000
@@ -170,7 +171,8 @@ def estimate_cost(costs: list[float], total_runs: int) -> tuple[float, float] | 
 
 
 def plan_text(*, items: list[Artifact], runs: int, model: str | None, budget: float, estimate,
-              dirty: bool, deps: list[str], timeout: int, nonce: str) -> str:
+              dirty: bool, deps: list[str], timeout: int, nonce: str,
+              untested: list[str] | None = None) -> str:
     total = 2 * runs
     always = totals([i for i in items if i.kind == ALWAYS])
     lines = [f"RUNS: {runs} control + {runs} stripped = {total} headless runs",
@@ -188,6 +190,8 @@ def plan_text(*, items: list[Artifact], runs: int, model: str | None, budget: fl
         "TREE: the working tree is never touched"]
     if dirty:
         lines.append("WARNING: the working tree has uncommitted edits; runs test HEAD, not the edits")
+    for path in untested or ():
+        lines.append(f"WARNING: {sanitize.path(path)} is not in HEAD and is not tested")
     for dep in deps:
         lines.append(f"WARNING: build dependency: {dep}")
     lines.append(f"NONCE: {nonce} (rerun with --approved {nonce} within {PLAN_MAX_AGE // 60} "
@@ -496,7 +500,12 @@ def _prepare(cfg, repo: Path, task_file: Path, runs, budget, timeout, jobs):
     except (OSError, RuntimeError, subprocess.SubprocessError):
         raise Refused(f"not a git repository with a commit: {repo}")
     task_text = check_task(task_file)
-    items = ablate_map.layer(root, cfg)
+    tracked = set(_names(git(["ls-tree", "-r", "-z", "--name-only", head], root)))
+    found = ablate_map.layer(root, cfg)
+    # The arms run at HEAD, so only what HEAD holds can be stripped, snapshotted and graded.
+    untested = [i.path for i in found
+                if i.kind == ALWAYS and i.source is None and i.path not in tracked]
+    items = [i for i in found if i.path not in untested]
     targets = [i for i in items if i.kind == ALWAYS]
     if not targets:
         raise Refused("no always-loaded instruction files; there is nothing to strip")
@@ -508,7 +517,7 @@ def _prepare(cfg, repo: Path, task_file: Path, runs, budget, timeout, jobs):
             if (folder / name).exists():
                 raise Refused(f"{folder / name} would be loaded by the agent in both arms; "
                               "choose a reports_dir with no rule file above it")
-    return root, head, task_text, items, targets
+    return root, head, task_text, items, targets, untested
 
 
 def _dirty(root: Path) -> bool:
@@ -522,7 +531,7 @@ def run_ablation(cfg, repo: Path, task_file: Path, *, runs: int = DEFAULT_RUNS,
                  agent: list[str] | None = None, now: datetime | None = None) -> Path:
     if not approved:
         raise Refused("a real run needs --approved <nonce> from a --dry-run")
-    root, head, task_text, _items, targets = _prepare(cfg, repo, task_file, runs, max_budget_usd,
+    root, head, task_text, _items, targets, _untested = _prepare(cfg, repo, task_file, runs, max_budget_usd,
                                                       timeout, jobs)
     if not allow_dirty and _dirty(root):
         raise Refused("the working tree has uncommitted edits; commit them or pass --allow-dirty "
@@ -562,8 +571,9 @@ def run_ablation(cfg, repo: Path, task_file: Path, *, runs: int = DEFAULT_RUNS,
     (run_dir / "layer").mkdir(mode=0o700)
     layer_rows = []
     for n, t in enumerate(targets, 1):
-        source = t.source if t.source is not None else root / t.path
-        (run_dir / "layer" / f"L{n}.md").write_text(source.read_text(encoding="utf-8", errors="replace"))
+        text = (t.source.read_text(encoding="utf-8", errors="replace") if t.source is not None
+                else git(["show", f"{head}:{t.path}"], root))
+        (run_dir / "layer" / f"L{n}.md").write_text(text)
         layer_rows.append({"id": f"L{n}", "path": t.path, "snapshot": f"layer/L{n}.md"})
     (run_dir / "layer.json").write_text(json.dumps(layer_rows, indent=2) + "\n")
     stripped_config = write_stripped_config(run_dir)
@@ -586,14 +596,14 @@ def run_ablation(cfg, repo: Path, task_file: Path, *, runs: int = DEFAULT_RUNS,
 
 def _dry_run(cfg, args, now: datetime) -> int:
     repo = Path(args.repo).resolve() if args.repo else Path.cwd()
-    root, head, task_text, items, targets = _prepare(cfg, repo, Path(args.task_file), args.runs,
+    root, head, task_text, items, targets, untested = _prepare(cfg, repo, Path(args.task_file), args.runs,
                                                      args.budget_usd, args.timeout, args.jobs)
     fence_args(model=args.model, max_budget_usd=args.budget_usd, plugin_root=Path("/"))
     estimate = estimate_cost(session_costs(cfg, now), 2 * args.runs)
     nonce = write_plan(cfg, head=head, task_text=task_text, runs=args.runs, model=args.model,
                        budget=args.budget_usd, timeout=args.timeout, jobs=args.jobs, now=now)
     print(plan_text(items=items, runs=args.runs, model=args.model, budget=args.budget_usd,
-                    estimate=estimate, dirty=_dirty(root), deps=build_dependencies(root, targets),
+                    estimate=estimate, untested=untested, dirty=_dirty(root), deps=build_dependencies(root, targets),
                     timeout=args.timeout, nonce=nonce))
     return 0
 

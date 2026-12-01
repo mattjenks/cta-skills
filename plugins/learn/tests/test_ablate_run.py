@@ -809,6 +809,35 @@ def test_layer_snapshot_written(env):
     assert (run_dir / "layer" / "L1.md").read_text() == (env.repo / "CLAUDE.md").read_text()
 
 
+def _ignore_local(env):
+    (env.repo / ".gitignore").write_text("CLAUDE.local.md\n")
+    _git(env.repo, "add", "-A")
+    _git(env.repo, "commit", "-q", "-m", "ignore local")
+    (env.repo / "CLAUDE.local.md").write_text("# Mine\n- never in HEAD\n")
+
+
+def test_untracked_layer_file_not_graded(env, monkeypatch, capsys):
+    _ignore_local(env)
+    monkeypatch.setattr(ablate_run, "session_costs", lambda cfg, at: [])
+    assert ablate_run.main([*_base(env), "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "WARNING: CLAUDE.local.md is not in HEAD and is not tested" in out.splitlines()
+    nonce = _nonce(out)
+    run_dir = env.run(nonce=nonce, runs=1, timeout=ablate_run.DEFAULT_TIMEOUT,
+                      now=datetime.now(timezone.utc))
+    layer = json.loads((run_dir / "layer.json").read_text())
+    assert [row["path"] for row in layer] == ["CLAUDE.md"]
+    assert not (run_dir / "layer" / "L2.md").exists()
+    assert env.runs_json(run_dir)["stripped_files"] == ["CLAUDE.md"]
+
+
+def test_snapshot_is_head_content(env):
+    head_text = (env.repo / "CLAUDE.md").read_text()
+    (env.repo / "CLAUDE.md").write_text("# Rules\n- edited after HEAD\n")
+    run_dir = env.run(allow_dirty=True, plan_over=ONE, **ONE)
+    assert (run_dir / "layer" / "L1.md").read_text() == head_text
+
+
 def test_strip_layer_removes_files_and_empty_dirs(tmp_path):
     wt = tmp_path / "wt"
     (wt / ".claude" / "rules").mkdir(parents=True)
