@@ -8,6 +8,7 @@ Usage: diagnose.py locate <session-id|latest|path> [--cwd PATH] [--config PATH]
        diagnose.py index <session-id> [--subagent STEM] [--config PATH]
        diagnose.py telemetry <session-id> [--config PATH]
        diagnose.py slice <session-id> [--subagent STEM] --plan NAME [--max-bytes N] [--config PATH]
+       diagnose.py report <session-id> --input NAME [--config PATH]
 
 `locate` prints `SESSION: <id>`, `FIRST: <timestamp or ->`, `LINES: <n>` and one `SUBAGENT: <stem>`
 per subagent transcript. It prints no path of any kind: later commands take the session id (and a
@@ -25,6 +26,10 @@ or empty is recorded as null plus a note, never as zero, and still exits 0.
 `slice` reads the plan file NAME (a bare file name in the diagnosis folder) and writes bounded,
 control-character-free copies of the planned line ranges to `slices/<name>.txt`; it prints one
 `SLICE: <path>` per file.
+
+`report` validates `report-input.json` and the `analyst-<dimension>.json` files, keeps only findings
+with a valid citation, writes `report.md` (numbers only from `summary.json` and `telemetry.json`),
+deletes `slices/`, and prints `REPORT: <path>`, `kept=N dropped=N` and `SLICES: removed|none`.
 """
 
 from __future__ import annotations
@@ -34,6 +39,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import unicodedata
 from datetime import datetime, timedelta, timezone
@@ -684,7 +690,8 @@ def _check_plan(plan) -> list[tuple[str, int, int]]:
 
 def _clean(head: bytes) -> str:
     text = head.decode("utf-8", errors="replace")
-    return "".join(c for c in text if c == "\t" or unicodedata.category(c) != "Cc")
+    return "".join(c for c in text
+                   if c == "\t" or unicodedata.category(c) not in ("Cc", "Zl", "Zp"))
 
 
 def slice_plan(cfg, session_id: str, plan: str, stem: str | None = None,
@@ -728,6 +735,217 @@ def _slice(args) -> list[str]:
                                                args.max_bytes)]
 
 
+_CITE = re.compile(r"([A-Za-z0-9_.-]{1,100}):([0-9]{1,9})(?:-([0-9]{1,9}))?")
+_TELEMETRY_KEYS = ("cost_usd", "tokens", "skills", "tool_ms")
+_MAX_OWN_JSON = 4 * 1024 * 1024
+
+
+def valid_cites(cite: list, lines: dict[str, int], telemetry: dict) -> list[str]:
+    """The citations that point at a real transcript line range or at non-empty telemetry, at most MAX_CITES."""
+    kept: list[str] = []
+    for c in cite:
+        if len(kept) >= MAX_CITES:
+            break
+        if not isinstance(c, str):
+            continue
+        if c.startswith("telemetry:"):
+            key = c[len("telemetry:"):]
+            if key in _TELEMETRY_KEYS and telemetry.get(key) not in (None, "", [], {}):
+                kept.append(c)
+            continue
+        m = _CITE.fullmatch(c)
+        if m is None or m.group(1) not in lines:
+            continue
+        a = int(m.group(2))
+        b = int(m.group(3)) if m.group(3) is not None else a
+        if 1 <= a <= b <= lines[m.group(1)]:
+            kept.append(c)
+    return kept
+
+
+def _read_own_json(path: Path):
+    """A summary or telemetry file this script wrote: regular file, size-capped, else None."""
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > _MAX_OWN_JSON:
+            return None
+        data = json.loads(path.read_bytes())
+    except (OSError, ValueError, RecursionError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _check_slices(directory: Path) -> Path | None:
+    path = Path(directory) / "slices"
+    if path.is_symlink():
+        raise Refused("refusing a symlink in the output path")
+    if not path.exists():
+        return None
+    if not path.is_dir():
+        raise Refused("slices is not a folder")
+    return path
+
+
+def remove_slices(dir: Path) -> bool:
+    """Delete the real slices/ folder under the diagnosis folder; True if one existed."""
+    path = _check_slices(dir)
+    if path is None:
+        return False
+    shutil.rmtree(path)
+    return True
+
+
+def _str_list(v, what: str, limit: int = MAX_FINDINGS) -> list[str]:
+    if not isinstance(v, list) or len(v) > limit or not all(isinstance(x, str) for x in v):
+        raise ValueError(f"bad {what}")
+    return v
+
+
+def _check_input(data) -> tuple[str, list[str], list[str]]:
+    if not isinstance(data, dict):
+        raise ValueError("report input must be an object")
+    question = data.get("question")
+    if not isinstance(question, str):
+        raise ValueError("bad question")
+    verdict = _str_list(data.get("verdict"), "verdict", 3)
+    if not verdict:
+        raise ValueError("bad verdict")
+    dims = _str_list(data.get("dimensions_run"), "dimensions_run", len(DIMENSIONS))
+    if any(d not in DIMENSIONS for d in dims):
+        raise ValueError("unknown dimension")
+    return question, verdict, dims
+
+
+def _check_analyst(data, dim: str) -> tuple[list[tuple[str, list[str]]], list[str]]:
+    if not isinstance(data, dict) or data.get("dimension") != dim:
+        raise ValueError("analyst file does not match its dimension")
+    found = data.get("findings")
+    if not isinstance(found, list) or len(found) > MAX_FINDINGS:
+        raise ValueError("bad findings")
+    out = []
+    for f in found:
+        if not isinstance(f, dict) or not isinstance(f.get("text"), str):
+            raise ValueError("bad finding")
+        out.append((f["text"], _str_list(f.get("cite"), "cite", 1000)))
+    return out, _str_list(data.get("not_covered"), "not_covered")
+
+
+def _md_line(text: str) -> str:
+    out = sanitize.line(text)
+    return "\\" + out if out[:1] in ("#", ">", "-", "+", "*") else out
+
+
+def _num(v) -> str:
+    return f"{v:g}" if isinstance(v, float) else str(v)
+
+
+def _na(reason: str) -> str:
+    return f"not available ({sanitize.md(reason)})"
+
+
+def _counts(d, empty: str) -> str:
+    if not isinstance(d, dict) or not d:
+        return empty
+    return ", ".join(f"{sanitize.name(k)} {_num(v)}" for k, v in sorted(d.items())
+                     if isinstance(v, (int, float)) and not isinstance(v, bool)) or empty
+
+
+def _numbers(summary: dict, tel: dict | None) -> list[str]:
+    rows = [("Turns", _num(summary["turns"]) if _is_int(summary.get("turns")) else _na("missing"))]
+    wall = summary.get("wall_seconds")
+    rows.append(("Wall seconds", _num(wall) if isinstance(wall, (int, float)) and not isinstance(wall, bool)
+                 else _na("fewer than two timestamps")))
+    rows.append(("Tool calls", _counts(summary.get("tool_calls"), "none")))
+    rows.append(("Errors", _counts(summary.get("errors"), "none")))
+    gaps = [f"line {_num(g['line'])}: {_num(g['seconds'])}s" for g in summary.get("longest_gaps") or []
+            if isinstance(g, dict) and isinstance(g.get("line"), int) and isinstance(g.get("seconds"), (int, float))]
+    rows.append(("Longest gaps", "; ".join(gaps) or "none"))
+    reps = [f"{sanitize.name(r['tool'])} x{_num(r['count'])} (first line {_num(r['lines'][0])})"
+            for r in summary.get("repeats") or []
+            if isinstance(r, dict) and isinstance(r.get("count"), int) and isinstance(r.get("lines"), list)
+            and r["lines"] and isinstance(r["lines"][0], int)]
+    rows.append(("Repeats", "; ".join(reps) or "none"))
+    for label, key in (("Input tokens", "input_tokens"), ("Output tokens", "output_tokens")):
+        rows.append((label, _num(summary[key]) if _is_int(summary.get(key)) else _na("missing")))
+
+    def why(prefix: str) -> str:
+        notes = [n for n in [*(tel or {}).get("gaps", []), *(tel or {}).get("missing", [])]
+                 if isinstance(n, str) and n.startswith(prefix)]
+        return notes[0] if notes else "no data"
+
+    if tel is None:
+        cost = skills = _na("telemetry not collected")
+    else:
+        c = tel.get("cost_usd")
+        cost = f"${c:.4f}" if isinstance(c, (int, float)) and not isinstance(c, bool) else _na(why("prometheus"))
+        sk = [sanitize.name(x.get("skill")) for x in tel.get("skills") or [] if isinstance(x, dict)]
+        skills = ", ".join(sk) if sk else _na(why("loki"))
+    rows += [("Cost", cost), ("Skills", skills)]
+    return ["| Metric | Value |", "| --- | --- |", *[f"| {k} | {v} |" for k, v in rows]]
+
+
+def build_report(cfg, session_id: str, input_name: str,
+                 projects_root: Path | None = None) -> tuple[Path, int, int]:
+    """Render report.md from the index files and the validated analyst files; (path, kept, dropped)."""
+    t = resolve_session(session_id, cfg, None, projects_root)
+    folder = diagnosis_dir(cfg, t.session_id)
+    summary = _read_own_json(folder / "summary.json")
+    if summary is None:
+        raise ValueError("run index first")
+    question, verdict, dims = _check_input(read_model_json(folder, input_name))
+    lines: dict[str, int] = {}
+    for p in [folder / "summary.json", *sorted(folder.glob("summary-*.json"))]:
+        s = summary if p.name == "summary.json" else _read_own_json(p)
+        if s and isinstance(s.get("file"), str) and _is_int(s.get("lines")):
+            lines[s["file"]] = s["lines"]
+    tel = _read_own_json(folder / "telemetry.json")
+    kept = dropped = 0
+    sections: list[str] = []
+    notes: list[str] = []
+    not_run = []
+    for dim in DIMENSIONS:
+        name = f"analyst-{dim}.json"
+        path = folder / name
+        if dim not in dims or not (path.exists() or path.is_symlink()):
+            not_run.append(f"{dim}: not run")
+            continue
+        found, uncovered = _check_analyst(read_model_json(folder, name), dim)
+        notes += [sanitize.line(x) for x in uncovered]
+        items = []
+        for text, cites in found:
+            good = valid_cites(cites, lines, tel or {})
+            if good:
+                kept += 1
+                items.append(f"- {sanitize.line(text)} ({', '.join(good)})")
+            else:
+                dropped += 1
+        if items:
+            sections += [f"### {dim}", "", *items, ""]
+    notes += not_run
+    for n in [*(tel or {}).get("gaps", []), *(tel or {}).get("missing", [])]:
+        if isinstance(n, str):
+            notes.append(sanitize.line(n))
+    notes.append(f"{dropped} findings dropped for lacking a valid citation")
+    out = [f"# Diagnosis {t.session_id}", "", "## Question", "", _md_line(question), "",
+           "## Verdict", "", *[f"- {sanitize.line(v)}" for v in verdict], "",
+           "## Numbers", "", *_numbers(summary, tel), "",
+           "## Findings", "", *(sections or ["No findings kept.", ""]),
+           "## Not covered", "", *[f"- {n}" for n in notes if n], ""]
+    _check_slices(folder)
+    make_private_dir(folder)
+    report = folder / "report.md"
+    write_private(report, "\n".join(out))
+    remove_slices(folder)
+    return report, kept, dropped
+
+
+def _report(args) -> list[str]:
+    cfg = _load_cfg(Path(args.config) if args.config else None)
+    had_slices = (diagnosis_dir(cfg, args.session_id) / "slices").exists() \
+        if SESSION_ID.fullmatch(args.session_id) else False
+    path, kept, dropped = build_report(cfg, args.session_id, args.input)
+    return [f"REPORT: {path}", f"kept={kept} dropped={dropped}",
+            "SLICES: removed" if had_slices else "SLICES: none"]
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="diagnose.py", description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -748,15 +966,21 @@ def main(argv: list[str] | None = None) -> int:
     sl.add_argument("--plan", required=True)
     sl.add_argument("--max-bytes", type=int, default=DEFAULT_SLICE_BYTES)
     sl.add_argument("--config")
+    rp = sub.add_parser("report")
+    rp.add_argument("session_id")
+    rp.add_argument("--input", required=True)
+    rp.add_argument("--config")
     args = ap.parse_args(argv)
     try:
         lines = {"locate": _locate, "index": _index, "telemetry": _telemetry,
-                 "slice": _slice}[args.cmd](args)
+                 "slice": _slice, "report": _report}[args.cmd](args)
     except ValueError as exc:
         print(f"diagnose {args.cmd}: {exc}", file=sys.stderr)
         return 2
     except OSError:
-        what = "cannot write telemetry" if args.cmd == "telemetry" else "cannot read the transcript"
+        what = {"telemetry": "cannot write telemetry",
+                "report": "cannot read or write the diagnosis files"}.get(
+                    args.cmd, "cannot read the transcript")
         print(f"diagnose {args.cmd}: {what}", file=sys.stderr)
         return 2
     print("\n".join(lines))
