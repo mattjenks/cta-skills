@@ -84,6 +84,21 @@ def test_backdated_usage_ignored(cli):
     assert ok(cli, "report", "spool", "1")["spool"]["remaining_g"] == 670
 
 
+def test_undated_job_usage_lowers_remaining(cli):
+    _filament(cli)
+    _spool(cli)
+    ok(cli, "spool", "weigh", "1", "1000", "--at", "2026-11-01T10:00:00")
+    ok(cli, "job", "add", "--label", "undated")  # no --started-at, no --finished-at
+    _usage(cli, "undated", "1", "100")
+    assert ok(cli, "report", "spool", "1")["spool"]["remaining_g"] == 900
+    ok(cli, "job", "add", "--label", "undated2", "--status", "printing")
+    _usage(cli, "undated2", "1", "50")
+    assert ok(cli, "report", "spool", "1")["spool"]["remaining_g"] == 850
+    jobs = {r["label"]: r for r in _query("SELECT label, started_at, finished_at FROM print_job")}
+    assert jobs["undated"]["finished_at"] and jobs["undated"]["started_at"] is None
+    assert jobs["undated2"]["started_at"] and jobs["undated2"]["finished_at"] is None
+
+
 def test_latest_weighing_wins_by_time_then_id(cli):
     _filament(cli)
     _spool(cli)

@@ -369,6 +369,9 @@ def cmd_job_add(conn, a) -> dict:
     values = _job_values(conn, a)
     values["label"] = a.label
     values["source"] = a.source
+    if not values.get("started_at") and not values.get("finished_at"):
+        # An undated job would be skipped by v_spool_remaining (its time is NULL), hiding its usage.
+        values["started_at" if values.get("status") == "printing" else "finished_at"] = _now()
     return _row(conn, "print_job", inv_db.write(conn, "print_job", "insert", values))
 
 
