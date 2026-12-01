@@ -329,8 +329,6 @@ def diagnosis_dir(cfg, session_id: str) -> Path:
             raise Refused("diagnosis folder must not be inside the KB or a repo")
     if any((q / ".git").exists() or (q / ".git").is_symlink() for q in [real, *real.parents]):
         raise Refused("diagnosis folder must not be inside the KB or a repo")
-    if any((q / ".git").exists() or (q / ".git").is_symlink() for q in [real, *real.parents]):
-        raise Refused("diagnosis folder must not be inside the KB or a repo")
     return path
 
 

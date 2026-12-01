@@ -1574,3 +1574,14 @@ def test_report_finding_text_is_markdown_escaped(personal, root, tmp_path, monke
     put(d, "analyst-cost-time.json", analyst("cost-time", [finding("# Heading", f"{p.name}:1")]))
     text, _, _ = run_report(cfg, d)
     assert "- \\# Heading (" in text
+
+
+def test_telemetry_skips_overflowing_ts(personal, root, tmp_path, monkeypatch):
+    def loki(logql, start, end, limit):
+        if "skill_activated" in logql:
+            return [{"session_id": SID, "skill_name": "x:bad", "ts": "9" * 40, "line": "x"},
+                    {"session_id": SID, "skill_name": "a:first", "ts": _ns(5), "line": "x"}]
+        return []
+    cfg, calls = _tel_env(personal, tmp_path, monkeypatch, prom=_prom_ok, loki=loki)
+    out = _tel(cfg)
+    assert [x["skill"] for x in out["skills"]] == ["a:first"]
