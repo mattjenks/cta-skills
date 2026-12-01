@@ -6,6 +6,7 @@
 
 Usage: diagnose.py locate <session-id|latest|path> [--cwd PATH] [--config PATH]
        diagnose.py index <session-id> [--subagent STEM] [--config PATH]
+       diagnose.py telemetry <session-id> [--config PATH]
 
 `locate` prints `SESSION: <id>`, `FIRST: <timestamp or ->`, `LINES: <n>` and one `SUBAGENT: <stem>`
 per subagent transcript. It prints no path of any kind: later commands take the session id (and a
@@ -15,6 +16,10 @@ stderr and prints nothing else.
 `index` writes a body-free row-per-line index and a summary into the private diagnosis folder and
 prints `INDEX: <tsv>`, `SUMMARY: <json>` and `COUNTS: ...`. Message text, tool input and tool
 output never enter either file.
+
+`telemetry` writes `telemetry.json` (cost, tokens, skills, tool durations for the session) and
+prints `TELEMETRY: <path>` and one `GAP: <text>` per gap or missing source. A source that is down
+or empty is recorded as null plus a note, never as zero, and still exits 0.
 """
 
 from __future__ import annotations
@@ -25,12 +30,14 @@ import json
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
+import gather
 import learn_config
+import sanitize
 from kb_audit import encode_project
 from rot import _common
 
@@ -519,6 +526,94 @@ def _index(args) -> list[str]:
             f"errors={sum(s['errors'].values())}"]
 
 
+def _session_of(row: dict):
+    return row.get("session_id") or row.get("session.id")
+
+
+def telemetry(cfg, session_id: str, now: datetime, projects_root: Path | None = None) -> dict:
+    """Cost, tokens, skills and tool durations of one personal session; down or empty is null, never 0."""
+    if not SESSION_ID.fullmatch(session_id):
+        raise ValueError("not a session id")
+    resolve_session(session_id, cfg, None, projects_root)
+    folder = diagnosis_dir(cfg, session_id)
+    out = {"session": session_id, "window_days": TELEMETRY_DAYS, "cost_usd": None, "tokens": None,
+           "skills": [], "tool_ms": None, "gaps": [], "missing": []}
+    window = f"[{TELEMETRY_DAYS}d]"
+
+    # Prometheus: scoped to one session id that already passed the personal gate.
+    try:
+        cost = gather.prom_query(
+            cfg.prometheus_url,
+            f'sum(max_over_time(claude_code_cost_usage_USD_total{{session_id="{session_id}"}}{window}))', now)
+        values = [v for v in (gather._num(r.get("value")) for r in cost) if v is not None]
+        out["cost_usd"] = sum(values) if values else None
+        toks = gather.prom_query(
+            cfg.prometheus_url,
+            f'sum by (type) (max_over_time(claude_code_token_usage_tokens_total{{session_id="{session_id}"}}{window}))',
+            now)
+        by_type: dict[str, float] = {}
+        for r in toks:
+            v = gather._num(r.get("value"))
+            if v is not None:
+                kind = sanitize.name((r.get("metric") or {}).get("type", ""))
+                by_type[kind] = by_type.get(kind, 0.0) + v
+        out["tokens"] = by_type or None
+        if out["cost_usd"] is None and out["tokens"] is None:
+            out["missing"].append("prometheus: no data for this session")
+    except gather.GatherError as exc:
+        out["cost_usd"] = out["tokens"] = None
+        out["gaps"].append(f"prometheus: {sanitize.line(exc.detail)}")
+
+    # Loki: rows are filtered again here; the key is session_id or session.id.
+    start = now - timedelta(days=TELEMETRY_DAYS)
+    base = f'{gather.SELECTOR} | event_name="%s" | session_id="{session_id}"'
+    try:
+        raw_skills = gather.loki_query(cfg.loki_url, base % "skill_activated", start, now, limit=LOKI_LIMIT)
+        raw_tools = gather.loki_query(cfg.loki_url, base % "tool_result", start, now, limit=LOKI_LIMIT)
+    except gather.GatherError as exc:
+        out["gaps"].append(f"loki: {sanitize.line(exc.detail)}")
+    else:
+        if LOKI_LIMIT in (len(raw_skills), len(raw_tools)):
+            out["gaps"].append(f"loki: result truncated at {LOKI_LIMIT} rows")
+
+        def mine(rows):
+            return [r for r in rows if _session_of(r) == session_id
+                    and r.get("organization_id") not in cfg.exclude_organization_ids]
+
+        skills, tools = mine(raw_skills), mine(raw_tools)
+        stamped = []
+        for r in skills:
+            try:
+                ns = int(r.get("ts"))
+            except (TypeError, ValueError):
+                continue
+            stamped.append((ns, sanitize.name(r.get("skill_name"))))
+        stamped.sort()
+        out["skills"] = [{"skill": name, "ts": gather._iso_ns(ns)} for ns, name in stamped]
+        if tools:
+            ms: dict[str, float] = {}
+            for r in tools:
+                v = gather._num([None, r.get("duration_ms")])
+                if v is not None:
+                    key = sanitize.name(r.get("tool_name"))
+                    ms[key] = ms.get(key, 0.0) + v
+            out["tool_ms"] = ms
+        if not skills and not tools:
+            out["missing"].append("loki: no data for this session")
+
+    make_private_dir(folder)
+    write_private(folder / "telemetry.json", json.dumps(out, indent=2) + "\n")
+    return out
+
+
+def _telemetry(args) -> list[str]:
+    cfg = _load_cfg(Path(args.config) if args.config else None)
+    t = telemetry(cfg, args.session_id, datetime.now(timezone.utc))
+    folder = diagnosis_dir(cfg, t["session"])
+    return [f"TELEMETRY: {folder / 'telemetry.json'}",
+            *[f"GAP: {g}" for g in [*t["gaps"], *t["missing"]]]]
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="diagnose.py", description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -530,9 +625,12 @@ def main(argv: list[str] | None = None) -> int:
     idx.add_argument("session_id")
     idx.add_argument("--subagent")
     idx.add_argument("--config")
+    tel = sub.add_parser("telemetry")
+    tel.add_argument("session_id")
+    tel.add_argument("--config")
     args = ap.parse_args(argv)
     try:
-        lines = _locate(args) if args.cmd == "locate" else _index(args)
+        lines = {"locate": _locate, "index": _index, "telemetry": _telemetry}[args.cmd](args)
     except ValueError as exc:
         print(f"diagnose {args.cmd}: {exc}", file=sys.stderr)
         return 2

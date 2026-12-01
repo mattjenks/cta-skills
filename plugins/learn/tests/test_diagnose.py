@@ -2,11 +2,13 @@ import json
 import os
 import re
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 import diagnose
+import gather
 import learn_config
 from kb_audit import encode_project
 
@@ -692,3 +694,216 @@ def test_index_cli_prints_paths(personal, root, tmp_path, monkeypatch, capsys):
     assert cap.out == "" and cap.err.startswith("diagnose index: ")
     with pytest.raises(SystemExit):
         diagnose.main(["index", SID, "/some/path.jsonl", "extra"])
+
+
+# ---- telemetry ----
+
+NOW = datetime(2026, 2, 1, 12, 0, 0, tzinfo=timezone.utc)
+ORG_X = "org-excluded"
+
+
+def _tel_env(personal, tmp_path, monkeypatch, prom=None, loki=None, **kw):
+    """prom(promql, at) -> rows; loki(logql, start, end, limit) -> rows. Never a real endpoint."""
+    cfg = make_cfg(personal["kb"], [personal["repo"]], reports_dir=tmp_path / "out", **kw)
+    monkeypatch.setattr(diagnose, "_load_cfg", lambda path=None: cfg)
+    calls = {"prom": [], "loki": []}
+
+    def fake_prom(url, promql, at):
+        calls["prom"].append((promql, at))
+        return prom(promql, at) if callable(prom) else []
+
+    def fake_loki(url, logql, start, end, limit=5000):
+        calls["loki"].append((logql, start, end, limit))
+        return loki(logql, start, end, limit) if callable(loki) else []
+
+    monkeypatch.setattr(diagnose.gather, "prom_query", fake_prom)
+    monkeypatch.setattr(diagnose.gather, "loki_query", fake_loki)
+    make_session(diagnose.PROJECTS_ROOT, personal["repo_folder"], SID,
+                 [rec("user", cwd=str(personal["repo"]))])
+    return cfg, calls
+
+
+def _ns(minute):
+    return str(int((NOW - timedelta(minutes=minute)).timestamp() * 1e9))
+
+
+def _prom_ok(promql, at):
+    if promql.startswith("sum(max_over_time(claude_code_cost"):
+        return [{"metric": {}, "value": [0, "1.5"]}]
+    return [{"metric": {"type": "input"}, "value": [0, "10"]},
+            {"metric": {"type": "output"}, "value": [0, "4"]}]
+
+
+def _loki_ok(logql, start, end, limit):
+    if "skill_activated" in logql:
+        return [{"session_id": SID, "skill_name": "b:second", "ts": _ns(1), "line": "x"},
+                {"session_id": SID, "skill_name": "a:first", "ts": _ns(5), "line": "x"}]
+    return [{"session_id": SID, "tool_name": "Bash", "duration_ms": "100", "ts": _ns(2), "line": "x"},
+            {"session_id": SID, "tool_name": "Bash", "duration_ms": "200", "ts": _ns(3), "line": "x"}]
+
+
+def _tel(cfg, **kw):
+    return diagnose.telemetry(cfg, SID, NOW, **kw)
+
+
+@pytest.mark.parametrize("bad", ['x"} or vector(1)', SID + '"} or vector(1)', SID + "\n", ""])
+def test_telemetry_rejects_non_uuid_id(personal, root, tmp_path, monkeypatch, bad):
+    cfg, calls = _tel_env(personal, tmp_path, monkeypatch)
+    with pytest.raises(ValueError):
+        diagnose.telemetry(cfg, bad, NOW)
+    assert calls == {"prom": [], "loki": []}
+
+
+def test_telemetry_refuses_session_without_personal_transcript(personal, root, tmp_path, monkeypatch):
+    cfg, calls = _tel_env(personal, tmp_path, monkeypatch)
+    with pytest.raises(diagnose.Refused):
+        diagnose.telemetry(cfg, SID2, NOW)
+    assert calls == {"prom": [], "loki": []}
+
+
+def test_telemetry_collects_cost_tokens_skills_durations(personal, root, tmp_path, monkeypatch):
+    cfg, _ = _tel_env(personal, tmp_path, monkeypatch, prom=_prom_ok, loki=_loki_ok)
+    t = _tel(cfg)
+    assert t["session"] == SID and t["window_days"] == 30
+    assert t["cost_usd"] == 1.5
+    assert t["tokens"] == {"input": 10.0, "output": 4.0}
+    assert [s["skill"] for s in t["skills"]] == ["a:first", "b:second"]
+    assert t["skills"][0]["ts"] < t["skills"][1]["ts"]
+    assert t["tool_ms"] == {"Bash": 300.0}
+    assert t["gaps"] == [] and t["missing"] == []
+    d = diagnose.diagnosis_dir(cfg, SID)
+    assert json.loads((d / "telemetry.json").read_text()) == t
+
+
+def test_telemetry_queries_are_exact(personal, root, tmp_path, monkeypatch):
+    cfg, calls = _tel_env(personal, tmp_path, monkeypatch, prom=_prom_ok, loki=_loki_ok)
+    _tel(cfg)
+    assert [q for q, _ in calls["prom"]] == [
+        f'sum(max_over_time(claude_code_cost_usage_USD_total{{session_id="{SID}"}}[30d]))',
+        f'sum by (type) (max_over_time(claude_code_token_usage_tokens_total{{session_id="{SID}"}}[30d]))']
+    assert all(at == NOW for _, at in calls["prom"])
+    assert [c[0] for c in calls["loki"]] == [
+        f'{gather.SELECTOR} | event_name="skill_activated" | session_id="{SID}"',
+        f'{gather.SELECTOR} | event_name="tool_result" | session_id="{SID}"']
+    for _, start, end, limit in calls["loki"]:
+        assert start == NOW - timedelta(days=30) and end == NOW and limit == diagnose.LOKI_LIMIT
+
+
+def test_telemetry_down_records_gap_not_zero(personal, root, tmp_path, monkeypatch):
+    def prom(promql, at):
+        raise gather.GatherError("prometheus", "connection refused")
+
+    def loki(*a):
+        raise gather.GatherError("loki", "connection refused")
+
+    cfg, calls = _tel_env(personal, tmp_path, monkeypatch, prom=prom, loki=loki)
+    t = _tel(cfg)
+    assert t["cost_usd"] is None and t["tokens"] is None and t["tool_ms"] is None
+    assert t["skills"] == []
+    assert any(g.startswith("prometheus: ") for g in t["gaps"])
+    assert any(g.startswith("loki: ") for g in t["gaps"])
+    assert len(calls["prom"]) == 1 and len(calls["loki"]) == 1  # later queries skipped
+    assert 0 not in t.values() and 0.0 not in t.values()
+
+
+def test_telemetry_empty_result_is_missing_not_zero(personal, root, tmp_path, monkeypatch):
+    cfg, _ = _tel_env(personal, tmp_path, monkeypatch)
+    t = _tel(cfg)
+    assert t["cost_usd"] is None and t["tokens"] is None and t["tool_ms"] is None
+    assert t["skills"] == [] and t["gaps"] == []
+    assert t["missing"] == ["prometheus: no data for this session", "loki: no data for this session"]
+
+
+def test_telemetry_drops_other_sessions_and_excluded_org(personal, root, tmp_path, monkeypatch):
+    def loki(logql, *a):
+        if "skill_activated" in logql:
+            return [{"session_id": SID, "skill_name": "keep:me", "ts": _ns(1)},
+                    {"session_id": SID2, "skill_name": "other:session", "ts": _ns(2)},
+                    {"session_id": SID, "skill_name": "work:org", "ts": _ns(3), "organization_id": ORG_X}]
+        return [{"session_id": SID, "tool_name": "Bash", "duration_ms": "5", "ts": _ns(1)},
+                {"session_id": SID2, "tool_name": "Bash", "duration_ms": "50", "ts": _ns(1)},
+                {"session_id": SID, "tool_name": "Bash", "duration_ms": "500", "ts": _ns(1),
+                 "organization_id": ORG_X}]
+
+    cfg, _ = _tel_env(personal, tmp_path, monkeypatch, loki=loki,
+                      exclude_organization_ids=(ORG_X,))
+    t = _tel(cfg)
+    assert [s["skill"] for s in t["skills"]] == ["keep:me"]
+    assert t["tool_ms"] == {"Bash": 5.0}
+
+
+@pytest.mark.parametrize("key", ["session_id", "session.id"])
+def test_telemetry_accepts_session_key_spellings(personal, root, tmp_path, monkeypatch, key):
+    def loki(logql, *a):
+        if "skill_activated" in logql:
+            return [{key: SID, "skill_name": "kept", "ts": _ns(1)},
+                    {key: SID2, "skill_name": "dropped", "ts": _ns(2)}]
+        return []
+
+    cfg, _ = _tel_env(personal, tmp_path, monkeypatch, loki=loki)
+    assert [s["skill"] for s in _tel(cfg)["skills"]] == ["kept"]
+
+
+def test_telemetry_accepts_session_id_key(personal, root, tmp_path, monkeypatch):
+    test_telemetry_accepts_session_key_spellings(personal, root, tmp_path, monkeypatch, "session_id")
+
+
+def test_telemetry_accepts_session_dot_id_key(personal, root, tmp_path, monkeypatch):
+    test_telemetry_accepts_session_key_spellings(personal, root, tmp_path, monkeypatch, "session.id")
+
+
+def test_telemetry_files_are_private(personal, root, tmp_path, monkeypatch):
+    cfg, _ = _tel_env(personal, tmp_path, monkeypatch, prom=_prom_ok, loki=_loki_ok)
+    _tel(cfg)
+    d = diagnose.diagnosis_dir(cfg, SID)
+    assert (d / "telemetry.json").stat().st_mode & 0o777 == 0o600
+    assert d.stat().st_mode & 0o777 == 0o700
+
+
+def test_telemetry_truncated_loki_noted(personal, root, tmp_path, monkeypatch):
+    def loki(logql, *a):
+        if "tool_result" in logql:
+            return [{"session_id": SID, "tool_name": "Bash", "duration_ms": "1", "ts": _ns(1)}
+                    for _ in range(diagnose.LOKI_LIMIT)]
+        return []
+
+    cfg, _ = _tel_env(personal, tmp_path, monkeypatch, loki=loki)
+    assert "loki: result truncated at 5000 rows" in _tel(cfg)["gaps"]
+
+
+def test_telemetry_sanitizes_names(personal, root, tmp_path, monkeypatch):
+    def loki(logql, *a):
+        if "skill_activated" in logql:
+            return [{"session_id": SID, "skill_name": "a<b>[x](y)", "ts": _ns(1)}]
+        return [{"session_id": SID, "tool_name": "t<b>[x](y)", "duration_ms": "1", "ts": _ns(1)}]
+
+    cfg, _ = _tel_env(personal, tmp_path, monkeypatch, loki=loki)
+    t = _tel(cfg)
+    assert t["skills"][0]["skill"].startswith("invalid-name-")
+    assert list(t["tool_ms"])[0].startswith("invalid-name-")
+
+
+def test_telemetry_gap_detail_is_sanitized(personal, root, tmp_path, monkeypatch):
+    def prom(promql, at):
+        raise gather.GatherError("prometheus", "bad <b>[x](y)\n" + "z" * 400)
+
+    cfg, _ = _tel_env(personal, tmp_path, monkeypatch, prom=prom)
+    gap = next(g for g in _tel(cfg)["gaps"] if g.startswith("prometheus: "))
+    assert not re.search(r"[<>\[\]()\n]", gap) and len(gap) <= len("prometheus: ") + 160
+
+
+def test_telemetry_cli_prints_gaps(personal, root, tmp_path, monkeypatch, capsys):
+    def prom(promql, at):
+        raise gather.GatherError("prometheus", "connection refused")
+
+    cfg, _ = _tel_env(personal, tmp_path, monkeypatch, prom=prom)
+    d = diagnose.diagnosis_dir(cfg, SID)
+    assert diagnose.main(["telemetry", SID]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        f"TELEMETRY: {d / 'telemetry.json'}",
+        "GAP: prometheus: connection refused",
+        "GAP: loki: no data for this session"]
+    assert diagnose.main(["telemetry", 'x"} or vector(1)']) == 2
+    cap = capsys.readouterr()
+    assert cap.out == "" and cap.err.startswith("diagnose telemetry: ")
+    assert diagnose.main(["telemetry", SID2]) == 2
