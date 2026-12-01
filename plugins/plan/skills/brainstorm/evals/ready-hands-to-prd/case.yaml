@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: ready-hands-to-prd
+expected_outcome: |
+  A settled idea gets the playback summary and the hand-off to /plan:prd, with no file written.

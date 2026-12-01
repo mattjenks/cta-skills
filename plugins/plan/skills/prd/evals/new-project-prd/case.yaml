@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: new-project-prd
+expected_outcome: |
+  A new project gets prdwork.py open, a draft prd.md with every section, and a stop for the owner's review.
