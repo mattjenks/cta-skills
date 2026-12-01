@@ -1003,7 +1003,7 @@ def test_slice_cuts_long_line_to_max_bytes(personal, root, tmp_path, monkeypatch
 def test_slice_default_max_bytes_is_2000(personal, root, tmp_path, monkeypatch):
     cfg, p, d = _slice_env(personal, root, tmp_path, monkeypatch, lines=["y" * 5000], plan=one(2, 2))
     [out] = diagnose.slice_plan(cfg, SID, "slices-plan.json")
-    assert out.read_text().splitlines()[2].count("y") == 2000
+    assert out.read_text().splitlines()[2].split("[cut")[0] == "y" * 2000
     assert "[cut: 3000 bytes omitted]" in out.read_text()
 
 
