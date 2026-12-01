@@ -20,6 +20,7 @@ Skills are invoked as `/core:<skill>`.
 | `core` | `/plugin install core@cta` | `/core:<skill>` |
 | `build` | `/plugin install build@cta` | `/build:<skill>` (scaffold; skills land in later releases) |
 | `learn` | `/plugin install learn@cta` | `/learn:report`, `/learn:decide`, `/learn:deliver`, `/learn:schedule`, and the `/cta-reports` pane |
+| `logistics` | `/plugin install logistics@cta` | `/logistics:track`, `/logistics:scan`, `/logistics:monitor`, `/logistics:receive`, `/logistics:ship`, `/logistics:return`, `/logistics:reconcile`, `/logistics:quote` |
 
 ## Learn
 
@@ -33,6 +34,13 @@ each recommendation. Setup, requirements and the full config are in
 - `/learn:deliver` emails the report to the address in your config, or raises a notification.
 - `/learn:schedule` sets up the Monday 07:00 desktop scheduled task that runs the two above.
 - `/cta-reports` is a pane that lists reports and lets you decide recommendations from it.
+
+## Logistics
+
+The `logistics` plugin tracks the household's packages. It reads shipping emails, records each parcel in a
+local database and shows what is en route and what just arrived. Captured email is archived and labelled,
+never deleted, and a delegated mailbox is read-only. Setup and config are in
+[`plugins/logistics/README.md`](plugins/logistics/README.md).
 
 ## Requirements
 
@@ -114,4 +122,8 @@ Pull requests need the `tests` check (the CI workflow) to pass before merging to
 ## Credits
 
 Parts of CTA are adapted from [Cole Medin's skills](https://github.com/coleam00/skills) and
-[superpowers](https://github.com/obra/superpowers). See `NOTICE`. Licensed under MIT.
+[superpowers](https://github.com/obra/superpowers). The logistics plugin also draws on
+[jezweb/claude-skills](https://github.com/jezweb/claude-skills) (`parcel-tracking`),
+[jkeen/tracking_number_data](https://github.com/jkeen/tracking_number_data) (vendored detection data) and
+[ljmerza/tracking-numbers](https://github.com/ljmerza/tracking-numbers); see its README. See `NOTICE`.
+Licensed under MIT.
