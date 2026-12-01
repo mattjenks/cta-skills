@@ -22,6 +22,11 @@ after_capture = "trash"
 delegated = true
 
 [[logistics.mailboxes]]
+label = "roam"
+via = "browser"
+url = "https://mail.google.com/mail/u/0/d/EXAMPLE2"
+
+[[logistics.mailboxes]]
 label = "trashy"
 via = "gmail"
 after_capture = "trash"
@@ -73,7 +78,7 @@ def put(mailbox, mid, seen_at, outcome="captured", action=None):
 
 def test_mailbox_list(capsys):
     out = ok(capsys, "mailbox", "list")
-    assert [m["label"] for m in out["mailboxes"]] == ["alex", "sam", "trashy"]
+    assert [m["label"] for m in out["mailboxes"]] == ["alex", "sam", "roam", "trashy"]
     sam = out["mailboxes"][1]
     assert sam == {"label": "sam", "via": "browser", "url": "https://mail.google.com/mail/u/0/d/EXAMPLE",
                    "default_for": None, "policy": "keep", "delegated": True}
@@ -108,6 +113,13 @@ def test_policy_archive_after_captured(capsys):
         assert out["mailbox"] == "alex" and out["action"] == "archive" and out["reason"]
     seen(capsys, "trashy", "m1")
     assert ok(capsys, "mail", "policy", "trashy", "m1")["action"] == "trash"
+
+
+def test_browser_mailbox_without_delegated_flag_is_keep(capsys):
+    seen(capsys, "roam", "m1")
+    assert ok(capsys, "mail", "policy", "roam", "m1")["action"] == "keep"
+    code, _, err = run(capsys, "mail", "done", "roam", "m1", "--action", "archived")
+    assert code == 2 and err["error"]
 
 
 def test_delegated_trash_config_is_keep_and_done_refuses(capsys):

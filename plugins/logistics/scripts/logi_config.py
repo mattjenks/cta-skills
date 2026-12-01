@@ -121,7 +121,7 @@ def mailbox(settings: Settings, label: str) -> Mailbox:
 
 
 def policy(mb: Mailbox) -> str:
-    if mb.delegated:
+    if mb.delegated or mb.via == "browser":
         return "keep"
     return mb.after_capture if mb.after_capture in AFTER_CAPTURE else "keep"
 
