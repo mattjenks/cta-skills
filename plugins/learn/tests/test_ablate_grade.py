@@ -485,6 +485,7 @@ def test_cli_join_prints_counts_and_report_path(tmp_path, capsys):
     run, ids = _joined(tmp_path)
     folder = _grade_all(tmp_path, ids, {"control": [("followed", "none"), ("n/a", "none")],
                                         "stripped": [("violated", "none"), ("n/a", "none")]})
+    folder = folder.rename(run / "verdicts")
     assert ablate_grade.main(["join", "--run-dir", str(run), "--verdicts", str(folder),
                               "--config", str(_cli_cfg(tmp_path))]) == 0
     out = capsys.readouterr().out.splitlines()
@@ -496,8 +497,50 @@ def test_cli_join_refusal_writes_no_report(tmp_path, capsys):
     run, ids = _joined(tmp_path)
     folder = _grade_all(tmp_path, ids, {"control": [("followed", "none")] * 2,
                                         "stripped": [("violated", "none")] * 2})
+    folder = folder.rename(run / "verdicts")
     _write_verdict(folder, ids[("control", 1)], [_row(1, "passed"), _row(2)])
     assert ablate_grade.main(["join", "--run-dir", str(run), "--verdicts", str(folder),
                               "--config", str(_cli_cfg(tmp_path))]) == 2
     assert not (run / "report.md").exists()
     assert capsys.readouterr().err
+
+
+def _cli_join(run, folder, tmp_path):
+    return ablate_grade.main(["join", "--run-dir", str(run), "--verdicts", str(folder),
+                              "--config", str(_cli_cfg(tmp_path))])
+
+
+def test_cli_join_deeply_nested_json_is_a_refusal(tmp_path, capsys):
+    run, ids = _joined(tmp_path)
+    folder = run / "verdicts"
+    folder.mkdir()
+    (folder / f"{ids[('control', 1)]}.json").write_text("[" * 100000)
+    assert _cli_join(run, folder, tmp_path) == 2
+    assert not (run / "report.md").exists()
+
+
+def test_error_message_sanitizes_file_name(tmp_path):
+    run, ids = _joined(tmp_path)
+    folder = tmp_path / "v"
+    folder.mkdir()
+    (folder / "bad\nname\x07.json").write_text("{not json")
+    with pytest.raises(ValueError) as err:
+        _parse(run, folder)
+    assert "\n" not in str(err.value) and "\x07" not in str(err.value)
+
+
+def test_cli_join_refuses_verdicts_outside_run_folder(tmp_path, capsys):
+    run, ids = _joined(tmp_path)
+    folder = _grade_all(tmp_path, ids, {"control": [("followed", "none")] * 2,
+                                        "stripped": [("violated", "none")] * 2})
+    assert _cli_join(run, folder, tmp_path) == 2
+    assert not (run / "report.md").exists()
+
+
+def test_cli_join_refuses_symlinked_verdicts_folder(tmp_path, capsys):
+    run, ids = _joined(tmp_path)
+    folder = _grade_all(tmp_path, ids, {"control": [("followed", "none")] * 2,
+                                        "stripped": [("violated", "none")] * 2})
+    (run / "verdicts").symlink_to(folder)
+    assert _cli_join(run, run / "verdicts", tmp_path) == 2
+    assert not (run / "report.md").exists()

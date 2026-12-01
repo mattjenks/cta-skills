@@ -183,7 +183,7 @@ class Verdict:
 
 
 def _read_verdict_file(path: Path, blind_ids: set[str], rule_ids: set[int]) -> list[Verdict]:
-    name = path.name
+    name = sanitize.path(path.name)
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"{name}: not a regular file")
     with path.open("rb") as fh:
@@ -192,7 +192,7 @@ def _read_verdict_file(path: Path, blind_ids: set[str], rule_ids: set[int]) -> l
         raise ValueError(f"{name}: larger than {MAX_VERDICT_BYTES} bytes")
     try:
         data = json.loads(raw.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError) as exc:
+    except (ValueError, UnicodeDecodeError, RecursionError) as exc:
         raise ValueError(f"{name}: not valid JSON") from exc
     if not isinstance(data, dict) or set(data) != {"run", "verdicts"}:
         raise ValueError(f"{name}: expected exactly the keys run and verdicts")
@@ -228,7 +228,7 @@ def _read_verdict_file(path: Path, blind_ids: set[str], rule_ids: set[int]) -> l
 def parse_verdicts(folder: Path, blind_ids: set[str], rule_ids: set[int]) -> list[Verdict]:
     """Every verdict file in `folder`, or ValueError and nothing."""
     if folder.is_symlink() or not folder.is_dir():
-        raise ValueError(f"{folder.name}: not a verdicts folder")
+        raise ValueError(f"{sanitize.path(folder.name)}: not a verdicts folder")
     out: list[Verdict] = []
     for path in sorted(folder.glob("*.json")):
         out.extend(_read_verdict_file(path, blind_ids, rule_ids))
@@ -355,7 +355,10 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("join needs --verdicts")
             rules = json.loads((run_dir / "rules.json").read_text())
             blind_ids = set(json.loads((run_dir / "blind-map.json").read_text()))
-            found = parse_verdicts(Path(args.verdicts), blind_ids, {r["id"] for r in rules})
+            vdir = Path(args.verdicts)
+            if vdir.is_symlink() or not vdir.resolve().is_relative_to(run_dir):
+                raise ValueError("the verdicts folder must be a real folder inside the run folder")
+            found = parse_verdicts(vdir.resolve(), blind_ids, {r["id"] for r in rules})
             text = join(run_dir, found)
             print(f"REPORT: {run_dir}/report.md")
             print(" ".join(f"{label.replace(' ', '-')}={n}" for label, n in row_counts(text)))
