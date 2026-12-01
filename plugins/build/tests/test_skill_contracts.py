@@ -198,7 +198,7 @@ def test_implement_reads_the_approval_status():
         "implement",
         r"Status: approved — Small",
         r"Status: approved — Normal",
-        r"plan\.md",
+        r"<topic>-plan\.md",
         r"/build:design",
         r"refuse",
     )
