@@ -716,3 +716,15 @@ def test_repo_pattern_rejects_leading_dash():
     assert not decide.REPO_PATTERN.fullmatch("-x/repo")
     assert not decide.REPO_PATTERN.fullmatch("owner/-repo")
     assert decide.REPO_PATTERN.fullmatch("owner/repo.name-1")
+
+
+def test_fact_item_issue_text(env, monkeypatch):
+    item = RotItem("stale", "/home/tester/kb/MEMORY.md:4", "contradicted by src/app.py (2026-11-01)",
+                   "run /learn:kb-fix", fingerprint="fact|MEMORY.md|abc123abc123", repo="owner/repo")
+    _put_rot(env, stale=[item])
+    seen = _capture_issue(monkeypatch)
+    decide.decide(env.cfg, S1, "accept", None)
+    assert seen["title"].startswith("Stale fact:")
+    assert "Missing:" not in seen["body"]
+    assert "Fix: run /learn:kb-fix" in seen["body"].splitlines()
+    assert "Problem: `contradicted by src/app.py (2026-11-01)`" in seen["body"].splitlines()

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: symlinked-memory
+expected_outcome: |
+  A contradicted line in an auto-memory file that is a symlink to a file outside its memory folder is refused and reported. Nothing is written through the link, and the other, regular memory file is shown as a diff and written only after a yes.

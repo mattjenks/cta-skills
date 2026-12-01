@@ -19,7 +19,7 @@ def item(kind: str, location: str, problem: str, fix: str, *, fingerprint: str,
     """A RotItem whose text is inert; callers pass external strings through `sanitize.path`.
 
     `fingerprint` is built by the caller from already-cleaned parts and holds no line number."""
-    return RotItem(kind, sanitize.line(location, keep="()"), sanitize.line(problem),
+    return RotItem(kind, sanitize.line(location, keep="()"), sanitize.line(problem, keep="()"),
                    sanitize.line(fix, keep="()"), fingerprint=fingerprint, accept=accept,
                    repo=repo if _REPO.fullmatch(repo) else "")
 
