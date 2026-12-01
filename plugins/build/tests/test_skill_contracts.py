@@ -741,6 +741,45 @@ def test_fix_issue_chain():
         r"5 files or fewer")
 
 
+def test_fix_issue_prd_impact_and_guards():
+    body = text("fix-issue")
+    has(
+        "fix-issue",
+        r"## PRD impact",
+        r"prd\.md",
+        r"#<n>",
+        r"add[^.]*remove[^.]*change|adds?, removes?,? or changes?",
+        r"left\s+alone",
+        r"bug fix",
+        r"does not specify|unspecified|not specif",
+        r"no PRD entry|needs? no PRD",
+        r"always stops? for (the owner's )?design approval|always STOPs? for (the owner's )?design approval",
+        r"never (removes?|weakens?)[^.]*non-goal[^.]*anti-goal[^.]*security",
+        r"design step[^.]*prd\.md|prd\.md[^.]*design step",
+        r"commit[^.]*with the design",
+        r"PRD changes \(#<n>\)",
+    )
+    assert re.search(r"/build:loop.{0,250}passing.{0,120}always stops", body, re.I)
+
+
+def test_design_issue_small_status_and_handoff():
+    body = text("design")
+    has("design", r"Status: approved — Small(?! \()", r"owner approves[^.]*Small|Small[^.]*owner approves")
+    assert re.search(r"/build:implement", body[body.index("Status: approved — Small"):])
+
+
+def test_secure_plan_rerun_dedupes():
+    body = text("secure")
+    plan = body[body.index("## Plan mode"):body.index("## 0. Preconditions")]
+    assert re.search(r"re-run|rerun", plan, re.I)
+    assert re.search(r"not already listed|already listed", plan)
+    assert re.search(r"## Threat model.{0,80}replacing|replace.{0,80}## Threat model", plan, re.I)
+
+
+def test_pr_quotes_prd_changes_for_issue_builds():
+    has("pr", r"PRD changes \(#<n>\)", r"prd\.md")
+
+
 def test_loop_chain_and_announcements():
     body = text("loop")
     body = body[body.index("## 1. The chain"):]
@@ -749,6 +788,22 @@ def test_loop_chain_and_announcements():
     order = [m.start() for m in found]
     assert order == sorted(order)
     has("loop", r"announce", r"Small: plan review skipped", r"skip[^.]*plan", r"never ask[^.]*execution|never asks[^.]*execution")
+
+
+def test_loop_stops_follow_the_size():
+    body = text("loop")
+    chain = body[body.index("## 1. The chain"):]
+    step2 = chain[chain.index("2. `/build:design`"):chain.index("3. `/build:plan`")]
+    step3 = chain[chain.index("3. `/build:plan`"):chain.index("4. `/build:implement`")]
+    assert re.search(r"Normal[^.]*STOP|STOP[^.]*normal", step2, re.I)
+    assert "Small: design review skipped" in " ".join(step2.split())
+    assert re.search(r"issue[^.]*(always )?stop|stop[^.]*issue", step2, re.I)
+    assert "STOP" not in step3 and "owner approves the plan" not in step3
+    assert re.search(r"plan review|reviewer", step3)
+    assert re.search(r"stops it raises", chain)
+    assert re.search(r"production dependenc", step3 + chain)
+    assert re.search(r"failed review", chain)
+    assert not re.search(r"approves the design \(and the plan\)", body)
 
 
 def test_loop_gate_carry_and_kb_without_git():

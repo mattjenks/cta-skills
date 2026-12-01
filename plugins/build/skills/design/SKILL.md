@@ -94,6 +94,8 @@ owner can override either way; their word replaces the rule.
 - **Small (owner-written request): no stop.** Announce both phrases with the reason, write
   `Status: approved — Small (no owner review)` directly under the title, commit and push as in section 7,
   and hand to `/build:implement`.
+- A small change from an issue stops like a normal one; once the owner approves it, the status line is
+  `Status: approved — Small` and it goes to `/build:implement`.
 - The owner can say "stop" or "make it normal" at any step before implement starts; the build then
   stops here as a normal change and waits for approval.
 
@@ -103,7 +105,8 @@ This applies after approval for a normal change, and right after the announcemen
 
 1. Record the approval where `/build:plan` and `/build:implement` can read it, even in another session: put
    one line directly under the title of `<topic>-design.md`: `Status: approved — Normal`, or for a small
-   change `Status: approved — Small (no owner review)`, matching the classification as the owner left it.
+   change `Status: approved — Small (no owner review)` (`Status: approved — Small` when an issue build's
+   owner approved it), matching the classification as the owner left it.
 2. Commit the design in the worktree (never `prd.md`): `git -C <worktree> add` the files, then a
    conventional `docs(<slug>): design for <topic>` commit.
 3. Push the worktree branch: `git -C <worktree> push -u origin build/<slug>-<date>-<topic>`. Never push to

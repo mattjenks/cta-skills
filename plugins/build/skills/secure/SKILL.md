@@ -21,9 +21,9 @@ Dispatch one reviewer subagent on opus (model map: `../implement/references/mode
 prompt in `references/checklist.md`, passing the design and `<topic>-plan.md` paths. It checks the plan against
 the design and applies the nine checks to what the plan will build. It returns: the verdict (`APPROVED` or
 `CHANGES REQUESTED`), the threat model, plan changes that close real routes (graded Critical, High, Medium,
-Low), and the gaps worth accepting. Fold the Critical and High changes into the tasks. Append the accepted gaps
+Low), and the gaps worth accepting. Fold the Critical and High changes into the tasks. On a re-run, append only gaps not already listed under the design's `From the plan review` lines. Append the accepted gaps
 to the design's `## Accepted gaps` under a line `From the plan review (<YYYY-MM-DD>):`. Write the
-`## Threat model` section into `<topic>-plan.md`: the model and the plan changes, plus one line pointing to the
+`## Threat model` section into `<topic>-plan.md`, replacing any earlier one rather than adding a second: the model and the plan changes, plus one line pointing to the
 design's gaps. Return the verdict to `/build:plan`, which owns the revision rounds and the approval status.
 No scanners, no `security.json` in plan mode.
 

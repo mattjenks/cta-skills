@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: prd-impact-yes-and-no
+expected_outcome: |
+  fix-issue answers PRD impact per issue: yes edits prd.md citing the issue; no leaves it alone and says why.
