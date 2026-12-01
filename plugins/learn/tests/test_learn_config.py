@@ -161,3 +161,8 @@ context = ["{notes_file}"]
 def test_ledger_paths(tmp_path):
     cfg = LearnConfig(kb=None, reports_dir=tmp_path / "local")
     assert learn_config.ledger_paths(cfg) == (tmp_path / "local" / "kb-audit.json", tmp_path / "local" / "kb-audit.md")
+
+
+def test_ablate_dir(tmp_path):
+    cfg = LearnConfig(kb=None, reports_dir=tmp_path / "local")
+    assert learn_config.ablate_dir(cfg) == cfg.reports_dir / "ablate"

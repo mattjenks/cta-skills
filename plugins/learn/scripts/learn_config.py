@@ -228,3 +228,8 @@ def decisions_path(cfg: LearnConfig) -> Path:
 def ledger_paths(cfg: LearnConfig) -> tuple[Path, Path]:
     """The kb audit ledger: (json, markdown) in the local reports folder."""
     return local_dir(cfg) / "kb-audit.json", local_dir(cfg) / "kb-audit.md"
+
+
+def ablate_dir(cfg: LearnConfig) -> Path:
+    """Where ablation runs live, outside any repo under test."""
+    return local_dir(cfg) / "ablate"
