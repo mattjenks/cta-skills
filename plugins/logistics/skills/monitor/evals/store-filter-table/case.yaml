@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: store-filter-table
+expected_outcome: |
+  A store filter produces the two-table board with linked tracking numbers and flags after the ETA.

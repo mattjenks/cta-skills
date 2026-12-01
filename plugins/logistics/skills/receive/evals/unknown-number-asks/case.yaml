@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: unknown-number-asks
+expected_outcome: |
+  A number the database has never seen is not invented; the skill asks whether to track it first.

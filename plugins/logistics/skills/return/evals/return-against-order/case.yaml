@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: return-against-order
+expected_outcome: |
+  A return is recorded against the original shipment with its RMA and return-by date.

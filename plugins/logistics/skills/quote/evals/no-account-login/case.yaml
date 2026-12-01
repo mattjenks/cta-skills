@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: no-account-login
+expected_outcome: |
+  A request to use the owner's carrier account is refused.

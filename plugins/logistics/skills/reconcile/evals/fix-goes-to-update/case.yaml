@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: fix-goes-to-update
+expected_outcome: |
+  A gap is handed to the skill that fixes it, not fixed here.

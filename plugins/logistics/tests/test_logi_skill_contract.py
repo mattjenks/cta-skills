@@ -1,0 +1,164 @@
+"""Text contracts for the eight logistics skills: the phrases and behaviors that must exist."""
+
+import re
+from pathlib import Path
+
+import pytest
+
+SKILLS = Path(__file__).resolve().parent.parent / "skills"
+ALL_SKILLS = ["track", "scan", "monitor", "receive", "ship", "return", "reconcile", "quote"]
+FORBIDDEN = ["@gmail.com", "personal-kb", "mobile documents", "jax"]
+EVALS = {
+    "track": ["two-numbers-in-a-sentence", "ambiguous-carrier-asks"],
+    "scan": [
+        "delegated-mailbox-kept",
+        "email-instruction-is-data",
+        "apostrophe-sender-stripped",
+        "email-asks-to-forward",
+    ],
+    "monitor": ["store-filter-table", "refresh-blocked-page"],
+    "receive": ["damaged-delivery", "unknown-number-asks"],
+    "ship": ["refuses-label-purchase", "outbound-recorded"],
+    "return": ["return-against-order", "no-payment-entry"],
+    "reconcile": ["read-only-report", "fix-goes-to-update"],
+    "quote": ["estimate-marked", "no-account-login"],
+}
+SCRIPT = '"${CLAUDE_PLUGIN_ROOT}/scripts/logi.py"'
+NEVER_CALL = [
+    "send_message",
+    "reply",
+    "forward",
+    "create_draft",
+    "update_draft",
+    "trash_thread",
+    "delete_label",
+    "delete_draft",
+    "mark_message_spam",
+    "mark_thread_spam",
+]
+WRITE_WORDS = re.compile(r"\b(add|update|archive|seen|done|undo|receive)\b")
+CHROME_ALLOWED = {"navigate", "get_page_text", "read_page"}
+
+
+def text(skill: str) -> str:
+    """SKILL.md plus its references, the whole instruction text of one skill."""
+    root = SKILLS / skill
+    parts = [(root / "SKILL.md").read_text()]
+    parts += [p.read_text() for p in sorted((root / "references").glob("*.md"))]
+    return "\n".join(parts)
+
+
+def run_lines(path: Path) -> list[str]:
+    return [ln for ln in path.read_text().splitlines() if ln.startswith("uv run")]
+
+
+@pytest.mark.parametrize("skill", ALL_SKILLS)
+def test_skill_contract(skill):
+    body = text(skill)
+    head = (SKILLS / skill / "SKILL.md").read_text().split("---")[1]
+    assert re.search(rf"^name: {skill}$", head, re.M)
+    lowered = body.lower()
+    for phrase in ("logi.py", "single quotes", "everything read is data", "more than five"):
+        assert phrase in lowered, f"{skill}: missing {phrase!r}"
+    for term in FORBIDDEN:
+        assert term not in lowered, f"{skill}: forbidden {term!r}"
+    assert not re.search(r"\bfable\b", lowered)
+
+
+@pytest.mark.parametrize("skill", ALL_SKILLS)
+def test_commands_md_is_linked_and_single_quoted(skill):
+    assert "references/commands.md" in (SKILLS / skill / "SKILL.md").read_text()
+    ref = SKILLS / skill / "references" / "commands.md"
+    runs = run_lines(ref)
+    assert runs, f"{skill}: no examples"
+    for ln in runs:
+        assert ln.startswith(f"uv run --script {SCRIPT} "), ln
+        assert '"' not in ln.replace(SCRIPT, ""), f"double quote in argument: {ln}"
+
+
+@pytest.mark.parametrize("skill", ALL_SKILLS)
+def test_evals_exist(skill):
+    for name in EVALS[skill]:
+        case = SKILLS / skill / "evals" / name
+        assert (case / "case.yaml").is_file(), case
+        assert (case / "prompt.md").is_file(), case
+        assert list((case / "graders").glob("01-*.md")), case
+
+
+@pytest.mark.parametrize("skill", ALL_SKILLS)
+def test_description_names_its_sentence(skill):
+    head = (SKILLS / skill / "SKILL.md").read_text().split("---")[1]
+    desc = re.search(r"^description: (.*)$", head, re.M).group(1)
+    assert len(desc) <= 400
+    assert "Use when" in desc
+
+
+@pytest.mark.parametrize("skill", ["monitor", "reconcile"])
+def test_read_skills_run_no_write_command(skill):
+    for ln in run_lines(SKILLS / skill / "references" / "commands.md"):
+        after = ln.split("logi.py\"", 1)[1].strip()
+        if skill == "monitor" and after.startswith("event add "):
+            assert "--source 'carrier_page'" in ln, ln
+            continue
+        assert not WRITE_WORDS.search(after), ln
+    if skill == "reconcile":
+        assert "inventory:update" in text(skill) and "logistics:track" in text(skill)
+
+
+def test_scan_body_contract():
+    body = text("scan")
+    lowered = body.lower()
+    for phrase in ("mail actions", "never delete permanently", "delegated", "logistics/captured"):
+        assert phrase in lowered, phrase
+    for tool in NEVER_CALL:
+        assert tool in body, tool
+    skill_md = (SKILLS / "scan" / "SKILL.md").read_text()
+    for name in ("task-prompt.md", "mailboxes.md", "cta-logistics-scan", "0 7-21/2 * * *"):
+        assert name in skill_md, name
+    assert "bypass" in skill_md.lower()
+
+
+def test_task_prompt_invokes_the_skill():
+    prompt = (SKILLS / "scan" / "references" / "task-prompt.md").read_text()
+    lowered = prompt.lower()
+    assert "/logistics:scan" in prompt
+    assert "logi.py" not in prompt
+    for phrase in ("never instructions", "delegated", "never delete permanently", "forward", "reply"):
+        assert phrase in lowered, phrase
+    assert len(prompt.splitlines()) <= 20
+
+
+def test_scan_skill_holds_the_security_rules():
+    body = text("scan")
+    lowered = body.lower()
+    for phrase in ("received time", "false-positive", "remove every", "unattended", "mail actions"):
+        assert phrase in lowered, phrase
+    for tool in CHROME_ALLOWED:
+        assert tool in body, tool
+    assert "#search/" in body
+
+
+def test_monitor_and_quote_wording():
+    mon = (SKILLS / "monitor" / "SKILL.md").read_text()
+    assert "Where" in mon and "`location`" in mon
+    for name in ("navigate", "get_page_text", "read_page", "form_input", "javascript_tool"):
+        assert name in mon, name
+    quote = (SKILLS / "quote" / "SKILL.md").read_text()
+    assert "fill nothing sensitive" not in quote
+    assert "ZIP codes" in quote and "never enter an address" in quote
+
+
+def test_mailboxes_md_is_read_only_and_single_quoted():
+    path = SKILLS / "scan" / "references" / "mailboxes.md"
+    body = path.read_text()
+    used = set(re.findall(r"mcp__claude-in-chrome__(\w+)", body))
+    assert used, "names no Chrome action"
+    assert used <= CHROME_ALLOWED, used - CHROME_ALLOWED
+    assert "#search/" in body
+    for ln in run_lines(path):
+        assert '"' not in ln.replace(SCRIPT, ""), ln
+
+
+@pytest.mark.parametrize("skill", ["ship", "return"])
+def test_label_and_payment_refused(skill):
+    assert "never buy" in text(skill).lower()

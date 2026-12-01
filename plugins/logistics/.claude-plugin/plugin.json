@@ -1,0 +1,20 @@
+{
+  "name": "logistics",
+  "displayName": "CTA Logistics",
+  "version": "0.1.0",
+  "description": "Chief Technology Assistant logistics: a local database for shipments, tracking events and shipping quotes, kept outside git.",
+  "author": {
+    "name": "Matt Jenks",
+    "url": "https://github.com/mattjenks"
+  },
+  "homepage": "https://github.com/mattjenks/cta-skills",
+  "repository": "https://github.com/mattjenks/cta-skills",
+  "license": "MIT",
+  "keywords": [
+    "logistics",
+    "shipping",
+    "tracking",
+    "sqlite",
+    "claude-code"
+  ]
+}

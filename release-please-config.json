@@ -90,6 +90,24 @@
           "jsonpath": "$.plugins[?(@.name=='plan')].version"
         }
       ]
+    },
+    "plugins/logistics": {
+      "release-type": "simple",
+      "component": "logistics",
+      "changelog-path": "CHANGELOG.md",
+      "include-component-in-tag": true,
+      "extra-files": [
+        {
+          "type": "json",
+          "path": ".claude-plugin/plugin.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "/.claude-plugin/marketplace.json",
+          "jsonpath": "$.plugins[?(@.name=='logistics')].version"
+        }
+      ]
     }
   }
 }

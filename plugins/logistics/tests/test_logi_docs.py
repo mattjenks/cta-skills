@@ -1,0 +1,57 @@
+"""The logistics README and the root README name what exists and credit what was borrowed."""
+
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+PLUGIN = ROOT / "plugins" / "logistics"
+README = PLUGIN / "README.md"
+SKILLS = ["track", "scan", "monitor", "receive", "ship", "return", "reconcile", "quote"]
+CREDITS = [
+    "https://github.com/jezweb/claude-skills",
+    "https://github.com/jkeen/tracking_number_data",
+    "https://github.com/ljmerza/tracking-numbers",
+]
+FORBIDDEN = ["@gmail.com", "personal-kb", "mobile documents", "jax"]
+
+
+def _text(path: Path) -> str:
+    assert path.is_file(), f"missing {path}"
+    return path.read_text()
+
+
+@pytest.mark.parametrize("skill", SKILLS)
+def test_readme_names_every_skill(skill):
+    assert f"logistics:{skill}" in _text(README)
+
+
+@pytest.mark.parametrize("url", CREDITS)
+def test_readme_credits_prior_art(url):
+    assert url in _text(README)
+
+
+def test_readme_credits_section_and_inventory_pattern():
+    text = _text(README)
+    assert "Credits and inspiration" in text
+    assert "inventory" in text
+
+
+@pytest.mark.parametrize("word", ["after_capture", "delegated", "Logistics/Captured", "cta-logistics-scan"])
+def test_readme_explains_mail_rules(word):
+    assert word in _text(README)
+
+
+def test_readme_config_example_is_invented():
+    text = _text(README)
+    assert "EXAMPLE" in text
+    for bad in FORBIDDEN:
+        assert bad not in text.lower()
+
+
+def test_root_readme_has_logistics_row_and_credits():
+    text = _text(ROOT / "README.md")
+    assert "| `logistics` |" in text
+    assert "plugins/logistics/README.md" in text
+    for url in CREDITS:
+        assert url in text
