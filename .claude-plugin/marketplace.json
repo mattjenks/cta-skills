@@ -97,7 +97,7 @@
     },
     {
       "name": "plan",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "displayName": "CTA Plan",
       "source": "./plugins/plan",
       "description": "Chief Technology Assistant plan stage: brainstorm a product idea one question at a time and write the project's requirements document for owner review.",
@@ -118,7 +118,7 @@
     },
     {
       "name": "logistics",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "displayName": "CTA Logistics",
       "source": "./plugins/logistics",
       "description": "Chief Technology Assistant logistics: a local database for shipments, tracking events and shipping quotes, kept outside git.",
