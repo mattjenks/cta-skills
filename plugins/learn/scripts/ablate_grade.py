@@ -112,6 +112,15 @@ def _blind_dir(run_dir: Path) -> Path:
     return blind
 
 
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def _grader_text(text: str) -> str:
+    """Rule text for the grader: control characters out (one line per rule), nothing else changed.
+    Brackets and parentheses stay, since a rule such as `Bash(git:*)` is its own subject."""
+    return _CONTROL.sub(" ", text)
+
+
 def build_rules(run_dir: Path) -> tuple[list[Rule], bool]:
     """The numbered rules and whether any were dropped at MAX_RULES."""
     rows = json.loads((run_dir / "layer.json").read_text())
@@ -131,7 +140,7 @@ def build_rules(run_dir: Path) -> tuple[list[Rule], bool]:
     (run_dir / "rules.json").write_text(json.dumps([asdict(r) for r in rules], indent=2) + "\n")
     blind = _blind_dir(run_dir)
     (blind / "rules.md").write_text("".join(
-        f"{r.id}. [{r.file}:{r.line}] {sanitize.line(r.text)}\n" for r in rules))
+        f"{r.id}. [{r.file}:{r.line}] {_grader_text(r.text)}\n" for r in rules))
     return rules, truncated
 
 

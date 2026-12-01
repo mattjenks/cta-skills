@@ -76,12 +76,21 @@ def test_build_rules_caps_at_max(tmp_path):
     assert len(rules) == MAX_RULES == 200 and cut is True
 
 
-def test_build_rules_sanitizes_text(tmp_path):
-    run = _run_dir(tmp_path, {"CLAUDE.md": "[x](http://e) <b>y</b> \x07 tail\n"})
+def test_build_rules_strips_control_characters(tmp_path):
+    run = _run_dir(tmp_path, {"CLAUDE.md": "Use X \x07 then\x1b[0m Y please\n"})
     build_rules(run)
     md = (run / "blind" / "rules.md").read_text()
-    for bad in ("](", "<b>", "\x07"):
-        assert bad not in md
+    assert md.count("\n") == 1
+    assert not any(ord(c) < 32 and c != "\n" for c in md)
+
+
+def test_rules_md_keeps_long_rule_whole(tmp_path):
+    rule = "Allow Bash(git:*) only for read-only subcommands " + "and never rewrite history " * 8
+    rule = rule[:250].rstrip() + " end"
+    assert 200 < len(rule) < 300
+    run = _run_dir(tmp_path, {"CLAUDE.md": f"- {rule}\n"})
+    build_rules(run)
+    assert (run / "blind" / "rules.md").read_text() == f"1. [CLAUDE.md:1] {rule}\n"
 
 
 def test_rules_md_format(tmp_path):
