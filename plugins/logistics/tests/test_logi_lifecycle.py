@@ -41,12 +41,12 @@ def make_inventory(tmp_path, orders, short=False):
 def test_receive_marks_delivered_and_condition(capsys):
     ok(capsys, "track", "add", N1, "--carrier", "ups", "--status", "in_transit", "--at", "2026-11-28T08:00")
     out = ok(capsys, "receive", N1, "--at", "2026-11-29T10:00", "--condition", "damaged", "--notes", "dented")
-    assert out["received_at"] == "2026-11-29T10:00" and out["condition"] == "damaged"
+    assert out["received_at"] == "2026-11-29T10:00:00" and out["condition"] == "damaged"
     s = show(capsys, N1)
-    assert s["status"] == "delivered" and s["delivered_at"] == "2026-11-29T10:00"
-    assert s["received_at"] == "2026-11-29T10:00" and s["condition"] == "damaged" and s["notes"] == "dented"
+    assert s["status"] == "delivered" and s["delivered_at"] == "2026-11-29T10:00:00"
+    assert s["received_at"] == "2026-11-29T10:00:00" and s["condition"] == "damaged" and s["notes"] == "dented"
     assert s["events"][0]["status"] == "delivered" and s["events"][0]["source"] == "hand"
-    assert s["events"][0]["at"] == "2026-11-29T10:00"
+    assert s["events"][0]["at"] == "2026-11-29T10:00:00"
 
 
 def test_receive_defaults_and_no_extra_event_when_delivered(capsys):
@@ -68,7 +68,7 @@ def test_ship_add_is_outbound_and_parses_cost(capsys):
              "--cost", "$12.40", "--description", "mug", "--order", "A-1")
     s = show(capsys, out["uid"])
     assert s["direction"] == "out" and s["cost_cents"] == 1240 and s["service"] == "Ground"
-    assert s["description"].startswith("Sam") and "mug" in s["description"] and s["order_number"] == "A-1"
+    assert s["description"].startswith("To Sam") and "mug" in s["description"] and s["order_number"] == "A-1"
     ok(capsys, "ship", "add", N2, "--carrier", "ups", "--cost", "~$3.5" + "0")
     assert show(capsys, N2)["cost_cents"] == 350
     code, _, _ = run(capsys, "ship", "add", "1Z999AA10123456806", "--carrier", "ups", "--cost", "cheap")

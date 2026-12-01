@@ -512,6 +512,170 @@ def cmd_mail_done(conn, a) -> dict:
     return {"mailbox": a.mailbox, "message_id": a.message_id, "action": a.action}
 
 
+# ------------------------------------------------------------------ receive, ship, return, quote, reconcile
+
+CONDITIONS = ("ok", "damaged", "missing_items", "wrong_item")
+REFUND_STATUSES = ("pending", "refunded", "denied")
+MONEY = re.compile(r"(~?)\$(\d+)(?:\.(\d{2}))?")  # same rule as the inventory plugin's parse_money
+INVENTORY_ORDER_COLUMNS = {"uid", "label", "order_number", "received_on"}
+
+
+def _money(text) -> tuple[int, bool]:
+    """`"$18.99"` -> (1899, False); `"~$0.64"` -> (64, True). Anything else is bad input."""
+    m = MONEY.fullmatch(text.strip()) if isinstance(text, str) else None
+    if m is None:
+        raise LogiError(f"not a money amount: {text!r} (use $18.99 or ~$18.99)")
+    return int(m.group(2)) * 100 + int(m.group(3) or 0), bool(m.group(1))
+
+
+def cmd_receive(conn, a) -> dict:
+    row = _shipment(conn, a.ref)
+    at = _event_time(a.at)
+    change = {"received_at": at, "condition": a.condition}
+    if a.notes is not None:
+        change["notes"] = a.notes
+    logi_db.write(conn, "shipment", "update", change, row["id"])
+    if row["status"] != "delivered":
+        _apply_event(conn, row["id"], {"at": at, "status": "delivered", "source": "hand"})
+    return {"uid": row["uid"], "received_at": at, "condition": a.condition}
+
+
+def cmd_ship_add(conn, a) -> dict:
+    number = carriers.normalize(a.number)
+    if not number or len(number) > carriers.MAX_NUMBER_LEN:
+        raise LogiError(f"not a tracking number: {a.number!r}")
+    carrier = _resolve_carrier(number, a.carrier)
+    if conn.execute("SELECT 1 FROM shipment WHERE carrier=? AND tracking_number=?", (carrier, number)).fetchone():
+        raise LogiError(f"shipment already exists: {number}")
+    description = "; ".join(p for p in (f"To {a.to_label}" if a.to_label else None, a.description) if p) or None
+    values = {"direction": "out", "carrier": carrier, "tracking_number": number, "service": a.service,
+              "description": description, "order_number": a.order,
+              "cost_cents": _money(a.cost)[0] if a.cost is not None else None}
+    row_id = logi_db.write(conn, "shipment", "insert", {k: v for k, v in values.items() if v is not None})
+    row = conn.execute("SELECT * FROM shipment WHERE id=?", (row_id,)).fetchone()
+    return {"uid": row["uid"], "tracking_number": number, "carrier": carrier, "url": _url(row)}
+
+
+def cmd_return_add(conn, a) -> dict:
+    original = _shipment(conn, a.of)
+    if a.number:
+        number = carriers.normalize(a.number)
+        if not number or len(number) > carriers.MAX_NUMBER_LEN:
+            raise LogiError(f"not a tracking number: {a.number!r}")
+        carrier = _resolve_carrier(number, a.carrier)
+    else:
+        number, carrier = "RETURN-" + original["uid"][:8], a.carrier or "other"
+    if conn.execute("SELECT 1 FROM shipment WHERE carrier=? AND tracking_number=?", (carrier, number)).fetchone():
+        raise LogiError(f"shipment already exists: {number}")
+    values = {"direction": "return", "carrier": carrier, "tracking_number": number,
+              "return_of": original["uid"], "rma": a.rma, "return_by": _when(a.return_by, "return-by"),
+              "refund_status": a.refund_status, "store": original["store"],
+              "order_number": original["order_number"], "order_ref": original["order_ref"]}
+    row_id = logi_db.write(conn, "shipment", "insert", {k: v for k, v in values.items() if v is not None})
+    row = conn.execute("SELECT * FROM shipment WHERE id=?", (row_id,)).fetchone()
+    return {"uid": row["uid"], "return_of": original["uid"], "tracking_number": number, "carrier": carrier,
+            "url": _url(row)}
+
+
+def cmd_return_update(conn, a) -> dict:
+    row = _shipment(conn, a.ref)
+    if row["direction"] != "return":
+        raise LogiError(f"not a return: {a.ref}")
+    change = {"rma": a.rma, "return_by": _when(a.return_by, "return-by"), "refund_status": a.refund_status}
+    if a.number:
+        number = carriers.normalize(a.number)
+        if not number or len(number) > carriers.MAX_NUMBER_LEN:
+            raise LogiError(f"not a tracking number: {a.number!r}")
+        change["tracking_number"] = number
+        if not a.carrier and row["carrier"] == "other":
+            guesses = carriers.candidates(number)
+            if len(guesses) == 1:
+                change["carrier"] = guesses[0].carrier
+    if a.carrier:
+        change["carrier"] = a.carrier
+    change = {k: v for k, v in change.items() if v is not None}
+    if not change:
+        raise LogiError("nothing to update")
+    logi_db.write(conn, "shipment", "update", change, row["id"])
+    return cmd_shipment_show(conn, argparse.Namespace(ref=row["uid"]))
+
+
+def cmd_quote_add(conn, a) -> dict:
+    cents, tilde = _money(a.price)
+    values = {"carrier": a.carrier, "service": a.service, "price_cents": cents,
+              "is_estimate": 1 if (a.estimate or tilde) else 0, "days": a.days, "from_zip": a.from_zip,
+              "to_zip": a.to_zip, "weight_oz": a.weight_oz, "dims": a.dims, "source_url": a.source_url,
+              "quoted_at": _now()}
+    row_id = logi_db.write(conn, "quote", "insert", {k: v for k, v in values.items() if v is not None})
+    return {"uid": conn.execute("SELECT uid FROM quote WHERE id=?", (row_id,)).fetchone()["uid"],
+            "price_cents": cents}
+
+
+def cmd_quote_list(conn, a) -> dict:
+    if a.last < 1:
+        raise LogiError("--last must be at least 1")
+    newest = conn.execute("SELECT from_zip, to_zip, weight_oz FROM quote ORDER BY id DESC LIMIT 1").fetchone()
+    if newest is None:
+        return {"quotes": []}
+    found = conn.execute(
+        "SELECT * FROM quote WHERE from_zip IS ? AND to_zip IS ? AND weight_oz IS ? "
+        "ORDER BY price_cents, id LIMIT ?",
+        (newest["from_zip"], newest["to_zip"], newest["weight_oz"], a.last)).fetchall()
+    return {"quotes": [dict(r) for r in found]}
+
+
+def _brief(row) -> dict:
+    return {"uid": row["uid"], "tracking_number": row["tracking_number"], "carrier": row["carrier"],
+            "order_number": row["order_number"], "order_ref": row["order_ref"]}
+
+
+def _inventory_orders():
+    """Rows of the inventory plugin's purchase_order, read-only; None if no database or an unexpected shape."""
+    path = logi_db.inventory_db_path()
+    if path is None:
+        return None
+    try:
+        inv = logi_db.connect(path, readonly=True)
+    except sqlite3.Error:
+        return None
+    try:
+        cols = {r[0] for r in inv.execute("SELECT name FROM pragma_table_info('purchase_order')")}
+        if not INVENTORY_ORDER_COLUMNS <= cols:
+            return None
+        return inv.execute("SELECT uid, label, order_number, received_on FROM purchase_order").fetchall()
+    except sqlite3.Error:
+        return None
+    finally:
+        inv.close()
+
+
+def cmd_reconcile(conn, a) -> dict:
+    since = _when(a.since, "since")
+    found = conn.execute("SELECT * FROM shipment WHERE archived=0 AND (? IS NULL OR substr(created_at, 1, 10) >= ?)"
+                         " ORDER BY id", (since, since)).fetchall()
+    orders = _inventory_orders()
+    out = {"inventory": orders is not None, "orders_without_shipment": [], "delivered_not_received": [
+        _brief(r) for r in found if r["direction"] == "in" and r["status"] == "delivered" and not r["received_at"]],
+        "shipments_without_order": [], "dangling_refs": [],
+        "returns_open": [_brief(r) for r in found if r["direction"] == "return"
+                         and r["refund_status"] in (None, "pending")]}
+    if orders is None:
+        return out
+    uids = {o["uid"] for o in orders}
+    numbers = {o["order_number"] for o in orders if o["order_number"]}
+    ship_refs = {r["order_ref"] for r in found if r["order_ref"]}
+    ship_numbers = {r["order_number"] for r in found if r["order_number"]}
+    out["orders_without_shipment"] = [
+        {"uid": o["uid"], "label": o["label"], "order_number": o["order_number"]} for o in orders
+        if not o["received_on"] and o["uid"] not in ship_refs
+        and not (o["order_number"] and o["order_number"] in ship_numbers)]
+    out["dangling_refs"] = [_brief(r) for r in found if r["order_ref"] and r["order_ref"] not in uids]
+    out["shipments_without_order"] = [
+        _brief(r) for r in found if r["direction"] == "in" and not r["order_ref"]
+        and not (r["order_number"] and r["order_number"] in numbers)]
+    return out
+
+
 def build_parser() -> argparse.ArgumentParser:
     """One subparser per command; later command groups (monitor, mail, lifecycle) add theirs here."""
     root = _Parser(prog="logi", description="Package tracking and shipments.")
@@ -623,6 +787,63 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("message_id")
     p.add_argument("--action", required=True, choices=tuple(DONE_ACTIONS))
     p.set_defaults(fn=cmd_mail_done)
+
+    # -- receive, ship, return, quote, reconcile
+    p = top.add_parser("receive")
+    p.add_argument("ref")
+    p.add_argument("--at")
+    p.add_argument("--condition", choices=CONDITIONS, default="ok")
+    p.add_argument("--notes")
+    p.set_defaults(fn=cmd_receive)
+
+    p = group("ship").add_parser("add")
+    p.add_argument("number")
+    p.add_argument("--carrier", choices=CARRIER_CHOICES)
+    p.add_argument("--to-label", dest="to_label", help="free text, e.g. a name; never an address")
+    p.add_argument("--service")
+    p.add_argument("--cost", help="$12.40 or ~$12.40")
+    p.add_argument("--description")
+    p.add_argument("--order")
+    p.set_defaults(fn=cmd_ship_add)
+
+    ret = group("return")
+    p = ret.add_parser("add")
+    p.add_argument("--of", required=True, help="the shipment being returned")
+    p.add_argument("number", nargs="?")
+    p.add_argument("--carrier", choices=CARRIER_CHOICES)
+    p.add_argument("--rma")
+    p.add_argument("--return-by", dest="return_by")
+    p.add_argument("--refund-status", dest="refund_status", choices=REFUND_STATUSES)
+    p.set_defaults(fn=cmd_return_add)
+    p = ret.add_parser("update")
+    p.add_argument("ref")
+    p.add_argument("--number")
+    p.add_argument("--carrier", choices=CARRIER_CHOICES)
+    p.add_argument("--rma")
+    p.add_argument("--return-by", dest="return_by")
+    p.add_argument("--refund-status", dest="refund_status", choices=REFUND_STATUSES)
+    p.set_defaults(fn=cmd_return_update)
+
+    quote = group("quote")
+    p = quote.add_parser("add")
+    p.add_argument("--carrier", required=True)
+    p.add_argument("--service")
+    p.add_argument("--price", required=True, help="$12.40 or ~$12.40")
+    p.add_argument("--estimate", action=argparse.BooleanOptionalAction, default=True)
+    p.add_argument("--days", type=int)
+    p.add_argument("--from-zip", dest="from_zip")
+    p.add_argument("--to-zip", dest="to_zip")
+    p.add_argument("--weight-oz", dest="weight_oz", type=float)
+    p.add_argument("--dims", help="12x9x4")
+    p.add_argument("--source-url", dest="source_url")
+    p.set_defaults(fn=cmd_quote_add)
+    p = quote.add_parser("list")
+    p.add_argument("--last", type=int, default=20)
+    p.set_defaults(fn=cmd_quote_list)
+
+    p = top.add_parser("reconcile")
+    p.add_argument("--since", help="only shipments created on or after this date")
+    p.set_defaults(fn=cmd_reconcile)
 
     # -- undo, query, export
     top.add_parser("undo").set_defaults(fn=cmd_undo)
