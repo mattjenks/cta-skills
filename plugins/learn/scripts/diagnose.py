@@ -5,20 +5,27 @@
 """Diagnose one personal Claude Code session: find it, gate it, read it without holding bodies.
 
 Usage: diagnose.py locate <session-id|latest|path> [--cwd PATH] [--config PATH]
+       diagnose.py index <session-id> [--subagent STEM] [--config PATH]
 
 `locate` prints `SESSION: <id>`, `FIRST: <timestamp or ->`, `LINES: <n>` and one `SUBAGENT: <stem>`
 per subagent transcript. It prints no path of any kind: later commands take the session id (and a
 subagent stem) and find the file themselves. A refusal exits 2 with `diagnose locate: <message>` on
 stderr and prints nothing else.
+
+`index` writes a body-free row-per-line index and a summary into the private diagnosis folder and
+prints `INDEX: <tsv>`, `SUMMARY: <json>` and `COUNTS: ...`. Message text, tool input and tool
+output never enter either file.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import sys
+from datetime import datetime, timezone
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
@@ -50,6 +57,11 @@ DIR_MODE = 0o700
 FILE_MODE = 0o600
 DIMENSIONS = ("cost-time", "repeated-work", "stumbles", "plan-adherence", "skill-timeline")
 
+COLUMNS = ("line", "timestamp", "role", "kind", "tool", "is_error", "bytes", "input_tokens",
+           "output_tokens")
+MAX_TOOL_IDS = 50_000
+_MAX_ID = 200
+_INDEX_TIMESTAMP = re.compile(r"\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)")
 _WORKTREE = "--claude-worktrees-"
 _TIMESTAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?(Z|[+-]\d\d:\d\d)?")
 _DRAIN = 1024 * 1024
@@ -350,6 +362,163 @@ def _locate(args) -> list[str]:
     return out
 
 
+def _parse_ts(ts: str) -> datetime | None:
+    try:
+        return datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _safe_tool(name) -> str:
+    return name if isinstance(name, str) and SAFE_TOOL.fullmatch(name) else "?"
+
+
+def _int(v) -> int:
+    return v if isinstance(v, int) and not isinstance(v, bool) else 0
+
+
+def classify(record: dict) -> dict:
+    """The body-free facts of one parsed transcript record. Every text field is regex-checked."""
+    msg = record.get("message")
+    msg = msg if isinstance(msg, dict) else {}
+    typ = record.get("type")
+    role = msg.get("role") if msg.get("role") in ("user", "assistant") else ""
+    ts = record.get("timestamp")
+    timestamp = ""
+    if isinstance(ts, str) and _INDEX_TIMESTAMP.fullmatch(ts) and _parse_ts(ts) is not None:
+        timestamp = ts
+    content = msg.get("content")
+    blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+    kinds = {b.get("type") for b in blocks}
+    out = {"timestamp": timestamp, "role": role, "kind": "system", "tool": "", "is_error": 0,
+           "input_tokens": 0, "output_tokens": 0, "tool_ids": [], "message_id": None, "calls": []}
+    if typ == "user":
+        if "tool_result" in kinds:
+            out["kind"] = "tool_result"
+            ids = [b.get("tool_use_id") for b in blocks if b.get("type") == "tool_result"]
+            out["tool_ids"] = [i for i in ids if isinstance(i, str) and len(i) <= _MAX_ID]
+            out["is_error"] = int(any(b.get("is_error") is True for b in blocks
+                                      if b.get("type") == "tool_result"))
+        else:
+            out["kind"] = "prompt"
+    elif typ == "assistant":
+        mid = msg.get("id")
+        out["message_id"] = mid if isinstance(mid, str) else None
+        usage = msg.get("usage")
+        if isinstance(usage, dict):
+            out["input_tokens"] = _int(usage.get("input_tokens"))
+            out["output_tokens"] = _int(usage.get("output_tokens"))
+        if "tool_use" in kinds:
+            out["kind"] = "tool_use"
+            names = []
+            for b in blocks:
+                if b.get("type") != "tool_use":
+                    continue
+                name = _safe_tool(b.get("name"))
+                if name not in names:
+                    names.append(name)
+                canon = json.dumps(b.get("input", {}), sort_keys=True, separators=(",", ":"))
+                digest = hashlib.sha256((str(b.get("name")) + canon).encode("utf-8", "replace")).hexdigest()[:12]
+                tid = b.get("id")
+                out["calls"].append((tid if isinstance(tid, str) and len(tid) <= _MAX_ID else None,
+                                     name, digest))
+            out["tool"] = "+".join(names[:3])
+        else:
+            out["kind"] = "assistant"
+    return out
+
+
+def index_transcript(session_id: str, cfg, stem: str | None = None,
+                     projects_root: Path | None = None) -> dict:
+    """Write the body-free index and summary for one session (or subagent) and return the summary."""
+    t = resolve_session(session_id, cfg, stem, projects_root)
+    folder = diagnosis_dir(cfg, t.session_id)
+    rows: list[list] = []
+    tool_of: dict[str, str] = {}
+    calls_n: dict[str, int] = {}
+    errors_n: dict[str, int] = {}
+    repeats: dict[str, dict] = {}
+    stamped: list[tuple[int, datetime]] = []
+    by_message: dict[str, tuple[int, int]] = {}
+    in_total = out_total = 0
+    turns = 0
+    oversize: list[int] = []
+    invalid: list[int] = []
+    lines = 0
+    for ln in iter_lines(t.path, MAX_LINE):
+        lines += 1
+        if not ln.complete:
+            oversize.append(ln.number)
+            rows.append([ln.number, "", "", "oversize", "", "", ln.size, "", ""])
+            continue
+        try:
+            obj = json.loads(ln.head)
+            if not isinstance(obj, dict):
+                raise ValueError("not an object")
+            c = classify(obj)
+        except (ValueError, RecursionError):
+            invalid.append(ln.number)
+            rows.append([ln.number, "", "", "invalid", "", "", ln.size, "", ""])
+            continue
+        tool = c["tool"]
+        if c["kind"] == "tool_result":
+            tool = next((tool_of[i] for i in c["tool_ids"] if i in tool_of), "?")
+            if c["is_error"]:
+                errors_n[tool] = errors_n.get(tool, 0) + 1
+        for tid, name, digest in c["calls"]:
+            calls_n[name] = calls_n.get(name, 0) + 1
+            if tid is not None and len(tool_of) < MAX_TOOL_IDS:
+                tool_of[tid] = name
+            r = repeats.setdefault(digest, {"hash": digest, "tool": name, "count": 0, "lines": []})
+            r["count"] += 1
+            if len(r["lines"]) < 10:
+                r["lines"].append(ln.number)
+        if c["kind"] == "prompt" and c["role"] == "user":
+            turns += 1
+        if c["timestamp"]:
+            stamped.append((ln.number, _parse_ts(c["timestamp"])))
+        if c["message_id"] is not None:
+            by_message[c["message_id"]] = (c["input_tokens"], c["output_tokens"])
+        else:
+            in_total += c["input_tokens"]
+            out_total += c["output_tokens"]
+        rows.append([ln.number, c["timestamp"], c["role"], c["kind"], tool, c["is_error"], ln.size,
+                     c["input_tokens"], c["output_tokens"]])
+    in_total += sum(a for a, _ in by_message.values())
+    out_total += sum(b for _, b in by_message.values())
+    gaps = [{"line": cur[0], "seconds": (cur[1] - prev[1]).total_seconds()}
+            for prev, cur in zip(stamped, stamped[1:])]
+    gaps.sort(key=lambda g: (-g["seconds"], g["line"]))
+    reps = sorted((r for r in repeats.values() if r["count"] >= REPEAT_MIN),
+                  key=lambda r: (-r["count"], r["lines"][0]))[:REPEATS_KEPT]
+    first_ts = next((r[1] for r in rows if r[1]), None)
+    last_ts = next((r[1] for r in reversed(rows) if r[1]), None)
+    summary = {
+        "session": t.session_id, "file": t.path.name, "lines": lines, "turns": turns,
+        "first": first_ts, "last": last_ts,
+        "wall_seconds": (stamped[-1][1] - stamped[0][1]).total_seconds() if len(stamped) >= 2 else None,
+        "tool_calls": calls_n, "errors": errors_n, "longest_gaps": gaps[:GAPS_KEPT],
+        "repeats": reps, "input_tokens": in_total, "output_tokens": out_total,
+        "oversize": oversize, "invalid": invalid,
+    }
+    tsv = "\n".join("\t".join(str(v) for v in r) for r in [COLUMNS, *rows]) + "\n"
+    suffix = f"-{stem}" if stem is not None else ""
+    make_private_dir(folder)
+    write_private(folder / f"index{suffix}.tsv", tsv)
+    write_private(folder / f"summary{suffix}.json", json.dumps(summary, indent=2) + "\n")
+    return summary
+
+
+def _index(args) -> list[str]:
+    cfg = _load_cfg(Path(args.config) if args.config else None)
+    s = index_transcript(args.session_id, cfg, args.subagent)
+    folder = diagnosis_dir(cfg, s["session"])
+    suffix = f"-{args.subagent}" if args.subagent is not None else ""
+    return [f"INDEX: {folder / f'index{suffix}.tsv'}", f"SUMMARY: {folder / f'summary{suffix}.json'}",
+            f"COUNTS: lines={s['lines']} turns={s['turns']} tool_calls={sum(s['tool_calls'].values())} "
+            f"errors={sum(s['errors'].values())}"]
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="diagnose.py", description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -357,14 +526,18 @@ def main(argv: list[str] | None = None) -> int:
     loc.add_argument("target", help="session id, `latest`, or a transcript path")
     loc.add_argument("--cwd")
     loc.add_argument("--config")
+    idx = sub.add_parser("index")
+    idx.add_argument("session_id")
+    idx.add_argument("--subagent")
+    idx.add_argument("--config")
     args = ap.parse_args(argv)
     try:
-        lines = _locate(args)
+        lines = _locate(args) if args.cmd == "locate" else _index(args)
     except ValueError as exc:
-        print(f"diagnose locate: {exc}", file=sys.stderr)
+        print(f"diagnose {args.cmd}: {exc}", file=sys.stderr)
         return 2
     except OSError:
-        print("diagnose locate: cannot read the transcript", file=sys.stderr)
+        print(f"diagnose {args.cmd}: cannot read the transcript", file=sys.stderr)
         return 2
     print("\n".join(lines))
     return 0

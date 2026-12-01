@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -411,3 +412,283 @@ def test_locate_cli_refusal_exits_2(personal, root, tmp_path, monkeypatch, capsy
     assert "workrepo" not in cap.err and encode_project(other) not in cap.err
     assert diagnose.main(["locate", "ABC"]) == 2
     assert capsys.readouterr().out == ""
+
+
+# ---- index ----
+
+def _idx_env(personal, tmp_path, monkeypatch):
+    cfg = make_cfg(personal["kb"], [personal["repo"]], reports_dir=tmp_path / "out")
+    monkeypatch.setattr(diagnose, "_load_cfg", lambda path=None: cfg)
+    return cfg
+
+
+def _ts(n):
+    return f"2026-01-01T00:{n // 60:02d}:{n % 60:02d}.000Z"
+
+
+def _tsv(cfg, name="index.tsv"):
+    path = diagnose.diagnosis_dir(cfg, SID) / name
+    rows = [l.split("\t") for l in path.read_text().split("\n") if l]
+    return rows[0], [dict(zip(rows[0], r)) for r in rows[1:]]
+
+
+def _tool_use(tid, name, inp, mid="m2", **kw):
+    r = rec("tool_use", **kw)
+    r["message"]["id"] = mid
+    r["message"]["content"] = [{"type": "tool_use", "id": tid, "name": name, "input": inp}]
+    return r
+
+
+def test_index_has_row_per_line_and_no_bodies(personal, root, tmp_path, monkeypatch):
+    cfg = _idx_env(personal, tmp_path, monkeypatch)
+    cwd = str(personal["repo"])
+    make_session(root, personal["repo_folder"], SID,
+                 [rec(k, cwd=cwd) for k in ("user", "assistant", "tool_use", "tool_result")])
+    diagnose.index_transcript(SID, cfg)
+    d = diagnose.diagnosis_dir(cfg, SID)
+    assert "SENTINEL_BODY_7Q" not in (d / "index.tsv").read_text()
+    assert "SENTINEL_BODY_7Q" not in (d / "summary.json").read_text()
+    header, rows = _tsv(cfg)
+    assert header == list(diagnose.COLUMNS)
+    assert len(rows) == 4
+
+
+def test_index_kinds_and_tools(personal, root, tmp_path, monkeypatch):
+    cfg = _idx_env(personal, tmp_path, monkeypatch)
+    cwd = str(personal["repo"])
+    res = rec("tool_result", cwd=cwd)
+    res["message"]["content"][0]["is_error"] = True
+    make_session(root, personal["repo_folder"], SID,
+                 [rec("user", cwd=cwd), rec("assistant", cwd=cwd), rec("tool_use", cwd=cwd), res,
+                  {"type": "summary", "cwd": cwd}])
+    diagnose.index_transcript(SID, cfg)
+    _, rows = _tsv(cfg)
+    assert [r["kind"] for r in rows] == ["prompt", "assistant", "tool_use", "tool_result", "system"]
+    assert [r["role"] for r in rows] == ["user", "assistant", "assistant", "user", ""]
+    assert rows[2]["tool"] == "Bash" and rows[3]["tool"] == "Bash"
+    assert rows[3]["is_error"] == "1" and rows[2]["is_error"] == "0"
+
+
+def test_index_handles_multi_megabyte_line(personal, root, tmp_path, monkeypatch):
+    cfg = _idx_env(personal, tmp_path, monkeypatch)
+    cwd = str(personal["repo"])
+    big = json.dumps(rec("tool_result", cwd=cwd, extra="x" * (3 * 1024 * 1024)))
+    huge = "y" * (9 * 1024 * 1024)
+    make_session(root, personal["repo_folder"], SID,
+                 [rec("user", cwd=cwd), big, huge, rec("assistant", cwd=cwd)])
+    diagnose.index_transcript(SID, cfg)
+    _, rows = _tsv(cfg)
+    assert rows[1]["kind"] == "tool_result" and rows[1]["bytes"] == str(len(big))
+    assert rows[2]["kind"] == "oversize" and rows[2]["bytes"] == str(len(huge))
+    assert rows[0]["kind"] == "prompt" and rows[3]["kind"] == "assistant"
+
+
+def test_index_tolerates_invalid_json_and_blank_lines(personal, root, tmp_path, monkeypatch):
+    cfg = _idx_env(personal, tmp_path, monkeypatch)
+    cwd = str(personal["repo"])
+    make_session(root, personal["repo_folder"], SID,
+                 [rec("user", cwd=cwd), "", "not json", "[1, 2]", "42", rec("assistant", cwd=cwd)])
+    s = diagnose.index_transcript(SID, cfg)
+    _, rows = _tsv(cfg)
+    assert [r["kind"] for r in rows] == ["prompt", "invalid", "invalid", "invalid", "invalid", "assistant"]
+    assert s["invalid"] == [2, 3, 4, 5]
+
+
+def test_index_tolerates_partial_last_line(personal, root, tmp_path, monkeypatch, capsys):
+    cfg = _idx_env(personal, tmp_path, monkeypatch)
+    make_session(root, personal["repo_folder"], SID,
+                 [rec("user", cwd=str(personal["repo"])), '{"type": "user", "mess'],
+                 trailing_newline=False)
+    assert diagnose.main(["index", SID]) == 0
+    _, rows = _tsv(cfg)
+    assert [r["kind"] for r in rows] == ["prompt", "invalid"]
+
+
+def _deep_line(cwd, depth=100_000):
+    nested = "[" * depth + "]" * depth
+    return ('{"type": "assistant", "cwd": "%s", "message": {"id": "m9", "role": "assistant", '
+            '"content": [{"type": "tool_use", "id": "t9", "name": "Bash", "input": %s}]}}' % (cwd, nested))
+
+
+def test_index_deep_nesting_is_invalid(personal, root, tmp_path, monkeypatch):
+    cfg = _idx_env(personal, tmp_path, monkeypatch)
+    cwd = str(personal["repo"])
+    make_session(root, personal["repo_folder"], SID,
+                 [rec("user", cwd=cwd), _deep_line(cwd), rec("assistant", cwd=cwd)])
+    _add_subagents(root, personal["repo_folder"], SID, [], cwd)
+    sub = Path(root) / personal["repo_folder"] / SID / "subagents" / "agent-1.jsonl"
+    sub.write_text("\n".join([json.dumps(rec("user", cwd=cwd)), _deep_line(cwd)]) + "\n")
+    diagnose.index_transcript(SID, cfg)
+    _, rows = _tsv(cfg)
+    assert [r["kind"] for r in rows] == ["prompt", "invalid", "assistant"]
+    diagnose.index_transcript(SID, cfg, stem="agent-1")
+    _, srows = _tsv(cfg, "index-agent-1.tsv")
+    assert [r["kind"] for r in srows] == ["prompt", "invalid"]
+
+
+def test_summary_counts_and_gaps(personal, root, tmp_path, monkeypatch):
+    cfg = _idx_env(personal, tmp_path, monkeypatch)
+    cwd = str(personal["repo"])
+    res = rec("tool_result", cwd=cwd, timestamp=_ts(660))
+    res["message"]["content"][0]["is_error"] = True
+    make_session(root, personal["repo_folder"], SID, [
+        rec("user", cwd=cwd, timestamp=_ts(0)),
+        rec("assistant", cwd=cwd, timestamp=_ts(10)),
+        _tool_use("t1", "Bash", {"command": "ls"}, cwd=cwd, timestamp=_ts(60)),
+        res,
+        rec("assistant", cwd=cwd, timestamp=_ts(670)),
+    ])
+    s = diagnose.index_transcript(SID, cfg)
+    assert s["session"] == SID and s["file"] == f"{SID}.jsonl"
+    assert s["lines"] == 5 and s["turns"] == 1
+    assert s["first"] == _ts(0) and s["last"] == _ts(670)
+    assert s["wall_seconds"] == 670.0
+    assert s["tool_calls"] == {"Bash": 1} and s["errors"] == {"Bash": 1}
+    assert s["longest_gaps"][0] == {"line": 4, "seconds": 600.0}
+    assert len(s["longest_gaps"]) <= diagnose.GAPS_KEPT
+    on_disk = json.loads((diagnose.diagnosis_dir(cfg, SID) / "summary.json").read_text())
+    assert on_disk == s
+
+
+def test_summary_repeats_by_hash(personal, root, tmp_path, monkeypatch):
+    cfg = _idx_env(personal, tmp_path, monkeypatch)
+    cwd = str(personal["repo"])
+    make_session(root, personal["repo_folder"], SID, [
+        _tool_use("a", "Read", {"file_path": "SECRET_PATH_9Z"}, mid="m1", cwd=cwd),
+        _tool_use("b", "Read", {"file_path": "SECRET_PATH_9Z"}, mid="m2", cwd=cwd),
+        _tool_use("c", "Read", {"file_path": "SECRET_PATH_9Z"}, mid="m3", cwd=cwd),
+        _tool_use("d", "Read", {"file_path": "other"}, mid="m4", cwd=cwd),
+    ])
+    s = diagnose.index_transcript(SID, cfg)
+    assert len(s["repeats"]) == 1
+    r = s["repeats"][0]
+    assert r["count"] == 3 and r["tool"] == "Read" and r["lines"] == [1, 2, 3]
+    assert re.fullmatch(r"[0-9a-f]{12}", r["hash"])
+    assert "SECRET_PATH_9Z" not in json.dumps(s)
+
+
+def test_tokens_counted_once_per_message_id(personal, root, tmp_path, monkeypatch):
+    cfg = _idx_env(personal, tmp_path, monkeypatch)
+    cwd = str(personal["repo"])
+
+    def block(mid, content, inp, out):
+        r = rec("assistant", cwd=cwd)
+        r["message"].update(id=mid, content=content, usage={"input_tokens": inp, "output_tokens": out})
+        return r
+
+    noid = rec("assistant", cwd=cwd)
+    noid["message"].pop("id")
+    noid["message"]["usage"] = {"input_tokens": 7, "output_tokens": 3}
+    make_session(root, personal["repo_folder"], SID, [
+        block("mA", [{"type": "thinking", "thinking": "x"}], 100, 10),
+        block("mA", [{"type": "text", "text": "x"}], 100, 25),
+        block("mB", [{"type": "text", "text": "x"}], 50, 5),
+        noid,
+    ])
+    s = diagnose.index_transcript(SID, cfg)
+    assert s["input_tokens"] == 100 + 50 + 7
+    assert s["output_tokens"] == 25 + 5 + 3
+
+
+def test_index_tool_name_is_restricted(personal, root, tmp_path, monkeypatch):
+    cfg = _idx_env(personal, tmp_path, monkeypatch)
+    cwd = str(personal["repo"])
+    make_session(root, personal["repo_folder"], SID, [
+        _tool_use("t1", "x\tinjected\n", {}, cwd=cwd),
+        _tool_use("t2", "mcp__srv__tool", {}, mid="m3", cwd=cwd),
+    ])
+    s = diagnose.index_transcript(SID, cfg)
+    text = (diagnose.diagnosis_dir(cfg, SID) / "index.tsv").read_text()
+    assert "injected" not in text and "injected" not in json.dumps(s)
+    for line in text.split("\n")[:-1]:
+        assert len(line.split("\t")) == len(diagnose.COLUMNS)
+    _, rows = _tsv(cfg)
+    assert rows[0]["tool"] == "?" and rows[1]["tool"] == "mcp__srv__tool"
+
+
+def test_timestamp_not_iso_is_blank(personal, root, tmp_path, monkeypatch):
+    cfg = _idx_env(personal, tmp_path, monkeypatch)
+    cwd = str(personal["repo"])
+    make_session(root, personal["repo_folder"], SID, [
+        rec("user", cwd=cwd, timestamp="yesterday\tat noon"),
+        rec("assistant", cwd=cwd, timestamp=TS),
+    ])
+    s = diagnose.index_transcript(SID, cfg)
+    _, rows = _tsv(cfg)
+    assert rows[0]["timestamp"] == "" and rows[1]["timestamp"] == TS
+    assert s["wall_seconds"] is None
+
+
+def test_index_refuses_non_personal(personal, root, tmp_path, monkeypatch):
+    cfg = _idx_env(personal, tmp_path, monkeypatch)
+    other = tmp_path / "workrepo"
+    make_session(root, encode_project(other), SID, [rec("user", cwd=str(other))])
+    with pytest.raises(diagnose.Refused):
+        diagnose.index_transcript(SID, cfg)
+    assert not (tmp_path / "out").exists()
+
+
+def test_index_never_modifies_session(personal, root, tmp_path, monkeypatch):
+    cfg = _idx_env(personal, tmp_path, monkeypatch)
+    p = make_session(root, personal["repo_folder"], SID, [rec("user", cwd=str(personal["repo"]))])
+    os.utime(p, (1234567, 1234567))
+    before, st = p.read_bytes(), p.stat()
+    diagnose.index_transcript(SID, cfg)
+    assert p.read_bytes() == before
+    assert p.stat().st_mtime == st.st_mtime
+
+
+def test_index_subagent_file_names(personal, root, tmp_path, monkeypatch):
+    cfg = _idx_env(personal, tmp_path, monkeypatch)
+    cwd = str(personal["repo"])
+    make_session(root, personal["repo_folder"], SID, [rec("user", cwd=cwd)])
+    _add_subagents(root, personal["repo_folder"], SID, ["agent-1"], cwd)
+    s = diagnose.index_transcript(SID, cfg, stem="agent-1")
+    d = diagnose.diagnosis_dir(cfg, SID)
+    assert (d / "index-agent-1.tsv").is_file() and (d / "summary-agent-1.json").is_file()
+    assert not (d / "index.tsv").exists()
+    assert s["file"] == "agent-1.jsonl"
+
+
+def test_index_rejects_bad_session_id_and_stem(personal, root, tmp_path, monkeypatch):
+    cfg = _idx_env(personal, tmp_path, monkeypatch)
+    make_session(root, personal["repo_folder"], SID, [rec("user", cwd=str(personal["repo"]))])
+    for bad_id, stem in ((SID + '"} or 1', None), ("latest", None), (SID, "a/b"), (SID, 'x"} or')):
+        with pytest.raises(ValueError):
+            diagnose.index_transcript(bad_id, cfg, stem=stem)
+    assert not (tmp_path / "out").exists()
+
+
+def test_index_files_are_private(personal, root, tmp_path, monkeypatch):
+    cfg = _idx_env(personal, tmp_path, monkeypatch)
+    make_session(root, personal["repo_folder"], SID, [rec("user", cwd=str(personal["repo"]))])
+    old = os.umask(0)
+    try:
+        diagnose.index_transcript(SID, cfg)
+    finally:
+        os.umask(old)
+    d = diagnose.diagnosis_dir(cfg, SID)
+    assert d.stat().st_mode & 0o777 == 0o700
+    for name in ("index.tsv", "summary.json"):
+        assert (d / name).stat().st_mode & 0o777 == 0o600
+
+
+def test_index_cli_prints_paths(personal, root, tmp_path, monkeypatch, capsys):
+    cfg = _idx_env(personal, tmp_path, monkeypatch)
+    cwd = str(personal["repo"])
+    make_session(root, personal["repo_folder"], SID, [rec("user", cwd=cwd), rec("tool_use", cwd=cwd)])
+    _add_subagents(root, personal["repo_folder"], SID, ["agent-1"], cwd)
+    d = diagnose.diagnosis_dir(cfg, SID)
+    assert diagnose.main(["index", SID]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        f"INDEX: {d / 'index.tsv'}", f"SUMMARY: {d / 'summary.json'}",
+        "COUNTS: lines=2 turns=1 tool_calls=1 errors=0"]
+    assert diagnose.main(["index", SID, "--subagent", "agent-1"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == f"INDEX: {d / 'index-agent-1.tsv'}"
+    assert out[1] == f"SUMMARY: {d / 'summary-agent-1.json'}"
+    assert diagnose.main(["index", str(d / "x.jsonl")]) == 2
+    cap = capsys.readouterr()
+    assert cap.out == "" and cap.err.startswith("diagnose index: ")
+    with pytest.raises(SystemExit):
+        diagnose.main(["index", SID, "/some/path.jsonl", "extra"])
