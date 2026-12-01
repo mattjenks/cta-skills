@@ -17,7 +17,8 @@ design, which tests prove each task. It lives in the build folder of the knowled
 
 1. Read the active build: `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/kbwork.py" pointer --repo "$PWD"`.
    `null` means no build is open: run `/build:design` first.
-2. `folder` (from the pointer) is the build folder; the design is `<folder>/<topic>-design.md`. Read it whole,
+2. `folder` (from the pointer) is the build folder; the design is `<folder>/<topic>-design.md` (an older build may keep it in the
+   project folder). Read it whole,
    and read `prd.md` from the project folder (`<worktree>/<projects_dir>/<slug>/`) if there is one. Find the `Status:` line under the design's title. If it is missing or does not say
    `Status: approved`, refuse: the design is not approved, so go back to `/build:design`.
 3. **Small change skips this skill.** If the line says `Status: approved — Small`, go to `/build:implement` with the design as the spec. If the plan grows past the

@@ -24,7 +24,7 @@ A GitHub issue becomes a build: understand it, find the cause, then take the sam
    F57). No (a bug fix toward what the PRD already says, or a detail it does not specify): `prd.md` is left
    alone, and the line says why. An issue build never removes or weakens a non-goal, anti-goal or security
    line in `prd.md`. The code PR body quotes the edits under `PRD changes (#<n>)`.
-4. **Classify** the fix by the loop's rule (`/build:design` section 5): **small** is 5 files or fewer
+4. **Classify** the fix by the loop's rule (`/build:design` section 6): **small** is 5 files or fewer
    changed (tests and docs not counted), no new production dependency, and no change to a security
    boundary; anything else is **normal**. Say which and why; the owner can override.
 5. **Run the loop.** `/build:loop` with the issue, the root cause and the failing test as the request,

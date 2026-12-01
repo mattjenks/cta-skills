@@ -10,7 +10,7 @@ argument-hint: "[topic or request]"
 
 Find out what the owner wants and why before anything is built, then write it down. A normal change is approved by the owner; a small one is announced and goes on.
 Design documents live in the knowledge base, never in the code repo. Nothing is built, scaffolded or
-installed before the design is approved (a small change approves itself, see section 5).
+installed before the design is approved (a small change approves itself, see section 6).
 
 ## 1. Resolve the knowledge base
 
@@ -67,7 +67,8 @@ Cite requirement IDs ("Serves F12, F14") and do not restate them. A need the PRD
 `## Proposed requirements` section, one line each; the design never edits `prd.md`. `pr-notes.md` carries
 them to the PR, where the owner can add them with `/plan:prd`. The one exception (F55): a build from a
 GitHub issue writes a `## PRD impact` line, and when the answer is yes edits that line or row of `prd.md`
-in the worktree, citing `#<n>`, as `/build:fix-issue` says.
+in the worktree, citing `#<n>`, as `/build:fix-issue` says. It never removes or weakens a non-goal,
+anti-goal or security line.
 
 **Accepted gaps.** End the design with an `## Accepted gaps` section: what this change deliberately does not
 handle (inputs, attack routes, edge cases) and why that is good enough. Reviewers grade against it, so a

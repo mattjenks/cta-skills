@@ -861,3 +861,14 @@ def test_design_allows_the_issue_build_prd_edit():
     assert "## PRD impact" in text
     assert "#<n>" in text
     assert "committed with the design" in text
+
+
+def test_pr_and_plan_fall_back_to_older_builds():
+    for skill in ("pr", "plan"):
+        body = " ".join((SKILLS / skill / "SKILL.md").read_text().split())
+        assert "an older build may keep it in the project folder" in body
+
+
+def test_design_issue_prd_edit_never_weakens_guards():
+    body = " ".join((SKILLS / "design/SKILL.md").read_text().split())
+    assert "never removes or weakens a non-goal, anti-goal or security line" in body

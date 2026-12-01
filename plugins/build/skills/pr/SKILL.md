@@ -46,7 +46,7 @@ closes false positives; this skill never writes `false-positive` or `accepted-ri
    under `PRD changes (#<n>)`, so the owner sees what changed in the PRD.
 4. If the owner gives words in the session (an overrule or an accepted risk), record them verbatim in
    `<folder>/closures.md` (one section per `id`) and commit it.
-5. Add **Known gaps**, read from the design's `## Accepted gaps` (`<folder>/<topic>-design.md`), not from
+5. Add **Known gaps**, read from the design's `## Accepted gaps` (`<folder>/<topic>-design.md`; an older build may keep it in the project folder), not from
    `pr-notes.md`. List the gaps under `From the plan review` in their own heading, marked `not owner-approved`:
    a model added them and the owner has not seen them. Add **Proposed requirements** from `pr-notes.md`, for
    the owner to add with `/plan:prd`.
