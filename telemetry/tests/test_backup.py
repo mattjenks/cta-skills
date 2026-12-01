@@ -553,20 +553,53 @@ def test_inv_backup_missing_db_is_silent(dirs, monkeypatch, tmp_path):
 
 
 def test_inv_backup_during_write(tmp_path):
+    """Committed rows sit only in the -wal file, so a plain copy of inventory.db would miss them."""
     src = make_inv_db(tmp_path / "inventory.db")
     writer = sqlite3.connect(src, isolation_level=None)
+    writer.execute("PRAGMA journal_mode=WAL")
+    writer.execute("PRAGMA wal_autocheckpoint=0")
+    writer.execute("INSERT INTO t (v) VALUES ('in-wal-1')")
+    writer.execute("INSERT INTO t (v) VALUES ('in-wal-2')")
     writer.execute("BEGIN IMMEDIATE")
     writer.execute("INSERT INTO t (v) VALUES ('uncommitted')")
     dest = tmp_path / "inventory"
     try:
+        assert (tmp_path / "inventory.db-wal").stat().st_size > 0
+        plain = tmp_path / "plain.db"
+        shutil.copy2(src, plain)  # what a file copy would capture: the main file alone
+        conn = sqlite3.connect(plain)
+        assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 3
+        conn.close()
         assert backup_mod.backup_inventory(src, dest, DAY) is True
     finally:
         writer.execute("ROLLBACK")
         writer.close()
     conn = sqlite3.connect(dest / "inventory-2026-03-10.db")
-    assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 3
+    assert sorted(r[0] for r in conn.execute("SELECT v FROM t")) == ["in-wal-1", "in-wal-2", "r0", "r1", "r2"]
     assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     conn.close()
+
+
+def test_inv_backup_end_to_end_path(dirs, monkeypatch, tmp_path):
+    """main() finds the database from CTA_INVENTORY_DIR and writes it beside backup_dir, not inside it."""
+    src, _ = dirs
+    inv_dir = tmp_path / "inv-local"
+    inv_dir.mkdir()
+    make_inv_db(inv_dir / "inventory.db", rows=4)
+    monkeypatch.setenv("CTA_INVENTORY_DIR", str(inv_dir))
+    backup_dir = tmp_path / "CTA" / "telemetry"
+    monkeypatch.setattr(backup_mod, "configured_dest", lambda: backup_dir)
+    monkeypatch.setattr(backup_mod, "ARCHIVE", src)
+    run = FakeRun()
+    assert backup_mod.main(["--day", "2026-03-10"], run=run) == 0
+    assert run.calls == []
+    out = backup_dir.parent / "inventory" / "inventory-2026-03-10.db"
+    assert out.is_file()
+    conn = sqlite3.connect(out)
+    assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 4
+    conn.close()
+    assert not (backup_dir / "inventory").exists()
 
 
 def test_inv_backup_corrupt_fails_and_keeps_old(dirs, monkeypatch, tmp_path):
