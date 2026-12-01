@@ -882,6 +882,51 @@ def test_post_run_git_uses_attr_source(env, monkeypatch):
         assert any(re.fullmatch(r"--attr-source=[0-9a-f]{40}", x) for x in a), a
 
 
+def test_git_failure_after_nonce_is_refused_cleanly(env, monkeypatch, capsys):
+    monkeypatch.setattr(ablate_run, "session_costs", lambda cfg, at: [])
+    assert ablate_run.main([*_base(env), "--dry-run"]) == 0
+    nonce = _nonce(capsys.readouterr().out)
+    real = ablate_run.git
+
+    def flaky(args, cwd, check=True):
+        if args and args[0] == "show":
+            raise ablate_run.GitError(128, "fatal: secret-looking-path")
+        return real(args, cwd, check)
+
+    monkeypatch.setattr(ablate_run, "git", flaky)
+    rc = ablate_run.main([*_base(env), "--approved", nonce],
+                         agent=[sys.executable, str(env.fake)], plugin_root=env.plugin)
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "git failed (128)" in err and "git-errors.log" in err
+    assert "Traceback" not in err and "secret-looking-path" not in err
+    run_dir = next(p for p in (env.tmp / "reports" / "ablate").iterdir() if p.is_dir())
+    assert "secret-looking-path" in (run_dir / "git-errors.log").read_text()
+    assert len(env.worktree_lines()) == 1
+
+
+def test_git_failure_anywhere_in_main_exits_2(env, monkeypatch, capsys):
+    def boom(args, cwd, check=True):
+        raise ablate_run.GitError(1, "fatal: leaked")
+
+    monkeypatch.setattr(ablate_run, "_dirty", lambda root: boom([], root))
+    monkeypatch.setattr(ablate_run, "session_costs", lambda cfg, at: [])
+    assert ablate_run.main([*_base(env), "--dry-run"]) == 2
+    err = capsys.readouterr().err
+    assert "git failed (1)" in err and "leaked" not in err and "Traceback" not in err
+
+
+def test_refuses_old_git(env, monkeypatch, capsys):
+    monkeypatch.setattr(ablate_run, "_git_version_text", lambda: "git version 2.39.5")
+    assert _dry(env) == 2
+    assert "git 2.40 or newer is needed" in capsys.readouterr().err
+    monkeypatch.setattr(ablate_run, "_git_version_text", lambda: "git version 2.40.0")
+    monkeypatch.setattr(ablate_run, "session_costs", lambda cfg, at: [])
+    assert _dry(env) == 0
+    monkeypatch.setattr(ablate_run, "_git_version_text", lambda: "git version 2.51.0 (Apple Git-1)")
+    assert _dry(env) == 0
+
+
 def test_layer_snapshot_written(env):
     run_dir = env.run(plan_over=ONE, **ONE)
     layer = json.loads((run_dir / "layer.json").read_text())

@@ -524,8 +524,24 @@ def _check_params(runs: int, budget: float, timeout: int, jobs: int) -> None:
         raise Refused("timeout must be a positive number of seconds")
 
 
+MIN_GIT = (2, 40)  # `--attr-source`
+
+
+def _git_version_text() -> str:
+    return subprocess.run(["git", "--version"], capture_output=True, text=True,
+                          timeout=GIT_TIMEOUT).stdout
+
+
+def _check_git_version() -> None:
+    found = re.search(r"(\d+)\.(\d+)", _git_version_text())
+    if not found or (int(found[1]), int(found[2])) < MIN_GIT:
+        raise Refused("git 2.40 or newer is needed (the post-run git pins attributes with "
+                      "--attr-source)")
+
+
 def _prepare(cfg, repo: Path, task_file: Path, runs, budget, timeout, jobs):
     """The checks a dry run and a real run share. Returns (root, head, task_text, items, targets)."""
+    _check_git_version()
     _check_params(runs, budget, timeout, jobs)
     try:
         root = Path(git(["rev-parse", "--show-toplevel"], repo).strip()).resolve()
