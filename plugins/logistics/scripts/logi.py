@@ -363,6 +363,63 @@ def cmd_export(conn, a) -> dict:
     return {"dir": str(folder), "exported": counts}
 
 
+# ------------------------------------------------------------------ monitor
+
+def _hours(delta: timedelta) -> float:
+    return delta.total_seconds() / 3600
+
+
+def _flags(row, now: datetime, stale_after: timedelta) -> list[str]:
+    flags = []
+    status = row["status"]
+    if row["eta"] and status != "delivered" and _dt(row["eta"]).date() < now.date():
+        flags.append("late")
+    if status not in ("delivered", "returned"):
+        seen = row["last_event_at"] or row["created_at"]
+        if seen and now - _dt(seen) > stale_after:
+            flags.append("stale")
+    if status == "exception":
+        flags.append("exception")
+    return flags
+
+
+def _monitor_row(row, now: datetime, stale_after: timedelta) -> dict:
+    last = row["last_event_at"]
+    return {"uid": row["uid"], "recipient": row["recipient"], "store": row["store"],
+            "carrier": row["carrier"], "carrier_name": carriers.CARRIERS.get(row["carrier"]),
+            "tracking_number": row["tracking_number"], "url": _url(row), "status": row["status"],
+            "status_detail": row["status_detail"], "location": row["location"], "eta": row["eta"],
+            "eta_source": row["eta_source"], "delivered_at": row["delivered_at"], "last_event_at": last,
+            "age_hours": round(_hours(now - _dt(last)), 1) if last else None,
+            "flags": _flags(row, now, stale_after)}
+
+
+def cmd_monitor(conn, a) -> dict:
+    settings = logi_config.load()
+    now = _dt(_when(a.now, "now")) if a.now else datetime.now().replace(microsecond=0)
+    stale_after = timedelta(days=settings.stale_after_days)
+    window = timedelta(hours=settings.arrived_window_hours)
+    direction = None if a.direction == "all" else a.direction
+    numbers = {carriers.normalize(n) for n in a.number}
+    stores = {s.casefold() for s in a.store}
+    recipients = {r.casefold() for r in a.recipient}
+    found = conn.execute("SELECT * FROM shipment WHERE archived=0 AND (? IS NULL OR direction=?) ORDER BY id",
+                         (direction, direction)).fetchall()
+    keep = [r for r in found
+            if (not numbers or r["tracking_number"] in numbers)
+            and (not stores or (r["store"] or "").casefold() in stores)
+            and (not recipients or (r["recipient"] or "").casefold() in recipients)]
+    en_route = [r for r in keep if r["status"] not in ("delivered", "returned")]
+    en_route.sort(key=lambda r: r["last_event_at"] and _dt(r["last_event_at"]) or datetime.min, reverse=True)
+    en_route.sort(key=lambda r: (r["eta"] is None, _dt(r["eta"]) if r["eta"] else datetime.min))
+    arrived = [r for r in keep if r["status"] == "delivered" and r["delivered_at"]
+               and now - _dt(r["delivered_at"]) <= window]
+    arrived.sort(key=lambda r: _dt(r["delivered_at"]), reverse=True)
+    return {"now": now.isoformat(timespec="seconds"), "window_hours": settings.arrived_window_hours,
+            "en_route": [_monitor_row(r, now, stale_after) for r in en_route],
+            "arrived": [_monitor_row(r, now, stale_after) for r in arrived]}
+
+
 # ------------------------------------------------------------------ parser
 
 def build_parser() -> argparse.ArgumentParser:
@@ -437,6 +494,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("ref", help="a shipment ref or a tracking number")
     p.add_argument("--carrier", choices=CARRIER_CHOICES)
     p.set_defaults(fn=cmd_link)
+
+    # -- monitor
+    p = top.add_parser("monitor")
+    p.add_argument("--number", action="append", default=[])
+    p.add_argument("--store", action="append", default=[])
+    p.add_argument("--recipient", action="append", default=[])
+    p.add_argument("--direction", choices=(*DIRECTIONS, "all"), default="in")
+    p.add_argument("--now", help="ISO 8601 time to treat as now (tests)")
+    p.set_defaults(fn=cmd_monitor)
 
     # -- undo, query, export
     top.add_parser("undo").set_defaults(fn=cmd_undo)
