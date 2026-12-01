@@ -695,8 +695,8 @@ def test_retro_contents_and_event():
 
 def test_retro_reads_the_design_and_plan_from_the_folder():
     has("retro", r"<folder>/<topic>-design\.md|`<topic>-design\.md`", r"<topic>-plan\.md")
-    body = (SKILLS / "retro/SKILL.md").read_text()
-    assert "project folder" not in body.split("## 2.")[1].split("## 3.")[0].split("\n- the design")[0]
+    gather = (SKILLS / "retro/SKILL.md").read_text().split("## 2.")[1].split("## 3.")[0]
+    assert gather.count("project folder") == 1 and "older build" in gather
 
 
 def _only_negative_rating_lines(body: str) -> bool:

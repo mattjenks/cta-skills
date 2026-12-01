@@ -23,7 +23,7 @@ files, not memory. Model map: `../implement/references/models.md`.
 
 ## 2. Gather
 
-Read these from `<folder>` and the project folder:
+Read these from `<folder>`:
 
 - `progress.md`, the ledger: tasks, rounds and notes
 - `security.json`
