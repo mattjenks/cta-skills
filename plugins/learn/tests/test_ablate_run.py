@@ -662,11 +662,21 @@ def test_refuses_ancestor_rule_file(env):
     assert not env.log.exists()
 
 
-def test_run_dir_exists_refused(env):
+def test_approved_nonce_single_use(env):
     nonce = env.plan()
-    env.run(nonce=nonce)
+    run_dir = env.run(nonce=nonce)
+    assert (run_dir / "plan.json").is_file()
+    assert not (ablate_run.learn_config.ablate_dir(env.cfg) / "plan.json").exists()
     with pytest.raises(Refused):
-        env.run(nonce=nonce)
+        env.run(nonce=nonce, now=NOW + timedelta(seconds=2))
+    assert len(env.log_entries()) == 4
+
+
+def test_run_dir_exists_refused(env):
+    env.run(nonce=env.plan())
+    with pytest.raises(Refused) as e:
+        env.run(nonce=env.plan())
+    assert "already exists" in str(e.value)
     assert len(env.log_entries()) == 4
 
 

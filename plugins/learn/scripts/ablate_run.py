@@ -550,6 +550,13 @@ def run_ablation(cfg, repo: Path, task_file: Path, *, runs: int = DEFAULT_RUNS,
     except FileExistsError:
         raise Refused(f"{run_dir} already exists; wait a second and run again")
     run_dir.chmod(0o700)
+    try:
+        # The approval is spent here, before any worktree exists: a second run with the same nonce
+        # finds no plan.
+        os.replace(_plan_path(cfg), run_dir / "plan.json")
+    except OSError:
+        run_dir.rmdir()
+        raise Refused("no approved plan on disk; run --dry-run again and approve the plan it prints")
     task_copy = run_dir / "task.md"
     task_copy.write_text(task_text)
     (run_dir / "layer").mkdir(mode=0o700)
