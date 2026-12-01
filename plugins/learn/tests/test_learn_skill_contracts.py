@@ -435,3 +435,30 @@ def test_ablate_rubric_credits_source():
         credit = lines[1] if first.startswith("#") else first
     assert "coleam00/skills" in credit and "(MIT)" in credit
     assert len(RUBRIC.read_text().splitlines()) <= 300
+
+
+def test_ablation_grader_example_matches_ablate_grade(tmp_path):
+    import json
+    import ablate_grade
+
+    body = GRADER.read_text()
+    example = re.search(r"```\n(\{.*?\})\n```", body, re.S).group(1)
+    data = json.loads(example)
+    stem = "r1a2b3"
+    data["run"] = stem
+    path = tmp_path / f"{stem}.json"
+    path.write_text(json.dumps(data))
+    rows = ablate_grade._read_verdict_file(path, {stem}, {1})
+    assert [(r.run, r.rule) for r in rows] == [(stem, 1)]
+
+    verdict_words = set(re.findall(r"^\s+- `([^`]+)`:", body, re.M))
+    assert verdict_words == set(ablate_grade.VERDICTS)
+    step3 = body[body.index("3. Give each rule a basis"):body.index("4. Reply")]
+    basis_words = set(re.findall(r"`([^`]+)`", step3)) - verdict_words - {"new file mode"}
+    assert basis_words == set(ablate_grade.BASES)
+
+
+def test_ablation_grader_not_told_which_run_is_which():
+    body = GRADER.read_text()
+    assert not re.search(r"\barm\b", body, re.I)
+    assert "baseline" not in body.lower()
