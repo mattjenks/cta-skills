@@ -373,3 +373,25 @@ def test_kb_auditor_searches_only_the_scope_roots():
     body = AGENT.read_text()
     assert re.search(r"`roots`", body) and re.search(r"only (in|under) (those|the) roots", body, re.I)
     assert re.search(r"branch_changed[^.]*KB-relative", body, re.S)
+
+
+def test_kb_fix_maps_ledger_paths_into_the_worktree():
+    has("kb-fix", r"<worktree>/<KB-relative path>", r"never edit the live checkout",
+        r"locate the line by its text", r"line numbers can drift")
+
+
+def test_kb_fix_pr_names_the_repo():
+    has("kb-fix", r"git -C <worktree> remote get-url origin", r"gh pr create -R <owner/name>")
+
+
+@pytest.mark.parametrize("skill", ["kb-audit", "kb-fix"])
+def test_eval_settings_live_in_prompt_front_matter(skill):
+    for case in sorted((SKILLS / skill / "evals").iterdir()):
+        yaml = (case / "case.yaml").read_text()
+        for key in ("tags", "max_turns", "timeout_seconds", "allowed_tools"):
+            assert not re.search(rf"^{key}:", yaml, re.M), f"{case.name}: {key} belongs in prompt.md"
+        prompt = (case / "prompt.md").read_text()
+        assert prompt.startswith("---\n"), f"{case.name}: prompt.md needs a settings block"
+        block = prompt.split("---\n")[1]
+        for key in ("tags", "max_turns", "allowed_tools"):
+            assert re.search(rf"^{key}:", block, re.M), f"{case.name}: {key} missing from the block"

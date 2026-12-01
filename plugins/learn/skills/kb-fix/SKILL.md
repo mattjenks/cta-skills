@@ -40,7 +40,11 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/kb_audit.py" worktree
 ```
 
 It prints `WORKTREE: <path>`, a git worktree of the KB on branch `kb-fix/<date>`, made from the default
-branch. Edit KB files there only and never touch the live KB checkout. For each contradicted line, replace
+branch. Edit KB files there only and never touch the live KB checkout.
+
+The ledger's `file` values are live-checkout paths. Map each KB path to `<worktree>/<KB-relative path>` and
+never edit the live checkout. The fetch can move the lines, so locate the line by its text, not its number
+(line numbers can drift). For each contradicted line, replace
 it in place with the evidence's value, dated with the evidence's date, not today's. The old line survives
 in git and is quoted in the PR body. Show one summary per batch (lines replaced, files, the least obvious
 few), not a diff per line.
@@ -94,10 +98,11 @@ git -C <worktree> push -u origin kb-fix/<date>
 ```
 
 Write the PR body with the file tools to `<reports_dir>/kb-fix/<date>.body` (superseded lines quoted, one
-batch per heading, then the three counts below) and open it from that file:
+batch per heading, then the three counts below) and open it from that file. Name the repo: `<owner/name>` is the KB origin's, from
+`git -C <worktree> remote get-url origin`.
 
 ```
-gh pr create --head kb-fix/<date> --title "fix(kb): stale facts <date>" --body-file <reports_dir>/kb-fix/<date>.body
+gh pr create -R <owner/name> --head kb-fix/<date> --title "fix(kb): stale facts <date>" --body-file <reports_dir>/kb-fix/<date>.body
 ```
 
 Never put text quoted from a file in a shell command: commit messages and the PR body go through
