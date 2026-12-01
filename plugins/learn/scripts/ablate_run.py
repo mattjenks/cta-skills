@@ -605,8 +605,12 @@ def run_ablation(cfg, repo: Path, task_file: Path, *, runs: int = DEFAULT_RUNS,
     (run_dir / "layer").mkdir(mode=0o700)
     layer_rows = []
     for n, t in enumerate(targets, 1):
-        text = (t.source.read_text(encoding="utf-8", errors="replace") if t.source is not None
-                else git(["show", f"{head}:{t.path}"], root))
+        try:
+            text = (t.source.read_text(encoding="utf-8", errors="replace") if t.source is not None
+                    else git(["show", f"{head}:{t.path}"], root))
+        except GitError as exc:
+            _log_git_error(run_dir, f"snapshot L{n}", exc.stderr)
+            raise Refused(f"git failed ({exc.returncode}); see {run_dir}/git-errors.log")
         (run_dir / "layer" / f"L{n}.md").write_text(text)
         layer_rows.append({"id": f"L{n}", "path": t.path, "snapshot": f"layer/L{n}.md"})
     (run_dir / "layer.json").write_text(json.dumps(layer_rows, indent=2) + "\n")
@@ -693,6 +697,9 @@ def main(argv: list[str] | None = None, *, agent: list[str] | None = None,
             plugin_root=plugin_root, agent=agent)
     except Refused as exc:
         print(f"ablate_run: {exc}", file=sys.stderr)
+        return 2
+    except GitError as exc:
+        print(f"ablate_run: Refused: {exc}", file=sys.stderr)
         return 2
     return _report(run_dir)
 
