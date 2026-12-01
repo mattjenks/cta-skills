@@ -1566,3 +1566,11 @@ def test_diagnosis_dir_refuses_inside_any_git_repo(personal, tmp_path):
     cfg = make_cfg(personal["kb"], [personal["repo"]], reports_dir=tmp_path / "wt")
     with pytest.raises(diagnose.Refused, match="diagnosis folder must not be inside"):
         diagnose.diagnosis_dir(cfg, SID)
+
+
+def test_report_finding_text_is_markdown_escaped(personal, root, tmp_path, monkeypatch):
+    cfg, p, d = _rep_env(personal, root, tmp_path, monkeypatch)
+    put(d, "report-input.json", report_input())
+    put(d, "analyst-cost-time.json", analyst("cost-time", [finding("# Heading", f"{p.name}:1")]))
+    text, _, _ = run_report(cfg, d)
+    assert "- \\# Heading (" in text
