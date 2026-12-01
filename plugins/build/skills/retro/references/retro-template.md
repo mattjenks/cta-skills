@@ -32,9 +32,6 @@ Which gates stopped or blocked work: commit gate, scanner stop, dependency stop,
 
 ## Next time
 Two or three concrete changes to the process, skills or plan format.
-
-## Rating
-The owner's 1 to 5 and their line, or "declined".
 ```
 
 ## Event fields (`retro-fields.json`)
@@ -42,8 +39,8 @@ The owner's 1 to 5 and their line, or "declined".
 ```json
 {"slug": "app", "topic": "login", "size": "normal", "tasks": 4, "fix_rounds": 2,
  "findings_critical": 0, "findings_important": 1, "findings_minor": 3,
- "gates": ["secure", "dependency-stop"], "rating": 4}
+ "gates": ["secure", "dependency-stop"]}
 ```
 
 `size` is `small` or `normal`. Counts are non-negative integers; `fix_rounds` totals every task. `gates` lists
-the gates that fired (empty list for none). `rating` is 1 to 5, or `null` when the owner declined.
+the gates that fired (empty list for none). There is no rating: the retro never asks for one.

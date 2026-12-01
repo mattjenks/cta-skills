@@ -567,7 +567,7 @@ def test_review_pr_drafts_then_posts_after_confirmation():
         r"\.\./implement/references/models\.md")
 
 
-def test_retro_contents_rating_and_event():
+def test_retro_contents_and_event():
     has(
         "retro",
         r"retro\.md",
@@ -578,7 +578,6 @@ def test_retro_contents_rating_and_event():
         r"categor",
         r"fix rounds",
         r"gates",
-        r"1\s*(to|-|\u2013)\s*5",
         r"retro_event\.py",
         r"--file",
         r"exit 1|unreachable",
@@ -586,8 +585,32 @@ def test_retro_contents_rating_and_event():
     )
 
 
-def test_retro_rating_optional_and_data_is_fixed_fields():
-    has("retro", r"declin", r"empty", r"findings_critical", r"findings_important", r"findings_minor", r"fix_rounds")
+def _only_negative_rating_lines(body: str) -> bool:
+    """Every line that mentions a rating says there is none."""
+    return all(re.search(r"\bnever\b|\bno\b", line, re.I)
+               for line in body.splitlines() if re.search(r"rating", line, re.I))
+
+
+def test_retro_on_demand_never_asks_a_rating():
+    body = text("retro")
+    has("retro", r"when the owner asks|only on request", r"no other skill runs", r"never stops for input",
+        r"findings_critical", r"findings_important", r"findings_minor", r"fix_rounds")
+    assert "1 to 5" not in body and "1-5" not in body
+    assert _only_negative_rating_lines(body)
+    template = (SKILLS / "retro" / "references" / "retro-template.md").read_text()
+    assert "## Rating" not in template and '"rating"' not in template
+
+
+def test_retro_commits_after_merge_in_a_new_worktree():
+    has("retro", r"live knowledge-base checkout", r"worktree add", r"docs/<slug>-retro-<topic>", r"never push to the default")
+
+
+def test_loop_and_pr_never_run_retro():
+    for skill in ("loop", "pr"):
+        body = text(skill)
+        assert not re.search(r"^\s*\d+\.\s+`/build:retro`", body, re.M), skill
+        assert not re.search(r"point to\s+`/build:retro`", body), skill
+        assert _only_negative_rating_lines(body), skill
 
 
 def test_debug_root_cause_before_fix():
@@ -607,7 +630,7 @@ def test_fix_issue_chain():
 def test_loop_chain_and_announcements():
     body = text("loop")
     body = body[body.index("## 1. The chain"):]
-    found = [re.search(rf"/build:{s}\b", body) for s in ("prime", "design", "plan", "implement", "validate", "secure", "review", "pr", "retro")]
+    found = [re.search(rf"/build:{s}\b", body) for s in ("prime", "design", "plan", "implement", "validate", "secure", "review", "pr")]
     assert all(found), found
     order = [m.start() for m in found]
     assert order == sorted(order)

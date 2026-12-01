@@ -168,8 +168,7 @@ def _sections(r: Report) -> list[tuple[str, list[tuple]]]:
     b = r.builds or {}
     builds: list[tuple] = []
     if b.get("count"):
-        ratings = ", ".join(str(x) for x in b.get("ratings", [])) or "none"
-        builds.append(("p", f"{b['count']} builds this week. Ratings: {ratings}."))
+        builds.append(("p", f"{b['count']} builds this week."))
         for line in b.get("repeated", []):
             builds.append(("li", ["Came up more than once: " + line]))
     else:
@@ -536,7 +535,7 @@ def _wrong_lines(text: str) -> list[str]:
 
 
 def _builds(cfg, week: Week) -> dict:
-    result: dict = {"count": 0, "ratings": [], "repeated": []}
+    result: dict = {"count": 0, "repeated": []}
     if cfg.kb is None:
         return result
     base = cfg.kb / learn_config.cta_config.DEFAULT_PROJECTS_DIR
@@ -552,9 +551,6 @@ def _builds(cfg, week: Week) -> dict:
         except OSError:
             continue
         result["count"] += 1
-        rating = re.search(r"\*\*(\d)/5\*\*", text)
-        if rating:
-            result["ratings"].append(int(rating.group(1)))
         here = {l.lower(): l for l in _wrong_lines(text)}
         for key, original in here.items():
             seen.setdefault(key, [original, 0])[1] += 1

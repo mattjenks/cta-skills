@@ -33,7 +33,7 @@ def _report(**kw):
     base = dict(
         date="2026-11-23", status="green", headline="Nothing needs attention.", top=[],
         total_cost=None, total_prev_cost=None, recommendations=[], followups=[],
-        builds={"count": 0, "ratings": [], "repeated": []},
+        builds={"count": 0, "repeated": []},
         rot={k: [] for k in KINDS}, rot_totals={k: 0 for k in KINDS},
         health={"prometheus": "2026-11-22T10:00:00+00:00", "loki": None},
         errors=[], links={"grafana": "http://127.0.0.1:3000/d/cta-skills?from=1&to=2"})
@@ -124,7 +124,7 @@ def test_rot_without_id_renders_without_prefix():
 def test_from_json_loads_rot_without_ids():
     old = {"date": "2026-11-26", "status": "green", "headline": "x", "top": [], "total_cost": None,
            "total_prev_cost": None, "recommendations": [], "followups": [],
-           "builds": {"count": 0, "ratings": [], "repeated": []},
+           "builds": {"count": 0, "repeated": []},
            "rot": {"broken": [{"kind": "broken", "location": "a", "problem": "p", "fix": "f"}],
                    "stale": [], "permission": []},
            "rot_totals": {"broken": 1, "stale": 0, "permission": 0},
@@ -163,7 +163,7 @@ def test_html_escapes_names():
                                         problem=evil, why=evil, change=evil, measure=evil)],
         rot={"broken": [RotItem("broken", evil, evil, evil)], "stale": [], "permission": []},
         rot_totals={"broken": 1, "stale": 0, "permission": 0},
-        builds={"count": 1, "ratings": [4], "repeated": [evil]}, errors=[evil])
+        builds={"count": 1, "repeated": [evil]}, errors=[evil])
     html = report.render_html(r)
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
@@ -363,25 +363,24 @@ def test_followup_worse_is_amber(tmp_path, monkeypatch):
     assert r.followups[0].moved == "worse" and r.status == "amber"
 
 
-def _retro(tmp_path, name, rating, wrong):
+def _retro(tmp_path, name, wrong):
     path = tmp_path / "projects" / "cta" / "builds" / name / "retro.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     lines = "\n".join(f"- {w}" for w in wrong)
-    path.write_text(f"# Retro: {name}\n\n## What went wrong\n\n{lines}\n\n## Rating\n\n"
-                    f"**{rating}/5** (owner).\n")
+    path.write_text(f"# Retro: {name}\n\n## What went wrong\n\n{lines}\n")
 
 
 def test_builds_summarize_the_week(tmp_path, monkeypatch):
-    _retro(tmp_path, "2026-11-17-one", 4, ["The guard blocked a write", "Tests were slow"])
-    _retro(tmp_path, "2026-11-19-two", 3, ["The guard blocked a write"])
-    _retro(tmp_path, "2026-11-01-old", 1, ["The guard blocked a write"])
+    _retro(tmp_path, "2026-11-17-one", ["The guard blocked a write", "Tests were slow"])
+    _retro(tmp_path, "2026-11-19-two", ["The guard blocked a write"])
+    _retro(tmp_path, "2026-11-01-old", ["The guard blocked a write"])
     _stub(monkeypatch, _fresh_week())
     r = report.build(_cfg(tmp_path), END)
     assert r.builds["count"] == 2
-    assert sorted(r.builds["ratings"]) == [3, 4]
+    assert "ratings" not in r.builds
     assert r.builds["repeated"] == ["The guard blocked a write"]
     md = report.render_md(r)
-    assert "2 builds this week" in md
+    assert "2 builds this week" in md and "Ratings" not in md
 
 
 def test_draft_cli_writes_json(tmp_path, monkeypatch, capsys):

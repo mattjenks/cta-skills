@@ -10,7 +10,7 @@ import retro_event
 FIELDS = {
     "slug": "app", "topic": "login", "size": "normal", "tasks": 4, "fix_rounds": 2,
     "findings_critical": 0, "findings_important": 1, "findings_minor": 3,
-    "gates": ["secure", "validate"], "rating": 4,
+    "gates": ["secure", "validate"],
 }
 
 
@@ -31,17 +31,17 @@ def test_build_event_fields():
     assert a["findings_important"] == {"intValue": "1"}
     assert a["findings_minor"] == {"intValue": "3"}
     assert a["gates"] == {"stringValue": "secure,validate"}
-    assert a["rating"] == {"stringValue": "4"}
+    assert "rating" not in a
     assert rec["timeUnixNano"].isdigit()
 
 
-def test_rating_empty_when_declined_and_gates_string_kept():
-    _, a = attrs(retro_event.build_event({**FIELDS, "rating": None, "gates": "a,b"}))
-    assert a["rating"] == {"stringValue": ""}
+def test_old_rating_field_is_ignored_and_gates_string_kept():
+    _, a = attrs(retro_event.build_event({**FIELDS, "rating": 4, "gates": "a,b"}))
+    assert "rating" not in a
     assert a["gates"] == {"stringValue": "a,b"}
 
 
-@pytest.mark.parametrize("bad", [{"size": "huge"}, {"rating": 6}, {"rating": 0}, {"tasks": -1}, {"slug": ""}])
+@pytest.mark.parametrize("bad", [{"size": "huge"}, {"tasks": -1}, {"slug": ""}])
 def test_invalid_fields_rejected(bad):
     with pytest.raises(ValueError):
         retro_event.build_event({**FIELDS, **bad})

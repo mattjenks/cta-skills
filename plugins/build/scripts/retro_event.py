@@ -46,11 +46,6 @@ def build_event(fields: dict) -> dict:
         counts[key] = value
     gates = fields.get("gates") or []
     gates = gates if isinstance(gates, str) else ",".join(str(g) for g in gates)
-    rating = fields.get("rating")
-    if rating in (None, ""):
-        rating = ""
-    elif isinstance(rating, bool) or not isinstance(rating, int) or not 1 <= rating <= 5:
-        raise ValueError("rating must be 1 to 5 or empty")
     attributes = [
         _text("event.name", "cta.build"),
         _text("slug", fields["slug"]),
@@ -58,7 +53,6 @@ def build_event(fields: dict) -> dict:
         _text("size", fields["size"]),
         *(_int(k, v) for k, v in counts.items()),
         _text("gates", gates),
-        _text("rating", rating),
     ]
     return {"resourceLogs": [{
         "resource": {"attributes": [_text("service.name", "cta-build")]},

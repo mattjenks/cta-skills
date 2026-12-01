@@ -9,7 +9,7 @@ argument-hint: "[base-branch]"
 # PR
 
 The last step before the owner's merge. Two branches ship together: the code and the knowledge-base build
-branch (design, plan, ledger, security record, retro). Merges are the owner's; this skill never merges.
+branch (design, plan, ledger, security record). Merges are the owner's; this skill never merges.
 
 ## 0. Preconditions
 
@@ -75,5 +75,4 @@ closes false positives; this skill never writes `false-positive` or `accepted-ri
 
 Last, after both PRs are open: `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/kbwork.py" clear --repo "$PWD"`
 (`clear_pointer`). It leaves the commit gate in place while another worktree of the repo is still mid-build or
-the repo opted in permanently. If a PR failed to open, do not clear: the build is not finished. Then point to
-`/build:retro`.
+the repo opted in permanently. If a PR failed to open, do not clear: the build is not finished. Do not run or suggest `/build:retro`; the owner runs it when they want one.
