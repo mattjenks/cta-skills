@@ -9,6 +9,8 @@ quotes. `inv.py <command> --help` lists every option. These are the only command
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" report onhand
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" report spool '24'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" report low --below-g '150'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" report filament
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" report filament 'example-pla-green'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" report job-cost '2026-11-29-widget'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" report job-cost
 ```

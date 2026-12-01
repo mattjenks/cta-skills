@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 import re
@@ -36,7 +37,9 @@ FILAMENT_FIELDS = {  # CLI option -> filament column
     "material": "material", "line": "line", "color_name": "color_name", "color_code": "color_code",
     "color_hex": "color_hex", "diameter_mm": "diameter_mm", "net_weight_g": "net_weight_g",
     "form": "form", "abrasive": "abrasive", "has_rfid": "has_rfid", "printer_note": "printer_note",
+    "slug": "slug",
 }
+SLUG_PATTERN = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 
 
 class _Parser(argparse.ArgumentParser):
@@ -49,7 +52,7 @@ def _now() -> str:
 
 
 DATE_COLUMNS = frozenset({"at", "started_at", "finished_at", "ordered_on", "received_on", "opened_on",
-                          "emptied_on", "return_by"})
+                          "emptied_on", "return_by", "expected_on"})
 
 
 def _when(text, what: str = "time"):
@@ -114,16 +117,34 @@ def cmd_org_list(conn, a) -> dict:
     return {"orgs": [dict(r) for r in conn.execute("SELECT * FROM org ORDER BY name")]}
 
 
+def _slugify(*parts) -> str:
+    words = re.sub(r"[^a-z0-9]+", "-", " ".join(p for p in parts if p).lower()).strip("-")
+    return words
+
+
+def _check_slug(slug: str, proposal: str = "") -> str:
+    if not isinstance(slug, str) or not SLUG_PATTERN.fullmatch(slug):
+        hint = f"; try --slug {proposal}" if proposal else ""
+        raise InvError(f"slug must be lowercase words joined by hyphens (sunlu-pla-black): {slug!r}{hint}")
+    return slug
+
+
 def cmd_product_add(conn, a) -> dict:
     manufacturer = _ref(conn, "org", a.manufacturer)[0] if a.manufacturer else None
+    if a.kind == "filament":
+        if a.material is None:
+            raise InvError("a filament product needs --material")
+        maker = conn.execute("SELECT name FROM org WHERE id=?", (manufacturer,)).fetchone() if manufacturer else None
+        proposal = _slugify(maker[0] if maker else None, a.material, a.line, a.color_name)
+        if a.slug is None:
+            raise InvError(f"a filament needs --slug (lowercase words joined by hyphens); proposed: {proposal}")
+        _check_slug(a.slug, proposal)
     values = {"kind": a.kind, "name": a.name, "manufacturer_id": manufacturer, "sku": a.sku,
               "product_url": a.url, "unit": a.unit, "notes": a.notes}
     product_id = inv_db.write(conn, "product", "insert", values)
     out = _row(conn, "product", product_id)
     fields = {col: getattr(a, opt) for opt, col in FILAMENT_FIELDS.items() if getattr(a, opt) is not None}
     if a.kind == "filament":
-        if "material" not in fields:
-            raise InvError("a filament product needs --material")
         fields["product_id"] = product_id
         out["filament"] = _row(conn, "filament", inv_db.write(conn, "filament", "insert", fields))
     elif fields:
@@ -199,6 +220,19 @@ def cmd_spool_weigh(conn, a) -> dict:
 
 # ------------------------------------------------------------------ stock
 
+def _maintenance(conn, arg: str) -> int:
+    """A maintenance event has no label: it is named by its row id or its uid."""
+    if arg.isdigit():
+        row = conn.execute("SELECT id FROM maintenance WHERE id=?", (int(arg),)).fetchone()
+        if row is None:
+            raise InvError(f"no maintenance with id {arg}")
+        return row[0]
+    table, row_id, _ = inv_db.resolve(conn, arg)
+    if table != "maintenance":
+        raise InvError(f"{arg!r} is a {table}, not a maintenance event")
+    return row_id
+
+
 def _stock_move(conn, a, reason: str, sign: int) -> dict:
     product_id, _ = _ref(conn, "product", a.product)
     qty = _non_negative(a.qty, "quantity")
@@ -206,6 +240,8 @@ def _stock_move(conn, a, reason: str, sign: int) -> dict:
         raise InvError("quantity must be more than zero")
     values = {"product_id": product_id, "at": _when(a.at, "--at") or _now(), "qty": sign * qty, "reason": reason,
               "is_estimate": int(a.estimate), "source": a.source, "notes": a.notes}
+    if getattr(a, "maintenance", None) is not None:
+        values["maintenance_id"] = _maintenance(conn, a.maintenance)
     return _row(conn, "stock_move", inv_db.write(conn, "stock_move", "insert", values))
 
 
@@ -258,7 +294,8 @@ def _int(text: str, what: str, minimum: int = 0) -> int:
 
 def cmd_order_add(conn, a) -> dict:
     values: dict[str, Any] = {"label": a.label, "order_number": a.order_number, "ordered_on": _when(a.ordered_on, "--ordered-on"),
-                              "received_on": _when(a.received_on, "--received-on"), "payment_note": a.payment_note,
+                              "received_on": _when(a.received_on, "--received-on"),
+                              "expected_on": _when(a.expected_on, "--expected-on"), "payment_note": a.payment_note,
                               "return_by": _when(a.return_by, "--return-by"), "source": a.source, "notes": a.notes}
     if a.vendor:
         values["vendor_id"] = _ref(conn, "org", a.vendor)[0]
@@ -324,12 +361,24 @@ def cmd_printer_add(conn, a) -> dict:
     values = {"label": a.label, "model": a.model, "notes": a.notes}
     if a.nozzle_mm is not None:
         values["nozzle_mm"] = _non_negative(a.nozzle_mm, "nozzle size")
+    if a.product:
+        values["product_id"] = _ref(conn, "product", a.product)[0]
+    if a.order_line:
+        line_id = _line_ref(conn, a.order_line)
+        line_product = conn.execute("SELECT product_id FROM order_line WHERE id=?", (line_id,)).fetchone()[0]
+        if "product_id" in values and values["product_id"] != line_product:
+            raise InvError("that order line is for a different product")
+        values["order_line_id"] = line_id
+        values.setdefault("product_id", line_product)
     values = {k: v for k, v in values.items() if v is not None}
     return _row(conn, "printer", inv_db.write(conn, "printer", "insert", values))
 
 
 def cmd_printer_list(conn, a) -> dict:
-    return {"printers": [dict(r) for r in conn.execute("SELECT * FROM printer ORDER BY id")]}
+    sql = ("SELECT p.*, pr.name AS product, l.list_unit AS list_cents, l.paid AS paid_cents FROM printer p "
+           "LEFT JOIN product pr ON pr.id = p.product_id LEFT JOIN order_line l ON l.id = p.order_line_id "
+           "ORDER BY p.id")
+    return {"printers": [dict(r) for r in conn.execute(sql)]}
 
 
 def _ams(conn, arg: str) -> int:
@@ -386,13 +435,17 @@ def _job_values(conn, a) -> dict:
     return values
 
 
+def _give_job_a_time(values: dict) -> None:
+    """An undated job would be skipped by v_spool_remaining (its time is NULL), hiding its usage."""
+    if not values.get("started_at") and not values.get("finished_at"):
+        values["started_at" if values.get("status") == "printing" else "finished_at"] = _now()
+
+
 def cmd_job_add(conn, a) -> dict:
     values = _job_values(conn, a)
     values["label"] = a.label
     values["source"] = a.source
-    if not values.get("started_at") and not values.get("finished_at"):
-        # An undated job would be skipped by v_spool_remaining (its time is NULL), hiding its usage.
-        values["started_at" if values.get("status") == "printing" else "finished_at"] = _now()
+    _give_job_a_time(values)
     return _row(conn, "print_job", inv_db.write(conn, "print_job", "insert", values))
 
 
@@ -406,8 +459,8 @@ def cmd_job_update(conn, a) -> dict:
 def cmd_job_show(conn, a) -> dict:
     job_id, uid = _ref(conn, "job", a.job)
     usage = [dict(r) for r in conn.execute(
-        "SELECT u.*, s.label AS spool FROM usage u JOIN spool s ON s.id = u.spool_id "
-        "WHERE u.job_id=? ORDER BY u.id", (job_id,))]
+        "SELECT u.*, s.label AS spool, f.slug AS filament FROM usage u JOIN filament f ON f.id = u.filament_id "
+        "LEFT JOIN spool s ON s.id = u.spool_id WHERE u.job_id=? ORDER BY u.id", (job_id,))]
     return {"job": _row(conn, "print_job", job_id), "usage": usage, "links": _links(conn, uid)}
 
 
@@ -417,12 +470,32 @@ def cmd_job_list(conn, a) -> dict:
     return {"jobs": [dict(r) for r in conn.execute(sql, (a.status, a.status))]}
 
 
+def _fill_filament(conn, values: dict) -> None:
+    """Usage names a filament. A spool alone fills it in; both must agree."""
+    spool_id, filament_id = values.get("spool_id"), values.get("filament_id")
+    if spool_id is None and filament_id is None:
+        raise InvError("usage needs --filament or --spool")
+    if spool_id is None:
+        return
+    row = conn.execute("SELECT f.id FROM spool s JOIN filament f ON f.product_id = s.product_id WHERE s.id=?",
+                       (spool_id,)).fetchone()
+    if row is None:
+        raise InvError("that spool has no filament; name one with --filament")
+    if filament_id is not None and filament_id != row[0]:
+        raise InvError("the spool is not a spool of that filament")
+    values["filament_id"] = row[0]
+
+
 def cmd_usage_add(conn, a) -> dict:
     job_id, _ = _ref(conn, "job", a.job)
-    spool_id, _ = _ref(conn, "spool", a.spool)
-    values: dict[str, Any] = {"job_id": job_id, "spool_id": spool_id,
+    values: dict[str, Any] = {"job_id": job_id,
                               "grams": _non_negative(a.grams, "grams"), "confidence": a.confidence,
                               "is_estimate": int(a.estimate), "source": a.source, "notes": a.notes}
+    if a.spool:
+        values["spool_id"] = _ref(conn, "spool", a.spool)[0]
+    if a.filament:
+        values["filament_id"] = _ref(conn, "filament", a.filament)[0]
+    _fill_filament(conn, values)
     if a.plate is not None:
         values["plate_no"] = _int(a.plate, "plate", 1)
     if a.slot is not None:
@@ -441,6 +514,10 @@ def cmd_maintenance_add(conn, a) -> dict:
                               "lesson_ref": a.lesson_ref}
     if a.job:
         values["job_id"] = _ref(conn, "job", a.job)[0]
+    values["tasks"] = a.tasks
+    for opt, col in (("hands_on_min", "hands_on_minutes"), ("machine_min", "machine_minutes")):
+        if getattr(a, opt) is not None:
+            values[col] = _non_negative(getattr(a, opt), "--" + opt.replace("_", "-"))
     values = {k: v for k, v in values.items() if v is not None}
     return _row(conn, "maintenance", inv_db.write(conn, "maintenance", "insert", values))
 
@@ -448,7 +525,13 @@ def cmd_maintenance_add(conn, a) -> dict:
 def cmd_maintenance_list(conn, a) -> dict:
     sql = ("SELECT m.*, p.label AS printer FROM maintenance m JOIN printer p ON p.id = m.printer_id "
            "WHERE (? IS NULL OR p.label = ?) ORDER BY m.at, m.id")
-    return {"maintenance": [dict(r) for r in conn.execute(sql, (a.printer, a.printer))]}
+    out = []
+    for r in conn.execute(sql, (a.printer, a.printer)).fetchall():
+        parts = conn.execute(
+            "SELECT p.name AS product, -SUM(s.qty) AS qty FROM stock_move s JOIN product p ON p.id = s.product_id "
+            "WHERE s.maintenance_id=? GROUP BY p.id ORDER BY p.name", (r["id"],))
+        out.append({**dict(r), "parts": [{"product": x["product"], "qty": _tidy(x["qty"])} for x in parts]})
+    return {"maintenance": out}
 
 
 # ------------------------------------------------------------------ undo, edit, delete, show, link
@@ -461,16 +544,40 @@ def _target(conn, ref: str) -> tuple[str, int, str]:
     return inv_db.resolve(conn, ref)
 
 
+def _coerce(field: str, declared: str | None, text: str):
+    """The text of --set as the column's declared type: INTEGER an int, REAL a finite float, else text."""
+    if declared == "INTEGER":
+        if not re.fullmatch(r"[+-]?\d+", text.strip()):
+            raise InvError(f"{field} must be a whole number: {text!r}")
+        return int(text)
+    if declared == "REAL":
+        try:
+            number = float(text)
+        except ValueError:
+            raise InvError(f"{field} must be a number: {text!r}") from None
+        if number != number or number in (float("inf"), float("-inf")):
+            raise InvError(f"{field} must be a finite number: {text!r}")
+        return number
+    return text
+
+
 def cmd_edit(conn, a) -> dict:
     table, row_id, _ = _target(conn, a.ref)
+    types = {r[0]: r[1] for r in conn.execute("SELECT name, type FROM pragma_table_info(?)", (table,))}
     values: dict[str, Any] = {}
     for item in a.set:
         field, sep, value = item.partition("=")
         if not sep or not field:
             raise InvError(f"--set needs field=value: {item!r}")
-        values[field] = value if value != "" else None
+        values[field] = _coerce(field, types.get(field), value) if value != "" else None
         if field in DATE_COLUMNS:
             values[field] = _when(values[field], field)
+        if table == "filament" and field == "slug":
+            _check_slug(values[field])
+    if table == "print_job" and ("started_at" in values or "finished_at" in values):
+        merged = {**_row(conn, table, row_id), **values}
+        if not merged["started_at"] and not merged["finished_at"]:
+            raise InvError("a job keeps a time: set started_at or finished_at instead of clearing both")
     inv_db.write(conn, table, "update", values, row_id)
     return {"table": table, "row": _row(conn, table, row_id)}
 
@@ -535,9 +642,17 @@ def cmd_report_low(conn, a) -> dict:
 
 def cmd_report_job_cost(conn, a) -> dict:
     job_id = _ref(conn, "job", a.job)[0] if a.job else None
-    rows = conn.execute("SELECT job_id, label, filament_cents FROM v_job_cost "
+    rows = conn.execute("SELECT job_id, label, filament_cents, unpriced_g FROM v_job_cost "
                         "WHERE (? IS NULL OR job_id = ?) ORDER BY job_id", (job_id, job_id))
-    return {"jobs": [dict(r) for r in rows]}
+    return {"jobs": [{**dict(r), "unpriced_g": _grams(r["unpriced_g"])} for r in rows]}
+
+
+def cmd_report_filament(conn, a) -> dict:
+    filament_id = _ref(conn, "filament", a.filament)[0] if a.filament else None
+    rows = conn.execute("SELECT filament_id, slug, on_hand_g FROM v_filament_on_hand "
+                        "WHERE (? IS NULL OR filament_id = ?) ORDER BY slug, filament_id",
+                        (filament_id, filament_id))
+    return {"filaments": [{**dict(r), "on_hand_g": _grams(r["on_hand_g"])} for r in rows]}
 
 
 def cmd_report_spool(conn, a) -> dict:
@@ -589,10 +704,10 @@ IMPORT_TABLES = {
     "orders": ("purchase_order", {"vendor": ("org", "vendor_id")}),
     "spools": ("spool", {"product": ("product", "product_id"), "order_line": ("order_line", "order_line_id")}),
     "weighings": ("weighing", {"spool": ("spool", "spool_id")}),
-    "printers": ("printer", {}),
+    "printers": ("printer", {"product": ("product", "product_id"), "order_line": ("order_line", "order_line_id")}),
     "jobs": ("print_job", {"printer": ("printer", "printer_id")}),
     "usage": ("usage", {"job": ("job", "job_id"), "spool": ("spool", "spool_id"),
-                        "ams": ("ams", "ams_unit_id")}),
+                        "filament": ("filament", "filament_id"), "ams": ("ams", "ams_unit_id")}),
     "stock_moves": ("stock_move", {"product": ("product", "product_id"),
                                    "order_line": ("order_line", "order_line_id"), "job": ("job", "job_id")}),
     "maintenance": ("maintenance", {"printer": ("printer", "printer_id"), "job": ("job", "job_id")}),
@@ -670,15 +785,21 @@ def _import_nested(conn, rec: dict, key: str, table: str, refs: dict, parent: di
                 raise InvError("must be an object")
             values = _import_values(conn, table, item, refs)
             values.update(parent)
+            if table == "filament":
+                _check_slug(values.get("slug") or "")
             inv_db._write(conn, table, "insert", values, allow_uid=True)
         except InvError as exc:
-            raise InvError(key if key == "filament" else f"{key}[{i}]" + f": {exc}") from None
+            raise InvError((key if key == "filament" else f"{key}[{i}]") + f": {exc}") from None
 
 
 def _import_record(conn, section: str, rec: dict) -> None:
     table, refs = IMPORT_TABLES[section]
     nested = {"products": ("filament",), "orders": ("lines",)}.get(section, ())
     values = _import_values(conn, table, rec, refs, nested)
+    if table == "print_job":
+        _give_job_a_time(values)
+    elif table == "usage":
+        _fill_filament(conn, values)
     row_id = inv_db._write(conn, table, "insert", values, allow_uid=True)
     if section == "products":
         _import_nested(conn, rec, "filament", "filament", {}, {"product_id": row_id})
@@ -700,7 +821,8 @@ def _import_link(conn, rec: dict) -> None:
 
 def cmd_import(conn, a) -> dict:
     try:
-        data = json.loads(Path(a.file).read_text(encoding="utf-8"))
+        raw = Path(a.file).read_bytes()
+        data = json.loads(raw.decode("utf-8"))
     except (OSError, UnicodeDecodeError) as exc:
         raise InvError(f"cannot read {a.file}: {exc}") from None
     except json.JSONDecodeError as exc:
@@ -710,6 +832,9 @@ def cmd_import(conn, a) -> dict:
     unknown = [k for k in data if k not in IMPORT_TABLES and k != "links"]
     if unknown:
         raise InvError(f"unknown section {unknown[0]!r} (one of {', '.join([*IMPORT_TABLES, 'links'])})")
+    digest = hashlib.sha256(raw).hexdigest()
+    if conn.execute("SELECT 1 FROM import_run WHERE sha256=?", (digest,)).fetchone():
+        raise InvError(f"already imported: {Path(a.file).name} has the same contents as an earlier import")
     counts: dict[str, int] = {}
     for section in (*IMPORT_TABLES, "links"):  # dependency order
         items = data.get(section)
@@ -730,6 +855,7 @@ def cmd_import(conn, a) -> dict:
                 who = f" ({name} {rec[name]!r})" if name else ""
                 raise InvError(f"import {section}[{i}]{who}: {exc}") from None
         counts[section] = len(items)
+    inv_db.write(conn, "import_run", "insert", {"sha256": digest, "file_name": Path(a.file).name})
     return {"imported": counts}
 
 
@@ -861,6 +987,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("qty")
         if name == "use":
             p.add_argument("--reason", choices=("used", "lost"), default="used")
+            p.add_argument("--maintenance", help="the maintenance event these parts went into: its id or uid")
         _common_fact(p)
         p.set_defaults(fn=fn)
     stock.add_parser("list").set_defaults(fn=cmd_stock_list)
@@ -869,7 +996,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = order.add_parser("add")
     p.add_argument("--label", required=True)
     p.add_argument("--vendor", help="an org name or ref")
-    for opt in ("order_number", "ordered_on", "received_on", "payment_note", "return_by"):
+    for opt in ("order_number", "ordered_on", "received_on", "expected_on", "payment_note", "return_by"):
         p.add_argument("--" + opt.replace("_", "-"), dest=opt)
     for opt in ("list_total", "tax", "shipping", "discount", "paid_total"):
         p.add_argument("--" + opt.replace("_", "-"), dest=opt, help="$18.99, or ~$18.99 for an estimate")
@@ -896,6 +1023,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--label", required=True)
     p.add_argument("--model")
     p.add_argument("--nozzle-mm", dest="nozzle_mm")
+    p.add_argument("--product", help="the equipment product it is: a name or ref")
+    p.add_argument("--order-line", dest="order_line", help="the order line it was bought on: <order label>:<n> or a uid")
     p.add_argument("--notes")
     p.set_defaults(fn=cmd_printer_add)
     printer.add_parser("list").set_defaults(fn=cmd_printer_list)
@@ -940,7 +1069,8 @@ def build_parser() -> argparse.ArgumentParser:
     usage = group("usage")
     p = usage.add_parser("add")
     p.add_argument("--job", required=True, help="a job label or ref")
-    p.add_argument("--spool", required=True, help="a spool label or ref")
+    p.add_argument("--filament", help="a filament slug or ref")
+    p.add_argument("--spool", help="a spool label or ref; alone, it names the filament too")
     p.add_argument("--grams", required=True)
     p.add_argument("--plate")
     p.add_argument("--ams", help="an ams unit id or uid")
@@ -957,6 +1087,9 @@ def build_parser() -> argparse.ArgumentParser:
                    choices=("calibrate", "oil", "nozzle_change", "clean", "repair", "other"))
     p.add_argument("--job", help="the print that prompted it")
     p.add_argument("--lesson-ref", dest="lesson_ref")
+    p.add_argument("--tasks", help="what was done, comma separated")
+    p.add_argument("--hands-on-min", dest="hands_on_min", help="minutes of your own time")
+    p.add_argument("--machine-min", dest="machine_min", help="minutes the machine ran or was down")
     p.add_argument("--at")
     p.add_argument("--source", choices=SOURCES, default="hand")
     p.add_argument("--notes")
@@ -999,6 +1132,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = report.add_parser("spool")
     p.add_argument("spool")
     p.set_defaults(fn=cmd_report_spool)
+    p = report.add_parser("filament")
+    p.add_argument("filament", nargs="?", help="a filament slug or ref; default every filament")
+    p.set_defaults(fn=cmd_report_filament)
 
     p = top.add_parser("query")
     p.add_argument("sql", help="one SELECT or WITH statement; read-only")

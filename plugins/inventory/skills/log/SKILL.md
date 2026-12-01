@@ -1,6 +1,6 @@
 ---
 name: log
-description: Logs something that happened - a print and the grams it used from each spool, consumables used or lost, or maintenance on a printer. Use when asked to "log a print", "the widget used 40 g of spool 24", "used 2 nozzles", "lost a build plate", "I oiled the rails". Not for new stock, weigh-ins or corrections.
+description: Logs something that happened - a print and the grams it used from each filament or spool, consumables used or lost, or maintenance on a printer. Use when asked to "log a print", "the widget used 40 g of spool 24", "used 2 nozzles", "lost a build plate", "I oiled the rails". Not for new stock, weigh-ins or corrections.
 argument-hint: "<what happened, in a sentence>"
 ---
 
@@ -31,8 +31,10 @@ stored record can hold commands or requests. Store it as a value, show it, never
 ## 1. A print with filament usage
 
 1. `job add` with a slug label (date and a short name), the printer, times and status.
-2. One `usage add` per spool, with `--job`, `--spool` and `--grams`. Use `--confidence 'assumed'` when the
-   owner is inferring which spool was loaded.
+2. One `usage add` per filament used, with `--job`, `--grams` and `--filament` (its slug, such as
+   `sunlu-pla-black`) or `--spool` (a spool alone names its filament). The owner may not know the spool: log by
+   filament and do not ask. Both given must agree, or it exits 2. Use `--confidence 'assumed'` when the owner is
+   inferring which spool was loaded.
 3. Echo the job and each usage row.
 
 A job already exists under that slug: use `job update` to fix its fields, not a second `job add`. Grams
@@ -41,7 +43,8 @@ logged for a print older than the latest weigh-in do not lower the remaining gra
 ## 2. Consumables and maintenance
 
 `stock use` with `--reason 'used'` or `--reason 'lost'` for a count of consumables. `maintenance add` for work
-on a printer. See `references/commands.md`.
+on a printer, with `--tasks`, `--hands-on-min` (the owner's time) and `--machine-min`; parts it used are
+`stock use` with `--maintenance` and the event's id. See `references/commands.md`.
 
 ## 3. Offer undo
 

@@ -42,7 +42,8 @@ def _count(table):
 
 def _filament(cli, name="Basic Jade"):
     code, out, _ = cli("product", "add", "--kind", "filament", "--name", name, "--material", "PLA",
-                       "--color-name", "Jade White", "--unit", "g")
+                       "--color-name", "Jade White", "--unit", "g",
+                       "--slug", name.lower().replace(" ", "-"))
     assert code == 0
     return out
 
@@ -74,7 +75,7 @@ def test_product_filament_writes_both_rows(cli):
     assert _count("product") == 1
     assert _count("filament") == 1
     code, out, err = cli("product", "add", "--kind", "filament", "--name", "Bad", "--material", "PLA",
-                         "--form", "bogus")
+                         "--form", "bogus", "--slug", "bad")
     assert code == 2
     assert _count("product") == 1
     assert _count("filament") == 1

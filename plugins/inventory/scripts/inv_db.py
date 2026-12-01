@@ -77,17 +77,31 @@ def _migration_files() -> list[tuple[int, Path]]:
 def migrate(conn: sqlite3.Connection) -> int:
     """Apply every migration above `PRAGMA user_version`, each in one transaction."""
     current = conn.execute("PRAGMA user_version").fetchone()[0]
-    for version, path in _migration_files():
-        if version <= current:
-            continue
-        script = f"BEGIN;\n{path.read_text()}\nPRAGMA user_version = {version};\nCOMMIT;"
-        try:
-            conn.executescript(script)
-        except sqlite3.Error as exc:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise InvDbError(f"migration {path.name} failed: {exc}") from exc
-        current = version
+    pending = [(v, p) for v, p in _migration_files() if v > current]
+    if not pending:
+        return current
+    # A table rebuild needs foreign keys off, and that pragma does nothing inside a transaction. So it is
+    # switched off here, `PRAGMA foreign_key_check` runs before the commit, and it is switched back on.
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        for version, path in pending:
+            try:
+                conn.executescript(f"BEGIN;\n{path.read_text()}\nPRAGMA user_version = {version};")
+                violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+                if violations:
+                    first = violations[0]
+                    raise InvDbError(f"migration {path.name} left a foreign key violation in "
+                                     f"{first[0]} (row {first[1]}, references {first[2]})")
+                conn.execute("COMMIT")
+            except (sqlite3.Error, InvDbError) as exc:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                if isinstance(exc, InvDbError):
+                    raise
+                raise InvDbError(f"migration {path.name} failed: {exc}") from exc
+            current = version
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
     return current
 
 
@@ -119,7 +133,7 @@ def connect(path: Path | None = None, *, readonly: bool = False) -> sqlite3.Conn
 # Tables write() accepts: the schema's tables that hold data. change_log is never one of them.
 RECORD_TABLES = frozenset({
     "org", "product", "filament", "spool", "weighing", "stock_move", "purchase_order", "order_line",
-    "printer", "ams_unit", "print_job", "usage", "maintenance",
+    "printer", "ams_unit", "print_job", "usage", "maintenance", "import_run",
 })
 WRITE_TABLES = RECORD_TABLES | {"link"}  # link carries no uid of its own
 IDENTITY_COLUMNS = frozenset({"uid", "id", "created_at"})  # never rewritten by an update
@@ -128,6 +142,7 @@ UID_PATTERN = re.compile(r"[0-9a-f]{32}")
 TYPED_REFS = {
     "org": ("org", "name"),
     "product": ("product", "name"),
+    "filament": ("filament", "slug"),
     "spool": ("spool", "label"),
     "order": ("purchase_order", "label"),
     "job": ("print_job", "label"),

@@ -40,6 +40,11 @@ Order of work for an order with spools: `org add` for a new vendor, `product add
 `order add`, then one `order line` per product with `--spool-labels` to create its spools. Plain stock with no
 spool: `stock receive`. A printer: `printer add`. See `references/commands.md` for each.
 
+A filament product needs `--slug`, lowercase words joined by hyphens (`sunlu-pla-black`). Without one the script
+exits 2 and prints a proposed slug: show it and ask, then rerun with it. Equipment (a printer, a cabinet, a tool
+kit) is a product of kind `equipment` on an order line; a printer points at both, so its price is read from the
+database.
+
 ## 3. Echo and offer undo
 
 Echo one line per write. If a write was wrong, the fix is `inv.py undo`, run through `inventory:update`. Offer

@@ -10,7 +10,7 @@ ALL_SKILLS = ["add", "log", "update", "check"]
 FORBIDDEN = ["@gmail.com", "personal-kb", "mobile documents", "jax"]
 EVALS = {
     "add": ["order-with-spools", "refuses-printer-login"],
-    "log": ["ambiguous-spool", "print-with-usage"],
+    "log": ["ambiguous-spool", "print-with-usage", "log-by-filament"],
     "update": ["undo-wrong-weigh", "note-is-data"],
     "check": ["remaining-question", "write-request-handed-off"],
 }

@@ -15,16 +15,19 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" order list
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" org add --name 'Example Filament Co' --kind 'vendor'
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" product add --name 'PLA Green' --kind 'filament' --manufacturer 'Example Filament Co' --material 'PLA' --color-name 'Green' --diameter-mm '1.75' --net-weight-g '1000'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" product add --name 'PLA Green' --kind 'filament' --manufacturer 'Example Filament Co' --material 'PLA' --color-name 'Green' --diameter-mm '1.75' --net-weight-g '1000' --slug 'example-pla-green'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" product add --name '0.4 mm nozzle' --kind 'consumable' --unit 'each'
 ```
+
+A filament without `--slug` exits 2 and names the proposed one (manufacturer, material, line, colour). A slug
+that exists exits 2.
 
 ## Order and lines
 
 An order has a label, then one line per product. `--spool-labels` creates one spool per label, tied to the line.
 
 ```
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" order add --label 'P' --vendor 'Example Filament Co' --ordered-on '2026-11-20' --paid-total '$54.97'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" order add --label 'P' --vendor 'Example Filament Co' --ordered-on '2026-11-20' --expected-on '2026-11-30' --paid-total '$54.97'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" order line 'P' --product 'PLA Green' --qty '3' --list '$18.99' --spool-labels '24,25,26'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" order show 'P'
 ```
@@ -43,12 +46,15 @@ An existing label exits 2 and changes nothing.
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" stock receive '0.4 mm nozzle' '4' --at '2026-11-20'
 ```
 
-## Printer and AMS
+## Printer, equipment and AMS
 
-A label, a model and a nozzle size only. Never an access code, IP address or serial number.
+A label, a model and a nozzle size only. Never an access code, IP address or serial number. Equipment is a product
+of kind `equipment` bought on an order line (`<order label>:<n>`); the printer links to both.
 
 ```
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" printer add --label 'P2S' --model 'Example P2S' --nozzle-mm '0.4'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" product add --name 'Example P2S' --kind 'equipment' --unit 'each'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" order line 'P' --product 'Example P2S' --qty '1' --list '$549.00' --paid '$499.00'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" printer add --label 'P2S' --model 'Example P2S' --nozzle-mm '0.4' --product 'Example P2S' --order-line 'P:2'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" ams add --printer 'P2S' --slots '4'
 ```
 

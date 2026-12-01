@@ -30,7 +30,7 @@ def _query(sql, params=()):
 
 def _product(cli, name="Basic Jade"):
     code, out, err = cli("product", "add", "--kind", "filament", "--name", name, "--material", "PLA",
-                         "--unit", "g")
+                         "--unit", "g", "--slug", name.lower().replace(" ", "-"))
     assert code == 0, err
     return out
 
@@ -48,7 +48,7 @@ def _job(cli, label="2026-11-29-widget", *extra):
 
 
 def _spool(cli, label="1"):
-    code, out, err = cli("spool", "add", "--label", label)
+    code, out, err = cli("spool", "add", "--label", label, "--product", "Basic Jade")
     assert code == 0, err
     return out
 
@@ -163,6 +163,7 @@ def test_job_undo(cli):
 # ------------------------------------------------------------------ usage
 
 def test_usage_add_and_show(cli):
+    _product(cli)
     _printer(cli)
     cli("ams", "add", "--printer", "P2S", "--slots", "4")
     _spool(cli, "7")
@@ -180,6 +181,7 @@ def test_usage_add_and_show(cli):
 
 
 def test_usage_needs_existing_job_and_spool(cli):
+    _product(cli)
     _spool(cli, "7")
     _job(cli, "j1")
     code, _, _ = cli("usage", "add", "--job", "nope", "--spool", "7", "--grams", "5")
@@ -192,6 +194,7 @@ def test_usage_needs_existing_job_and_spool(cli):
 
 
 def test_usage_confidence_enum(cli):
+    _product(cli)
     _spool(cli, "7")
     _job(cli, "j1")
     for value in ("confirmed", "assumed", "unknown"):

@@ -41,7 +41,7 @@ def ok(cli, *argv):
 
 def _filament(cli, name="Basic Jade", net="1000"):
     return ok(cli, "product", "add", "--kind", "filament", "--name", name, "--material", "PLA",
-              "--unit", "g", "--net-weight-g", net)
+              "--unit", "g", "--net-weight-g", net, "--slug", name.lower().replace(" ", "-"))
 
 
 def _spool(cli, label="1", product="Basic Jade"):
@@ -127,7 +127,8 @@ def test_job_cost(cli):
     _usage(cli, "j1", "1", "264.6")
     assert ok(cli, "report", "spool", "1")["spool"]["cents_per_kg"] == 1529
     jobs = ok(cli, "report", "job-cost", "j1")["jobs"]
-    assert jobs == [{"job_id": jobs[0]["job_id"], "label": "j1", "filament_cents": 405}]
+    assert jobs == [{"job_id": jobs[0]["job_id"], "label": "j1", "filament_cents": 405,
+                              "unpriced_g": 0}]
     assert [j["label"] for j in ok(cli, "report", "job-cost")["jobs"]] == ["j1"]
     code, _, err = cli("report", "job-cost", "nope")
     assert code == 2 and "nope" in err["error"]
@@ -199,7 +200,7 @@ def _small_import():
     return {
         "orgs": [{"name": "Acme"}],
         "products": [{"name": "Basic Jade", "kind": "filament", "unit": "g", "manufacturer": "Acme",
-                      "filament": {"material": "PLA", "net_weight_g": 1000}}],
+                      "filament": {"material": "PLA", "net_weight_g": 1000, "slug": "basic-jade"}}],
         "spools": [{"label": "1", "product": "Basic Jade"}, {"label": "2", "product": "Basic Jade"},
                    {"label": "3", "product": "Basic Jade"}],
     }
@@ -210,7 +211,7 @@ def test_import_all_sections(cli, tmp_path):
     data = {
         "orgs": [{"name": "Acme", "kind": "both", "uid": uid}],
         "products": [{"name": "Basic Jade", "kind": "filament", "unit": "g", "manufacturer": "Acme",
-                      "filament": {"material": "PLA", "net_weight_g": 1000}},
+                      "filament": {"material": "PLA", "net_weight_g": 1000, "slug": "basic-jade"}},
                      {"name": "Glue", "kind": "consumable"}],
         "orders": [{"label": "P", "vendor": "org:Acme", "list_total": 1529,
                     "lines": [{"product": "Basic Jade", "qty": 1, "list_unit": 1529}]}],
@@ -230,7 +231,7 @@ def test_import_all_sections(cli, tmp_path):
     assert _query("SELECT order_line_id FROM spool")[0]["order_line_id"] is not None
     assert ok(cli, "report", "job-cost", "j1")["jobs"][0]["filament_cents"] == 405
     assert _count("link") == 1
-    assert _query("SELECT count(*) AS n FROM record")[0]["n"] == 13
+    assert _query("SELECT count(*) AS n FROM record")[0]["n"] == 14  # 13 rows and the import_run
 
 
 def test_import_all_or_nothing(cli, tmp_path):
@@ -248,7 +249,7 @@ def test_import_twice_exits_2(cli, tmp_path):
     ok(cli, "import", path)
     before = (_count("spool"), _count("record"), _count("change_log"))
     code, _, err = cli("import", path)
-    assert code == 2 and "orgs[0]" in err["error"]
+    assert code == 2 and "already imported" in err["error"]
     assert (_count("spool"), _count("record"), _count("change_log")) == before
 
 
@@ -373,7 +374,7 @@ def test_job_update_and_edit_check_times(cli):
 
 def test_import_bad_date_exits_2(cli, tmp_path):
     data = {"products": [{"name": "Basic Jade", "kind": "filament", "unit": "g",
-                          "filament": {"material": "PLA", "net_weight_g": 1000}}],
+                          "filament": {"material": "PLA", "net_weight_g": 1000, "slug": "basic-jade"}}],
             "spools": [{"label": "1", "product": "Basic Jade"}],
             "weighings": [{"spool": "1", "at": "yesterday", "remaining_g": 1000}]}
     code, _, err = cli("import", _write_json(tmp_path, data))

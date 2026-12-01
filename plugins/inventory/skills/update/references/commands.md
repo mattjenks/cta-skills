@@ -38,7 +38,8 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" edit 'order:P' --set 'pai
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" edit 'spool:24' --set 'notes=bought on sale'
 ```
 
-Money fields on `edit` are integer cents. Prefer the typed commands above when one exists.
+Money fields on `edit` are integer cents. A whole-number column takes digits only and a decimal column a
+number; anything else exits 2. A filament's `slug` stays lowercase words joined by hyphens. Prefer the typed commands above when one exists.
 
 ## Delete
 
