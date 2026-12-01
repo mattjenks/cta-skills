@@ -228,3 +228,8 @@ def decisions_path(cfg: LearnConfig) -> Path:
 def ledger_paths(cfg: LearnConfig) -> tuple[Path, Path]:
     """The kb audit ledger: (json, markdown) in the local reports folder."""
     return local_dir(cfg) / "kb-audit.json", local_dir(cfg) / "kb-audit.md"
+
+
+def drift_ledger_paths(cfg: LearnConfig) -> tuple[Path, Path]:
+    """The rules drift ledger: (json, markdown) in the local reports folder."""
+    return local_dir(cfg) / "rules-drift.json", local_dir(cfg) / "rules-drift.md"

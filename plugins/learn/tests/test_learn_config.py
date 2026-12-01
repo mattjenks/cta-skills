@@ -161,3 +161,9 @@ context = ["{notes_file}"]
 def test_ledger_paths(tmp_path):
     cfg = LearnConfig(kb=None, reports_dir=tmp_path / "local")
     assert learn_config.ledger_paths(cfg) == (tmp_path / "local" / "kb-audit.json", tmp_path / "local" / "kb-audit.md")
+
+
+def test_drift_ledger_paths(tmp_path):
+    cfg = LearnConfig(kb=None, reports_dir=tmp_path / "local")
+    assert learn_config.drift_ledger_paths(cfg) == (tmp_path / "local" / "rules-drift.json",
+                                                    tmp_path / "local" / "rules-drift.md")
