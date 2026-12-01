@@ -157,6 +157,19 @@ def _folder_matches(folder: str, p: Path) -> bool:
     return False
 
 
+def _cwd_is_root_or_worktree(cwd: Path, p: Path) -> bool:
+    """True only for the personal root itself or a direct child of <root>/.claude/worktrees/."""
+    for q in {p, p.resolve()}:
+        if cwd == q or cwd.parent == q / ".claude" / "worktrees":
+            return True
+    try:
+        real = cwd.resolve()
+    except (OSError, RuntimeError):
+        return False
+    r = p.resolve()
+    return real == r or real.parent == r / ".claude" / "worktrees"
+
+
 def _first_cwd(path: Path) -> str | None:
     for line in iter_lines(path, MAX_LINE):
         if line.number > FIRST_RECORDS:
@@ -221,7 +234,7 @@ def check_transcript(path: Path, cfg, projects_root: Path | None = None) -> Tran
     cwd_path = Path(cwd)
     if not cwd_path.is_absolute() or ".." in cwd_path.parts or encode_project(cwd_path) != folder:
         raise Refused(_NOT_PERSONAL)
-    if not any(cwd_path.is_relative_to(q) for p in matched for q in {p, p.resolve()}):
+    if not any(_cwd_is_root_or_worktree(cwd_path, p) for p in matched):
         raise Refused(_NOT_PERSONAL)
     return Transcript(path, sid, sid, stem, sub)
 

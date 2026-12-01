@@ -167,6 +167,22 @@ def test_worktree_folder_allowed(personal, root):
     assert diagnose.check_transcript(p, personal["cfg"]).session_id == SID
 
 
+def test_cwd_below_worktree_refused(personal, root):
+    wt = personal["repo"] / ".claude" / "worktrees" / "a" / "vendor" / "work"
+    wt.mkdir(parents=True)
+    p = make_session(root, encode_project(wt), SID, [rec("user", cwd=str(wt))])
+    with pytest.raises(diagnose.Refused, match="not a personal session"):
+        diagnose.check_transcript(p, personal["cfg"])
+
+
+def test_cwd_in_subfolder_of_root_refused(personal, root):
+    sub = personal["repo"] / "sub"
+    sub.mkdir()
+    p = make_session(root, encode_project(sub), SID, [rec("user", cwd=str(sub))])
+    with pytest.raises(diagnose.Refused, match="not a personal session"):
+        diagnose.check_transcript(p, personal["cfg"])
+
+
 # ---- the personal gate ----
 
 def test_refuses_non_personal_folder(personal, root, tmp_path):

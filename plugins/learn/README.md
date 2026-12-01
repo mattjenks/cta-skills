@@ -52,7 +52,7 @@ Output goes to `<reports_dir>/diagnoses/<session-id>/`: `index.tsv`, `summary.js
 sit inside the KB or a repo: it is refused there, because slices copy raw bodies, secrets included.
 
 The diagnosis is attended, local only and read-only on `~/.claude/projects`; session files are never modified.
-Sessions outside the personal repos are refused, and the refusal names no folder and no working directory. Missing
+Sessions outside the personal repos, and sessions started in a subfolder, are refused, and the refusal names no folder and no working directory. Missing
 telemetry is stated as "not available", never as zero. Cost numbers come from the last 30 days of telemetry, so
 an older session shows none. Near-duplicate repeats are not detected; only repeats of the same call are counted.
 
