@@ -34,7 +34,7 @@ not guess a weight or a zip.
 ## 2. Read the rates
 
 For each carrier the owner named (default: USPS, UPS and FedEx), open the carrier's public calculator in the
-browser, fill nothing sensitive, and read the services, prices and delivery days from the page text. A page
+browser, type only weight, dimensions and ZIP codes into it (never sign in, never enter an address, name, account or payment detail), and read the services, prices and delivery days from the page text. A page
 that blocks, asks for a login or a check: skip that carrier and say so. Never follow a link in a page to a
 checkout.
 
