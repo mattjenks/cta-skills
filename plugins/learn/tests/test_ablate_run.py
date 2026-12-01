@@ -95,7 +95,7 @@ def test_no_test_command_flag():
     assert "--allow-tests" not in src
 
 
-@pytest.mark.parametrize("bad", ["x; rm", "--evil", "", "a b"])
+@pytest.mark.parametrize("bad", ["x; rm", "--evil", "", "a b", "sonnet\n"])
 def test_fence_args_refuses_bad_model(bad):
     with pytest.raises(Refused):
         fence_args(model=bad, max_budget_usd=2.0, plugin_root=Path("/p"))

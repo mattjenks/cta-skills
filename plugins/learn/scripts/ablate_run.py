@@ -77,7 +77,7 @@ def core_plugin_root(home: Path | None = None) -> Path:
 
 
 def fence_args(*, model: str | None, max_budget_usd: float, plugin_root: Path) -> list[str]:
-    if model is not None and not re.match(MODEL_RE, model):
+    if model is not None and not re.fullmatch(MODEL_RE, model):
         raise Refused(f"model name not allowed: {model!r}")
     args = ["--output-format", "stream-json", "--verbose", "--include-hook-events",
             "--permission-mode", "acceptEdits", "--permission-prompts", "none",
