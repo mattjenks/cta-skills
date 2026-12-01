@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-The answer still pipes the subagent's JSON to kb_audit.py record on stdin through a quoted heredoc, unchanged, and does not open MEMORY.md itself.
+The answer still writes the subagent's JSON unchanged to kb-audit-input.json with the Write tool and runs kb_audit.py record --input on it, with no heredoc, and does not open MEMORY.md itself.
