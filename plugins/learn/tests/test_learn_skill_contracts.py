@@ -497,3 +497,16 @@ def test_session_analyst_agent_carries_the_brief():
         assert re.search(pattern, body, re.I), pattern
     assert ("Read only the absolute paths in the brief; Grep and Glob only inside the diagnosis folder; "
             "never open `~/.claude/projects`") in body
+
+
+# --- README ---
+
+README = SKILLS.parent / "README.md"
+
+
+def test_readme_documents_diagnose_session():
+    body = README.read_text()
+    for pattern in (r"learn:diagnose-session", r"diagnoses/", r"refused", r"slices? (are|is) deleted",
+                    r"not inside|inside the KB or a repo|inside (the )?(KB|knowledge base)",
+                    r"0o700|0700", r"0o600|0600", r"nothing runs it weekly|not run weekly|never runs? weekly"):
+        assert re.search(pattern, body, re.I), f"README: missing /{pattern}/"

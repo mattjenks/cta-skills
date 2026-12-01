@@ -30,8 +30,33 @@ performed, and records your decision on each recommendation in it.
 | `learn:schedule` | Creates or updates the desktop scheduled task `cta-weekly-report`, Mondays 07:00 local time, which runs `learn:kb-audit`, then `learn:report`, then `learn:deliver`. Safe to run again. |
 | `learn:kb-audit` | Checks the knowledge base and always-loaded memory for state facts that stopped being true. Each claim is filed as confirmed, contradicted or unsupported in the ledger. It reads only, and the reading happens in a subagent that has no shell and no write tools. |
 | `learn:kb-fix` | Attended. Works through the audit's findings in batches: replaces contradicted lines in a KB worktree and opens a pull request, and asks about unsupported claims. It edits auto-memory only on your yes in chat. Never runs from the weekly task. |
+| `learn:diagnose-session` | Attended. Explains why one of your personal sessions went slow, cost a lot, repeated itself or went wrong, with a cited `report.md`. Reports only; it never fixes. |
 
 `learn:report`, `learn:deliver` and `learn:decide` write only to the local reports folder and run no git. `learn:decide` files a GitHub issue on accept and logs every decision locally; it opens no pull request. `learn:kb-audit` writes only the ledger. `learn:kb-fix` opens a pull request for the KB changes and writes auto-memory only on your yes.
+
+## Session diagnosis
+
+`learn:diagnose-session` answers one question about one of your personal sessions: why it was slow, why it cost
+a lot, why it repeated work, or why it went wrong. It starts from your question. A vague complaint gets one
+question to scope it; with no one to ask, it stops and writes the question down.
+
+The flow runs scripts that hold no message bodies, then read-only analysts. `diagnose.py` builds a body-free
+index and per-session telemetry, cuts the slices the analysts need, and writes the cited report. Five dimensions
+can run: `cost-time`, `repeated-work`, `stumbles`, `plan-adherence` (only with a plan or ledger you name) and
+`skill-timeline`. Each analyst is `learn:session-analyst`, which has Read, Grep and Glob only, no Bash and no
+write tools.
+
+Output goes to `<reports_dir>/diagnoses/<session-id>/`: `index.tsv`, `summary.json`, `telemetry.json`, the
+`analyst-<dimension>.json` replies, and `report.md`. Slices are raw excerpts, and the slices are deleted once the report is written: `report` removes the
+`slices/` folder after `report.md` exists. The folder is private: directories are 0o700 and files 0o600. The folder cannot
+sit inside the KB or a repo: it is refused there, because slices copy raw bodies, secrets included.
+
+The diagnosis is attended, local only and read-only on `~/.claude/projects`; session files are never modified.
+Sessions outside the personal repos are refused, and the refusal names no folder and no working directory. Missing
+telemetry is stated as "not available", never as zero. Cost numbers come from the last 30 days of telemetry, so
+an older session shows none. Near-duplicate repeats are not detected; only repeats of the same call are counted.
+
+Nothing runs it weekly. It is not part of the weekly task; it runs only when you invoke it.
 
 ## KB audit
 
