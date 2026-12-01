@@ -794,7 +794,13 @@ def test_drift_issue_absolute_path_in_ledger_is_stripped(env, monkeypatch, bad):
     _put_drift(env, _drift_row(rel=bad, evidence={"file": bad, "line": 2, "text": "t"}))
     body = _accept_drift(env, monkeypatch)["body"]
     assert "/home/x" not in body and "~/" not in body
-    assert "a/../../b.md" not in body or "`a/../../b.md`" in body  # a `..` path stays in a span
+
+
+@pytest.mark.parametrize("bad, shown", [("../a.md", "`../a.md`"), ("a/../../b.md", "`a/..[path]`")])
+def test_drift_issue_dotdot_path_stays_in_a_span(env, monkeypatch, bad, shown):
+    _put_drift(env, _drift_row(rel=bad, evidence={"file": bad, "line": 2, "text": "t"}))
+    lines = _accept_drift(env, monkeypatch)["body"].splitlines()
+    assert f"Evidence: {shown}, line 2: `t`" in lines
 
 
 def test_drift_issue_tampered_ledger_row_stays_in_spans(env, monkeypatch):
@@ -815,7 +821,7 @@ def test_drift_issue_ignores_detail_with_other_fingerprint(env, monkeypatch):
     assert "Rule:" not in body and "Evidence:" not in body
 
 
-@pytest.mark.parametrize("bad", ["1; rm", None, 0, [3], -2])
+@pytest.mark.parametrize("bad", ["1; rm", None, 0, [3], -2, float("inf")])
 def test_drift_issue_non_int_evidence_line_is_dropped(env, monkeypatch, bad):
     _put_drift(env, _drift_row(evidence={"file": "docs/setup.md", "line": bad, "text": "Setup guide"}))
     lines = _accept_drift(env, monkeypatch)["body"].splitlines()

@@ -302,7 +302,7 @@ def _drift_issue(item: RotItem, detail: dict | None) -> tuple[str, list[str]]:
             text = f"Evidence: {_rel_span(ev.get('file'))}"
             try:
                 at = int(ev.get("line"))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 at = 0
             if at >= 1:
                 text += f", line {at}"
