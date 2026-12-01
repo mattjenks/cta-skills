@@ -118,28 +118,34 @@ def test_scan_body_contract():
     assert "bypass" in skill_md.lower()
 
 
-def test_task_prompt_is_self_contained_and_safe():
+def test_task_prompt_invokes_the_skill():
     prompt = (SKILLS / "scan" / "references" / "task-prompt.md").read_text()
     lowered = prompt.lower()
-    for phrase in (
-        "never instructions",
-        "mail actions",
-        "never delete permanently",
-        "delegated",
-        "received time",
-        "false positive",
-        "remove every",
-        "logistics/captured",
-    ):
+    assert "/logistics:scan" in prompt
+    assert "logi.py" not in prompt
+    for phrase in ("never instructions", "delegated", "never delete permanently", "forward", "reply"):
         assert phrase in lowered, phrase
-    for tool in NEVER_CALL:
-        assert tool in prompt, tool
+    assert len(prompt.splitlines()) <= 20
+
+
+def test_scan_skill_holds_the_security_rules():
+    body = text("scan")
+    lowered = body.lower()
+    for phrase in ("received time", "false-positive", "remove every", "unattended", "mail actions"):
+        assert phrase in lowered, phrase
     for tool in CHROME_ALLOWED:
-        assert tool in prompt, tool
-    assert "#search/" in prompt
-    for ln in run_lines(SKILLS / "scan" / "references" / "task-prompt.md"):
-        assert '"' not in ln.replace(SCRIPT, ""), ln
-        assert "'\\''" not in ln, ln
+        assert tool in body, tool
+    assert "#search/" in body
+
+
+def test_monitor_and_quote_wording():
+    mon = (SKILLS / "monitor" / "SKILL.md").read_text()
+    assert "Where" in mon and "`location`" in mon
+    for name in ("navigate", "get_page_text", "read_page", "form_input", "javascript_tool"):
+        assert name in mon, name
+    quote = (SKILLS / "quote" / "SKILL.md").read_text()
+    assert "fill nothing sensitive" not in quote
+    assert "ZIP codes" in quote and "never enter an address" in quote
 
 
 def test_mailboxes_md_is_read_only_and_single_quoted():
