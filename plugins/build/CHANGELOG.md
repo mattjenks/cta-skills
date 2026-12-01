@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.0](https://github.com/mattjenks/cta-skills/compare/build-v1.2.0...build-v1.3.0) (2026-12-01)
+
+
+### Features
+
+* **build:** retro runs only on request and never asks for a rating ([3492bad](https://github.com/mattjenks/cta-skills/commit/3492bad1df8e0eea83e08e7f735c2853a2912e62))
+* **build:** retro runs only on request and never asks for a rating ([9e816ec](https://github.com/mattjenks/cta-skills/commit/9e816ec376af8bbd9164a73d80eae12ee23fec6c))
+
 ## [1.2.0](https://github.com/mattjenks/cta-skills/compare/build-v1.1.0...build-v1.2.0) (2026-11-26)
 
 
