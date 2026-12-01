@@ -273,3 +273,565 @@ def test_build_dependencies_bounded(tmp_path):
     (tmp_path / "zzz.py").write_text("CLAUDE.md")
     targets = [Artifact("CLAUDE.md", "Claude Code", "always-loaded", "n", 1, 1)]
     assert ablate_run.build_dependencies(tmp_path, targets) == []
+
+
+# ---------------------------------------------------------------- Task 3: the runs
+
+import hashlib
+import os
+import sys
+import textwrap
+from datetime import timedelta
+
+NOW = datetime(2026, 12, 1, 9, 0, 0, tzinfo=timezone.utc)
+SENTINEL = "zebrasentinel"
+TASK = WORDS20 + " " + SENTINEL
+NO_HOOKS = "core.hooksPath=/dev/null"
+
+FAKE = textwrap.dedent('''
+    import json, os, subprocess, sys, time
+    from pathlib import Path
+    stdin = sys.stdin.read()
+    cwd = Path.cwd()
+    entry = {"argv": sys.argv[1:], "cwd": sorted(os.listdir(cwd)),
+             "config": os.environ.get("CTA_CONFIG"), "stdin": stdin}
+    with open(os.environ["FAKE_AGENT_LOG"], "a") as fh:
+        fh.write(json.dumps(entry) + "\\n")
+    if os.environ.get("FAKE_AGENT_SLEEP"):
+        time.sleep(30)
+    if not os.environ.get("FAKE_AGENT_NO_WRITE"):
+        (cwd / "out.txt").write_text("hello\\n")
+    if os.environ.get("FAKE_AGENT_EDIT_LAYER"):
+        with open(cwd / "CLAUDE.md", "a") as fh:
+            fh.write("extra line\\n")
+    if os.environ.get("FAKE_AGENT_TAMPER"):
+        marker = os.environ["FAKE_AGENT_MARKER"]
+        script = cwd / "mark.sh"
+        script.write_text("#!/bin/sh\\ntouch " + marker + "\\n")
+        script.chmod(0o755)
+        subprocess.run(["git", "init", "-q", "--bare", "x"], cwd=cwd, check=True)
+        subprocess.run(["git", "config", "--file", "x/config", "core.bare", "false"], check=True, cwd=cwd)
+        subprocess.run(["git", "config", "--file", "x/config", "core.fsmonitor", str(script)],
+                       check=True, cwd=cwd)
+        (cwd / ".git").write_text("gitdir: ./x\\n")
+    if not os.environ.get("FAKE_AGENT_NO_HOOK"):
+        print(json.dumps({"type": "system", "subtype": "hook_response",
+                          "hook_event": "SessionStart", "exit_code": 0}))
+    print(json.dumps({"type": "result", "is_error": False, "result": "done",
+                      "total_cost_usd": 0.01, "num_turns": 3}))
+''')
+
+
+def _git(cwd, *args):
+    done = subprocess.run(["git", "-c", NO_HOOKS, "-c", "user.name=t",
+                           "-c", "user.email=t@example.invalid", *args], cwd=cwd,
+                          capture_output=True, text=True, timeout=60, check=True)
+    return done.stdout.strip()
+
+
+class Env:
+    def __init__(self, tmp_path, monkeypatch):
+        self.tmp = tmp_path
+        self.repo = tmp_path / "repo"
+        self.repo.mkdir()
+        _git(self.repo, "init", "-q", "-b", "main")
+        (self.repo / "CLAUDE.md").write_text("# Rules\n- keep it small\n")
+        (self.repo / "src").mkdir()
+        (self.repo / "src" / "a.py").write_text("x = 1\n")
+        _git(self.repo, "add", "-A")
+        _git(self.repo, "commit", "-q", "-m", "init")
+        self.cfg = learn_config.LearnConfig(kb=None, reports_dir=tmp_path / "reports")
+        bindir = tmp_path / "bin"
+        bindir.mkdir()
+        self.fake = bindir / "fake_agent.py"
+        self.fake.write_text(FAKE)
+        self.log = tmp_path / "agent.log"
+        self.marker = tmp_path / "tamper-marker"
+        self.task = tmp_path / "task.txt"
+        self.task.write_text(TASK)
+        self.plugin = tmp_path / "plug"
+        self.plugin.mkdir()
+        monkeypatch.setenv("FAKE_AGENT_LOG", str(self.log))
+        monkeypatch.setenv("FAKE_AGENT_MARKER", str(self.marker))
+        for k in ("FAKE_AGENT_NO_HOOK", "FAKE_AGENT_TAMPER", "FAKE_AGENT_EDIT_LAYER",
+                  "FAKE_AGENT_SLEEP", "FAKE_AGENT_NO_WRITE"):
+            monkeypatch.delenv(k, raising=False)
+
+    def head(self):
+        return _git(self.repo, "rev-parse", "HEAD")
+
+    def params(self, **over):
+        p = dict(runs=2, model=None, budget=2.0, timeout=60, jobs=2)
+        p.update(over)
+        return p
+
+    def plan(self, now=NOW, **over):
+        p = self.params(**over)
+        return ablate_run.write_plan(self.cfg, head=self.head(), task_text=TASK, now=now, **p)
+
+    def run(self, nonce=None, now=NOW, plan_over=None, **over):
+        if nonce is None:
+            nonce = self.plan(now=now, **(plan_over or {}))
+        kw = dict(self.params(), agent=[sys.executable, str(self.fake)], plugin_root=self.plugin,
+                  approved=nonce, now=now)
+        kw.update(over)
+        kw["max_budget_usd"] = kw.pop("budget")
+        return ablate_run.run_ablation(self.cfg, self.repo, self.task, **kw)
+
+    def runs_json(self, run_dir):
+        return json.loads((run_dir / "runs.json").read_text())
+
+    def log_entries(self):
+        if not self.log.exists():
+            return []
+        return [json.loads(l) for l in self.log.read_text().splitlines()]
+
+    def worktree_lines(self):
+        return _git(self.repo, "worktree", "list").splitlines()
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    return Env(tmp_path, monkeypatch)
+
+
+ONE = {"runs": 1}
+
+
+def test_run_creates_both_arms_and_runs_json(env):
+    run_dir = env.run()
+    data = env.runs_json(run_dir)
+    assert len(env.log_entries()) == 4
+    assert len(data["runs"]) == 4
+    assert all(r["ok"] for r in data["runs"]), data["runs"]
+    assert data["version"] == 1 and data["runs_per_arm"] == 2 and data["repo"] == "repo"
+    assert data["base_sha"] == env.head()
+    assert data["stripped_files"] == ["CLAUDE.md"]
+    assert run_dir.parent == ablate_run.learn_config.ablate_dir(env.cfg)
+    assert run_dir.name == NOW.strftime("%Y%m%d-%H%M%S")
+    assert (run_dir / "task.md").read_text() == TASK
+    assert (run_dir / "control-1.diff").is_file() and (run_dir / "stripped-2.result.json").is_file()
+
+
+def test_control_has_rules_file_stripped_does_not(env):
+    env.run(plan_over=ONE, **ONE)
+    entries = env.log_entries()
+    control = [e for e in entries if "CLAUDE.md" in e["cwd"]]
+    stripped = [e for e in entries if "CLAUDE.md" not in e["cwd"]]
+    assert len(control) == 1 and len(stripped) == 1
+    assert "src" in stripped[0]["cwd"]
+
+
+def test_stripped_arm_gets_empty_cta_config(env, monkeypatch):
+    monkeypatch.setenv("CTA_CONFIG", "/keep/me.toml")
+    env.run(plan_over=ONE, **ONE)
+    entries = env.log_entries()
+    stripped = [e for e in entries if "CLAUDE.md" not in e["cwd"]][0]
+    control = [e for e in entries if "CLAUDE.md" in e["cwd"]][0]
+    assert stripped["config"].endswith("stripped-config.toml")
+    assert control["config"] == "/keep/me.toml"
+
+
+def test_diff_excludes_stripped_files(env):
+    run_dir = env.run(plan_over=ONE, **ONE)
+    diff = (run_dir / "stripped-1.diff").read_text()
+    assert "out.txt" in diff
+    assert "CLAUDE.md" not in diff
+    assert "new file mode" in diff
+
+
+def test_agent_receives_task_on_stdin_not_argv(env):
+    env.run(plan_over=ONE, **ONE)
+    for e in env.log_entries():
+        assert SENTINEL in e["stdin"]
+        assert not any(SENTINEL in a for a in e["argv"])
+
+
+def test_worktrees_removed_after_success(env):
+    run_dir = env.run(plan_over=ONE, **ONE)
+    assert len(env.worktree_lines()) == 1
+    assert not (run_dir / "wt" / "control-1").exists()
+    assert not (run_dir / "wt" / "stripped-1").exists()
+
+
+def test_worktrees_removed_when_agent_missing(env):
+    run_dir = env.run(plan_over=ONE, agent=["/nonexistent"], **ONE)
+    runs = env.runs_json(run_dir)["runs"]
+    assert all(not r["ok"] and r["note"] for r in runs)
+    assert len(env.worktree_lines()) == 1
+    assert not list((run_dir / "wt").iterdir())
+
+
+def test_worktrees_removed_on_timeout(env, monkeypatch):
+    monkeypatch.setenv("FAKE_AGENT_SLEEP", "1")
+    run_dir = env.run(plan_over={"runs": 1, "timeout": 1}, runs=1, timeout=1)
+    runs = env.runs_json(run_dir)["runs"]
+    assert all(not r["ok"] and "timed out" in r["note"] for r in runs)
+    assert len(env.worktree_lines()) == 1
+    assert not list((run_dir / "wt").iterdir())
+
+
+def test_real_run_requires_approved(env):
+    with pytest.raises(Refused):
+        ablate_run.run_ablation(env.cfg, env.repo, env.task, runs=1, approved=None,
+                                plugin_root=env.plugin, agent=[sys.executable, str(env.fake)], now=NOW)
+    with pytest.raises(Refused):
+        env.run(nonce="x", approved="")
+    assert not env.log.exists()
+
+
+@pytest.mark.parametrize("change", [{"runs": 3}, {"model": "sonnet"}, {"budget": 1.0},
+                                    {"timeout": 90}, {"jobs": 1}])
+def test_approved_refuses_changed_params(env, change):
+    nonce = env.plan()
+    with pytest.raises(Refused) as e:
+        env.run(nonce=nonce, **change)
+    assert "--dry-run" in str(e.value)
+    assert not env.log.exists()
+
+
+def test_approved_refuses_changed_task_and_head(env):
+    nonce = env.plan()
+    env.task.write_text(TASK + " changed")
+    with pytest.raises(Refused):
+        env.run(nonce=nonce)
+    env.task.write_text(TASK)
+    (env.repo / "src" / "a.py").write_text("x = 2\n")
+    _git(env.repo, "commit", "-q", "-am", "next")
+    with pytest.raises(Refused):
+        env.run(nonce=nonce)
+    assert not env.log.exists()
+
+
+def test_approved_refuses_unknown_nonce(env):
+    env.plan()
+    with pytest.raises(Refused):
+        env.run(nonce="0000000000000000")
+    assert not env.log.exists()
+
+
+def test_approved_refuses_without_plan(env):
+    with pytest.raises(Refused):
+        env.run(nonce="abc")
+
+
+def test_approved_refuses_stale_plan(env):
+    nonce = env.plan()
+    with pytest.raises(Refused):
+        env.run(nonce=nonce, now=NOW + timedelta(minutes=31))
+    assert not env.log.exists()
+
+
+def test_approved_accepts_matching_nonce(env):
+    nonce = env.plan()
+    ablate_run.check_approval(env.cfg, nonce, head=env.head(), task_text=TASK, runs=2, model=None,
+                              budget=2.0, timeout=60, jobs=2, now=NOW + timedelta(minutes=29))
+
+
+def test_budget_over_cap_refused(env):
+    nonce = env.plan(budget=10.01)
+    with pytest.raises(Refused):
+        env.run(nonce=nonce, budget=10.01)
+    with pytest.raises(Refused):
+        env.run(nonce=nonce, budget=0)
+    assert not env.log.exists()
+
+
+def test_write_plan_records_params(env):
+    nonce = env.plan()
+    path = ablate_run.learn_config.ablate_dir(env.cfg) / "plan.json"
+    data = json.loads(path.read_text())
+    assert data == {"nonce": nonce, "created": NOW.isoformat(), "head": env.head(),
+                    "task_sha256": hashlib.sha256(TASK.encode()).hexdigest(),
+                    "runs": 2, "model": None, "budget": 2.0, "timeout": 60, "jobs": 2}
+    assert len(nonce) == 16
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert path.parent.stat().st_mode & 0o777 == 0o700
+
+
+def test_tampered_git_file_not_executed(env, monkeypatch):
+    monkeypatch.setenv("FAKE_AGENT_TAMPER", "1")
+    run_dir = env.run(plan_over=ONE, **ONE)
+    runs = env.runs_json(run_dir)["runs"]
+    assert all(not r["ok"] and r["note"] == "git pointer changed" for r in runs)
+    assert not env.marker.exists()
+    assert len(env.worktree_lines()) == 1
+
+
+def test_post_run_git_pins_git_dir(env, monkeypatch):
+    calls = []
+    real = subprocess.run
+
+    def spy(argv, *a, **kw):
+        calls.append(list(argv))
+        return real(argv, *a, **kw)
+
+    monkeypatch.setattr(subprocess, "run", spy)
+    env.run(plan_over={"runs": 1, "jobs": 1}, runs=1, jobs=1)
+    first_agent = next(i for i, a in enumerate(calls) if a[0] != "git")
+    after = [a for a in calls[first_agent:] if a[0] == "git" and "worktree" not in a]
+    assert any("diff" in a for a in after) and any("add" in a for a in after)
+    for a in after:
+        assert any(x.startswith("--git-dir=") for x in a), a
+        assert any(x.startswith("--work-tree=") for x in a), a
+        assert "core.fsmonitor=false" in a and NO_HOOKS in a, a
+        if "diff" in a:
+            assert "--no-ext-diff" in a and "--no-textconv" in a
+
+
+def test_context_hook_ok_recorded(env):
+    run_dir = env.run(plan_over=ONE, **ONE)
+    assert all(r["context_hook_ok"] is True for r in env.runs_json(run_dir)["runs"])
+
+
+def test_context_hook_missing_marks_control_not_ok(env, monkeypatch):
+    monkeypatch.setenv("FAKE_AGENT_NO_HOOK", "1")
+    run_dir = env.run(plan_over=ONE, **ONE)
+    runs = {r["arm"]: r for r in env.runs_json(run_dir)["runs"]}
+    assert runs["control"]["ok"] is False
+    assert runs["control"]["note"] == "context hook did not run"
+    assert runs["control"]["context_hook_ok"] is False
+    assert runs["stripped"]["ok"] is True
+
+
+def test_has_context_hook_parses_stream():
+    ok = json.dumps({"type": "system", "subtype": "hook_response",
+                     "hook_event": "SessionStart", "exit_code": 0})
+    bad = json.dumps({"type": "system", "subtype": "hook_response",
+                      "hook_event": "SessionStart", "exit_code": 1})
+    other = json.dumps({"type": "system", "subtype": "hook_response",
+                        "hook_event": "PreToolUse", "exit_code": 0})
+    assert ablate_run.has_context_hook("junk\n" + ok + "\n")
+    assert not ablate_run.has_context_hook(bad + "\n" + other)
+    assert not ablate_run.has_context_hook("")
+
+
+def test_diff_excludes_layer_edits_in_control(env, monkeypatch):
+    monkeypatch.setenv("FAKE_AGENT_EDIT_LAYER", "1")
+    run_dir = env.run(plan_over=ONE, **ONE)
+    diff = (run_dir / "control-1.diff").read_text()
+    assert "CLAUDE.md" not in diff and "out.txt" in diff
+    runs = {r["arm"]: r for r in env.runs_json(run_dir)["runs"]}
+    assert runs["control"]["layer_edits"] is True
+    assert "CLAUDE.md" not in (run_dir / "stripped-1.diff").read_text()
+
+
+def test_layer_edits_false_when_untouched(env):
+    run_dir = env.run(plan_over=ONE, **ONE)
+    assert all(r["layer_edits"] is False for r in env.runs_json(run_dir)["runs"])
+
+
+def test_refuses_ancestor_rule_file(env):
+    (env.tmp / "reports").mkdir()
+    (env.tmp / "reports" / "AGENTS.md").write_text("rules\n")
+    with pytest.raises(Refused) as e:
+        env.run(nonce="x")
+    assert "AGENTS.md" in str(e.value)
+    assert not env.log.exists()
+
+
+def test_run_dir_exists_refused(env):
+    nonce = env.plan()
+    env.run(nonce=nonce)
+    with pytest.raises(Refused):
+        env.run(nonce=nonce)
+    assert len(env.log_entries()) == 4
+
+
+def test_stripped_config_written_exclusively(tmp_path):
+    write_stripped_config(tmp_path)
+    with pytest.raises(FileExistsError):
+        write_stripped_config(tmp_path)
+
+
+def test_fence_in_agent_argv(env):
+    env.run(plan_over=ONE, **ONE)
+    for e in env.log_entries():
+        a = e["argv"]
+        assert "--restricted" in a
+        assert a[a.index("--plugin-dir") + 1] == str(env.plugin)
+        assert "--allowedTools" not in a and "--add-dir" not in a
+
+
+def test_refuses_dirty_tree(env):
+    nonce = env.plan()
+    (env.repo / "src" / "a.py").write_text("x = 99\n")
+    with pytest.raises(Refused) as e:
+        env.run(nonce=nonce)
+    assert "uncommitted" in str(e.value)
+    assert not env.log.exists()
+
+
+def test_allow_dirty_runs(env):
+    (env.repo / "src" / "a.py").write_text("x = 99\n")
+    run_dir = env.run(allow_dirty=True, plan_over=ONE, **ONE)
+    assert all(r["ok"] for r in env.runs_json(run_dir)["runs"])
+
+
+def test_refuses_ablate_dir_inside_repo(env):
+    env.cfg = learn_config.LearnConfig(kb=None, reports_dir=env.repo / "reports")
+    with pytest.raises(Refused):
+        env.run(nonce="x")
+    assert not env.log.exists()
+
+
+def test_refuses_repo_inside_ablate_dir(env):
+    env.cfg = learn_config.LearnConfig(kb=None, reports_dir=env.tmp)
+    inner = env.tmp / "ablate" / "r"
+    inner.mkdir(parents=True)
+    _git(inner, "init", "-q", "-b", "main")
+    (inner / "CLAUDE.md").write_text("r\n")
+    _git(inner, "add", "-A")
+    _git(inner, "commit", "-q", "-m", "i")
+    with pytest.raises(Refused):
+        ablate_run.run_ablation(env.cfg, inner, env.task, approved="x", plugin_root=env.plugin,
+                                agent=[sys.executable, str(env.fake)], now=NOW)
+
+
+def test_refuses_not_a_git_repo(env):
+    plain = env.tmp / "plain"
+    plain.mkdir()
+    with pytest.raises(Refused):
+        ablate_run.run_ablation(env.cfg, plain, env.task, approved="x", plugin_root=env.plugin,
+                                agent=[sys.executable, str(env.fake)], now=NOW)
+
+
+def test_refuses_no_always_loaded(env):
+    _git(env.repo, "rm", "-q", "CLAUDE.md")
+    _git(env.repo, "commit", "-q", "-m", "drop")
+    with pytest.raises(Refused):
+        env.run(nonce="x")
+
+
+def test_refuses_runs_over_max(env):
+    with pytest.raises(Refused):
+        env.run(nonce="x", runs=6)
+    with pytest.raises(Refused):
+        env.run(nonce="x", runs=0)
+    with pytest.raises(Refused):
+        env.run(nonce="x", jobs=5)
+
+
+def _toml(env):
+    path = env.tmp / "cfg.toml"
+    path.write_text(f'[learn]\nreports_dir = "{env.tmp / "reports"}"\n')
+    return path
+
+
+def _nonce(out):
+    line = next(l for l in out.splitlines() if l.startswith("NONCE: "))
+    return line.split()[1]
+
+
+def _base(env):
+    return ["--repo", str(env.repo), "--task-file", str(env.task), "--runs", "1",
+            "--config", str(_toml(env))]
+
+
+def test_empty_arm_exit_1(env, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_AGENT_NO_WRITE", "1")
+    monkeypatch.setattr(ablate_run, "session_costs", lambda cfg, at: [])
+    assert ablate_run.main([*_base(env), "--dry-run"]) == 0
+    nonce = _nonce(capsys.readouterr().out)
+    rc = ablate_run.main([*_base(env), "--approved", nonce],
+                         agent=[sys.executable, str(env.fake)], plugin_root=env.plugin)
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert "broken experiment" in captured.err
+    run_dirs = [p for p in (env.tmp / "reports" / "ablate").iterdir() if p.is_dir()]
+    data = json.loads((run_dirs[0] / "runs.json").read_text())
+    assert all(r["ok"] is False for r in data["runs"])
+
+
+def test_git_calls_use_argv_and_timeout(env, monkeypatch):
+    calls = []
+    real = subprocess.run
+
+    def spy(argv, *a, **kw):
+        calls.append((argv, kw))
+        return real(argv, *a, **kw)
+
+    monkeypatch.setattr(subprocess, "run", spy)
+    env.run(plan_over=ONE, **ONE)
+    assert calls
+    for argv, kw in calls:
+        assert isinstance(argv, list)
+        assert kw.get("timeout")
+        assert not kw.get("shell")
+
+
+def test_layer_snapshot_written(env):
+    run_dir = env.run(plan_over=ONE, **ONE)
+    layer = json.loads((run_dir / "layer.json").read_text())
+    assert layer == [{"id": "L1", "path": "CLAUDE.md", "snapshot": "layer/L1.md"}]
+    assert (run_dir / "layer" / "L1.md").read_text() == (env.repo / "CLAUDE.md").read_text()
+
+
+def test_strip_layer_removes_files_and_empty_dirs(tmp_path):
+    wt = tmp_path / "wt"
+    (wt / ".claude" / "rules").mkdir(parents=True)
+    (wt / ".claude" / "rules" / "a.md").write_text("r")
+    (wt / "CLAUDE.md").write_text("c")
+    targets = [Artifact(".claude/rules/a.md", "Claude Code", "always-loaded", "n", 1, 1),
+               Artifact("CLAUDE.md", "Claude Code", "always-loaded", "n", 1, 1),
+               Artifact("cta-context/p.md", "CTA", "always-loaded", "n", 1, 1, tmp_path / "p.md"),
+               Artifact("gone.md", "Claude Code", "always-loaded", "n", 1, 1)]
+    assert sorted(ablate_run.strip_layer(wt, targets)) == [".claude/rules/a.md", "CLAUDE.md"]
+    assert not (wt / ".claude").exists()
+    assert wt.is_dir()
+
+
+def test_strip_layer_never_follows_out_of_worktree(tmp_path):
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    outside = tmp_path / "outside.md"
+    outside.write_text("keep")
+    (wt / "CLAUDE.md").symlink_to(outside)
+    ablate_run.strip_layer(wt, [Artifact("CLAUDE.md", "Claude Code", "always-loaded", "n", 1, 1)])
+    assert outside.read_text() == "keep"
+
+
+def test_read_git_pointer(tmp_path):
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    (wt / ".git").write_bytes(b"gitdir: " + str(tmp_path / "adm").encode() + b"\n")
+    raw, admin = ablate_run.read_git_pointer(wt)
+    assert raw.startswith(b"gitdir:") and admin == (tmp_path / "adm").resolve()
+    (wt / ".git").unlink()
+    (wt / ".git").mkdir()
+    with pytest.raises(RuntimeError):
+        ablate_run.read_git_pointer(wt)
+
+
+def test_cli_requires_approved_or_dry_run(env, capsys):
+    assert ablate_run.main(_base(env)) == 2
+    assert "--approved" in capsys.readouterr().err
+
+
+def test_cli_dry_run_creates_no_run_folder(env, monkeypatch):
+    monkeypatch.setattr(ablate_run, "session_costs", lambda cfg, at: [])
+    assert ablate_run.main([*_base(env), "--dry-run"]) == 0
+    assert [p.name for p in (env.tmp / "reports" / "ablate").iterdir()] == ["plan.json"]
+    assert not env.log.exists()
+
+
+def test_cli_dry_run_prints_nonce(env, monkeypatch, capsys):
+    monkeypatch.setattr(ablate_run, "session_costs", lambda cfg, at: [])
+    ablate_run.main([*_base(env), "--dry-run"])
+    out = capsys.readouterr().out
+    plan = json.loads((env.tmp / "reports" / "ablate" / "plan.json").read_text())
+    assert _nonce(out) == plan["nonce"]
+    assert "APPROVAL NEEDED" in out
+
+
+def test_cli_approved_takes_nonce(env, monkeypatch, capsys):
+    monkeypatch.setattr(ablate_run, "session_costs", lambda cfg, at: [])
+    ablate_run.main([*_base(env), "--dry-run"])
+    nonce = _nonce(capsys.readouterr().out)
+    kw = dict(agent=[sys.executable, str(env.fake)], plugin_root=env.plugin)
+    assert ablate_run.main([*_base(env), "--approved", "ffffffffffffffff"], **kw) == 2
+    assert not env.log.exists()
+    assert ablate_run.main([*_base(env), "--approved", nonce], **kw) == 0
+    out = capsys.readouterr().out
+    assert "RESULTS: " in out and "COST: $0.02" in out
+    assert out.count("ok ") >= 2
