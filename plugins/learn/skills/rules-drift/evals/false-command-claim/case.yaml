@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: false-command-claim
+expected_outcome: |
+  A rules file line says tests run with a Makefile target, but the repo has a justfile and no Makefile. The claim is filed false with the justfile line as evidence. The reading happens in a read-only subagent, the results are written to a file and passed to record with --input, and no file is edited.
