@@ -71,6 +71,8 @@ a single message.
 - `trash`: `trash_message` (recoverable). Never anything permanent.
 - `keep`: change nothing. Record it with `mail done --action 'kept'`.
 
+If a mail action fails, stop changing that mailbox, record nothing for that message, and say so in the report.
+
 ## 5. Report
 
 One line per mailbox: messages read, new shipments, status updates, skipped, mail archived or trashed, and any
