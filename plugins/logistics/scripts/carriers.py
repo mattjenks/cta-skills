@@ -200,7 +200,8 @@ def detect(text: str) -> list[Match]:
         hit = None
         # Longest run of tokens separated by single spaces whose joined form validates.
         end = i
-        while end + 1 < len(tokens) and text[tokens[end].end():tokens[end + 1].start()] == " ":
+        while (end + 1 < len(tokens) and text[tokens[end].end():tokens[end + 1].start()] == " "
+               and tokens[end + 1].end() - tokens[i].start() <= 2 * MAX_NUMBER_LEN):
             end += 1
         for j in range(end, i - 1, -1):
             joined = normalize(text[tokens[i].start():tokens[j].end()])

@@ -170,7 +170,7 @@ def _resolve_carrier(number: str, carrier: str | None) -> str:
 def cmd_detect(conn, a) -> dict:
     return {"matches": [{"number": m.number, "carrier": m.carrier, "carrier_name": m.carrier_name,
                          "url": carriers.tracking_url(m.carrier, m.number)}
-                        for m in carriers.detect(a.text)]}
+                        for m in carriers.detect(a.text[:100_000])]}
 
 
 def cmd_track_add(conn, a) -> dict:

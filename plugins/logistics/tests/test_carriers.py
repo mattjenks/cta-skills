@@ -105,3 +105,11 @@ def test_checksum_primitives():
     assert not carriers._s10("12345678", "6")
     assert carriers._mod_37_36("0", "2")
     assert not carriers._mod_37_36("0", "3")
+
+
+def test_detect_long_lines_are_fast():
+    import time
+    for text in (" ".join(["word"] * 5000), " ".join(["1234", "ab"] * 2500)):
+        t = time.perf_counter()
+        carriers.detect(text)
+        assert time.perf_counter() - t < 1
