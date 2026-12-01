@@ -232,11 +232,34 @@ NO_FSMONITOR = "core.fsmonitor=false"
 _WT_LOCK = threading.Lock()
 
 
+class GitError(RuntimeError):
+    """A failed git call. The message carries only the code: stderr can name files the agent chose."""
+
+    def __init__(self, returncode: int, stderr: str):
+        super().__init__(f"git failed ({returncode})")
+        self.returncode = returncode
+        self.stderr = stderr
+
+
+_LOG_LOCK = threading.Lock()
+GIT_LOG_CHARS = 2000
+
+
+def _log_git_error(run_dir: Path, label: str, stderr: str) -> None:
+    """Keep git's stderr for the owner, bounded, in a private file that never reaches the parent."""
+    path = run_dir / "git-errors.log"
+    with _LOG_LOCK:
+        path.touch(mode=0o600, exist_ok=True)
+        path.chmod(0o600)
+        with open(path, "a", encoding="utf-8", errors="replace") as fh:
+            fh.write(f"[{label}] {stderr.strip()[:GIT_LOG_CHARS]}\n")
+
+
 def git(args: list[str], cwd: Path, check: bool = True) -> str:
     done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, errors="replace",
                           timeout=GIT_TIMEOUT)
     if check and done.returncode != 0:
-        raise RuntimeError(f"git failed ({done.returncode}): {done.stderr.strip()[:200]}")
+        raise GitError(done.returncode, done.stderr)
     return done.stdout
 
 
@@ -454,6 +477,10 @@ def run_one(root: Path, sha: str, arm: str, index: int, run_dir: Path, task_file
     try:
         _run_in_worktree(root, sha, arm, index, run_dir, task_file, targets, argv, timeout,
                          stripped_config, wt, out)
+    except GitError as exc:
+        out["note"] = str(exc)
+        _log_git_error(run_dir, label, exc.stderr)
+        out["ok"] = False
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         out["note"] = f"{type(exc).__name__}: {str(exc)[:200]}"
         out["ok"] = False
