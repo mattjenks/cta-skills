@@ -556,6 +556,23 @@ def test_index_deep_nesting_is_invalid(personal, root, tmp_path, monkeypatch):
     assert [r["kind"] for r in srows] == ["prompt", "invalid"]
 
 
+def test_loads_depth_limit_is_fixed():
+    # The guard is ours, not the interpreter's recursion limit, which varies by Python and OS.
+    d = diagnose.MAX_JSON_DEPTH
+    ok = ("[" * d + "]" * d).encode()
+    assert diagnose._loads(ok) is not None
+    with pytest.raises(ValueError):
+        diagnose._loads(("[" * (d + 1) + "]" * (d + 1)).encode())
+    with pytest.raises(ValueError):
+        diagnose._loads(('{"a": ' * (d + 1) + "1" + "}" * (d + 1)).encode())
+
+
+def test_loads_ignores_brackets_inside_strings():
+    deep_text = "[{" * diagnose.MAX_JSON_DEPTH + '\\"'
+    obj = diagnose._loads(json.dumps({"command": deep_text}).encode())
+    assert obj == {"command": deep_text}
+
+
 def test_summary_counts_and_gaps(personal, root, tmp_path, monkeypatch):
     cfg = _idx_env(personal, tmp_path, monkeypatch)
     cwd = str(personal["repo"])

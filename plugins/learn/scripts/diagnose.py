@@ -68,6 +68,9 @@ LOKI_LIMIT = 5000
 DEFAULT_SLICE_BYTES = 2000
 MAX_SLICE_BYTES = 20000
 MAX_SLICE_LINES = 300
+MAX_JSON_DEPTH = 200
+_JSON_STRING = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"', re.S)
+_NOT_BRACKET = re.compile(rb"[^\[\]{}]")
 MAX_PLAN_LINES = 1500
 MAX_SLICES = 12
 MAX_FINDINGS = 40
@@ -108,6 +111,23 @@ class Transcript:
     parent_id: str
     stem: str
     subagent: bool
+
+
+def _loads(data: bytes):
+    """json.loads with a fixed nesting limit: deeper input is ValueError on every Python and OS.
+
+    The interpreter's own recursion limit depends on version, platform and stack size, so it
+    cannot be the guard.
+    """
+    depth = 0
+    for b in _NOT_BRACKET.sub(b"", _JSON_STRING.sub(b"", data)):
+        if b in (0x5B, 0x7B):  # [ {
+            depth += 1
+            if depth > MAX_JSON_DEPTH:
+                raise ValueError("nested too deeply")
+        else:
+            depth -= 1
+    return json.loads(data)
 
 
 def _load_cfg(path: Path | None = None):
@@ -183,7 +203,7 @@ def _first_cwd(path: Path) -> str | None:
         if not line.complete:
             continue
         try:
-            obj = json.loads(line.head)
+            obj = _loads(line.head)
         except (ValueError, RecursionError):
             continue
         if isinstance(obj, dict) and isinstance(obj.get("cwd"), str):
@@ -383,7 +403,7 @@ def _first_user_timestamp(path: Path) -> tuple[str, int]:
         if first != "-" or not line.complete:
             continue
         try:
-            obj = json.loads(line.head)
+            obj = _loads(line.head)
         except (ValueError, RecursionError):
             continue
         if isinstance(obj, dict) and obj.get("type") == "user":
@@ -492,7 +512,7 @@ def index_transcript(session_id: str, cfg, stem: str | None = None,
             rows.append([ln.number, "", "", "oversize", "", "", ln.size, "", ""])
             continue
         try:
-            obj = json.loads(ln.head)
+            obj = _loads(ln.head)
             if not isinstance(obj, dict):
                 raise ValueError("not an object")
             c = classify(obj)
@@ -674,7 +694,7 @@ def read_model_json(directory: Path, name: str):
     if len(data) > MAX_INPUT_BYTES:
         raise ValueError("file too large")
     try:
-        return json.loads(data)
+        return _loads(data)
     except (ValueError, RecursionError):
         raise ValueError("not valid JSON") from None
 
@@ -791,7 +811,7 @@ def _read_own_json(path: Path):
     try:
         if path.is_symlink() or not path.is_file() or path.stat().st_size > _MAX_OWN_JSON:
             return None
-        data = json.loads(path.read_bytes())
+        data = _loads(path.read_bytes())
     except (OSError, ValueError, RecursionError):
         return None
     return data if isinstance(data, dict) else None
