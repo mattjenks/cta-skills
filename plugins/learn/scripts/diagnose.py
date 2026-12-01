@@ -732,6 +732,7 @@ def slice_plan(cfg, session_id: str, plan: str, stem: str | None = None,
         if last < to:
             parts.append(f"# lines after {last} not in transcript")
         texts.append((name, "\n".join(parts) + "\n"))
+    remove_slices(folder)
     slices = make_private_dir(folder / "slices")
     if slices.is_symlink():
         raise Refused("refusing a symlink in the output path")
@@ -901,54 +902,56 @@ def build_report(cfg, session_id: str, input_name: str,
     """Render report.md from the index files and the validated analyst files; (path, kept, dropped)."""
     t = resolve_session(session_id, cfg, None, projects_root)
     folder = diagnosis_dir(cfg, t.session_id)
-    summary = _read_own_json(folder / "summary.json")
-    if summary is None:
-        raise ValueError("run index first")
-    question, verdict, dims = _check_input(read_model_json(folder, input_name))
-    lines: dict[str, int] = {}
-    for p in [folder / "summary.json", *sorted(folder.glob("summary-*.json"))]:
-        s = summary if p.name == "summary.json" else _read_own_json(p)
-        if s and isinstance(s.get("file"), str) and _is_int(s.get("lines")):
-            lines[s["file"]] = s["lines"]
-    tel = _read_own_json(folder / "telemetry.json")
-    kept = dropped = 0
-    sections: list[str] = []
-    notes: list[str] = []
-    not_run = []
-    for dim in DIMENSIONS:
-        name = f"analyst-{dim}.json"
-        path = folder / name
-        if dim not in dims or not (path.exists() or path.is_symlink()):
-            not_run.append(f"{dim}: not run")
-            continue
-        found, uncovered = _check_analyst(read_model_json(folder, name), dim)
-        notes += [sanitize.line(x) for x in uncovered]
-        items = []
-        for text, cites in found:
-            good = valid_cites(cites, lines, tel or {})
-            if good:
-                kept += 1
-                items.append(f"- {sanitize.line(text)} ({', '.join(good)})")
-            else:
-                dropped += 1
-        if items:
-            sections += [f"### {dim}", "", *items, ""]
-    notes += not_run
-    for n in [*(tel or {}).get("gaps", []), *(tel or {}).get("missing", [])]:
-        if isinstance(n, str):
-            notes.append(sanitize.line(n))
-    notes.append(f"{dropped} findings dropped for lacking a valid citation")
-    out = [f"# Diagnosis {t.session_id}", "", "## Question", "", _md_line(question), "",
-           "## Verdict", "", *[f"- {sanitize.line(v)}" for v in verdict], "",
-           "## Numbers", "", *_numbers(summary, tel), "",
-           "## Findings", "", *(sections or ["No findings kept.", ""]),
-           "## Not covered", "", *[f"- {n}" for n in notes if n], ""]
     _check_slices(folder)
-    make_private_dir(folder)
-    report = folder / "report.md"
-    write_private(report, "\n".join(out))
-    remove_slices(folder)
-    return report, kept, dropped
+    try:
+        summary = _read_own_json(folder / "summary.json")
+        if summary is None:
+            raise ValueError("run index first")
+        question, verdict, dims = _check_input(read_model_json(folder, input_name))
+        lines: dict[str, int] = {}
+        for p in [folder / "summary.json", *sorted(folder.glob("summary-*.json"))]:
+            s = summary if p.name == "summary.json" else _read_own_json(p)
+            if s and isinstance(s.get("file"), str) and _is_int(s.get("lines")):
+                lines[s["file"]] = s["lines"]
+        tel = _read_own_json(folder / "telemetry.json")
+        kept = dropped = 0
+        sections: list[str] = []
+        notes: list[str] = []
+        not_run = []
+        for dim in DIMENSIONS:
+            name = f"analyst-{dim}.json"
+            path = folder / name
+            if dim not in dims or not (path.exists() or path.is_symlink()):
+                not_run.append(f"{dim}: not run")
+                continue
+            found, uncovered = _check_analyst(read_model_json(folder, name), dim)
+            notes += [sanitize.line(x) for x in uncovered]
+            items = []
+            for text, cites in found:
+                good = valid_cites(cites, lines, tel or {})
+                if good:
+                    kept += 1
+                    items.append(f"- {sanitize.line(text)} ({', '.join(good)})")
+                else:
+                    dropped += 1
+            if items:
+                sections += [f"### {dim}", "", *items, ""]
+        notes += not_run
+        for n in [*(tel or {}).get("gaps", []), *(tel or {}).get("missing", [])]:
+            if isinstance(n, str):
+                notes.append(sanitize.line(n))
+        notes.append(f"{dropped} findings dropped for lacking a valid citation")
+        out = [f"# Diagnosis {t.session_id}", "", "## Question", "", _md_line(question), "",
+               "## Verdict", "", *[f"- {sanitize.line(v)}" for v in verdict], "",
+               "## Numbers", "", *_numbers(summary, tel), "",
+               "## Findings", "", *(sections or ["No findings kept.", ""]),
+               "## Not covered", "", *[f"- {n}" for n in notes if n], ""]
+        make_private_dir(folder)
+        report = folder / "report.md"
+        write_private(report, "\n".join(out))
+        return report, kept, dropped
+    finally:
+        remove_slices(folder)
 
 
 def _report(args) -> list[str]:

@@ -1347,7 +1347,7 @@ def test_report_refuses_bad_shape(personal, root, tmp_path, monkeypatch, capsys,
     assert diagnose.main(["report", SID, "--input", "report-input.json"]) == 2
     assert capsys.readouterr().err.startswith("diagnose report: ")
     assert not (d / "report.md").exists()
-    assert (d / "slices").is_dir()
+    assert not (d / "slices").exists()
 
 
 @pytest.mark.parametrize("analyst_data", [
@@ -1518,3 +1518,23 @@ def test_report_cli_prints_counts(personal, root, tmp_path, monkeypatch, capsys)
     assert diagnose.main(["report", SID, "--input", "../x.json"]) == 2
     cap = capsys.readouterr()
     assert cap.out == "" and cap.err.startswith("diagnose report: ")
+
+
+def test_report_removes_slices_even_on_failure(personal, root, tmp_path, monkeypatch):
+    cfg, p, d = _rep_env(personal, root, tmp_path, monkeypatch)
+    (d / "slices").mkdir()
+    (d / "slices" / "a.txt").write_text("SENTINEL_BODY_7Q")
+    put(d, "report-input.json", report_input())
+    put(d, "analyst-cost-time.json", {"dimension": "cost-time", "findings": "x", "not_covered": []})
+    with pytest.raises(ValueError):
+        diagnose.build_report(cfg, SID, "report-input.json")
+    assert not (d / "slices").exists()
+
+
+def test_slice_clears_old_slices(personal, root, tmp_path, monkeypatch):
+    cfg, p, d = _slice_env(personal, root, tmp_path, monkeypatch, plan=one())
+    (d / "slices").mkdir()
+    (d / "slices" / "old.txt").write_text("SENTINEL_BODY_7Q")
+    written = diagnose.slice_plan(cfg, SID, "slices-plan.json")
+    assert sorted(x.name for x in (d / "slices").iterdir()) == [x.name for x in written]
+    assert not (d / "slices" / "old.txt").exists()
