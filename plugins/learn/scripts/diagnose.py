@@ -234,10 +234,10 @@ def find_transcript(arg: str, cfg, projects_root: Path | None = None, cwd: Path 
     raise Refused(_NOT_FOUND)
 
 
-def subagent_files(t: Transcript, projects_root: Path | None = None, cfg=None) -> list[Path]:
+def subagent_files(t: Transcript, projects_root: Path | None, cfg) -> list[Path]:
     """Sorted *.jsonl directly under <folder>/<id>/subagents/, symlinks skipped.
 
-    With cfg each file also passes check_transcript (resolve_session always passes it)."""
+    Each file passes check_transcript."""
     root = projects_root if projects_root is not None else PROJECTS_ROOT
     if t.subagent:
         return []
@@ -249,11 +249,10 @@ def subagent_files(t: Transcript, projects_root: Path | None = None, cfg=None) -
     for p in sorted(sub.glob("*.jsonl")):
         if p.is_symlink() or not p.is_file() or not STEM.fullmatch(p.stem):
             continue
-        if cfg is not None:
-            try:
-                check_transcript(p, cfg, root)
-            except Refused:
-                continue
+        try:
+            check_transcript(p, cfg, root)
+        except Refused:
+            continue
         found.append(p)
     return found
 
@@ -347,7 +346,7 @@ def _locate(args) -> list[str]:
     t = check_transcript(find_transcript(args.target, cfg, cwd=cwd), cfg)
     first, count = _first_user_timestamp(t.path)
     out = [f"SESSION: {t.session_id}", f"FIRST: {first}", f"LINES: {count}"]
-    out += [f"SUBAGENT: {p.stem}" for p in subagent_files(t, cfg=cfg)]
+    out += [f"SUBAGENT: {p.stem}" for p in subagent_files(t, None, cfg)]
     return out
 
 

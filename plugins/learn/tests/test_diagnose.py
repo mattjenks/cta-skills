@@ -135,6 +135,18 @@ def test_locate_lists_subagents(personal, root, monkeypatch, capsys):
     assert out[3:] == ["SUBAGENT: agent-a", "SUBAGENT: agent-b"]
 
 
+def test_subagent_with_foreign_cwd_not_listed(personal, root):
+    cwd = str(personal["repo"])
+    p = make_session(root, personal["repo_folder"], SID, [rec("user", cwd=cwd)])
+    _add_subagents(root, personal["repo_folder"], SID, ["agent-a"], cwd)
+    _add_subagents_foreign = root / personal["repo_folder"] / SID / "subagents" / "agent-x.jsonl"
+    _add_subagents_foreign.write_text(json.dumps(rec("user", cwd="/elsewhere/x")) + "\n")
+    t = diagnose.check_transcript(p, personal["cfg"])
+    assert [f.stem for f in diagnose.subagent_files(t, None, personal["cfg"])] == ["agent-a"]
+    with pytest.raises(TypeError):  # cfg is required: the check can never be skipped
+        diagnose.subagent_files(t, None)
+
+
 def test_locate_without_subagents_prints_none(personal, root, monkeypatch, capsys):
     make_session(root, personal["repo_folder"], SID, [rec("assistant", cwd=str(personal["repo"]))])
     monkeypatch.setattr(diagnose, "_load_cfg", lambda path=None: personal["cfg"])
