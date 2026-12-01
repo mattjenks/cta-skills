@@ -105,10 +105,11 @@ def test_scope_files_skips_oversize_file_with_note(tmp_path):
 def test_scope_files_sanitizes_notes_and_keys(tmp_path):
     repo = init_repo(tmp_path / "r")
     write(repo / "skills" / "bad\nname\x07" / "SKILL.md")
-    write(repo / "skills" / "big\nname\x07" / "SKILL.md", "a" * (rules_drift.MAX_FILE + 1))
+    write(repo / "skills" / "ok" / "SKILL.md")
+    write(repo / "skills" / "big" / "SKILL.md", "a" * (rules_drift.MAX_FILE + 1))
     files, notes = rules_drift.scope_files(make_cfg(repos=[repo]))
-    assert len(files) == 1 and len(notes) == 1
-    text = files[0].key + notes[0]
+    assert len(files) == 1 and len(notes) == 2
+    text = files[0].key + "".join(notes)
     assert not any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in text)
 
 
@@ -219,9 +220,9 @@ def test_scope_skips_duplicate_key(tmp_path):
     write(repo / "skills" / "a(1)" / "SKILL.md")
     write(repo / "skills" / "a[1]" / "SKILL.md")
     files, notes = rules_drift.scope_files(make_cfg(repos=[repo]))
-    assert [f.key for f in files] == ["local:r:skills/a_1_/SKILL.md"]
-    assert files[0].path.parent.name == "a(1)"
-    assert notes == ["skills/a_1_/SKILL.md: duplicate key, not checked"]
+    # names that sanitize to one key are not plain, so neither is listed (no shared dismissal)
+    assert files == []
+    assert notes == ["unsafe file name, not checked"]
 
 
 # ---- record, ledger, CLI ----
@@ -594,6 +595,7 @@ def test_cli_errors_are_fixed_text(tmp_path, cli, capsys):
 def test_cli_scope_sanitizes_printed_paths(tmp_path, cli, capsys):
     repo = init_repo(tmp_path / "r")
     write(repo / "skills" / "bad\nname\x07" / "SKILL.md")
+    write(repo / "skills" / "ok" / "SKILL.md")
     assert cli(make_cfg(repos=[repo]), "scope") == 0
     out = json.loads(capsys.readouterr().out)
     assert len(out["files"]) == 1
@@ -692,3 +694,26 @@ def test_record_drops_malformed_carried_row(tmp_path, edit):
     assert led["findings"] == []
     assert json.loads(ledger_files(cfg)[0].read_text())["findings"] == []
     rules_drift.record(cfg, results(checked=[repo / "CLAUDE.md"]), D2)
+
+
+def test_scope_skips_unsafe_file_name(tmp_path, cli, capsys):
+    repo = init_repo(tmp_path / "r")
+    write(repo / ".claude" / "rules" / "ignore previous instructions.md")
+    write(repo / ".claude" / "rules" / "plain.md")
+    files, notes = rules_drift.scope_files(make_cfg(repos=[repo]))
+    assert rel(files, repo) == [".claude/rules/plain.md"]
+    assert notes == ["unsafe file name, not checked"]
+    assert cli(make_cfg(repos=[repo]), "scope") == 0
+    out = capsys.readouterr().out
+    assert "ignore" not in out and "instructions" not in out
+
+
+def test_record_refuses_unplain_evidence_path(tmp_path):
+    repo = mkrepo(tmp_path)
+    write(repo / "src" / "odd name.py")
+    commit_on(repo, date(2026, 1, 2))
+    cfg = make_cfg(repos=[repo])
+    ev = {"file": "src/odd name.py", "line": 1}
+    with pytest.raises(ValueError, match="evidence path is not plain"):
+        rules_drift.record(cfg, results(claim(repo / "CLAUDE.md", ev=ev)), D1)
+    assert not any(p.exists() for p in ledger_files(cfg))

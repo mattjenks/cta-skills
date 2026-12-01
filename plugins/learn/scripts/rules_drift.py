@@ -79,9 +79,13 @@ def _collect(root: Path, group: str, patterns, prefix: str,
         except (OSError, ValueError):
             continue
     taken = {f.key for f in files}
+    unsafe = False
     for path in sorted(found, key=lambda p: p.relative_to(root).as_posix()):
         shown = sanitize.path(path.relative_to(root).as_posix())
         if not audit_common.safe(path, root):
+            continue
+        if not audit_common.SAFE_REL.fullmatch(path.relative_to(root).as_posix()):
+            unsafe = True  # a repo chooses file names; never print one that is not plain
             continue
         try:
             size = path.stat().st_size
@@ -96,6 +100,8 @@ def _collect(root: Path, group: str, patterns, prefix: str,
             continue
         taken.add(key)
         files.append(ScopeFile(path, group, size, root, key))
+    if unsafe:
+        notes.append("unsafe file name, not checked")
 
 
 def scope_files(cfg) -> tuple[list[ScopeFile], list[str]]:

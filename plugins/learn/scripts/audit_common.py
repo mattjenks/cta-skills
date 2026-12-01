@@ -22,6 +22,7 @@ _NORM_DROP = re.compile(r"[^a-z0-9 ]")
 _HEADER = re.compile(r"^[0-9a-f]{40} \d+ (\d+)")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _KIND = re.compile(r"[a-z]+")
+SAFE_REL = re.compile(r"[A-Za-z0-9._/@-]+")  # a root-relative path with no spaces or control characters
 
 
 def git(cwd: Path, *args: str) -> str | None:
@@ -154,10 +155,14 @@ def validate_evidence(raw: object, cfg, allowed: set[Path], *, relative_to: Path
         raise ValueError("evidence file is outside the knowledge base and repos")
     if base.is_symlink() or not resolved.is_file():
         raise ValueError("evidence file must be an existing regular file")
+    home = None
+    if confine is not None:
+        home = next((r for r in confine if under(resolved, r)), None)
+        if home is None or not SAFE_REL.fullmatch(resolved.relative_to(home.resolve()).as_posix()):
+            raise ValueError("evidence path is not plain")
     if require_tracked:
         if in_dotgit(resolved):
             raise ValueError("evidence is inside .git")
-        home = next((r for r in confine if under(resolved, r)), None) if confine is not None else None
         if not tracked(resolved, home):
             raise ValueError("evidence is not tracked")
     day = raw.get("date")
