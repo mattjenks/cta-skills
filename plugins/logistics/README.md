@@ -94,12 +94,12 @@ The idea of a tracker that lives in a coding assistant is not new. These project
 only; none of them endorses this plugin.
 
 - [jezweb/claude-skills](https://github.com/jezweb/claude-skills) `parcel-tracking` (MIT): the Gmail scan
-  approach and the carrier deep links.
+  approach and the carrier deep links (ideas only; no code taken).
 - [jkeen/tracking_number_data](https://github.com/jkeen/tracking_number_data) (MIT): the carrier
   detection data and test numbers, vendored unchanged and pinned to a commit. See `NOTICE` and
   `scripts/carriers/SOURCE.md`.
 - [ljmerza/tracking-numbers](https://github.com/ljmerza/tracking-numbers) (MIT): the newest email wins,
-  relative ETA dates are resolved against the email's own date, and a carrier page ETA beats an email ETA.
+  relative ETA dates are resolved against the email's own date, and a carrier page ETA beats an email ETA (ideas only; no code taken).
 - CTA's own `inventory` plugin: the local database pattern, with stable ids and one-step undo.
 
 The build process skills behind this plugin come from
