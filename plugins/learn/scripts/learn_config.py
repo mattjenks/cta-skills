@@ -230,6 +230,11 @@ def ledger_paths(cfg: LearnConfig) -> tuple[Path, Path]:
     return local_dir(cfg) / "kb-audit.json", local_dir(cfg) / "kb-audit.md"
 
 
+def ablate_dir(cfg: LearnConfig) -> Path:
+    """Where ablation runs live, outside any repo under test."""
+    return local_dir(cfg) / "ablate"
+
+
 def drift_ledger_paths(cfg: LearnConfig) -> tuple[Path, Path]:
     """The rules drift ledger: (json, markdown) in the local reports folder."""
     return local_dir(cfg) / "rules-drift.json", local_dir(cfg) / "rules-drift.md"

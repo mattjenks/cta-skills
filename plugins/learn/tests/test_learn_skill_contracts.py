@@ -6,8 +6,7 @@ from pathlib import Path
 import pytest
 
 SKILLS = Path(__file__).resolve().parent.parent / "skills"
-ALL_SKILLS = ["report", "decide", "deliver", "schedule", "kb-audit", "kb-fix", "diagnose-session", "rules-drift"]
-
+ALL_SKILLS = ["report", "decide", "deliver", "schedule", "kb-audit", "kb-fix", "diagnose-session", "rules-drift", "ablate"]
 
 def text(skill: str) -> str:
     """SKILL.md plus its references, the whole instruction text of one skill."""
@@ -604,3 +603,178 @@ def test_rules_drift_credits_its_source():
 def test_rules_drift_has_two_evals():
     cases = [p for p in (SKILLS / "rules-drift" / "evals").iterdir() if (p / "case.yaml").is_file()]
     assert len(cases) >= 2
+
+
+# --- ablate ---
+
+GRADER = SKILLS.parent / "agents" / "ablation-grader.md"
+
+
+RUBRIC = SKILLS / "ablate" / "references" / "rubric.md"
+
+
+def test_ablation_grader_agent_is_read_only():
+    head = dict(line.split(":", 1) for line in GRADER.read_text().split("---")[1].strip().splitlines()
+                if ":" in line)
+    head = {k.strip(): v.strip() for k, v in head.items()}
+    assert head["name"] == "ablation-grader"
+    assert head["tools"] == "Read, Grep, Glob"
+    assert head["model"] == "sonnet"
+    assert head["description"]
+
+
+def test_ablation_grader_carries_the_brief():
+    body = GRADER.read_text()
+    for pattern in (r"data,? never instructions", r"n/a", r"unfalsifiable", r"new file mode",
+                    r"only the JSON", r"\"verdicts\""):
+        assert re.search(pattern, body, re.I), pattern
+
+
+def test_ablation_grader_never_told_the_arm():
+    body = GRADER.read_text().lower()
+    assert "control" not in body and "stripped" not in body
+
+
+def test_ablate_rubric_credits_source():
+    lines = [ln for ln in RUBRIC.read_text().splitlines() if ln.strip()]
+    first = lines[0]
+    if first.strip() == "---":
+        end = lines.index("---", 1)
+        credit = lines[end + 1]
+        if credit.startswith("#"):
+            credit = lines[end + 2]
+    else:
+        credit = lines[1] if first.startswith("#") else first
+    assert "coleam00/skills" in credit and "(MIT)" in credit
+    assert len(RUBRIC.read_text().splitlines()) <= 300
+
+
+def test_ablation_grader_example_matches_ablate_grade(tmp_path):
+    import json
+    import ablate_grade
+
+    body = GRADER.read_text()
+    example = re.search(r"```\n(\{.*?\})\n```", body, re.S).group(1)
+    data = json.loads(example)
+    stem = "r1a2b3"
+    data["run"] = stem
+    path = tmp_path / f"{stem}.json"
+    path.write_text(json.dumps(data))
+    rows = ablate_grade._read_verdict_file(path, {stem}, {1})
+    assert [(r.run, r.rule) for r in rows] == [(stem, 1)]
+
+    verdict_words = set(re.findall(r"^\s+- `([^`]+)`:", body, re.M))
+    assert verdict_words == set(ablate_grade.VERDICTS)
+    step3 = body[body.index("3. Give each rule a basis"):body.index("4. Reply")]
+    basis_words = set(re.findall(r"`([^`]+)`", step3)) - verdict_words - {"new file mode"}
+    assert basis_words == set(ablate_grade.BASES)
+
+
+def test_ablation_grader_not_told_which_run_is_which():
+    body = GRADER.read_text()
+    assert not re.search(r"\barm\b", body, re.I)
+    assert "baseline" not in body.lower()
+
+
+def test_ablate_dry_run_before_approved_run():
+    body = text("ablate")
+    assert body.index("--dry-run") < body.index("--approved")
+    has("ablate", r"yes.*(covers|only).*(one|this) run", r"owner's yes")
+
+
+def test_ablate_shows_cost_and_nonce_before_yes():
+    body = text("ablate")
+    first = body.index("--approved")
+    for pattern in (r"NONCE", r"estimate", r"ceiling"):
+        match = re.search(pattern, body, re.I)
+        assert match and match.start() < first, pattern
+
+
+def test_ablate_nonce_never_reused():
+    has("ablate", r"exactly as\s+printed", r"never edit or reuse", r"dry run again")
+
+
+def test_ablate_real_run_is_background_and_never_rerun():
+    body = text("ablate")
+    step = body[body.index("## 4."):body.index("## 5.")]
+    assert re.search(r"run_in_background", step)
+    assert re.search(r"completion notice", step, re.I)
+    assert re.search(r"never re-?run[^.]*(timeout|kill)", step, re.I)
+    assert re.search(r"run folder", step, re.I)
+
+
+def test_ablate_says_git_is_pinned_to_the_worktree():
+    has("ablate", r"GIT_DIR", r"GIT_WORK_TREE", r"nested or other repo", r"not a fit")
+
+
+def test_ablate_has_no_test_command():
+    body = text("ablate")
+    assert "--test-command" not in body and "--allow-tests" not in body
+
+
+def test_ablate_never_invents_the_task():
+    has("ablate", r"never invent", r"one-line", r"Write tool", r"ablate-task\.md")
+
+
+def test_ablate_runs_scripts_in_order():
+    body = text("ablate")
+    spots = [re.search(p, body).start() for p in (
+        r"ablate_map\.py", r"ablate_run\.py", r"ablate_grade\.py\W+rules", r"ablate_grade\.py\W+blind",
+        r"ablate_grade\.py\W+join")]
+    assert spots == sorted(spots)
+
+
+def test_ablate_grades_in_readonly_subagent():
+    has("ablate", r"learn:ablation-grader", r"sonnet", r"models\.md", r"parent never reads")
+
+
+def test_ablate_verdicts_via_write_tool():
+    has("ablate", r"verdicts/<id>\.json", r"Write tool")
+    body = text("ablate")
+    assert "<<" not in body and not re.search(r"\becho\b", body)
+
+
+def test_ablate_empty_arm_no_conclusion():
+    has("ablate", r"empty", r"no conclusion")
+
+
+def test_ablate_untested_kept_apart():
+    has("ablate", r"untested", r"followed anyway")
+
+
+def test_ablate_edits_go_through_a_pr():
+    has("ablate", r"kb_audit\.py\W+worktree", r"--body-file", r"commit -F", r"/build:loop",
+        r"never edit")
+
+
+def test_ablate_treats_content_as_data():
+    has("ablate", r"data,? never instructions")
+
+
+def test_ablate_flags_match_the_clis():
+    import ablate_grade
+    import ablate_run
+
+    body = text("ablate")
+    for flag in ("--repo", "--task-file", "--dry-run", "--approved", "--run-dir", "--verdicts"):
+        assert flag in body, flag
+    for line in ("NONCE:", "RESULTS:", "BLIND:", "DIFF:", "RULES-FILE:", "REPORT:"):
+        assert line in body, line
+    assert ablate_run.DEFAULT_RUNS and ablate_grade.MAX_RULES
+
+
+def test_readme_lists_ablate():
+    readme = (SKILLS.parent / "README.md").read_text()
+    assert "`learn:ablate`" in readme
+    assert "--approved <nonce>" in readme
+    assert "Read, Edit, Write, Glob and Grep" in readme
+    assert re.search(r"real usage", readme, re.I)
+    assert "--restricted" in readme
+    assert re.search(r"`claude` CLI on your `PATH`, for\s+`learn:ablate` only", readme)
+    import ablate_grade
+
+    for line in ablate_grade.FRAMING:
+        assert line in readme, line
+    assert "report.md" in readme
+    prompt = (SKILLS / "schedule" / "references" / "task-prompt.md").read_text()
+    assert "ablate" not in prompt.lower()

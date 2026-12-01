@@ -19,6 +19,8 @@ performed, and records your decision on each recommendation in it.
 - The telemetry stack from [`telemetry/README.md`](../../telemetry/README.md) running, so Prometheus
   and Loki have data. With the stack down the report is still written and says "No data".
 - The Claude desktop app, for `learn:schedule` only.
+- The `claude` CLI on your `PATH`, for
+  `learn:ablate` only.
 
 ## Skills
 
@@ -32,6 +34,7 @@ performed, and records your decision on each recommendation in it.
 | `learn:rules-drift` | Checks the rules and skill files in your personal repos and the KB (CLAUDE.md, AGENTS.md, rules, skills) for claims the repo no longer matches, such as a path, command or script that moved. Claims that no longer match are filed as false, and claims it could not verify as unclear, in the ledger. It reads only, and the reading happens in a read-only subagent. |
 | `learn:kb-fix` | Attended. Works through the audit's findings in batches: replaces contradicted lines in a KB worktree and opens a pull request, and asks about unsupported claims. It edits auto-memory only on your yes in chat. Never runs from the weekly task. |
 | `learn:diagnose-session` | Attended. Explains why one of your personal sessions went slow, cost a lot, repeated itself or went wrong, with a cited `report.md`. Reports only; it never fixes. |
+| `learn:ablate` | Attended. Measures whether the always-loaded instructions (`CLAUDE.md`, `AGENTS.md`, rules files and the CTA context) still earn their place: runs one real task of yours with the layer intact and stripped, grades every rule blind, and reports load-bearing, followed anyway, ignored, noise, untested and unfalsifiable rules. It spends real usage, so a dry run shows the estimate and ceiling first and the real run needs `--approved <nonce>`. Never runs from the weekly task. |
 
 `learn:report`, `learn:deliver` and `learn:decide` write only to the local reports folder and run no git. `learn:decide` files a GitHub issue on accept and logs every decision locally; it opens no pull request. `learn:kb-audit` and `learn:rules-drift` write only their ledgers. `learn:kb-fix` opens a pull request for the KB changes and writes auto-memory only on your yes.
 
@@ -98,6 +101,37 @@ Each run checks files not checked in the last 8 days, at most 40 files. `/learn:
 Items never quote the rule text. Accepting a false-rule item files a GitHub issue that quotes the rule line and its evidence lines, each inside a code span.
 
 The ledger is `rules-drift.json` with a readable copy `rules-drift.md`, both in the reports folder.
+
+## Ablate
+
+`learn:ablate` is an experiment on your instructions. It strips the always-loaded set (`CLAUDE.md`,
+`AGENTS.md`, rules files) and the CTA context that the session hook injects, runs the same real task
+in two headless arms (control with the layer intact, stripped without it), and grades every rule
+blind against both. Hooks, permissions and skills are left alone, so a rule they enforce will look
+followed anyway. You give the task; the skill refuses a one-line or trivial one.
+
+The headless runs are fenced. The agent gets only the tools `Read, Edit, Write, Glob and Grep`, with
+`--restricted` so the file tools stay inside its worktree, `--plugin-dir` to bring back the core
+plugin's hooks, no shell, no web and no MCP. The worktrees and results live under the reports folder,
+never inside the repo under test, and the repo must have no uncommitted edits because HEAD is what is
+tested.
+
+It spends real usage: each run is capped by `--max-budget-usd` and a timeout. `--dry-run` prints the
+estimate, the ceiling and a `NONCE:` line and spends nothing. The real run needs `--approved <nonce>`
+with the nonce exactly as printed, and refuses if the task, runs, model, budget or timeout changed, or
+if the plan is more than 30 minutes old. The weekly task never runs it.
+
+The results land in `ablate/<YYYYMMDD-HHMMSS>/` under the reports folder, and the joined report is
+`report.md` there. Every report opens with four framing lines:
+
+- One task is a data point, not a verdict.
+- Untested is not no difference: the task never exercised those rules.
+- Neighbouring code substitutes for rules; each row names whether it rests on new files or edits.
+- Cheaper models lean on rules more than the model used here.
+
+User-level settings and user `CLAUDE.md` are a constant: they load in both arms and are not ablated.
+The report's Constants section says so. Untested rules are kept apart from followed anyway, and an arm
+with no finished run gives no conclusion.
 
 ## The `/cta-reports` pane
 
