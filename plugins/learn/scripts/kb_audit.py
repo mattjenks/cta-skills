@@ -9,7 +9,8 @@ Usage: kb_audit.py scope [--config PATH]
        kb_audit.py worktree [--config PATH]
        kb_audit.py supersede <file> <line> [--config PATH]   (the line's text on stdin)
 
-`scope` prints JSON `{"files": [{"path", "group", "size", "dates"}], "branch_changed": [...]}`.
+`scope` prints JSON `{"files": [{"path", "group", "size", "dates"}], "branch_changed": [...], "roots": [...]}`
+(`roots`: the KB and the non-excluded repos, absolute, where the audit may search).
 `record` validates the audit results, writes the ledger (`kb-audit.json` and `kb-audit.md`) and
 prints `LEDGER: <md path>`, a counts line and the top contradicted finding (never claim text); invalid input exits 2 and writes nothing.
 `worktree` creates or reuses the kb-fix worktree and prints `WORKTREE: <path>`; `supersede` logs a line
@@ -106,6 +107,11 @@ def scope(cfg, projects_root: Path = PROJECTS_ROOT) -> list[ScopeFile]:
             if _safe(path, memory):
                 add(path, "auto", project.name)
     return found
+
+
+def search_roots(cfg) -> list[Path]:
+    """The KB and the repos whose owner is not excluded: where evidence may live and the audit may search."""
+    return [p for p in (cfg.kb, *cfg.repos) if p is not None and _common.personal_repo(p, cfg)]
 
 
 def _git(cwd: Path, *args: str) -> str | None:
@@ -220,7 +226,7 @@ def _evidence(raw: object, cfg, scope_paths: set[Path]) -> tuple[dict | None, Pa
         resolved = base.resolve()
     except (OSError, RuntimeError) as exc:
         raise ValueError("evidence file does not resolve") from exc
-    roots = [p for p in (cfg.kb, *cfg.repos) if p is not None]
+    roots = search_roots(cfg)
     if resolved not in scope_paths and not any(_under(resolved, r) for r in roots):
         raise ValueError("evidence file is outside the knowledge base and repos")
     if base.is_symlink() or not resolved.is_file():
@@ -232,13 +238,18 @@ def _evidence(raw: object, cfg, scope_paths: set[Path]) -> tuple[dict | None, Pa
         date.fromisoformat(day)
     except ValueError as exc:
         raise ValueError("evidence date must be YYYY-MM-DD") from exc
+    number = _int(raw.get("line"), "evidence line")
+    blamed = blame_dates(resolved)
+    if blamed:  # git-tracked: the commit date, never the model's word
+        if number not in blamed:
+            raise ValueError("evidence line is out of range")
+        day = blamed[number]
     shown = str(resolved)
     for root in roots:
         if _under(resolved, root):
             shown = resolved.relative_to(root.resolve()).as_posix()
             break
-    return ({"file": sanitize.path(shown), "line": _int(raw.get("line"), "evidence line"),
-             "date": day}, resolved)
+    return ({"file": sanitize.path(shown), "line": number, "date": day}, resolved)
 
 
 def _write_atomic(path: Path, text: str) -> None:
@@ -464,6 +475,7 @@ def main(argv: list[str] | None = None) -> int:
         "files": [{"path": str(f.path), "group": f.group, "size": f.size,
                    "dates": {str(k): v for k, v in blame_dates(f.path).items()}} for f in files],
         "branch_changed": changed,
+        "roots": [str(p.resolve()) for p in search_roots(cfg)],
     }))
     return 0
 

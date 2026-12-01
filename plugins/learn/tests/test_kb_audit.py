@@ -571,3 +571,48 @@ def test_cli_record_reads_input_file(tmp_path, capsys, monkeypatch):
     assert kb_audit.main(["record", "--input", str(tmp_path / "missing.json")]) == 2
     write(tmp_path / "bad.json", "{bad")
     assert kb_audit.main(["record", "--input", str(tmp_path / "bad.json")]) == 2
+
+
+def test_record_takes_tracked_evidence_date_from_blame(tmp_path):
+    kb, mem, cfg, root = audit_setup(tmp_path)
+    ev = write(kb / "areas" / "n.md", "now v2\n")
+    git(kb, "add", ".")
+    git(kb, "commit", "-q", "-m", "ev")
+    stamp = kb_audit.blame_dates(ev)[1]
+    e = {"file": str(ev), "line": 1, "date": "2020-01-01"}
+    led = kb_audit.record(cfg, {"claims": [claim(mem, evidence=e)]}, TODAY, root)
+    assert led["findings"][0]["evidence"]["date"] == stamp
+
+
+def test_record_keeps_model_date_for_untracked_evidence(tmp_path):
+    kb, mem, cfg, root = audit_setup(tmp_path)
+    ev = write(kb / "areas" / "n.md", "now v2\n")
+    e = {"file": str(ev), "line": 1, "date": "2020-01-01"}
+    led = kb_audit.record(cfg, {"claims": [claim(mem, evidence=e)]}, TODAY, root)
+    assert led["findings"][0]["evidence"]["date"] == "2020-01-01"
+
+
+def test_record_refuses_evidence_in_excluded_owner_repo(tmp_path):
+    kb, mem, cfg, root = audit_setup(tmp_path)
+    work = init_repo(tmp_path / "work")
+    git(work, "remote", "add", "origin", "git@github.com:Corp/x.git")
+    ev = write(work / "n.md", "now v2\n")
+    cfg = make_cfg(kb, repos=(work,), exclude_owners=("Corp",), reports_dir=tmp_path / "reports")
+    e = {"file": str(ev), "line": 1, "date": "2026-11-01"}
+    with pytest.raises(ValueError, match="outside"):
+        kb_audit.record(cfg, {"claims": [claim(mem, evidence=e)]}, TODAY, root)
+    assert not learn_config.ledger_paths(cfg)[0].exists()
+
+
+def test_cli_scope_lists_search_roots(tmp_path, capsys, monkeypatch):
+    kb = init_repo(tmp_path / "kb")
+    write(kb / "MEMORY.md")
+    mine = init_repo(tmp_path / "mine")
+    work = init_repo(tmp_path / "work")
+    git(work, "remote", "add", "origin", "git@github.com:Corp/x.git")
+    cfg = make_cfg(kb, repos=(mine, work), exclude_owners=("Corp",))
+    monkeypatch.setattr(kb_audit, "_load_cfg", lambda path=None: cfg)
+    monkeypatch.setattr(kb_audit, "PROJECTS_ROOT", tmp_path / "p")
+    assert kb_audit.main(["scope"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["roots"] == [str(kb.resolve()), str(mine.resolve())]

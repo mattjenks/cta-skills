@@ -367,3 +367,9 @@ def test_task_prompt_audits_before_report():
     assert "/learn:kb-audit" in body
     assert body.index("/learn:kb-audit") < body.index("/learn:report")
     assert re.search(r"audit.*fail.*(does not|doesn't|never) stop.*report", body, re.I | re.S)
+
+
+def test_kb_auditor_searches_only_the_scope_roots():
+    body = AGENT.read_text()
+    assert re.search(r"`roots`", body) and re.search(r"only (in|under) (those|the) roots", body, re.I)
+    assert re.search(r"branch_changed[^.]*KB-relative", body, re.S)

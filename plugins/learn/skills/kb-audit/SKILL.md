@@ -28,7 +28,7 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/kb_audit.py" scope
 ```
 
 It prints JSON: `files` (each with `path`, `group`, `size` and `dates`, the git blame date of each line) and
-`branch_changed` (KB files edited on an unmerged branch). Pass it to the subagent as given. Dates are
+`branch_changed` (KB files edited on an unmerged branch) and `roots` (where to search). Pass it to the subagent as given. Dates are
 evidence; never guess one. Empty `files`: say there is nothing to audit and stop.
 
 ## 2. Judge in a read-only subagent
