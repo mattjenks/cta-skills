@@ -710,48 +710,54 @@ def test_allow_dirty_runs(env):
     assert all(r["ok"] for r in env.runs_json(run_dir)["runs"])
 
 
-def test_refuses_ablate_dir_inside_repo(env):
-    env.cfg = learn_config.LearnConfig(kb=None, reports_dir=env.repo / "reports")
-    with pytest.raises(Refused):
-        env.run(nonce="x")
-    assert not env.log.exists()
+def _dry(env, *extra, reports=None, repo=None, runs="1"):
+    path = env.tmp / "cfg-refuse.toml"
+    path.write_text(f'[learn]\nreports_dir = "{reports or env.tmp / "reports"}"\n')
+    return ablate_run.main(["--repo", str(repo or env.repo), "--task-file", str(env.task),
+                            "--runs", runs, "--config", str(path), "--dry-run", *extra])
 
 
-def test_refuses_repo_inside_ablate_dir(env):
-    env.cfg = learn_config.LearnConfig(kb=None, reports_dir=env.tmp)
+def test_refuses_ablate_dir_inside_repo(env, capsys):
+    assert _dry(env, reports=env.repo / "reports") == 2
+    err = capsys.readouterr().err
+    assert "must not contain each other" in err
+    assert "would be loaded" not in err
+    assert not (env.repo / "reports" / "ablate" / "plan.json").exists()
+
+
+def test_refuses_repo_inside_ablate_dir(env, capsys):
     inner = env.tmp / "ablate" / "r"
     inner.mkdir(parents=True)
     _git(inner, "init", "-q", "-b", "main")
     (inner / "CLAUDE.md").write_text("r\n")
     _git(inner, "add", "-A")
     _git(inner, "commit", "-q", "-m", "i")
-    with pytest.raises(Refused):
-        ablate_run.run_ablation(env.cfg, inner, env.task, approved="x", plugin_root=env.plugin,
-                                agent=[sys.executable, str(env.fake)], now=NOW)
+    assert _dry(env, reports=env.tmp, repo=inner) == 2
+    assert "must not contain each other" in capsys.readouterr().err
 
 
-def test_refuses_not_a_git_repo(env):
+def test_refuses_not_a_git_repo(env, capsys):
     plain = env.tmp / "plain"
     plain.mkdir()
-    with pytest.raises(Refused):
-        ablate_run.run_ablation(env.cfg, plain, env.task, approved="x", plugin_root=env.plugin,
-                                agent=[sys.executable, str(env.fake)], now=NOW)
+    assert _dry(env, repo=plain) == 2
+    assert "not a git repository with a commit" in capsys.readouterr().err
 
 
-def test_refuses_no_always_loaded(env):
+def test_refuses_no_always_loaded(env, capsys):
     _git(env.repo, "rm", "-q", "CLAUDE.md")
     _git(env.repo, "commit", "-q", "-m", "drop")
-    with pytest.raises(Refused):
-        env.run(nonce="x")
+    assert _dry(env) == 2
+    assert "no always-loaded instruction files" in capsys.readouterr().err
 
 
-def test_refuses_runs_over_max(env):
-    with pytest.raises(Refused):
-        env.run(nonce="x", runs=6)
-    with pytest.raises(Refused):
-        env.run(nonce="x", runs=0)
-    with pytest.raises(Refused):
-        env.run(nonce="x", jobs=5)
+def test_refuses_runs_over_max(env, capsys):
+    assert _dry(env, runs="6") == 2
+    assert "runs must be 1 to 5" in capsys.readouterr().err
+    assert _dry(env, runs="0") == 2
+    assert "runs must be 1 to 5" in capsys.readouterr().err
+    assert _dry(env, "--jobs", "5") == 2
+    assert "jobs must be 1 to 4" in capsys.readouterr().err
+    assert not (env.tmp / "reports" / "ablate" / "plan.json").exists()
 
 
 def _toml(env):
