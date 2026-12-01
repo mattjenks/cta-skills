@@ -422,6 +422,96 @@ def cmd_monitor(conn, a) -> dict:
 
 # ------------------------------------------------------------------ parser
 
+# -- mail bookkeeping. A delegated mailbox never gets any action but keep: `mail done` is the gate.
+OUTCOMES = ("captured", "updated", "no_tracking", "skipped")
+DONE_ACTIONS = {"archived": "archive", "trashed": "trash", "kept": "keep"}
+CAPTURED = ("captured", "updated")
+SINCE_FLOOR_DAYS = 14
+
+
+def _mailbox(label: str):
+    return logi_config.mailbox(logi_config.load(), label)
+
+
+def _mail_row(conn, label: str, message_id: str):
+    return conn.execute("SELECT * FROM mail_seen WHERE mailbox=? AND message_id=?",
+                        (label, message_id)).fetchone()
+
+
+def _mail_action(mb, row) -> tuple[str, str]:
+    if row is None or row["outcome"] not in CAPTURED:
+        return "keep", "no tracking was captured from this message"
+    action = logi_config.policy(mb)
+    why = "delegated mailbox: never changed" if mb.delegated else f"after_capture is {action}"
+    return action, why
+
+
+def cmd_mailbox_list(conn, a) -> dict:
+    return {"mailboxes": [{"label": m.label, "via": m.via, "url": m.url, "default_for": m.default_for,
+                           "policy": logi_config.policy(m), "delegated": m.delegated}
+                          for m in logi_config.load().mailboxes]}
+
+
+def cmd_mail_check(conn, a) -> dict:
+    _mailbox(a.mailbox)
+    known = {r["message_id"] for r in conn.execute("SELECT message_id FROM mail_seen WHERE mailbox=?",
+                                                   (a.mailbox,))}
+    return {"new": [m for m in a.message_ids if m not in known],
+            "seen": [m for m in a.message_ids if m in known]}
+
+
+def cmd_mail_seen(conn, a) -> dict:
+    _mailbox(a.mailbox)
+    if not a.message_id.strip():
+        raise LogiError("message id is empty")
+    if _mail_row(conn, a.mailbox, a.message_id) is not None:
+        return {"recorded": False}
+    logi_db.write(conn, "mail_seen", "insert", {"mailbox": a.mailbox, "message_id": a.message_id,
+                                                "seen_at": _now(), "outcome": a.outcome})
+    return {"recorded": True}
+
+
+def cmd_mail_since(conn, a) -> dict:
+    _mailbox(a.mailbox)
+    today = date.fromisoformat(_when(a.today, "today")) if a.today else date.today()
+    floor = today - timedelta(days=SINCE_FLOOR_DAYS)
+    latest = conn.execute("SELECT MAX(substr(seen_at, 1, 10)) AS d FROM mail_seen WHERE mailbox=?",
+                          (a.mailbox,)).fetchone()["d"]
+    since = max(date.fromisoformat(latest) - timedelta(days=1), floor) if latest else floor
+    return {"since": since.isoformat()}
+
+
+def cmd_mail_policy(conn, a) -> dict:
+    mb = _mailbox(a.mailbox)
+    if a.message_id is None:
+        return {"mailbox": a.mailbox, "action": logi_config.policy(mb),
+                "reason": "delegated mailbox: never changed" if mb.delegated else "after_capture setting"}
+    action, reason = _mail_action(mb, _mail_row(conn, a.mailbox, a.message_id))
+    return {"mailbox": a.mailbox, "action": action, "reason": reason}
+
+
+def cmd_mail_actions(conn, a) -> dict:
+    mb = _mailbox(a.mailbox)
+    found = conn.execute("SELECT * FROM mail_seen WHERE mailbox=? AND action IS NULL AND outcome IN (?, ?) "
+                         "ORDER BY id", (a.mailbox, *CAPTURED)).fetchall()
+    return {"mailbox": a.mailbox,
+            "actions": [{"message_id": r["message_id"], "action": _mail_action(mb, r)[0]} for r in found]}
+
+
+def cmd_mail_done(conn, a) -> dict:
+    mb = _mailbox(a.mailbox)
+    row = _mail_row(conn, a.mailbox, a.message_id)
+    if row is None:
+        raise LogiError(f"message not recorded: {a.message_id}")
+    if row["action"] is not None:
+        raise LogiError(f"action already recorded: {row['action']}")
+    allowed, _ = _mail_action(mb, row)
+    if DONE_ACTIONS[a.action] != allowed:
+        raise LogiError(f"policy for this message is {allowed}; refusing {a.action}")
+    logi_db.write(conn, "mail_seen", "update", {"action": a.action}, row["id"])
+    return {"mailbox": a.mailbox, "message_id": a.message_id, "action": a.action}
+
+
 def build_parser() -> argparse.ArgumentParser:
     """One subparser per command; later command groups (monitor, mail, lifecycle) add theirs here."""
     root = _Parser(prog="logi", description="Package tracking and shipments.")
@@ -503,6 +593,36 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--direction", choices=(*DIRECTIONS, "all"), default="in")
     p.add_argument("--now", help="ISO 8601 time to treat as now (tests)")
     p.set_defaults(fn=cmd_monitor)
+
+    # -- mailbox, mail
+    mbx = group("mailbox")
+    mbx.add_parser("list").set_defaults(fn=cmd_mailbox_list)
+    mail = group("mail")
+    p = mail.add_parser("check")
+    p.add_argument("mailbox")
+    p.add_argument("message_ids", nargs="+", metavar="message_id")
+    p.set_defaults(fn=cmd_mail_check)
+    p = mail.add_parser("seen")
+    p.add_argument("mailbox")
+    p.add_argument("message_id")
+    p.add_argument("--outcome", required=True, choices=OUTCOMES)
+    p.set_defaults(fn=cmd_mail_seen)
+    p = mail.add_parser("since")
+    p.add_argument("mailbox")
+    p.add_argument("--today", help="ISO 8601 date to treat as today (tests)")
+    p.set_defaults(fn=cmd_mail_since)
+    p = mail.add_parser("policy")
+    p.add_argument("mailbox")
+    p.add_argument("message_id", nargs="?")
+    p.set_defaults(fn=cmd_mail_policy)
+    p = mail.add_parser("actions")
+    p.add_argument("mailbox")
+    p.set_defaults(fn=cmd_mail_actions)
+    p = mail.add_parser("done")
+    p.add_argument("mailbox")
+    p.add_argument("message_id")
+    p.add_argument("--action", required=True, choices=tuple(DONE_ACTIONS))
+    p.set_defaults(fn=cmd_mail_done)
 
     # -- undo, query, export
     top.add_parser("undo").set_defaults(fn=cmd_undo)
