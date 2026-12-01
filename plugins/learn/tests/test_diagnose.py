@@ -1597,3 +1597,15 @@ def test_telemetry_skips_overflowing_ts(personal, root, tmp_path, monkeypatch):
     cfg, calls = _tel_env(personal, tmp_path, monkeypatch, prom=_prom_ok, loki=loki)
     out = _tel(cfg)
     assert [x["skill"] for x in out["skills"]] == ["a:first"]
+
+
+def test_report_original_error_survives_cleanup_failure(personal, root, tmp_path, monkeypatch):
+    cfg, p, d = _rep_env(personal, root, tmp_path, monkeypatch)
+    put(d, "report-input.json", {"question": 1, "verdict": ["v"], "dimensions_run": []})
+
+    def boom(folder):
+        raise OSError("cleanup failed")
+
+    monkeypatch.setattr(diagnose, "remove_slices", boom)
+    with pytest.raises(ValueError):
+        diagnose.build_report(cfg, SID, "report-input.json")

@@ -968,7 +968,13 @@ def build_report(cfg, session_id: str, input_name: str,
         _remove_inputs(folder)
         return report, kept, dropped
     finally:
-        remove_slices(folder)
+        if sys.exc_info()[0] is None:
+            remove_slices(folder)
+        else:
+            try:
+                remove_slices(folder)
+            except (Refused, OSError):
+                pass
 
 
 def _report(args) -> list[str]:
