@@ -43,7 +43,8 @@ Use `references/prd-template.md`, with its sections in that order. Start with `S
 criterion is measurable and says how it is measured. Branch on `found`:
 
 - `prd`: edit the existing `prd.md` in place. Keep every requirement ID; IDs are immutable and never
-  reused. A new row takes the next free number (`F#` for features, `N#` for non-goals).
+  reused. A new row takes the next free number (`F#` for functional requirements, `N#` for
+  non-functional ones).
 - `reqs`: run `git -C "<worktree>" mv "<legacy>" "<prd>"` first so the history follows the file, then add
   the other sections around its requirements table. Keep its IDs.
 - `none`: write a new file, numbering rows from `F1` and `N1`.

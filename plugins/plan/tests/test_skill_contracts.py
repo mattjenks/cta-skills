@@ -131,3 +131,12 @@ def test_prd_has_three_eval_dirs():
     evals = PLUGIN / "skills" / "prd" / "evals"
     for case in ["new-project-prd", "legacy-requirements-moved", "prd-in-another-repo"]:
         assert (evals / case / "case.yaml").is_file(), case
+
+
+def test_prd_n_ids_are_non_functional():
+    skill = _skill("prd")
+    template = _prd_template()
+    assert "non-functional" in skill
+    assert "for non-goals" not in skill
+    assert "<A non-goal>" not in template
+    assert "Each names its ID" not in template

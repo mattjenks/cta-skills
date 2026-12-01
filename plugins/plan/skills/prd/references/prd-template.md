@@ -30,7 +30,7 @@ Status: draft
 
 ## Non-goals
 
-<What this is deliberately not. Each names its ID from the table below.>
+<What this is deliberately not. No IDs here; non-goals are not requirements.>
 
 ## Open questions
 
@@ -41,7 +41,7 @@ Status: draft
 | ID | Requirement | Stage |
 | --- | --- | --- |
 | F1 | <A feature, as a testable sentence> | <stage> |
-| N1 | <A non-goal> | n/a |
+| N1 | <A non-functional requirement, measurable> | <stage> |
 ```
 
 IDs are immutable and never reused: a removed row stays, marked dropped. A new row takes the next free
