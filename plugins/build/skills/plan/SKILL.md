@@ -32,7 +32,7 @@ Map what the plan must name exactly, from the code and the web where it helps:
 - libraries involved: current versions, official docs with section anchors, known gotchas;
 - anything the code contradicts in the design: surface it, never silently diverge.
 
-Ask the owner a question only when, having read the design, `prd.md` and the code, something is left something open that changes the
+Ask the owner a question only when, having read the design, `prd.md` and the code, something open changes the
 plan. Number the questions, give each a recommended default, then stop and wait. If the owner declines, record
 each guess as an `Assumed` line in the plan and mark the task it affects. Use a sonnet subagent for broad
 research only when it saves context (models: `../implement/references/models.md`).
