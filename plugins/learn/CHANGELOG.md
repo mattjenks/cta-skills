@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.7.0](https://github.com/mattjenks/cta-skills/compare/learn-v0.6.0...learn-v0.7.0) (2026-12-01)
+
+
+### Features
+
+* **learn:** ablate, measure whether always-loaded rules earn their place ([0b406ed](https://github.com/mattjenks/cta-skills/commit/0b406ed945f79fa2289c18f2abe44b25c4b7ff86))
+
+
+### Bug Fixes
+
+* **learn:** ablate git failures after the nonce exit 2 without a traceback (R2-1) ([dabef32](https://github.com/mattjenks/cta-skills/commit/dabef329e8188d4752a0f4e891aa41e4d46b72da))
+* **learn:** ablate grades only the layer HEAD holds (M3) ([6f20cb8](https://github.com/mattjenks/cta-skills/commit/6f20cb84cb8211c61c10531c52e9fe1bf18c3c0c))
+* **learn:** ablate refuses an ancestor .claude/CLAUDE.md (L1) ([fd403f8](https://github.com/mattjenks/cta-skills/commit/fd403f883ea6545f6fec209ac1969beb20ad43ef))
+* **learn:** ablate refuses git older than 2.40 (R2-2) ([633098e](https://github.com/mattjenks/cta-skills/commit/633098eea297bd6164a84b5241ba6f469da9674a))
+* **learn:** ablate run notes carry no git stderr (L2) ([bd589fe](https://github.com/mattjenks/cta-skills/commit/bd589fed74c64772c17342b44e3ac932bbc4f9f0))
+* **learn:** ablate skill runs the approved command in the background (M2) ([c63cefb](https://github.com/mattjenks/cta-skills/commit/c63cefbf7dc81bd320d17aea27a059db4fe62ced))
+* **learn:** an ablate approval nonce is single use (M1) ([5b826f7](https://github.com/mattjenks/cta-skills/commit/5b826f794c51f655184b2019e295c0bc27c12ebc))
+* **learn:** blind rules.md keeps rule text whole (L3) ([5be3adf](https://github.com/mattjenks/cta-skills/commit/5be3adf5942c3e0f35d20940f2eada97866a4168))
+* **learn:** pin git inside the ablate child session (H1) ([a77e90a](https://github.com/mattjenks/cta-skills/commit/a77e90a8370c8f4547349ce75c4783c07f3be833))
+* **learn:** post-run ablate git reads attributes from the base commit (L4) ([b579626](https://github.com/mattjenks/cta-skills/commit/b579626eb67ffdd5da60af62717c9e9a6c78ea9f))
+
 ## [0.6.0](https://github.com/mattjenks/cta-skills/compare/learn-v0.5.0...learn-v0.6.0) (2026-12-01)
 
 
