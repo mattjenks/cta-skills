@@ -1609,3 +1609,17 @@ def test_report_original_error_survives_cleanup_failure(personal, root, tmp_path
     monkeypatch.setattr(diagnose, "remove_slices", boom)
     with pytest.raises(ValueError):
         diagnose.build_report(cfg, SID, "report-input.json")
+
+
+def test_slice_bad_plan_keeps_old_slices(personal, root, tmp_path, monkeypatch):
+    cfg, p, d = _slice_env(personal, root, tmp_path, monkeypatch, plan={"slices": [
+        {"name": "a/b", "from": 1, "to": 2}]})
+    (d / "slices").mkdir()
+    (d / "slices" / "old.txt").write_text("keep")
+    with pytest.raises(ValueError):
+        diagnose.slice_plan(cfg, SID, "slices-plan.json")
+    assert (d / "slices" / "old.txt").read_text() == "keep"
+    write_plan(d, one())
+    with pytest.raises(ValueError):
+        diagnose.slice_plan(cfg, SID, "slices-plan.json", max_bytes=0)
+    assert (d / "slices" / "old.txt").read_text() == "keep"
