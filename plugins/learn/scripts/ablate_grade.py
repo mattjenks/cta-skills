@@ -7,10 +7,14 @@
 
 Usage: ablate_grade.py rules --run-dir D [--config PATH]
        ablate_grade.py blind --run-dir D [--config PATH]
+       ablate_grade.py join --run-dir D --verdicts DIR [--config PATH]
 
 `rules` writes `rules.json` and `blind/rules.md`. `blind` copies each ok run's diff to
 `blind/r<hex>.diff` in shuffled order and writes the id-to-arm map to `blind-map.json`, outside
 the folder the grader reads. Diffs are agent output: cut at `MAX_DIFF_BYTES`, never executed.
+
+`join` reads the grader's verdict files strictly (any unknown run, rule, key or word refuses
+everything), classifies each rule by arm and writes `report.md`.
 """
 
 from __future__ import annotations
@@ -31,6 +35,10 @@ MAX_RULES = 200
 MAX_RULE_CHARS = 300
 MAX_DIFF_BYTES = 500000
 MIN_RULE_CHARS = 8
+MAX_VERDICT_BYTES = 200000
+VERDICTS = ("followed", "violated", "n/a", "unfalsifiable")
+BASES = ("new", "existing", "both", "none")
+ARMS = ("control", "stripped")
 
 _MARKER = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 _TABLE_SEP = re.compile(r"^\s*\|?[\s:|-]*-[\s:|-]*\|?\s*$")
@@ -166,10 +174,171 @@ def make_blind(run_dir: Path, rng: random.Random | None = None) -> dict[str, dic
     return mapping
 
 
+@dataclass(frozen=True)
+class Verdict:
+    run: str
+    rule: int
+    verdict: str
+    basis: str
+
+
+def _read_verdict_file(path: Path, blind_ids: set[str], rule_ids: set[int]) -> list[Verdict]:
+    name = path.name
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"{name}: not a regular file")
+    with path.open("rb") as fh:
+        raw = fh.read(MAX_VERDICT_BYTES + 1)
+    if len(raw) > MAX_VERDICT_BYTES:
+        raise ValueError(f"{name}: larger than {MAX_VERDICT_BYTES} bytes")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ValueError(f"{name}: not valid JSON") from exc
+    if not isinstance(data, dict) or set(data) != {"run", "verdicts"}:
+        raise ValueError(f"{name}: expected exactly the keys run and verdicts")
+    run = data["run"]
+    if run != path.stem:
+        raise ValueError(f"{name}: run does not match the file name")
+    if run not in blind_ids:
+        raise ValueError(f"{name}: unknown run")
+    rows = data["verdicts"]
+    if not isinstance(rows, list):
+        raise ValueError(f"{name}: verdicts must be a list")
+    out: list[Verdict] = []
+    seen: set[int] = set()
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != {"rule", "verdict", "basis"}:
+            raise ValueError(f"{name}: each verdict needs exactly rule, verdict and basis")
+        rule, verdict, basis = row["rule"], row["verdict"], row["basis"]
+        if isinstance(rule, bool) or not isinstance(rule, int) or rule not in rule_ids:
+            raise ValueError(f"{name}: unknown rule")
+        if rule in seen:
+            raise ValueError(f"{name}: rule {rule} repeated")
+        if not isinstance(verdict, str) or verdict not in VERDICTS:
+            raise ValueError(f"{name}: rule {rule} has an unknown verdict word")
+        if not isinstance(basis, str) or basis not in BASES:
+            raise ValueError(f"{name}: rule {rule} has an unknown basis")
+        seen.add(rule)
+        out.append(Verdict(run, rule, verdict, basis))
+    if seen != rule_ids:
+        raise ValueError(f"{name}: every rule must appear exactly once")
+    return out
+
+
+def parse_verdicts(folder: Path, blind_ids: set[str], rule_ids: set[int]) -> list[Verdict]:
+    """Every verdict file in `folder`, or ValueError and nothing."""
+    if folder.is_symlink() or not folder.is_dir():
+        raise ValueError(f"{folder.name}: not a verdicts folder")
+    out: list[Verdict] = []
+    for path in sorted(folder.glob("*.json")):
+        out.extend(_read_verdict_file(path, blind_ids, rule_ids))
+    return out
+
+
+def classify(control: list[str], stripped: list[str]) -> str:
+    """The row label for one rule from the verdict words of each arm."""
+    if (control or stripped) and all(v == "unfalsifiable" for v in control + stripped):
+        return "unfalsifiable"
+    c = [v for v in control if v in ("followed", "violated")]
+    s = [v for v in stripped if v in ("followed", "violated")]
+    if not c or not s:
+        return "untested"
+    if len(set(c)) > 1 or len(set(s)) > 1:
+        return "noise"
+    if c[0] == "followed":
+        return "load-bearing" if s[0] == "violated" else "followed anyway"
+    return "ignored" if s[0] == "violated" else "noise"
+
+
+SECTIONS = (
+    ("load-bearing", "keep and shorten"),
+    ("followed anyway", "delete"),
+    ("ignored", "make it a hook or test, or delete"),
+    ("noise", "more runs"),
+    ("untested", "keep, no evidence"),
+    ("unfalsifiable", "rewrite or delete"),
+)
+FRAMING = (
+    "One task is a data point, not a verdict.",
+    "Untested is not no difference: the task never exercised those rules.",
+    "Neighbouring code substitutes for rules; each row names whether it rests on new files or edits.",
+    "Cheaper models lean on rules more than the model used here.",
+)
+CONSTANTS = ("User-level settings and user CLAUDE.md were loaded in both arms and are not ablated; "
+             "the stripped arm used the default persona and no context files")
+
+
+def _basis(bases: set[str]) -> str:
+    seen = bases - {"none"}
+    if not seen:
+        return "none"
+    return next(iter(seen)) if len(seen) == 1 else "both"
+
+
+def row_counts(text: str) -> list[tuple[str, int]]:
+    """Rows per section label in a report."""
+    counts = {label: 0 for label, _ in SECTIONS}
+    current = None
+    for ln in text.splitlines():
+        if ln.startswith("## "):
+            current = ln[3:]
+        elif current in counts and ln.startswith("- R"):
+            counts[current] += 1
+    return list(counts.items())
+
+
+def join(run_dir: Path, verdicts: list[Verdict]) -> str:
+    """Build and write `report.md`; an arm with no graded run is refused."""
+    rules = json.loads((run_dir / "rules.json").read_text())
+    mapping = json.loads((run_dir / "blind-map.json").read_text())
+    runs = json.loads((run_dir / "runs.json").read_text())["runs"]
+    graded: dict[str, set[str]] = {arm: set() for arm in ARMS}
+    words: dict[tuple[int, str], list[str]] = {}
+    bases: dict[int, set[str]] = {}
+    for v in verdicts:
+        arm = mapping[v.run]["arm"]
+        graded[arm].add(v.run)
+        words.setdefault((v.rule, arm), []).append(v.verdict)
+        bases.setdefault(v.rule, set()).add(v.basis)
+    empty = [arm for arm in ARMS if not graded[arm]]
+    if empty:
+        raise ValueError(f"no graded run in the {' and '.join(empty)} arm; "
+                         "an empty arm is not a finding")
+    rows: dict[str, list[str]] = {label: [] for label, _ in SECTIONS}
+    for rule in rules:
+        c = words.get((rule["id"], "control"), [])
+        s = words.get((rule["id"], "stripped"), [])
+        label = classify(c, s)
+        rows[label].append(
+            f"- R{int(rule['id'])} [{sanitize.path(rule['file'])}:{int(rule['line'])}] "
+            f"{sanitize.line(rule['text'])} (control {c.count('followed')}/{c.count('violated')}, "
+            f"stripped {s.count('followed')}/{s.count('violated')}; "
+            f"basis {_basis(bases.get(rule['id'], set()))})")
+    lines = ["# ablate report", "", *FRAMING, "", "## Constants", "", CONSTANTS, "", "## Runs", ""]
+    for arm in ARMS:
+        mine = [r for r in runs if r.get("arm") == arm]
+        failed = sum(1 for r in mine if not r.get("ok"))
+        cost = sum(r["cost_usd"] for r in mine if isinstance(r.get("cost_usd"), (int, float)))
+        lines.append(f"- {arm}: {len(graded[arm])} graded, {failed} failed, cost ${cost:.2f}")
+    if len(graded["control"]) != len(graded["stripped"]):
+        lines.append("- Note: the arms have unequal graded run counts; read the counts beside each row.")
+    for label, action in SECTIONS:
+        lines += ["", f"## {label}", ""]
+        lines += rows[label] or ["- none"]
+        lines += ["", f"Action: {action}."]
+    text = "\n".join(lines) + "\n"
+    out = run_dir / "report.md"
+    if out.is_symlink():
+        raise ValueError("report.md is a symlink")
+    out.write_text(text)
+    return text
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="ablate_grade.py", description=__doc__.splitlines()[0])
-    ap.add_argument("command", choices=("rules", "blind"))
+    ap.add_argument("command", choices=("rules", "blind", "join"))
     ap.add_argument("--run-dir", required=True)
+    ap.add_argument("--verdicts")
     ap.add_argument("--config")
     args = ap.parse_args(argv)
     cfg = learn_config.load_learn_config(Path(args.config) if args.config else None)
@@ -181,6 +350,15 @@ def main(argv: list[str] | None = None) -> int:
             if truncated:
                 print(f"TRUNCATED: {MAX_RULES}")
             print(f"RULES-FILE: {run_dir}/blind/rules.md")
+        elif args.command == "join":
+            if not args.verdicts:
+                raise ValueError("join needs --verdicts")
+            rules = json.loads((run_dir / "rules.json").read_text())
+            blind_ids = set(json.loads((run_dir / "blind-map.json").read_text()))
+            found = parse_verdicts(Path(args.verdicts), blind_ids, {r["id"] for r in rules})
+            text = join(run_dir, found)
+            print(f"REPORT: {run_dir}/report.md")
+            print(" ".join(f"{label.replace(' ', '-')}={n}" for label, n in row_counts(text)))
         else:
             mapping = make_blind(run_dir)
             print(f"BLIND: {run_dir}/blind")

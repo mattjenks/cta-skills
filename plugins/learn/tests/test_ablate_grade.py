@@ -253,3 +253,251 @@ def test_cli_blind_bad_diff_path_names_no_arm(tmp_path, capsys):
     assert ablate_grade.main(["blind", "--run-dir", str(run), "--config", str(cfg_file)]) == 2
     cap = capsys.readouterr()
     assert "control" not in cap.out + cap.err and "../x" not in cap.err
+
+
+# ------------------------------------------------------------------ join and the report
+
+@pytest.mark.parametrize("control,stripped,label", [
+    (["followed", "followed"], ["violated", "violated"], "load-bearing"),
+    (["followed"], ["followed"], "followed anyway"),
+    (["violated"], ["violated"], "ignored"),
+    (["n/a", "n/a"], ["n/a"], "untested"),
+    (["followed"], ["n/a"], "untested"),
+    (["followed", "violated"], ["followed"], "noise"),
+    (["violated"], ["followed"], "noise"),
+    (["unfalsifiable"], ["unfalsifiable"], "unfalsifiable"),
+])
+def test_classify_table(control, stripped, label):
+    assert ablate_grade.classify(control, stripped) == label
+
+
+def _joined(tmp_path, rules_text="- Use X always\n- Never do Y here\n", runs=FOUR):
+    """A run folder with rules.json, blind ids and a blind-map; returns (run, ids by (arm, idx))."""
+    run = _run_dir(tmp_path, {"CLAUDE.md": rules_text}, runs=runs)
+    build_rules(run)
+    m = make_blind(run)
+    ids = {(v["arm"], v["index"]): rid for rid, v in m.items()}
+    return run, ids
+
+
+def _write_verdict(folder, rid, rows, **extra):
+    folder.mkdir(exist_ok=True)
+    body = {"run": rid, "verdicts": rows, **extra}
+    (folder / f"{rid}.json").write_text(json.dumps(body))
+
+
+def _row(rule, verdict="followed", basis="none"):
+    return {"rule": rule, "verdict": verdict, "basis": basis}
+
+
+def _grade_all(tmp_path, ids, by_arm, folder_name="v"):
+    """by_arm: arm -> list of (verdict, basis) per rule, applied to every run of the arm."""
+    folder = tmp_path / folder_name
+    for (arm, _), rid in ids.items():
+        _write_verdict(folder, rid, [_row(n, v, b) for n, (v, b) in enumerate(by_arm[arm], 1)])
+    return folder
+
+
+def _parse(run, folder):
+    blind = set(json.loads((run / "blind-map.json").read_text()))
+    rule_ids = {r["id"] for r in json.loads((run / "rules.json").read_text())}
+    return ablate_grade.parse_verdicts(folder, blind, rule_ids)
+
+
+def _join(run, folder):
+    return ablate_grade.join(run, _parse(run, folder))
+
+
+def test_parse_verdicts_ok(tmp_path):
+    run, ids = _joined(tmp_path)
+    folder = _grade_all(tmp_path, ids, {"control": [("followed", "new"), ("n/a", "none")],
+                                        "stripped": [("violated", "none"), ("n/a", "none")]})
+    out = _parse(run, folder)
+    assert len(out) == 8
+    assert ablate_grade.Verdict(ids[("control", 1)], 1, "followed", "new") in out
+
+
+def _refusal(tmp_path, mutate):
+    tmp_path.mkdir(exist_ok=True)
+    run, ids = _joined(tmp_path)
+    folder = _grade_all(tmp_path, ids, {"control": [("followed", "new")] * 2,
+                                        "stripped": [("violated", "none")] * 2})
+    rid = ids[("control", 1)]
+    mutate(folder, rid)
+    with pytest.raises(ValueError) as err:
+        _parse(run, folder)
+    return err.value
+
+
+def test_join_refuses_unknown_run(tmp_path):
+    def mutate(folder, rid):
+        _write_verdict(folder, "r000000", [_row(1), _row(2)])
+    assert "r000000" in str(_refusal(tmp_path, mutate))
+
+
+def test_join_refuses_bad_verdict(tmp_path):
+    def mutate(folder, rid):
+        _write_verdict(folder, rid, [_row(1, "passed"), _row(2)])
+    assert f"{ _refusal(tmp_path, mutate) }".count(".json") >= 1
+
+
+def test_join_refuses_missing_rule(tmp_path):
+    _refusal(tmp_path, lambda f, rid: _write_verdict(f, rid, [_row(1)]))
+
+
+def test_join_refuses_repeated_rule(tmp_path):
+    _refusal(tmp_path, lambda f, rid: _write_verdict(f, rid, [_row(1), _row(1), _row(2)]))
+
+
+def test_join_refuses_unknown_rule(tmp_path):
+    _refusal(tmp_path, lambda f, rid: _write_verdict(f, rid, [_row(1), _row(2), _row(3)]))
+
+
+def test_join_refuses_extra_key(tmp_path):
+    _refusal(tmp_path, lambda f, rid: _write_verdict(f, rid, [_row(1), _row(2)], comment="hi"))
+    _refusal(tmp_path / "b", lambda f, rid: _write_verdict(
+        f, rid, [{**_row(1), "comment": "hi"}, _row(2)]))
+
+
+def test_join_refuses_bad_basis(tmp_path):
+    _refusal(tmp_path, lambda f, rid: _write_verdict(f, rid, [_row(1, basis="maybe"), _row(2)]))
+
+
+def test_join_refuses_run_not_matching_file_name(tmp_path):
+    def mutate(folder, rid):
+        other = next(p.stem for p in folder.glob("*.json") if p.stem != rid)
+        body = json.loads((folder / f"{rid}.json").read_text())
+        body["run"] = other
+        (folder / f"{rid}.json").write_text(json.dumps(body))
+    _refusal(tmp_path, mutate)
+
+
+def test_join_refuses_symlink_and_oversize_and_bad_json(tmp_path):
+    def link(folder, rid):
+        real = tmp_path / "real.json"
+        real.write_text((folder / f"{rid}.json").read_text())
+        (folder / f"{rid}.json").unlink()
+        (folder / f"{rid}.json").symlink_to(real)
+    _refusal(tmp_path / "a", link)
+    _refusal(tmp_path / "b", lambda f, rid: (f / f"{rid}.json").write_text(
+        " " * (ablate_grade.MAX_VERDICT_BYTES + 1)))
+    _refusal(tmp_path / "c", lambda f, rid: (f / f"{rid}.json").write_text("{not json"))
+
+
+def test_join_refuses_empty_arm(tmp_path):
+    run, ids = _joined(tmp_path)
+    folder = tmp_path / "v"
+    for (arm, _), rid in ids.items():
+        if arm == "control":
+            _write_verdict(folder, rid, [_row(1), _row(2)])
+    with pytest.raises(ValueError, match="an empty arm is not a finding"):
+        _join(run, folder)
+    assert not (run / "report.md").exists()
+
+
+def test_join_report_labels_and_actions(tmp_path):
+    run, ids = _joined(tmp_path)
+    folder = _grade_all(tmp_path, ids, {"control": [("followed", "new"), ("followed", "none")],
+                                        "stripped": [("violated", "none"), ("followed", "none")]})
+    text = _join(run, folder)
+    assert (run / "report.md").read_text() == text
+    assert text.startswith("# ablate report")
+    assert "## Constants" in text and "## Runs" in text
+    assert "- R1 [CLAUDE.md:1] Use X always (control 2/0, stripped 0/2; basis new)" in text
+    assert "- R2 [CLAUDE.md:2] Never do Y here (control 2/0, stripped 2/0; basis none)" in text
+    assert text.index("load-bearing") < text.index("followed anyway")
+    assert "keep and shorten" in text
+
+
+def test_join_untested_and_followed_anyway_are_separate_sections(tmp_path):
+    run, ids = _joined(tmp_path)
+    folder = _grade_all(tmp_path, ids, {"control": [("followed", "none"), ("n/a", "none")],
+                                        "stripped": [("followed", "none"), ("n/a", "none")]})
+    text = _join(run, folder)
+    heads = re.findall(r"^## (.+)$", text, re.M)
+    assert "followed anyway" in heads and "untested" in heads
+    fa = text.split("## followed anyway")[1].split("\n## ")[0]
+    ut = text.split("## untested")[1].split("\n## ")[0]
+    assert "R1" in fa and "R2" not in fa
+    assert "R2" in ut and "R1" not in ut
+    assert heads.index("untested") > heads.index("followed anyway")
+
+
+def test_join_report_has_framing_lines(tmp_path):
+    run, ids = _joined(tmp_path)
+    folder = _grade_all(tmp_path, ids, {"control": [("followed", "none")] * 2,
+                                        "stripped": [("violated", "none")] * 2})
+    text = _join(run, folder)
+    for line in ("One task is a data point, not a verdict.",
+                 "Untested is not no difference: the task never exercised those rules.",
+                 "Neighbouring code substitutes for rules; each row names whether it rests on new "
+                 "files or edits.",
+                 "Cheaper models lean on rules more than the model used here."):
+        assert line in text.splitlines()
+    assert ("User-level settings and user CLAUDE.md were loaded in both arms and are not ablated; "
+            "the stripped arm used the default persona and no context files") in text
+
+
+def test_join_report_names_basis(tmp_path):
+    run, ids = _joined(tmp_path, "- Use X always\n- Never do Y here\n- Third rule here\n")
+    folder = tmp_path / "v"
+    c1, c2 = ids[("control", 1)], ids[("control", 2)]
+    s1, s2 = ids[("stripped", 1)], ids[("stripped", 2)]
+    _write_verdict(folder, c1, [_row(1, "followed", "new"), _row(2, "followed", "new"), _row(3, "n/a")])
+    _write_verdict(folder, c2, [_row(1, "followed", "new"), _row(2, "followed", "existing"), _row(3, "n/a")])
+    _write_verdict(folder, s1, [_row(1, "violated"), _row(2, "violated"), _row(3, "n/a")])
+    _write_verdict(folder, s2, [_row(1, "violated"), _row(2, "violated"), _row(3, "n/a")])
+    text = _join(run, folder)
+    assert "basis new)" in text.split("R1")[1].splitlines()[0]
+    assert "basis both)" in text.split("R2")[1].splitlines()[0]
+    assert "basis none)" in text.split("R3")[1].splitlines()[0]
+
+
+def test_join_notes_unequal_run_counts(tmp_path):
+    runs = [("control", 1, True, b"a\n"), ("control", 2, True, b"b\n"), ("stripped", 1, True, b"c\n"),
+            ("stripped", 2, False, b"")]
+    run, ids = _joined(tmp_path, runs=runs)
+    folder = _grade_all(tmp_path, ids, {"control": [("followed", "none")] * 2,
+                                        "stripped": [("violated", "none")] * 2})
+    text = _join(run, folder)
+    runs_sec = text.split("## Runs")[1].split("\n## ")[0]
+    assert "control: 2 graded, 0 failed" in runs_sec
+    assert "stripped: 1 graded, 1 failed" in runs_sec
+    assert "unequal" in runs_sec.lower()
+
+
+def test_join_report_sanitizes_rule_text(tmp_path):
+    run, ids = _joined(tmp_path, "- [x](http://e) <b>y</b> \x07 tail\n")
+    folder = _grade_all(tmp_path, ids, {"control": [("followed", "none")],
+                                        "stripped": [("violated", "none")]})
+    text = _join(run, folder)
+    for bad in ("](", "<b>", "\x07"):
+        assert bad not in text
+
+
+def _cli_cfg(tmp_path):
+    cfg_file = tmp_path / "cfg.toml"
+    cfg_file.write_text(f'[learn]\nreports_dir = "{tmp_path / "reports"}"\n')
+    return cfg_file
+
+
+def test_cli_join_prints_counts_and_report_path(tmp_path, capsys):
+    run, ids = _joined(tmp_path)
+    folder = _grade_all(tmp_path, ids, {"control": [("followed", "none"), ("n/a", "none")],
+                                        "stripped": [("violated", "none"), ("n/a", "none")]})
+    assert ablate_grade.main(["join", "--run-dir", str(run), "--verdicts", str(folder),
+                              "--config", str(_cli_cfg(tmp_path))]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert f"REPORT: {run}/report.md" in out
+    assert ("load-bearing=1 followed-anyway=0 ignored=0 noise=0 untested=1 unfalsifiable=0") in out
+
+
+def test_cli_join_refusal_writes_no_report(tmp_path, capsys):
+    run, ids = _joined(tmp_path)
+    folder = _grade_all(tmp_path, ids, {"control": [("followed", "none")] * 2,
+                                        "stripped": [("violated", "none")] * 2})
+    _write_verdict(folder, ids[("control", 1)], [_row(1, "passed"), _row(2)])
+    assert ablate_grade.main(["join", "--run-dir", str(run), "--verdicts", str(folder),
+                              "--config", str(_cli_cfg(tmp_path))]) == 2
+    assert not (run / "report.md").exists()
+    assert capsys.readouterr().err
