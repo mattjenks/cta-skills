@@ -226,6 +226,22 @@ def _claim(raw: object, cfg, by_path: dict[Path, ScopeFile]) -> dict:
             "evidence": evidence}
 
 
+def _well_formed(row: dict) -> bool:
+    """The shape a recorded finding has; a hand-edited or damaged carried row fails it."""
+    def count(value: object) -> bool:
+        return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+    ev = row.get("evidence")
+    if ev is not None and not (isinstance(ev, dict) and isinstance(ev.get("file"), str)
+                               and count(ev.get("line"))):
+        return False
+    if row.get("status") == "false" and ev is None:
+        return False
+    return (row.get("status") in ("false", "unclear") and row.get("kind") in KINDS
+            and count(row.get("line")) and all(isinstance(row.get(k), str) and row.get(k)
+                                               for k in ("fingerprint", "key", "file", "rule")))
+
+
 def _load_prior(cfg) -> tuple[dict[str, str], list[dict], list[dict]]:
     prior = load_ledger(cfg) or {}
     checked = prior.get("checked")
@@ -279,7 +295,7 @@ def record(cfg, results: dict, today: date, *, all_files: bool = False) -> dict:
                         "rule": sanitize.line(c["rule"]), "evidence": c["evidence"]})
     carried = [p for p in previous_findings
                if p.get("key") in keys_in_scope and p.get("key") not in rows
-               and p.get("fingerprint") not in muted]
+               and p.get("fingerprint") not in muted and _well_formed(p)]
     order = {"false": 0, "unclear": 1}
     found = sorted([*carried, *new], key=lambda r: order.get(r.get("status"), 2))
 
@@ -333,7 +349,9 @@ def _run(args) -> int:
     print(f"LEDGER: {sanitize.path(str(learn_config.drift_ledger_paths(cfg)[1]))}")
     run = led["log"][-1]
     print(" ".join(f"{k}={run[k]}" for k in ("checked", "false", "unclear", "true", "over_cap")))
-    top = next((f for f in led["findings"] if f["status"] == "false" and f.get("evidence")), None)
+    recorded = {r["key"] for r in led["files"]}  # this run's rows only; carried rows are never quoted
+    top = next((f for f in led["findings"] if f["key"] in recorded and f["status"] == "false"
+                and f.get("evidence")), None)
     if top is not None:
         ev = top["evidence"]
         print(f"TOP: {top['file']}:{top['line']} {top['kind']} no longer matches {ev['file']}:{ev['line']}")

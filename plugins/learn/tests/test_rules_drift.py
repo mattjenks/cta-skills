@@ -647,3 +647,48 @@ def test_cli_scope_all_flag_sets_mode(tmp_path, cli, capsys):
     assert cli(cfg, "scope", "--all") == 0
     out = json.loads(capsys.readouterr().out)
     assert out["mode"] == "all" and len(out["files"]) == 1
+
+
+def _edit_ledger(cfg, edit):
+    path = ledger_files(cfg)[0]
+    led = json.loads(path.read_text())
+    edit(led)
+    path.write_text(json.dumps(led))
+
+
+def _two_file_repo(tmp_path):
+    repo = mkrepo(tmp_path)
+    write(repo / "AGENTS.md", RULES)
+    commit_on(repo, date(2026, 1, 3))
+    return repo, make_cfg(repos=[repo])
+
+
+def test_record_top_line_ignores_carried_rows(tmp_path, cli, capsys):
+    repo, cfg = _two_file_repo(tmp_path)
+    rules_drift.record(cfg, results(claim(repo / "AGENTS.md")), D1)
+    _edit_ledger(cfg, lambda led: led["findings"][0].update(file="carried-file", line=7))
+    data = results(claim(repo / "CLAUDE.md"))
+    assert cli(cfg, "record", "--input", _input(tmp_path, data)) == 0
+    top = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("TOP:")]
+    assert top == [f"TOP: {repo / 'CLAUDE.md'}:3 path no longer matches src/a.py:1"]
+    # no new false claim: carried rows never become the TOP line
+    assert cli(cfg, "record", "--input", _input(tmp_path, results(checked=[repo / "CLAUDE.md"]), "b.json")) == 0
+    assert "TOP:" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("edit", [
+    lambda row: row.update(evidence="a string"),
+    lambda row: row.pop("kind"),
+    lambda row: row.update(kind="vibes"),
+    lambda row: row.update(line=0),
+    lambda row: row.update(evidence={"file": 3, "line": 1}),
+    lambda row: row.update(evidence={"file": "x", "line": True}),
+])
+def test_record_drops_malformed_carried_row(tmp_path, edit):
+    repo, cfg = _two_file_repo(tmp_path)
+    rules_drift.record(cfg, results(claim(repo / "AGENTS.md")), D1)
+    _edit_ledger(cfg, lambda led: edit(led["findings"][0]))
+    led = rules_drift.record(cfg, results(checked=[repo / "CLAUDE.md"]), D2)
+    assert led["findings"] == []
+    assert json.loads(ledger_files(cfg)[0].read_text())["findings"] == []
+    rules_drift.record(cfg, results(checked=[repo / "CLAUDE.md"]), D2)
