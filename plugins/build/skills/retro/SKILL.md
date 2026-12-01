@@ -28,7 +28,7 @@ Read these from `<folder>` and the project folder:
 - `progress.md`, the ledger: tasks, rounds and notes
 - `security.json`
 - `pr-notes.md`
-- the design and `plan.md`
+- the design and `<topic>-plan.md`
 - the commit log of the branch
 
 For a long build, dispatch one subagent on sonnet (model map: `../implement/references/models.md`) to digest

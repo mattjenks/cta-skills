@@ -33,7 +33,7 @@ Never check out, edit or commit in the live knowledge-base checkout; every write
 
 ## 2. Understand the intent
 
-Before the first question, look: the project's existing design, `reqs.md` and `backlog.md` under
+Before the first question, look: the project's existing design, `prd.md` and `backlog.md` under
 `<worktree>/<projects_dir>/<slug>/`, the code the request touches, and what `/build:prime` would show. Never
 ask what they already answer. Then follow the conversation method in `references/conversation.md`:
 ask one question at a time, open and in the owner's terms until the why is clear, and cover goals,
@@ -51,7 +51,7 @@ Write `<worktree>/<projects_dir>/<slug>/<topic>-design.md`, the project folder (
 Cover: intent and why, goals, non-goals, anti-goals, constraints, approaches (the options, what each
 trades, the pick and why), the parts the owner decided as they decided them, your calls marked as yours,
 and what is left to the builder. A talented builder who cannot reach the owner must be able to plan from it.
-Add a `reqs.md` row for each new requirement in the same folder, following the project's existing format.
+Add a `prd.md` row for each new requirement in the same folder, following the project's existing format.
 
 **Accepted gaps.** End the design with an `## Accepted gaps` section: what this change deliberately does not
 handle (inputs, attack routes, edge cases) and why that is good enough. Reviewers grade against it, so a
@@ -80,7 +80,7 @@ for changes, edit and ask again.
 1. Record the approval where `/build:plan` and `/build:implement` can read it, even in another session: put
    one line directly under the title of `<topic>-design.md`, `Status: approved — Small` or
    `Status: approved — Normal`, matching the classification as the owner left it.
-2. Commit the design (and `reqs.md`) in the worktree: `git -C <worktree> add` the files, then a
+2. Commit the design (and `prd.md`) in the worktree: `git -C <worktree> add` the files, then a
    conventional `docs(<slug>): design for <topic>` commit.
 3. Push the worktree branch: `git -C <worktree> push -u origin build/<slug>-<date>-<topic>`. Never push to
    the knowledge base's default branch; the owner merges through a PR. If the knowledge base has no remote,

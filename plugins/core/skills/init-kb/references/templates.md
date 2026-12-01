@@ -10,7 +10,7 @@ Everything under `templates/` is copied to the target folder with the same relat
 | `USER.md` | Who the owner is; placeholders to fill in |
 | `PREFERENCES.md` | Learned corrections and confirmed approaches |
 | `DECISIONS.md` | Decision log, newest first |
-| `projects/README.md` | The project standard: `design.md`, `reqs.md`, `plan.md`, `backlog.md` and `builds/<YYYY-MM-DD>-<topic>/` with `progress.md`, `security.json`, `retro.md` |
+| `projects/README.md` | The project standard: `design.md`, `prd.md`, `<topic>-plan.md`, `backlog.md` and `builds/<YYYY-MM-DD>-<topic>/` with `progress.md`, `security.json`, `retro.md` |
 | `.markdownlint-cli2.jsonc` | markdownlint rules (line length off, duplicate headings allowed across siblings) |
 | `.github/workflows/lint.yml` | Job `markdownlint` on pull requests and pushes to `main` |
 | `.github/workflows/secret-scan.yml` | Job `gitleaks` with full history on pull requests and pushes to `main` |
