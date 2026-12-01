@@ -672,6 +672,23 @@ def test_approved_nonce_single_use(env):
     assert len(env.log_entries()) == 4
 
 
+def test_refuses_ancestor_claude_dir_rule_file(env):
+    (env.tmp / "reports" / ".claude").mkdir(parents=True)
+    (env.tmp / "reports" / ".claude" / "CLAUDE.md").write_text("rules\n")
+    with pytest.raises(Refused) as e:
+        env.run(nonce="x")
+    assert ".claude/CLAUDE.md" in str(e.value)
+    assert not env.log.exists()
+
+
+def test_user_level_claude_md_is_not_refused(env, monkeypatch):
+    (env.tmp / ".claude").mkdir()
+    (env.tmp / ".claude" / "CLAUDE.md").write_text("user rules\n")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: env.tmp))
+    run_dir = env.run(plan_over=ONE, **ONE)
+    assert all(r["ok"] for r in env.runs_json(run_dir)["runs"])
+
+
 def test_run_dir_exists_refused(env):
     env.run(nonce=env.plan())
     with pytest.raises(Refused) as e:

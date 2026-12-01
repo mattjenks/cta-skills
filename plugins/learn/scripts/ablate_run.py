@@ -51,7 +51,7 @@ DEFAULT_JOBS = 2
 MAX_JOBS = 4
 GIT_TIMEOUT = 60
 RESULT_CHARS = 4000
-RULE_FILES = ("CLAUDE.md", "AGENTS.md", "CLAUDE.local.md")
+RULE_FILES = ("CLAUDE.md", "AGENTS.md", "CLAUDE.local.md", ".claude/CLAUDE.md")
 MAX_DEP_FILES = 2000
 HELP_TIMEOUT = 15
 
@@ -512,9 +512,10 @@ def _prepare(cfg, repo: Path, task_file: Path, runs, budget, timeout, jobs):
     out = learn_config.ablate_dir(cfg).resolve()
     if out == root or out.is_relative_to(root) or root.is_relative_to(out):
         raise Refused("the results folder and the repo under test must not contain each other")
+    user_level = Path.home().resolve() / ".claude" / "CLAUDE.md"  # the accepted constant
     for folder in (out, *out.parents):
         for name in RULE_FILES:
-            if (folder / name).exists():
+            if (folder / name) != user_level and (folder / name).exists():
                 raise Refused(f"{folder / name} would be loaded by the agent in both arms; "
                               "choose a reports_dir with no rule file above it")
     return root, head, task_text, items, targets, untested
