@@ -275,7 +275,7 @@ def _rot_issue(item: RotItem, rec_id: str, day: str) -> tuple[str, str]:
     if item.kind == "stale" and item.fingerprint.startswith("fact|"):
         name, number = _where(item.location)
         title = f"Stale fact: {_span(name)}"
-        lines = [_file_line(name, number, item.repo), f"Problem: {_span(item.problem)}",
+        lines = [_file_line(name, number, item.repo), f"Problem: {_span(item.problem, '()')}",
                  "Fix: run /learn:kb-fix"]
     elif item.kind == "stale":
         name, number = _where(item.location)
@@ -295,7 +295,7 @@ def _rot_issue(item: RotItem, rec_id: str, day: str) -> tuple[str, str]:
         parts = item.fingerprint.split("|")
         stable = parts[1] if len(parts) > 3 and parts[1] else name  # plugin key + relative path
         title = f"Broken skill: {_span(item.problem)}"
-        lines = [_file_line(stable, number), f"Problem: {_span(item.problem)}",
+        lines = [_file_line(stable, number), f"Problem: {_span(item.problem, '()')}",
                  f"Fix: {_span(item.fix, "()")}"]
     return title, "\n".join([*lines, "", f"Report: {day}", f"ID: {rec_id}", ""])
 

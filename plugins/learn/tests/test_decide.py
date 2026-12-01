@@ -727,4 +727,4 @@ def test_fact_item_issue_text(env, monkeypatch):
     assert seen["title"].startswith("Stale fact:")
     assert "Missing:" not in seen["body"]
     assert "Fix: run /learn:kb-fix" in seen["body"].splitlines()
-    assert "Problem: `contradicted by src/app.py 2026-11-01`" in seen["body"].splitlines()
+    assert "Problem: `contradicted by src/app.py (2026-11-01)`" in seen["body"].splitlines()
