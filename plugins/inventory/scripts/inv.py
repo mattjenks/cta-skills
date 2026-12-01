@@ -21,7 +21,7 @@ import os
 import re
 import sqlite3
 import sys
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +46,26 @@ class _Parser(argparse.ArgumentParser):
 
 def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
+
+
+DATE_COLUMNS = frozenset({"at", "started_at", "finished_at", "ordered_on", "received_on", "opened_on",
+                          "emptied_on", "return_by"})
+
+
+def _when(text, what: str = "time"):
+    """ISO 8601 text -> stored form: a date alone stays YYYY-MM-DD, a time gets a T separator."""
+    if text is None:
+        return None
+    if not isinstance(text, str):
+        raise InvError(f"{what} must be an ISO 8601 date or time: {text!r}")
+    raw = text.strip()
+    try:
+        if len(raw) == 10:
+            return date.fromisoformat(raw).isoformat()
+        return datetime.fromisoformat(raw).isoformat()
+    except ValueError:
+        raise InvError(f"{what} must be an ISO 8601 date or time (2026-11-29 or 2026-11-29T14:00): "
+                       f"{text!r}") from None
 
 
 def _row(conn, table: str, row_id: int) -> dict:
@@ -126,7 +146,7 @@ def cmd_spool_add(conn, a) -> dict:
     for col in SPOOL_COLUMNS:
         value = getattr(a, col)
         if value is not None:
-            values[col] = value
+            values[col] = _when(value, "--" + col.replace("_", "-")) if col in DATE_COLUMNS else value
     return _row(conn, "spool", inv_db.write(conn, "spool", "insert", values))
 
 
@@ -172,7 +192,7 @@ def cmd_spool_status(conn, a) -> dict:
 def cmd_spool_weigh(conn, a) -> dict:
     spool_id, _ = _ref(conn, "spool", a.spool)
     grams = _non_negative(a.grams, "weight")
-    values = {"spool_id": spool_id, "at": a.at or _now(), "remaining_g": grams, "method": a.method,
+    values = {"spool_id": spool_id, "at": _when(a.at, "--at") or _now(), "remaining_g": grams, "method": a.method,
               "is_estimate": int(a.estimate), "source": a.source, "notes": a.notes}
     return _row(conn, "weighing", inv_db.write(conn, "weighing", "insert", values))
 
@@ -184,7 +204,7 @@ def _stock_move(conn, a, reason: str, sign: int) -> dict:
     qty = _non_negative(a.qty, "quantity")
     if qty == 0 and reason != "count":
         raise InvError("quantity must be more than zero")
-    values = {"product_id": product_id, "at": a.at or _now(), "qty": sign * qty, "reason": reason,
+    values = {"product_id": product_id, "at": _when(a.at, "--at") or _now(), "qty": sign * qty, "reason": reason,
               "is_estimate": int(a.estimate), "source": a.source, "notes": a.notes}
     return _row(conn, "stock_move", inv_db.write(conn, "stock_move", "insert", values))
 
@@ -237,9 +257,9 @@ def _int(text: str, what: str, minimum: int = 0) -> int:
 
 
 def cmd_order_add(conn, a) -> dict:
-    values: dict[str, Any] = {"label": a.label, "order_number": a.order_number, "ordered_on": a.ordered_on,
-                              "received_on": a.received_on, "payment_note": a.payment_note,
-                              "return_by": a.return_by, "source": a.source, "notes": a.notes}
+    values: dict[str, Any] = {"label": a.label, "order_number": a.order_number, "ordered_on": _when(a.ordered_on, "--ordered-on"),
+                              "received_on": _when(a.received_on, "--received-on"), "payment_note": a.payment_note,
+                              "return_by": _when(a.return_by, "--return-by"), "source": a.source, "notes": a.notes}
     if a.vendor:
         values["vendor_id"] = _ref(conn, "org", a.vendor)[0]
     estimate = False
@@ -348,7 +368,8 @@ def _job_values(conn, a) -> dict:
     values: dict[str, Any] = {}
     for col in JOB_TEXT:
         if getattr(a, col) is not None:
-            values[col] = getattr(a, col)
+            values[col] = _when(getattr(a, col), "--" + col.replace("_", "-")) if col in DATE_COLUMNS \
+                else getattr(a, col)
     for col in JOB_REAL:
         if getattr(a, col) is not None:
             values[col] = _non_negative(getattr(a, col), col.replace("_", " "))
@@ -415,7 +436,7 @@ def cmd_usage_add(conn, a) -> dict:
 
 
 def cmd_maintenance_add(conn, a) -> dict:
-    values: dict[str, Any] = {"printer_id": _ref(conn, "printer", a.printer)[0], "at": a.at or _now(),
+    values: dict[str, Any] = {"printer_id": _ref(conn, "printer", a.printer)[0], "at": _when(a.at, "--at") or _now(),
                               "kind": a.kind, "source": a.source, "notes": a.notes,
                               "lesson_ref": a.lesson_ref}
     if a.job:
@@ -448,6 +469,8 @@ def cmd_edit(conn, a) -> dict:
         if not sep or not field:
             raise InvError(f"--set needs field=value: {item!r}")
         values[field] = value if value != "" else None
+        if field in DATE_COLUMNS:
+            values[field] = _when(values[field], field)
     inv_db.write(conn, table, "update", values, row_id)
     return {"table": table, "row": _row(conn, table, row_id)}
 
@@ -626,7 +649,7 @@ def _import_values(conn, table: str, rec: dict, refs: dict, nested: tuple = ()) 
                 raise InvError(f"{key} must be {types[key].lower()}: {val!r}")
             if key == "uid" and not inv_db.UID_PATTERN.fullmatch(val):
                 raise InvError("uid must be 32 lowercase hex characters")
-            values[key] = val
+            values[key] = _when(val, key) if key in DATE_COLUMNS else val
         else:
             raise InvError(f"unknown field {key!r}")
     if "source" in types:

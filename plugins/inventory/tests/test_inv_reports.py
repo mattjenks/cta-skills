@@ -319,3 +319,67 @@ def test_export_neutralizes_formulas(cli, tmp_path):
     with open(out_dir / "org.csv", newline="") as fh:
         names = [r["name"] for r in csv.DictReader(fh)]
     assert names == ["'=1+1", "'+x", "'-x", "'@x", "plain"]
+
+
+# ------------------------------------------------------------------ times are ISO 8601
+
+def test_weigh_bad_at_exits_2_and_stores_nothing(cli):
+    _filament(cli)
+    _spool(cli)
+    for bad in ("yesterday", "2026-13-40", "11/29/2026", ""):
+        code, _, err = cli("spool", "weigh", "1", "500", "--at", bad)
+        assert code == 2, bad
+        assert "error" in err
+    assert _count("weighing") == 0
+
+
+def test_space_separated_time_is_stored_with_t(cli):
+    _filament(cli)
+    _spool(cli)
+    ok(cli, "spool", "weigh", "1", "500", "--at", "2026-11-29 14:00")
+    ok(cli, "spool", "weigh", "1", "490", "--at", "2026-11-30")  # a date alone stays a date
+    assert [r["at"] for r in _query("SELECT at FROM weighing ORDER BY id")] == ["2026-11-29T14:00:00", "2026-11-30"]
+    ok(cli, "job", "add", "--label", "j", "--started-at", "2026-11-29 15:30:10")
+    assert _query("SELECT started_at FROM print_job")[0]["started_at"] == "2026-11-29T15:30:10"
+
+
+@pytest.mark.parametrize("argv", [
+    ("stock", "receive", "Glue", "1", "--at", "soon"),
+    ("job", "add", "--label", "j", "--finished-at", "later"),
+    ("job", "add", "--label", "j", "--started-at", "2026-99-01"),
+    ("order", "add", "--label", "P", "--ordered-on", "last week"),
+    ("order", "add", "--label", "P", "--received-on", "x"),
+    ("order", "add", "--label", "P", "--return-by", "x"),
+    ("spool", "add", "--label", "9", "--received-on", "x"),
+    ("maintenance", "add", "--printer", "P2S", "--kind", "clean", "--at", "noon"),
+])
+def test_bad_time_inputs_exit_2(cli, argv):
+    ok(cli, "product", "add", "--kind", "consumable", "--name", "Glue", "--unit", "each")
+    ok(cli, "printer", "add", "--label", "P2S", "--model", "X", "--nozzle-mm", "0.4")
+    code, _, err = cli(*argv)
+    assert code == 2, err
+    for table in ("stock_move", "print_job", "purchase_order", "spool", "maintenance"):
+        assert _count(table) == 0, table
+
+
+def test_job_update_and_edit_check_times(cli):
+    _filament(cli)
+    ok(cli, "job", "add", "--label", "j", "--finished-at", "2026-11-05")
+    assert cli("job", "update", "j", "--finished-at", "nope")[0] == 2
+    assert cli("edit", "job:j", "--set", "finished_at=nope")[0] == 2
+    ok(cli, "edit", "job:j", "--set", "finished_at=2026-11-06 08:00")
+    assert _query("SELECT finished_at FROM print_job")[0]["finished_at"] == "2026-11-06T08:00:00"
+
+
+def test_import_bad_date_exits_2(cli, tmp_path):
+    data = {"products": [{"name": "Basic Jade", "kind": "filament", "unit": "g",
+                          "filament": {"material": "PLA", "net_weight_g": 1000}}],
+            "spools": [{"label": "1", "product": "Basic Jade"}],
+            "weighings": [{"spool": "1", "at": "yesterday", "remaining_g": 1000}]}
+    code, _, err = cli("import", _write_json(tmp_path, data))
+    assert code == 2 and "weighings[0]" in err["error"]
+    for table in ("product", "spool", "weighing", "record"):
+        assert _count(table) == 0, table
+    data["weighings"][0]["at"] = "2026-11-01 10:00"
+    ok(cli, "import", _write_json(tmp_path, data))
+    assert _query("SELECT at FROM weighing")[0]["at"] == "2026-11-01T10:00:00"
