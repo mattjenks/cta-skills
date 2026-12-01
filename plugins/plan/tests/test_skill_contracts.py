@@ -140,3 +140,10 @@ def test_prd_n_ids_are_non_functional():
     assert "for non-goals" not in skill
     assert "<A non-goal>" not in template
     assert "Each names its ID" not in template
+
+
+def test_prd_stages_the_folder_prdwork_reports():
+    """prdwork.py returns `folder`, not `projects_dir`; staging must use what it returns."""
+    body = (PLUGIN / "skills" / "prd" / "SKILL.md").read_text(encoding="utf-8")
+    assert 'add "<folder>"' in body
+    assert "<projects_dir>/<slug>" not in body

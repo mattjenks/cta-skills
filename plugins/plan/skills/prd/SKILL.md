@@ -61,8 +61,8 @@ a plain yes, is not approval: never mark it approved on silence.
 
 Change the status line to `Status: approved (<YYYY-MM-DD>)`. Then, with every path double-quoted:
 
-1. Stage only the project folder: `git -C "<worktree>" add "<projects_dir>/<slug>"`. Never stage anything
-   else, and never use a blanket add.
+1. Stage only the project folder: `git -C "<worktree>" add "<folder>"` (the `folder` from step 1).
+   Never stage anything else, and never use a blanket add.
 2. `git -C "<worktree>" commit -m "docs(<slug>): PRD"`.
 3. `git -C "<worktree>" push -u origin "<branch>"`. Never push to the knowledge base's default branch. With
    no remote, skip the push and the PR and say so in one note.
