@@ -65,7 +65,9 @@ trades, the pick and why), the parts the owner decided as they decided them, you
 and what is left to the builder. A talented builder who cannot reach the owner must be able to plan from it.
 Cite requirement IDs ("Serves F12, F14") and do not restate them. A need the PRD lacks goes in a
 `## Proposed requirements` section, one line each; the design never edits `prd.md`. `pr-notes.md` carries
-them to the PR, where the owner can add them with `/plan:prd`.
+them to the PR, where the owner can add them with `/plan:prd`. The one exception (F55): a build from a
+GitHub issue writes a `## PRD impact` line, and when the answer is yes edits that line or row of `prd.md`
+in the worktree, citing `#<n>`, as `/build:fix-issue` says.
 
 **Accepted gaps.** End the design with an `## Accepted gaps` section: what this change deliberately does not
 handle (inputs, attack routes, edge cases) and why that is good enough. Reviewers grade against it, so a
@@ -107,7 +109,8 @@ This applies after approval for a normal change, and right after the announcemen
    one line directly under the title of `<topic>-design.md`: `Status: approved — Normal`, or for a small
    change `Status: approved — Small (no owner review)` (`Status: approved — Small` when an issue build's
    owner approved it), matching the classification as the owner left it.
-2. Commit the design in the worktree (never `prd.md`): `git -C <worktree> add` the files, then a
+2. Commit the design in the worktree (never `prd.md`, except an issue build's F55 edit, committed with
+   the design): `git -C <worktree> add` the files, then a
    conventional `docs(<slug>): design for <topic>` commit.
 3. Push the worktree branch: `git -C <worktree> push -u origin build/<slug>-<date>-<topic>`. Never push to
    the knowledge base's default branch; the owner merges through a PR. If the knowledge base has no remote,

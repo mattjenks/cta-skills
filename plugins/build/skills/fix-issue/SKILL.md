@@ -28,7 +28,8 @@ A GitHub issue becomes a build: understand it, find the cause, then take the sam
    changed (tests and docs not counted), no new production dependency, and no change to a security
    boundary; anything else is **normal**. Say which and why; the owner can override.
 5. **Run the loop.** `/build:loop` with the issue, the root cause and the failing test as the request,
-   passing the classification and that an issue build always stops for design approval, whatever its size. The design names the issue (`Fixes #<n>`), and the
+   passing the classification and that an issue build always stops for design approval, whatever its
+   size. The design names the issue (`Fixes #<n>`), and the
    PR body carries the same line so the issue closes on the owner's merge.
 6. **Report** the issue, the cause, the PR links, and anything the issue asked for that was left out.
 

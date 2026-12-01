@@ -854,3 +854,10 @@ def test_loop_passes_unattended_to_implement():
         r"--unattended.{0,80}/build:implement|/build:implement.{0,80}--unattended",
         r"hand-off.{0,80}attended runs|attended runs.{0,80}hand-off",
     )
+
+
+def test_design_allows_the_issue_build_prd_edit():
+    text = " ".join((SKILLS / "design/SKILL.md").read_text().split())
+    assert "## PRD impact" in text
+    assert "#<n>" in text
+    assert "committed with the design" in text
