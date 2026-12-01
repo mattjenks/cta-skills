@@ -1,5 +1,60 @@
 # Changelog
 
+## [0.6.0](https://github.com/mattjenks/cta-skills/compare/learn-v0.5.0...learn-v0.6.0) (2026-12-01)
+
+
+### Features
+
+* **learn:** diagnose-session, cited diagnosis of one session ([feebb6a](https://github.com/mattjenks/cta-skills/commit/feebb6a75522c83f5154b94db366c93d80c27571))
+
+
+### Bug Fixes
+
+* **learn:** cap JSON nesting depth explicitly in diagnose ([d3ee685](https://github.com/mattjenks/cta-skills/commit/d3ee6855ad460f701c0721e7f44cf13fcc8daf0b))
+
+## [0.5.0](https://github.com/mattjenks/cta-skills/compare/learn-v0.4.0...learn-v0.5.0) (2026-12-01)
+
+
+### Features
+
+* **learn:** config for the kb audit scope ([4bc64b8](https://github.com/mattjenks/cta-skills/commit/4bc64b84de176315352c1cff599f05a21d0dbe81))
+* **learn:** kb audit ledger ([8328271](https://github.com/mattjenks/cta-skills/commit/8328271286e5c5e50e61cb386a453eeb13f2053e))
+* **learn:** kb audit scope ([9ab362e](https://github.com/mattjenks/cta-skills/commit/9ab362eaf2a1a0770181e44dda9de26f04d927c3))
+* **learn:** kb-audit and kb-fix for stale facts in the second brain ([7fa2996](https://github.com/mattjenks/cta-skills/commit/7fa2996b51b77e7ea740d99b77e67b08e299d7b2))
+* **learn:** kb-audit skill ([27868ed](https://github.com/mattjenks/cta-skills/commit/27868ede346f6042c93b154f96c2e3e7b63a9ed7))
+* **learn:** kb-fix skill ([4de479a](https://github.com/mattjenks/cta-skills/commit/4de479ac249c692d36068b0113866cd51fc3bba1))
+* **learn:** rules drift in the rot audit ([457d70f](https://github.com/mattjenks/cta-skills/commit/457d70fae143ab9995bc177ad796bc1b1acffacc))
+* **learn:** rules drift ledger ([0565286](https://github.com/mattjenks/cta-skills/commit/05652866e58810ab03203ad10ea843a6755fdf4d))
+* **learn:** rules drift scope ([540e7a8](https://github.com/mattjenks/cta-skills/commit/540e7a8ee865956c83b4deb7b9003b9c9c53a3de))
+* **learn:** rules-drift audit for rules files and personal skills ([e70b4a3](https://github.com/mattjenks/cta-skills/commit/e70b4a3b732b842d3c3561a864e37aa9ea5addd2))
+* **learn:** rules-drift skill ([c02c7dd](https://github.com/mattjenks/cta-skills/commit/c02c7dd5fc173c257bf9cf8b87405eaafbf26c47))
+* **learn:** stale facts in the rot audit ([2a7b606](https://github.com/mattjenks/cta-skills/commit/2a7b606e4f65609527899e4891bb706347ed3c8d))
+* **learn:** weekly task runs rules drift ([a66b678](https://github.com/mattjenks/cta-skills/commit/a66b67858c089c33deb681acacef5569cebf265b))
+* **learn:** weekly task runs the kb audit first ([8676397](https://github.com/mattjenks/cta-skills/commit/8676397757f906b34debb1e9a2a537022a55a9ae))
+
+
+### Bug Fixes
+
+* **learn:** disambiguate kb audit fingerprint keys ([853ccad](https://github.com/mattjenks/cta-skills/commit/853ccade01721c73dbdb7d7214b1b46579e962e0))
+* **learn:** drift issue survives an overflowing evidence line ([0d73329](https://github.com/mattjenks/cta-skills/commit/0d73329e3a4f9cdda2268d1bf61644ee0c36af38))
+* **learn:** evidence tracked check asks the confining root ([ce62476](https://github.com/mattjenks/cta-skills/commit/ce62476eb66bed2baedfb401208ee088f2fd07d8))
+* **learn:** fact issue text keeps the evidence date parentheses ([27d0076](https://github.com/mattjenks/cta-skills/commit/27d0076f9bf8abaf91cc1a5450755b86daa213b8))
+* **learn:** kb audit evidence dates, roots and search scope ([741a7bc](https://github.com/mattjenks/cta-skills/commit/741a7bcd7434b3afdd62de697aab26baf0234606))
+* **learn:** kb-audit evals describe record --input ([d0e6f56](https://github.com/mattjenks/cta-skills/commit/d0e6f56dcd9664a942537fd2d7e046a984ccebcd))
+* **learn:** kb-audit judges in a read-only plugin agent ([4182b59](https://github.com/mattjenks/cta-skills/commit/4182b598389fde80923a49cbd05c8a9c425f29d7))
+* **learn:** kb-fix after-count and symlink bound ([5003d87](https://github.com/mattjenks/cta-skills/commit/5003d872f91fafad472cfc837b3068579c2aa2ec))
+* **learn:** kb-fix maps paths into the worktree and names the PR repo ([cc4653f](https://github.com/mattjenks/cta-skills/commit/cc4653f2a08a7959ec277bfc5edef603601fbc1f))
+* **learn:** kb-fix worktree reuse and step order ([3b35bda](https://github.com/mattjenks/cta-skills/commit/3b35bdab427a7215036b74dc332e45ce0842cf57))
+* **learn:** keep memory text out of the kb-audit parent ([083136b](https://github.com/mattjenks/cta-skills/commit/083136b7f9df831c78dba4251cb479799e387550))
+* **learn:** pin symlink skip in kb audit scope ([6013461](https://github.com/mattjenks/cta-skills/commit/60134615931e187ea2aeaad044d37e645dd99118))
+* **learn:** record reads the audit results from a file ([4ccf2e5](https://github.com/mattjenks/cta-skills/commit/4ccf2e5b616059b5e867729075f934d9beb1d960))
+* **learn:** rules drift checks carried rows and quotes only this run ([dab58bf](https://github.com/mattjenks/cta-skills/commit/dab58bf9f3cb0ef8b781247170e681c1bee02bf3))
+* **learn:** rules drift downgrades an unplain evidence path to unclear ([1b6fd36](https://github.com/mattjenks/cta-skills/commit/1b6fd36f5317b56b6783caa73fcab27afa0d5d8f))
+* **learn:** rules drift rot item only takes drift fingerprints ([29d6e7e](https://github.com/mattjenks/cta-skills/commit/29d6e7e2c1a17702e2e3af580a7d12a17d7143db))
+* **learn:** rules drift skips file names that are not plain ([fa9e148](https://github.com/mattjenks/cta-skills/commit/fa9e14821c3915cc5f243eccdabe29c487c61f34))
+* **learn:** stable kb audit fingerprints and evidence rule ([98b77f2](https://github.com/mattjenks/cta-skills/commit/98b77f2c60ae6bd74d928cb7f380b5e0a994254f))
+* **learn:** validate kb audit evidence fields ([8d67ece](https://github.com/mattjenks/cta-skills/commit/8d67ece4e8e0411fd172ef2b84b58cfa8d13b083))
+
 ## [0.4.0](https://github.com/mattjenks/cta-skills/compare/learn-v0.3.0...learn-v0.4.0) (2026-11-27)
 
 

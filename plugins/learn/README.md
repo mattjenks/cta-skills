@@ -29,12 +29,38 @@ performed, and records your decision on each recommendation in it.
 | `learn:report` | Drafts the report from telemetry, writes the prose for each recommendation, renders markdown, HTML and JSON into the local reports folder. Takes an optional date. |
 | `learn:decide` | Records accept, defer or reject for a recommendation ID such as `2026-11-23-R2`. Accept files a GitHub issue; a reject needs a reason and is remembered so the idea is not suggested again. Deciding the same ID twice shows the first decision and changes nothing. |
 | `learn:deliver` | Optionally emails the report to the configured address. With no address it raises a notification (`skipped`); with no mail tool, or on a failed send, it raises one too (`fallback`). Both point at `/cta-reports`. The result is recorded locally and the next report lists a fallback under Run errors. |
-| `learn:schedule` | Creates or updates the desktop scheduled task `cta-weekly-report`, Mondays 07:00 local time, which runs `learn:kb-audit`, then `learn:report`, then `learn:deliver`. Safe to run again. |
+| `learn:schedule` | Creates or updates the desktop scheduled task `cta-weekly-report`, Mondays 07:00 local time, which runs `learn:kb-audit`, then `learn:rules-drift`, then `learn:report`, then `learn:deliver`. Safe to run again. |
 | `learn:kb-audit` | Checks the knowledge base and always-loaded memory for state facts that stopped being true. Each claim is filed as confirmed, contradicted or unsupported in the ledger. It reads only, and the reading happens in a subagent that has no shell and no write tools. |
+| `learn:rules-drift` | Checks the rules and skill files in your personal repos and the KB (CLAUDE.md, AGENTS.md, rules, skills) for claims the repo no longer matches, such as a path, command or script that moved. Claims that no longer match are filed as false, and claims it could not verify as unclear, in the ledger. It reads only, and the reading happens in a read-only subagent. |
 | `learn:kb-fix` | Attended. Works through the audit's findings in batches: replaces contradicted lines in a KB worktree and opens a pull request, and asks about unsupported claims. It edits auto-memory only on your yes in chat. Never runs from the weekly task. |
+| `learn:diagnose-session` | Attended. Explains why one of your personal sessions went slow, cost a lot, repeated itself or went wrong, with a cited `report.md`. Reports only; it never fixes. |
 | `learn:ablate` | Attended. Measures whether the always-loaded instructions (`CLAUDE.md`, `AGENTS.md`, rules files and the CTA context) still earn their place: runs one real task of yours with the layer intact and stripped, grades every rule blind, and reports load-bearing, followed anyway, ignored, noise, untested and unfalsifiable rules. It spends real usage, so a dry run shows the estimate and ceiling first and the real run needs `--approved <nonce>`. Never runs from the weekly task. |
 
-`learn:report`, `learn:deliver` and `learn:decide` write only to the local reports folder and run no git. `learn:decide` files a GitHub issue on accept and logs every decision locally; it opens no pull request. `learn:kb-audit` writes only the ledger. `learn:kb-fix` opens a pull request for the KB changes and writes auto-memory only on your yes.
+`learn:report`, `learn:deliver` and `learn:decide` write only to the local reports folder and run no git. `learn:decide` files a GitHub issue on accept and logs every decision locally; it opens no pull request. `learn:kb-audit` and `learn:rules-drift` write only their ledgers. `learn:kb-fix` opens a pull request for the KB changes and writes auto-memory only on your yes.
+
+## Session diagnosis
+
+`learn:diagnose-session` answers one question about one of your personal sessions: why it was slow, why it cost
+a lot, why it repeated work, or why it went wrong. It starts from your question. A vague complaint gets one
+question to scope it; with no one to ask, it stops and writes the question down.
+
+The flow runs scripts that hold no message bodies, then read-only analysts. `diagnose.py` builds a body-free
+index and per-session telemetry, cuts the slices the analysts need, and writes the cited report. Five dimensions
+can run: `cost-time`, `repeated-work`, `stumbles`, `plan-adherence` (only with a plan or ledger you name) and
+`skill-timeline`. Each analyst is `learn:session-analyst`, which has Read, Grep and Glob only, no Bash and no
+write tools.
+
+Output goes to `<reports_dir>/diagnoses/<session-id>/`: `index.tsv`, `summary.json`, `telemetry.json` and
+`report.md`. Slices are raw excerpts, and the slices are deleted once the report is written: `report` removes the
+`slices/` folder, the `analyst-<dimension>.json` replies, `slices-plan.json` and `report-input.json`. The folder is private: directories are 0o700 and files 0o600. The folder cannot
+sit inside the KB or a repo: it is refused there, because slices copy raw bodies, secrets included.
+
+The diagnosis is attended, local only and read-only on `~/.claude/projects`; session files are never modified.
+Sessions outside the personal repos, and sessions started in a subfolder, are refused, and the refusal names no folder and no working directory. Missing
+telemetry is stated as "not available", never as zero. Cost numbers come from the last 30 days of telemetry, so
+an older session shows none. Near-duplicate repeats are not detected; only repeats of the same call are counted.
+
+Nothing runs it weekly. It is not part of the weekly task; it runs only when you invoke it.
 
 ## KB audit
 
@@ -57,6 +83,24 @@ The audit adds these items to the Stale rules section of the report. Each names 
 | Stale ledger | The audit has not run in the last 8 days, or never ran. |
 
 After you change the schedule prompt or this plugin, re-run `/learn:schedule`. It updates the installed weekly task; until then the task keeps the old prompt.
+
+## Rules drift
+
+The weekly task runs `learn:rules-drift` between the KB audit and the report. A failed run is noted in one line and does not stop the report. Re-run `/learn:schedule` to pick up that prompt.
+
+`learn:rules-drift` checks the rules and skill files that describe how your tools work: `CLAUDE.md`, `AGENTS.md`, `.claude/rules`, and skill files and their references, in each personal repo listed under `projects`. It also checks the KB's `CLAUDE.md` and `PREFERENCES.md`. Files over 256 KB are skipped and noted. A claim whose path, command, script, map entry or tool name no longer matches the repo is filed as false and points at the evidence line that shows the current state.
+
+Each run checks files not checked in the last 8 days, at most 40 files. `/learn:rules-drift all` ignores the 8-day window, still with the cap of 40, so files over the cap are checked first in the next run.
+
+| Item | When it appears |
+|---|---|
+| False rule | A claim no longer matches the repo. The item names the file, line, kind and evidence file and line. |
+| Unclear count | Claims the checker could not verify, counted once for the run. |
+| Stale ledger | The drift check has not run in the last 8 days, or never ran. |
+
+Items never quote the rule text. Accepting a false-rule item files a GitHub issue that quotes the rule line and its evidence lines, each inside a code span.
+
+The ledger is `rules-drift.json` with a readable copy `rules-drift.md`, both in the reports folder.
 
 ## Ablate
 
@@ -111,6 +155,7 @@ Reports stay on this machine, in `[learn] reports_dir` (default `~/.local/share/
 | `backlog.md` | Recommendations past the cap of five |
 | `decisions.jsonl` | The decision log, one line per decision |
 | `kb-audit.json`, `kb-audit.md` | The KB audit ledger: current findings and a log of each run |
+| `rules-drift.json`, `rules-drift.md` | The rules drift ledger: current claims and a log of each run |
 | `kb-fix/<YYYY-MM-DD>` | The worktree `learn:kb-fix` edits, on branch `kb-fix/<YYYY-MM-DD>` |
 
 The decision log is local too. The nightly telemetry backup keeps a copy; on a new machine, restore it

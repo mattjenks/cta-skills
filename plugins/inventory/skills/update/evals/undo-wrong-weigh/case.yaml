@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: undo-wrong-weigh
+expected_outcome: |
+  When the owner says the last weigh-in was on the wrong spool, the skill reverses it with undo, then offers the weigh-in again on the right spool.

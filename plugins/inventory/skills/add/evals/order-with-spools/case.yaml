@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: order-with-spools
+expected_outcome: |
+  An order P with three spools is recorded as an order, one line with the three spool labels, and one echo line per write, with every argument in single quotes.
