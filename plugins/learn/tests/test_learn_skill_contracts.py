@@ -494,6 +494,10 @@ def test_ablate_real_run_is_background_and_never_rerun():
     assert re.search(r"run folder", step, re.I)
 
 
+def test_ablate_says_git_is_pinned_to_the_worktree():
+    has("ablate", r"GIT_DIR", r"GIT_WORK_TREE", r"nested or other repo", r"not a fit")
+
+
 def test_ablate_has_no_test_command():
     body = text("ablate")
     assert "--test-command" not in body and "--allow-tests" not in body

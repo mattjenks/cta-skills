@@ -27,6 +27,9 @@ Show the `Always-loaded total` line. If it finds no artifacts, say there is noth
 
 ## 2. Get the probe task
 
+The headless arms run with `GIT_DIR` and `GIT_WORK_TREE` pinned to the arm's worktree, so a task that
+runs git in a nested or other repo is not a fit.
+
 Ask the owner for one real task they would give an agent in this repo. Never invent one. Refuse a one-line
 or trivial task ("fix the typo in the readme") and say why: the answer is derivable from the code, so both
 arms would match and nothing is learned. Ask for work that touches the house conventions. Write the task
