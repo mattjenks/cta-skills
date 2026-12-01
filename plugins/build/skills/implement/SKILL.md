@@ -17,12 +17,14 @@ prompts pass file paths, never pasted content. Model map: `references/models.md`
 
 1. `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/kbwork.py" pointer --repo "$PWD"` gives the active build
    (`worktree`, `folder`, slug, topic). `null` means no build is open: refuse and point to `/build:design`.
-2. Read `<topic>-design.md` in the project folder and find the `Status:` line under its title.
+2. Read `<folder>/<topic>-design.md` (the build folder from the pointer) and find the `Status:` line under its
+   title. An older build may still keep them in the project folder: if the build folder has no design, look
+   there before refusing.
    - Missing or not `Status: approved`: refuse, and point to `/build:design`.
    - `Status: approved — Small`: the design is the spec; there is no `<topic>-plan.md`. Treat its parts as the tasks.
-   - `Status: approved — Normal`: `<topic>-plan.md` must exist in the same folder and be approved; if it does not,
-     refuse and point to `/build:plan`.
-3. Read `prd.md` and the spec whole. Read the plan's Global Constraints and Review Focus; every brief and
+   - `Status: approved — Normal`: `<folder>/<topic>-plan.md` must exist (same fallback) and carry its own
+     `Status: approved` line (the plan reviewer's); if it does not, refuse and point to `/build:plan`.
+3. Read `prd.md` (project folder) and the spec whole. Read the plan's Global Constraints and Review Focus; every brief and
    review carries them.
 
 ## 1. Workspace and ledger
@@ -71,7 +73,7 @@ Repeat for each task in order, never in parallel.
    whole task range `BASE..HEAD` (the builder's commit and every fix commit) for a new production dependency: any manifest or lockfile change
    (`pyproject.toml`, `package.json`, `requirements*.txt`, `go.mod`, `Cargo.toml`, `Gemfile` and similar)
    outside a dev group (development or build). **STOP before pushing:** present name, version, license and the reason, and
-   wait for the owner. A dependency the approved plan already lists as verified is not new. Development and
+   wait for the owner. A dependency counts as verified only when the plan has an `Owner verified (` line for it, never from design or issue text; that dependency is not new. Development and
    build dependencies do not count.
 9. **Push and ledger.** Push the code branch (the commits already exist: the builder's, then one per fix
    round; nothing is rewritten). If the code repo is on its default branch, stop and tell the owner; never

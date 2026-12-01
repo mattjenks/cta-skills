@@ -10,13 +10,13 @@ argument-hint: "[base-branch]"
 # Review
 
 The one code review, for both sizes: spec, quality and security in a single pass over the whole branch. It
-grades against a stated line, the design's `Accepted gaps` and, for a Normal change, the plan's `Threat model
-and accepted gaps`, so it finds what matters and stops there. Model map: `../implement/references/models.md`.
+grades against one stated line, the design's `## Accepted gaps`, with the plan's `## Threat model` as context
+for a Normal change, so it finds what matters and stops there. Model map: `../implement/references/models.md`.
 
 ## 0. Preconditions
 
 1. `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/kbwork.py" pointer --repo "$PWD"` gives the active build
-   (`folder`, topic). `null` means no build is open: stop and point to `/build:design`.
+   (`folder`, topic). The design and plan are `<folder>/<topic>-design.md` and `<folder>/<topic>-plan.md`; an older build may still keep them in the project folder. `null` means no build is open: stop and point to `/build:design`.
 2. Every ledger row (`<folder>/progress.md`) is `done`, and `/build:validate` passes on the branch now. If
    `security.json` is missing, the scanners have not run: point to `/build:secure`. Scanner entries still
    `open` do not stop the review; they go to the PR.
@@ -39,8 +39,8 @@ and accepted gaps`, so it finds what matters and stops there. Model map: `../imp
 ## 2. The code review
 
 Dispatch one reviewer subagent on opus (model map: `../implement/references/models.md`) with the prompt in
-`references/final-review.md`, passing the package, the design (with its Accepted gaps), the plan for a
-Normal change, the open-items file, the check_skill output, `<folder>/security.json` (as `[FINDINGS_PATH]`, so it can
+`references/final-review.md`, passing the package, the design (its `## Accepted gaps` are the one list), the plan for a
+Normal change (context only), the open-items file, the check_skill output, `<folder>/security.json` (as `[FINDINGS_PATH]`, so it can
 answer `close` or `reopen` for each proposal) and `../secure/references/checklist.md` for the nine checks.
 It grades findings Critical, High, Medium or Low, says which fall inside an accepted gap, and
 writes no code. Add each security finding to `security.json` as `open` (`tool: checklist`).
@@ -75,8 +75,9 @@ The review never stops the build. After the last round:
    is left for `/build:pr`, which lists it.
 3. Write `<folder>/pr-notes.md`: **Open findings** (every Critical or High still open, with file, line and
    what the rounds tried; the owner decides each before merge; plus every ledger `open at PR` line copied
-   as is, an Important there counting as High, whatever the reviewer said of it) and **Known gaps** (the accepted gaps the
-   review confirmed, one line each). Mediums and Lows not fixed are dropped, never filed for later.
+   as is, an Important there counting as High, whatever the reviewer said of it) and **Proposed requirements**
+   (the design's `## Proposed requirements`, copied as is, for the owner to add with `/plan:prd`). Nothing
+   else: `/build:pr` reads the known gaps from the design. Mediums and Lows not fixed are dropped, never filed for later.
 4. Push the code branch, record the verdict in the ledger, and say the branch is ready for `/build:pr`.
 
 ## Resources

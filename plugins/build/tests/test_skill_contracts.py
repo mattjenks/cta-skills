@@ -259,6 +259,20 @@ def test_implement_reads_the_approval_status():
     )
 
 
+def test_implement_reads_the_build_folder_with_a_fallback():
+    has(
+        "implement",
+        r"<folder>/<topic>-design\.md",
+        r"<folder>/<topic>-plan\.md",
+        r"an older build may still keep them in the project folder",
+        r"plan[^.]*Status: approved|Status: approved[^.]*plan",
+    )
+
+
+def test_implement_accepts_only_owner_verified_dependencies():
+    has("implement", r"Owner verified \(", r"never from (the )?design")
+
+
 def test_implement_never_asks_the_execution_method():
     has("implement", r"never ask[^.]*(method|how to execute)|do not ask[^.]*(method|how to execute)")
 
@@ -539,7 +553,7 @@ def test_review_final_review_shape():
         r"two fix rounds|2 fix rounds|at most two",
         r"scoped",
         r"pr-notes\.md",
-        r"Known gaps",
+        r"Proposed requirements",
         r"sonnet",
         r"Critical",
         r"check_skill\.py",
@@ -547,6 +561,20 @@ def test_review_final_review_shape():
         r"budget",
     )
     assert (SKILLS / "review/references/final-review.md").is_file()
+    assert "Known gaps" not in text("review")
+
+
+def test_review_grades_against_the_design_gaps_and_lists_plan_review_waves():
+    has(
+        "review",
+        r"Accepted gaps",
+        r"Threat model",
+        r"Open findings[^.]*Proposed requirements",
+    )
+    assert re.search(r"<folder>/<topic>-design\.md|\[DESIGN_PATH\]", text("review"))
+    ref = (SKILLS / "review/references/final-review.md").read_text()
+    assert re.search(r"From the plan review", ref)
+    assert re.search(r"list[^.]*(never|not)[^.]*drop|never silently drop|not silently drop", ref, re.I)
 
 
 def test_review_credits_sources():
@@ -608,6 +636,17 @@ def test_pr_lists_closures_and_open_findings_and_never_writes_closures():
     assert not re.search(r"finding[-_]guard|hook|owner applies|apply[\s\S]{0,80}themselves", body, re.I)
 
 
+def test_pr_reads_gaps_from_the_design_and_lists_proposed_requirements():
+    has(
+        "pr",
+        r"Known gaps[^.]*(design|Accepted gaps)|(design|Accepted gaps)[^.]*Known gaps",
+        r"Accepted gaps",
+        r"Proposed requirements",
+        r"From the plan review",
+        r"not owner-approved",
+    )
+
+
 def test_pr_pushes_and_opens_two_linked_prs_then_clears_pointer_last():
     body = text("pr")
     has("pr", r"gh pr create", r"knowledge-base", r"each (PR )?link", r"clear_pointer|kbwork\.py close|clear the pointer")
@@ -652,6 +691,12 @@ def test_retro_contents_and_event():
         r"exit 1|unreachable",
         r"not\s+block|never\s+block",
     )
+
+
+def test_retro_reads_the_design_and_plan_from_the_folder():
+    has("retro", r"<folder>/<topic>-design\.md|`<topic>-design\.md`", r"<topic>-plan\.md")
+    body = (SKILLS / "retro/SKILL.md").read_text()
+    assert "project folder" not in body.split("## 2.")[1].split("## 3.")[0].split("\n- the design")[0]
 
 
 def _only_negative_rating_lines(body: str) -> bool:
