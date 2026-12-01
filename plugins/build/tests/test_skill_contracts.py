@@ -759,7 +759,7 @@ def test_fix_issue_prd_impact_and_guards():
         r"commit[^.]*with the design",
         r"PRD changes \(#<n>\)",
     )
-    assert re.search(r"/build:loop.{0,250}passing.{0,120}always stops", body, re.I)
+    assert re.search(r"/build:loop.{0,250}passing.{0,120}always stops", body, re.I | re.S)
 
 
 def test_design_issue_small_status_and_handoff():
