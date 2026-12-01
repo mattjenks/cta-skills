@@ -369,6 +369,13 @@ def test_task_prompt_audits_before_report():
     assert re.search(r"audit.*fail.*(does not|doesn't|never) stop.*report", body, re.I | re.S)
 
 
+def test_task_prompt_runs_rules_drift_between_audit_and_report():
+    body = (SKILLS / "schedule" / "references" / "task-prompt.md").read_text()
+    assert body.index("/learn:kb-audit") < body.index("/learn:rules-drift") < body.index("/learn:report")
+    assert re.search(r"rules-drift.*fail.*(does not|doesn't|never) stop.*report", body, re.I | re.S)
+    assert re.search(r"one line.*(never|no|not).*(output|failure)", body, re.I | re.S)
+
+
 def test_kb_auditor_searches_only_the_scope_roots():
     body = AGENT.read_text()
     assert re.search(r"`roots`", body) and re.search(r"only (in|under) (those|the) roots", body, re.I)
