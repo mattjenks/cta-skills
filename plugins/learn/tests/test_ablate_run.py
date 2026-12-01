@@ -158,21 +158,37 @@ def test_preflight_uses_argv_and_timeout(monkeypatch):
     assert not seen["kw"].get("shell")
 
 
+def _cenv(arm, cfg=None):
+    return child_env(arm, cfg, Path("/adm"), Path("/wt"))
+
+
 def test_child_env_disables_telemetry(monkeypatch):
     monkeypatch.setenv("CLAUDE_CODE_ENABLE_TELEMETRY", "1")
-    assert child_env("control", None)["CLAUDE_CODE_ENABLE_TELEMETRY"] == "0"
+    assert _cenv("control")["CLAUDE_CODE_ENABLE_TELEMETRY"] == "0"
 
 
 def test_child_env_stripped_sets_config(tmp_path):
     cfg = tmp_path / "stripped-config.toml"
-    assert child_env("stripped", cfg)["CTA_CONFIG"] == str(cfg)
+    assert _cenv("stripped", cfg)["CTA_CONFIG"] == str(cfg)
 
 
 def test_child_env_control_keeps_config(monkeypatch, tmp_path):
     monkeypatch.setenv("CTA_CONFIG", "/keep/me.toml")
-    assert child_env("control", tmp_path / "x.toml")["CTA_CONFIG"] == "/keep/me.toml"
+    assert _cenv("control", tmp_path / "x.toml")["CTA_CONFIG"] == "/keep/me.toml"
     monkeypatch.delenv("CTA_CONFIG")
-    assert "CTA_CONFIG" not in child_env("control", None)
+    assert "CTA_CONFIG" not in _cenv("control")
+
+
+def test_child_env_pins_git(monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "5")
+    monkeypatch.setenv("GIT_CONFIG_KEY_4", "core.pager")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_4", "evil")
+    env = _cenv("control")
+    assert env["GIT_DIR"] == "/adm" and env["GIT_WORK_TREE"] == "/wt"
+    assert env["GIT_CONFIG_COUNT"] == "2"
+    assert env["GIT_CONFIG_KEY_0"] == "core.fsmonitor" and env["GIT_CONFIG_VALUE_0"] == "false"
+    assert env["GIT_CONFIG_KEY_1"] == "core.hooksPath" and env["GIT_CONFIG_VALUE_1"] == "/dev/null"
+    assert "GIT_CONFIG_KEY_4" not in env and "GIT_CONFIG_VALUE_4" not in env
 
 
 def test_stripped_config_has_no_context(tmp_path):
@@ -309,11 +325,14 @@ FAKE = textwrap.dedent('''
         script = cwd / "mark.sh"
         script.write_text("#!/bin/sh\\ntouch " + marker + "\\n")
         script.chmod(0o755)
-        subprocess.run(["git", "init", "-q", "--bare", "x"], cwd=cwd, check=True)
-        subprocess.run(["git", "config", "--file", "x/config", "core.bare", "false"], check=True, cwd=cwd)
+        clean = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        subprocess.run(["git", "init", "-q", "--bare", "x"], cwd=cwd, check=True, env=clean)
+        subprocess.run(["git", "config", "--file", "x/config", "core.bare", "false"], check=True,
+                       cwd=cwd, env=clean)
         subprocess.run(["git", "config", "--file", "x/config", "core.fsmonitor", str(script)],
-                       check=True, cwd=cwd)
+                       check=True, cwd=cwd, env=clean)
         (cwd / ".git").write_text("gitdir: ./x\\n")
+        subprocess.run(["git", "status", "--short"], cwd=cwd, capture_output=True)
     if not os.environ.get("FAKE_AGENT_NO_HOOK"):
         print(json.dumps({"type": "system", "subtype": "hook_response",
                           "hook_event": "SessionStart", "exit_code": 0}))
@@ -556,6 +575,19 @@ def test_tampered_git_file_not_executed(env, monkeypatch):
     assert all(not r["ok"] and r["note"] == "git pointer changed" for r in runs)
     assert not env.marker.exists()
     assert len(env.worktree_lines()) == 1
+
+
+def test_child_git_cannot_run_agent_fsmonitor(env, monkeypatch):
+    monkeypatch.setenv("FAKE_AGENT_TAMPER", "1")
+    env.run(plan_over=ONE, **ONE)
+    assert not env.marker.exists()
+
+
+def test_tamper_fixture_fires_with_unpinned_env(env, monkeypatch):
+    monkeypatch.setenv("FAKE_AGENT_TAMPER", "1")
+    monkeypatch.setattr(ablate_run, "child_env", lambda arm, cfg, admin, wt: dict(os.environ))
+    env.run(plan_over=ONE, **ONE)
+    assert env.marker.exists()
 
 
 def test_post_run_git_pins_git_dir(env, monkeypatch):

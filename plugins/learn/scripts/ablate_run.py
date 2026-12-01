@@ -123,8 +123,17 @@ def preflight(claude: str) -> list[str]:
     return missing_flags(done.stdout)
 
 
-def child_env(arm: str, stripped_config: Path | None) -> dict[str, str]:
-    env = dict(os.environ)
+def child_env(arm: str, stripped_config: Path | None, admin: Path, wt: Path) -> dict[str, str]:
+    """The child's environment. Git inside the child (core's SessionStart hook runs `git status`) is
+    pinned to the recorded admin dir with no fsmonitor and no hooks, so a `.git` the agent rewrites
+    cannot make that git run a command outside the fence."""
+    env = {k: v for k, v in os.environ.items()
+           if not re.fullmatch(r"GIT_CONFIG_(COUNT|PARAMETERS|KEY_\d+|VALUE_\d+)", k)}
+    env["GIT_DIR"] = str(admin)
+    env["GIT_WORK_TREE"] = str(wt)
+    env["GIT_CONFIG_COUNT"] = "2"
+    env["GIT_CONFIG_KEY_0"], env["GIT_CONFIG_VALUE_0"] = "core.fsmonitor", "false"
+    env["GIT_CONFIG_KEY_1"], env["GIT_CONFIG_VALUE_1"] = "core.hooksPath", "/dev/null"
     env["CLAUDE_CODE_ENABLE_TELEMETRY"] = "0"
     if arm == "stripped" and stripped_config is not None:
         env["CTA_CONFIG"] = str(stripped_config)
@@ -385,7 +394,7 @@ def _run_in_worktree(root, sha, arm, index, run_dir, task_file, targets, argv, t
     base = pin(["rev-parse", "HEAD"]).strip()
     try:
         with open(task_file, "rb") as stdin:
-            done = subprocess.run(argv, stdin=stdin, cwd=wt, env=child_env(arm, stripped_config),
+            done = subprocess.run(argv, stdin=stdin, cwd=wt, env=child_env(arm, stripped_config, admin, wt),
                                   capture_output=True, text=True, errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired:
         out["note"] = f"timed out after {timeout}s"
