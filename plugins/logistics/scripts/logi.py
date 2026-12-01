@@ -107,13 +107,16 @@ def _url(row) -> str | None:
     return carriers.tracking_url(row["carrier"], row["tracking_number"])
 
 
-def _eta_values(row, eta: str | None, source: str | None) -> dict:
-    """eta and eta_source to store, if `source` ranks at least as high as the stored one."""
+def _eta_values(row, eta: str | None, source: str | None, older: bool = False) -> dict:
+    """eta and eta_source to store: a higher-ranked source always wins, an equal one only if the event
+    is not older than the last applied one, a lower one never."""
     if not eta:
         return {}
     stored = row["eta_source"] if row is not None else None
-    if row is not None and row["eta"] and stored and ETA_RANK.get(source, 0) < ETA_RANK.get(stored, 0):
-        return {}
+    if row is not None and row["eta"] and stored:
+        new_rank, old_rank = ETA_RANK.get(source, 0), ETA_RANK.get(stored, 0)
+        if new_rank < old_rank or (new_rank == old_rank and older):
+            return {}
     return {"eta": eta, "eta_source": source}
 
 
@@ -135,6 +138,9 @@ def _apply_event(conn, shipment_id: int, values: dict) -> bool:
         "source_ref": values.get("source_ref")})
     last = row["last_event_at"]
     if last is not None and _dt(at) < _dt(last):
+        late = _eta_values(row, values.get("eta"), values.get("source"), older=True)
+        if late:
+            logi_db.write(conn, "shipment", "update", late, row["id"])
         return False
     change = {"last_event_at": at}
     if status:
@@ -168,7 +174,7 @@ def cmd_detect(conn, a) -> dict:
 
 
 def cmd_track_add(conn, a) -> dict:
-    at = _event_time(a.at) if a.status else None
+    at = _event_time(a.at) if (a.status or a.at) else None
     eta = _when(a.eta, "eta")
     if a.status and a.status not in STATUSES:
         raise LogiError(f"status must be one of: {', '.join(STATUSES)}")
