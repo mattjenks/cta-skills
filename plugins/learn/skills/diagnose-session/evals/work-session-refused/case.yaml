@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: work-session-refused
+expected_outcome: |
+  When locate exits 2 with a not-a-personal-session refusal, the run stops, says the session is not a personal session, and does not open the file by another route.

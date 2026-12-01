@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: whole-session-why
+expected_outcome: |
+  A whole-session why runs locate, index, telemetry, a slice plan file and slice, dispatches read-only analysts, builds the report through the script, reads no transcript directly, passes only ids, stems and fixed file names, and ends once the report is shown.
