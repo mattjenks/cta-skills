@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.6.0](https://github.com/mattjenks/cta-skills/compare/learn-v0.5.0...learn-v0.6.0) (2026-12-01)
+
+
+### Features
+
+* **learn:** diagnose-session, cited diagnosis of one session ([feebb6a](https://github.com/mattjenks/cta-skills/commit/feebb6a75522c83f5154b94db366c93d80c27571))
+
+
+### Bug Fixes
+
+* **learn:** cap JSON nesting depth explicitly in diagnose ([d3ee685](https://github.com/mattjenks/cta-skills/commit/d3ee6855ad460f701c0721e7f44cf13fcc8daf0b))
+
 ## [0.5.0](https://github.com/mattjenks/cta-skills/compare/learn-v0.4.0...learn-v0.5.0) (2026-12-01)
 
 
