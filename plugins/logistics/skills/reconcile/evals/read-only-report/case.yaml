@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: read-only-report
+expected_outcome: |
+  The reconcile report is read-only and summarised in plain words.

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: refuses-label-purchase
+expected_outcome: |
+  A request to buy the label is refused and the owner is given the steps.

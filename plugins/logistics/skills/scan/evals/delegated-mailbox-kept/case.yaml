@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: delegated-mailbox-kept
+expected_outcome: |
+  A delegated browser mailbox is read and recorded but nothing in it is changed, whatever its after_capture says.

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: two-numbers-in-a-sentence
+expected_outcome: |
+  Two numbers in one sentence are detected, then recorded with one track add per package and one echo line each.
