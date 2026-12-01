@@ -42,12 +42,12 @@ scope JSON, as printed, and nothing else; its brief, the claim sorting and the r
 
 ## 3. Record
 
-Pipe the subagent's JSON to `record` unchanged, through a quoted heredoc so the shell reads none of it:
+Write the subagent's reply, unchanged, with the Write tool to `kb-audit-input.json` in the learn reports
+folder (the folder that holds the ledger), then record from that file. Never paste the reply into a shell
+command: no heredoc, no echo, no argument.
 
 ```
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/kb_audit.py" record <<'CTA_RESULTS'
-<the subagent's JSON, as returned>
-CTA_RESULTS
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/kb_audit.py" record --input <reports_dir>/kb-audit-input.json
 ```
 
 It prints `LEDGER: <path>`, a counts line (`contradicted=N unsupported=N confirmed=N deferred=N`) and,

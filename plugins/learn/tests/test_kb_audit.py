@@ -556,3 +556,18 @@ def test_fix_worktree_refuses_wrong_branch(tmp_path):
     git(wt, "checkout", "-q", "-b", "elsewhere")
     with pytest.raises(ValueError):
         kb_audit.fix_worktree(cfg, date(2026, 11, 29))
+
+
+def test_cli_record_reads_input_file(tmp_path, capsys, monkeypatch):
+    import io
+    kb, mem, cfg, root = audit_setup(tmp_path)
+    monkeypatch.setattr(kb_audit, "_load_cfg", lambda path=None: cfg)
+    monkeypatch.setattr(kb_audit, "PROJECTS_ROOT", root)
+    monkeypatch.setattr("sys.stdin", io.StringIO("{bad"))
+    src = write(tmp_path / "reports" / "kb-audit-input.json",
+                json.dumps({"claims": [claim(mem, status="unsupported")]}))
+    assert kb_audit.main(["record", "--input", str(src)]) == 0
+    assert "unsupported=1" in capsys.readouterr().out
+    assert kb_audit.main(["record", "--input", str(tmp_path / "missing.json")]) == 2
+    write(tmp_path / "bad.json", "{bad")
+    assert kb_audit.main(["record", "--input", str(tmp_path / "bad.json")]) == 2

@@ -222,7 +222,9 @@ def test_schedule_has_two_evals():
 
 
 def test_kb_audit_runs_scope_then_record():
-    has("kb-audit", r"kb_audit\.py\W+scope", r"kb_audit\.py\W+record", r"<<'CTA_RESULTS'", r"LEDGER:")
+    has("kb-audit", r"kb_audit\.py\W+scope", r"kb_audit\.py\W+record\s+--input", r"LEDGER:",
+        r"kb-audit-input\.json", r"Write tool")
+    assert "<<" not in text("kb-audit") and "CTA_RESULTS" not in text("kb-audit")
     body = text("kb-audit")
     assert re.search(r"kb_audit\.py\W+scope", body).start() < re.search(r"kb_audit\.py\W+record", body).start()
 

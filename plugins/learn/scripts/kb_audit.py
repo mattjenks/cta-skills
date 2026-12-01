@@ -5,7 +5,7 @@
 """Scope of the KB audit: which memory files an audit reads, and the dates git gives them.
 
 Usage: kb_audit.py scope [--config PATH]
-       kb_audit.py record [--config PATH]   (results JSON on stdin)
+       kb_audit.py record [--input FILE] [--config PATH]   (results JSON from FILE, else stdin)
        kb_audit.py worktree [--config PATH]
        kb_audit.py supersede <file> <line> [--config PATH]   (the line's text on stdin)
 
@@ -419,6 +419,7 @@ def main(argv: list[str] | None = None) -> int:
     sc.add_argument("--config")
     rec = sub.add_parser("record")
     rec.add_argument("--config")
+    rec.add_argument("--input", help="results JSON file; stdin when omitted")
     wt = sub.add_parser("worktree")
     wt.add_argument("--config")
     sup = sub.add_parser("supersede")
@@ -443,8 +444,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "record":
         try:
-            led = record(cfg, json.loads(sys.stdin.read()), date.today(), PROJECTS_ROOT)
-        except ValueError as exc:
+            raw = Path(args.input).read_text() if args.input else sys.stdin.read()
+            led = record(cfg, json.loads(raw), date.today(), PROJECTS_ROOT)
+        except (OSError, ValueError) as exc:
             print(f"kb_audit record: {exc}", file=sys.stderr)
             return 2
         print(f"LEDGER: {learn_config.ledger_paths(cfg)[1]}")
