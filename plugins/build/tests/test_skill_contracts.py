@@ -131,8 +131,10 @@ def test_plan_normal_only():
     has("plan", r"small", r"implement", r"skip")
 
 
-def test_plan_writes_topic_plan_md_in_project_folder():
-    has("plan", r"<projects_dir>/<slug>/<topic>-plan\.md", r"plan-format\.md")
+def test_plan_writes_topic_plan_md_in_the_build_folder():
+    has("plan", r"<folder>/<topic>-plan\.md", r"plan-format\.md")
+    body = (SKILLS / "plan/SKILL.md").read_text()
+    assert not re.search(r"<projects_dir>/<slug>/<topic>-plan", body)
 
 
 def test_plan_format_has_required_sections():
@@ -140,19 +142,43 @@ def test_plan_format_has_required_sections():
     for needle in ("Global Constraints", "Review Focus", "Files:", "Interfaces", "failing test"):
         assert needle in fmt, needle
     assert re.search(r"five|5 ", fmt, re.I)
+    assert "## Threat model" in fmt and "## Threat model and accepted gaps" not in fmt
 
 
-def test_plan_stops():
+def test_plan_stops_only_for_dependencies_and_unresolved_review():
     has(
         "plan",
-        r"STOP",
-        r"approves? the plan",
+        r"STOP[^.]*production dependenc|production dependenc[^.]*STOP",
+        r"STOP[^.]*CHANGES REQUESTED|CHANGES REQUESTED[^.]*STOP",
         r"new production dependency",
         r"name",
         r"version",
         r"license",
         r"reason",
     )
+    assert not re.search(r"approves? the plan", text("plan"), re.I)
+
+
+def test_plan_review_by_reviewer_two_rounds_and_status_line():
+    has(
+        "plan",
+        r"/build:secure plan",
+        r"APPROVED",
+        r"CHANGES REQUESTED",
+        r"at most two|at most 2",
+        r"Status: approved \(plan review",
+        r"Critical or High[^.]*CHANGES REQUESTED[^.]*whatever",
+        r"Owner verified \(",
+        r"only after the owner answers",
+    )
+
+
+def test_plan_writes_no_requirement():
+    body = (SKILLS / "plan/SKILL.md").read_text()
+    for m in re.finditer(r"prd\.md", body):
+        line = body[body.rfind("\n", 0, m.start()) + 1 : body.find("\n", m.end())]
+        assert re.search(r"read|from", line, re.I), line
+    assert not re.search(r"(add|write)[^.\n]*rows[^.\n]*prd\.md", body, re.I)
 
 
 def test_plan_credits_both_sources():
@@ -444,6 +470,20 @@ def test_secure_scan_stop_and_status_rules():
         r"network",
         r"p/default",
     )
+
+
+def test_secure_plan_mode_returns_a_verdict_and_adds_gaps_to_the_design():
+    has(
+        "secure",
+        r"APPROVED",
+        r"CHANGES REQUESTED",
+        r"From the plan review",
+        r"## Accepted gaps",
+        r"## Threat model",
+        r"Verdict:",
+        r"every design part has a task",
+    )
+    assert "## Threat model and accepted gaps" not in text("secure")
 
 
 def test_secure_builder_only_proposes():

@@ -1,6 +1,6 @@
 ---
 name: secure
-description: Runs the security passes - in plan mode an opus review of a Normal change's design and plan (threat model and accepted gaps), otherwise the scanners (semgrep, gitleaks, dependency audit) over the branch, with a failing test, a fix and a record in security.json for each real finding. Use after /build:implement, or when asked to "security review", "scan this branch" or "check for vulnerabilities".
+description: Runs the security passes - in plan mode an opus review of a Normal change's design and plan (verdict, threat model, gaps), otherwise the scanners (semgrep, gitleaks, dependency audit) over the branch, with a failing test, a fix and a record in security.json for each real finding. Use after /build:implement, or when asked to "security review", "scan this branch" or "check for vulnerabilities".
 argument-hint: "[plan | base-branch]"
 ---
 
@@ -18,10 +18,13 @@ Every real finding gets a failing test, a fix, a passing test and a record. Mode
 ## Plan mode
 
 Dispatch one reviewer subagent on opus (model map: `../implement/references/models.md`) with the plan-review
-prompt in `references/checklist.md`, passing the design and `<topic>-plan.md` paths. It applies the nine checks to
-what the plan will build and returns: the threat model, plan changes that close real routes (graded Critical,
-High, Medium, Low), and the gaps worth accepting. Fold the Critical and High changes into the tasks, write
-the `## Threat model and accepted gaps` section into `<topic>-plan.md`, and return to `/build:plan` for its stop.
+prompt in `references/checklist.md`, passing the design and `<topic>-plan.md` paths. It checks the plan against
+the design and applies the nine checks to what the plan will build. It returns: the verdict (`APPROVED` or
+`CHANGES REQUESTED`), the threat model, plan changes that close real routes (graded Critical, High, Medium,
+Low), and the gaps worth accepting. Fold the Critical and High changes into the tasks. Append the accepted gaps
+to the design's `## Accepted gaps` under a line `From the plan review (<YYYY-MM-DD>):`. Write the
+`## Threat model` section into `<topic>-plan.md`: the model and the plan changes, plus one line pointing to the
+design's gaps. Return the verdict to `/build:plan`, which owns the revision rounds and the approval status.
 No scanners, no `security.json` in plan mode.
 
 ## 0. Preconditions

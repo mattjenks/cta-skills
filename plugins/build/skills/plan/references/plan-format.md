@@ -10,6 +10,8 @@ Read before writing `<topic>-plan.md`. The plan argues from the design, so the d
 ```markdown
 # <Feature> Implementation Plan
 
+Status: approved (plan review, <YYYY-MM-DD>)   <!-- added by /build:plan after APPROVED -->
+
 > **For agentic workers:** run with `/build:implement`. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** one sentence.
@@ -33,10 +35,11 @@ pins it to the task that owns the code. An empty section means you checked and f
 
 What a reasonable reader might assume is included but is not (and what must not change).
 
-## Threat model and accepted gaps
+## Threat model
 
 Written by `/build:secure plan` after the tasks exist: what an attacker or malformed input can reach, what
-the plan defends, and the gaps it accepts on purpose. The final code review grades against this section.
+the plan defends, and the plan changes folded in. One line points to the design's `## Accepted gaps`, where
+the gaps it accepts on purpose live. The final code review grades against both.
 
 ---
 ```
