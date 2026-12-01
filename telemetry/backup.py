@@ -11,6 +11,10 @@ Then it mirrors the 5 newest learn reports to `<backup_dir>/../learn/reports` an
 decision log to `<backup_dir>/../learn/decisions.jsonl` (never over a longer backup).
 The source is never modified or deleted. After a successful run only the newest
 LIVE_KEEP live snapshots (by date) are kept at the destination; rotated copies are never pruned.
+Last, it copies the inventory database (`<[inventory] dir>/inventory.db`) with SQLite's online
+backup to `<backup_dir>/../inventory/inventory-<day>.db`, checks the copy with
+`PRAGMA integrity_check`, and keeps the newest 30 dated copies. A missing database is skipped;
+a corrupt one fails the run and prunes nothing.
 On any failure it exits 1 and, on macOS, raises one notification with the reason(s), a
 reports-backup failure sharing it with a telemetry one.
 """
@@ -22,8 +26,10 @@ import platform
 import re
 import shutil
 import subprocess
+import sqlite3
 import sys
 import tomllib
+import urllib.parse
 from datetime import date, datetime
 from pathlib import Path
 
@@ -36,6 +42,9 @@ DEFAULT_REPORTS_DIR = Path.home() / ".local/share/cta/learn"
 _REPORT_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _REPORT_FILE = re.compile(r"(\d{4}-\d{2}-\d{2})\.(?:json|md|html|delivery\.json)")
 _REPORT_KINDS = ("json", "md", "html", "delivery.json")
+INVENTORY_KEEP = 30
+DEFAULT_INVENTORY_DIR = Path.home() / ".local/share/cta/inventory"
+_INVENTORY_SNAPSHOT = re.compile(r"inventory-(\d{4}-\d{2}-\d{2})\.db")
 
 
 class BackupError(Exception):
@@ -224,6 +233,65 @@ def local_reports_dir() -> Path:
     return root / "reports"
 
 
+def local_inventory_db() -> Path:
+    """The inventory database path, with the same rules as the inventory plugin's `db_path()`.
+
+    Duplicated rather than imported: this script must run without the plugin installed.
+    """
+    env = os.environ.get("CTA_INVENTORY_DIR")
+    if env:
+        return Path(env) / "inventory.db"
+    override = os.environ.get("CTA_CONFIG")
+    path = Path(override) if override else Path.home() / ".config/cta/config.toml"
+    root = DEFAULT_INVENTORY_DIR
+    try:
+        value = tomllib.loads(path.read_text()).get("inventory", {}).get("dir")
+    except (OSError, ValueError, AttributeError):
+        value = None
+    if isinstance(value, str) and value:
+        cand = Path(value).expanduser()
+        if cand.is_absolute() and ".." not in cand.parts:
+            root = cand
+    return root / "inventory.db"
+
+
+def backup_inventory(src: Path, dest_dir: Path, day: date, keep: int = INVENTORY_KEEP) -> bool:
+    """Copy the inventory database to dest_dir/inventory-<day>.db. False when src is missing.
+
+    Uses SQLite's online backup from a read-only connection, so rows being written are either
+    in the copy whole or not at all. The copy is checked with `PRAGMA integrity_check` before
+    it is renamed into place; only after that are copies beyond the newest `keep` dated ones
+    removed. Other names in dest_dir are never touched.
+    """
+    if not src.is_file():
+        return False
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    target = dest_dir / f"inventory-{day.isoformat()}.db"
+    tmp = dest_dir / f".inventory-{day.isoformat()}.db.tmp"
+    tmp.unlink(missing_ok=True)
+    try:
+        source = sqlite3.connect("file:" + urllib.parse.quote(str(src)) + "?mode=ro", uri=True)
+        copy = sqlite3.connect(tmp)
+        try:
+            source.backup(copy)
+            result = copy.execute("PRAGMA integrity_check").fetchall()
+        finally:
+            copy.close()
+            source.close()
+        if result != [("ok",)]:
+            raise BackupError(f"inventory backup failed the integrity check: {result[:1]}")
+        os.replace(tmp, target)
+    except sqlite3.Error as exc:
+        raise BackupError(f"inventory backup failed: {exc}") from exc
+    finally:
+        tmp.unlink(missing_ok=True)
+    snaps = sorted((m.group(1), p) for p in dest_dir.iterdir()
+                   if (m := _INVENTORY_SNAPSHOT.fullmatch(p.name)))
+    for _, path in snaps[: max(len(snaps) - keep, 0)]:
+        path.unlink(missing_ok=True)
+    return True
+
+
 def configured_dest() -> Path | None:
     sys.path.insert(0, str(HOOKS))
     from cta_config import load_config
@@ -275,6 +343,12 @@ def _run_backup(day: date | None) -> str | None:
             print(f"backed up the decision log to {decisions_dest}")
     except Exception as exc:
         reasons.append(f"decisions backup failed: {type(exc).__name__}: {exc}")
+    inventory_dest = dest.parent / "inventory"
+    try:  # an inventory failure never stops the copies above
+        if backup_inventory(local_inventory_db(), inventory_dest, day or date.today()):
+            print(f"backed up the inventory database to {inventory_dest}")
+    except Exception as exc:
+        reasons.append(f"inventory backup failed: {type(exc).__name__}: {exc}")
     return "; ".join(reasons) or None
 
 

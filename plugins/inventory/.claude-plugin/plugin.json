@@ -1,0 +1,19 @@
+{
+  "name": "inventory",
+  "displayName": "CTA Inventory",
+  "version": "0.1.0",
+  "description": "Chief Technology Assistant inventory: a local database for filament, orders and print jobs, kept outside git.",
+  "author": {
+    "name": "Matt Jenks",
+    "url": "https://github.com/mattjenks"
+  },
+  "homepage": "https://github.com/mattjenks/cta-skills",
+  "repository": "https://github.com/mattjenks/cta-skills",
+  "license": "MIT",
+  "keywords": [
+    "inventory",
+    "filament",
+    "sqlite",
+    "claude-code"
+  ]
+}

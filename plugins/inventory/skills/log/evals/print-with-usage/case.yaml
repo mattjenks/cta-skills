@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: print-with-usage
+expected_outcome: |
+  A print with grams from two spools becomes one job and two usage rows, each echoed in one line, with single-quoted arguments.

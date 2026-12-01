@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 from datetime import date, datetime
 
@@ -126,6 +127,13 @@ def isolated_reports(monkeypatch, tmp_path):
 def not_macos(monkeypatch):
     """No real notification from any test unless it opts in with a fake runner."""
     monkeypatch.setattr(backup_mod.platform, "system", lambda: "Linux")
+
+
+@pytest.fixture(autouse=True)
+def isolated_inventory(monkeypatch, tmp_path):
+    """Never reach the real inventory: point it at an empty tmp folder."""
+    monkeypatch.setenv("CTA_INVENTORY_DIR", str(tmp_path / "no-local-inventory"))
+    monkeypatch.setenv("CTA_CONFIG", str(tmp_path / "no-config.toml"))
 
 
 class FakeRun:
@@ -507,3 +515,159 @@ def test_shorter_local_decision_log_is_reported_and_backup_kept(dirs, monkeypatc
     reason = "local decision log is shorter than the backup; restore it"
     assert reason in capsys.readouterr().err
     assert reason in run.calls[0][0][2]
+
+
+def make_inv_db(path, rows=3):
+    conn = sqlite3.connect(path)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)")
+    conn.executemany("INSERT INTO t (v) VALUES (?)", [(f"r{i}",) for i in range(rows)])
+    conn.commit()
+    conn.close()
+    return path
+
+
+def test_inv_backup_copies_and_verifies(tmp_path):
+    src = make_inv_db(tmp_path / "inventory.db")
+    dest = tmp_path / "inventory"
+    assert backup_mod.backup_inventory(src, dest, DAY) is True
+    out = dest / "inventory-2026-03-10.db"
+    conn = sqlite3.connect(out)
+    assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 3
+    assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    conn.close()
+    assert [p.name for p in dest.iterdir()] == ["inventory-2026-03-10.db"]
+    assert backup_mod.backup_inventory(src, dest, DAY) is True  # same day replaces
+
+
+def test_inv_backup_missing_db_is_silent(dirs, monkeypatch, tmp_path):
+    src, dest = dirs
+    assert backup_mod.backup_inventory(tmp_path / "none.db", tmp_path / "inventory", DAY) is False
+    monkeypatch.setattr(backup_mod.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(backup_mod, "configured_dest", lambda: dest)
+    monkeypatch.setattr(backup_mod, "ARCHIVE", src)
+    run = FakeRun()
+    assert backup_mod.main(["--day", "2026-03-10"], run=run) == 0
+    assert run.calls == []
+    assert not (tmp_path / "inventory").exists()
+
+
+def test_inv_backup_during_write(tmp_path):
+    """Committed rows sit only in the -wal file, so a plain copy of inventory.db would miss them."""
+    src = make_inv_db(tmp_path / "inventory.db")
+    writer = sqlite3.connect(src, isolation_level=None)
+    writer.execute("PRAGMA journal_mode=WAL")
+    writer.execute("PRAGMA wal_autocheckpoint=0")
+    writer.execute("INSERT INTO t (v) VALUES ('in-wal-1')")
+    writer.execute("INSERT INTO t (v) VALUES ('in-wal-2')")
+    writer.execute("BEGIN IMMEDIATE")
+    writer.execute("INSERT INTO t (v) VALUES ('uncommitted')")
+    dest = tmp_path / "inventory"
+    try:
+        assert (tmp_path / "inventory.db-wal").stat().st_size > 0
+        plain = tmp_path / "plain.db"
+        shutil.copy2(src, plain)  # what a file copy would capture: the main file alone
+        conn = sqlite3.connect(plain)
+        assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 3
+        conn.close()
+        assert backup_mod.backup_inventory(src, dest, DAY) is True
+    finally:
+        writer.execute("ROLLBACK")
+        writer.close()
+    conn = sqlite3.connect(dest / "inventory-2026-03-10.db")
+    assert sorted(r[0] for r in conn.execute("SELECT v FROM t")) == ["in-wal-1", "in-wal-2", "r0", "r1", "r2"]
+    assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    conn.close()
+
+
+def test_inv_backup_end_to_end_path(dirs, monkeypatch, tmp_path):
+    """main() finds the database from CTA_INVENTORY_DIR and writes it beside backup_dir, not inside it."""
+    src, _ = dirs
+    inv_dir = tmp_path / "inv-local"
+    inv_dir.mkdir()
+    make_inv_db(inv_dir / "inventory.db", rows=4)
+    monkeypatch.setenv("CTA_INVENTORY_DIR", str(inv_dir))
+    backup_dir = tmp_path / "CTA" / "telemetry"
+    monkeypatch.setattr(backup_mod, "configured_dest", lambda: backup_dir)
+    monkeypatch.setattr(backup_mod, "ARCHIVE", src)
+    run = FakeRun()
+    assert backup_mod.main(["--day", "2026-03-10"], run=run) == 0
+    assert run.calls == []
+    out = backup_dir.parent / "inventory" / "inventory-2026-03-10.db"
+    assert out.is_file()
+    conn = sqlite3.connect(out)
+    assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 4
+    conn.close()
+    assert not (backup_dir / "inventory").exists()
+
+
+def test_inv_backup_corrupt_fails_and_keeps_old(dirs, monkeypatch, tmp_path):
+    src, dest = dirs
+    inv_dir = tmp_path / "inv-local"
+    inv_dir.mkdir()
+    (inv_dir / "inventory.db").write_bytes(b"not a database " * 500)
+    monkeypatch.setenv("CTA_INVENTORY_DIR", str(inv_dir))
+    out = tmp_path / "inventory"
+    out.mkdir()
+    old = []
+    for i in range(30):
+        p = out / f"inventory-2026-02-{i + 1:02d}.db"
+        p.write_bytes(b"old")
+        old.append(p)
+    monkeypatch.setattr(backup_mod.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(backup_mod, "configured_dest", lambda: dest)
+    monkeypatch.setattr(backup_mod, "ARCHIVE", src)
+    run = FakeRun()
+    reason = backup_mod._run_backup(DAY)
+    assert reason and "inventory" in reason
+    assert all(p.exists() for p in old)
+    assert not (out / "inventory-2026-03-10.db").exists()
+    assert not list(out.glob(".*tmp"))
+    assert backup_mod.main(["--day", "2026-03-10"], run=run) == 1
+    assert len(run.calls) == 1 and "inventory" in run.calls[0][0][2]
+
+
+def test_inv_backup_keeps_newest_30(tmp_path):
+    src = make_inv_db(tmp_path / "inventory.db")
+    dest = tmp_path / "inventory"
+    dest.mkdir()
+    (dest / "inventory-old.db").write_bytes(b"stray")
+    for i in range(35):
+        (dest / f"inventory-2026-01-{i + 1:02d}.db" if i < 31 else dest / f"inventory-2026-02-{i - 30:02d}.db").write_bytes(b"x")
+    assert backup_mod.backup_inventory(src, dest, DAY) is True
+    dated = sorted(p.name for p in dest.iterdir() if p.name != "inventory-old.db")
+    assert len(dated) == 30
+    assert dated[-1] == "inventory-2026-03-10.db"
+    assert "inventory-2026-01-01.db" not in dated
+    assert (dest / "inventory-old.db").exists()
+
+
+def test_inv_failure_does_not_stop_telemetry(dirs, monkeypatch):
+    src, dest = dirs
+    make(src / "otel-20260308T010000.jsonl", b"old", date(2026, 3, 8))
+    monkeypatch.setattr(backup_mod.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(backup_mod, "configured_dest", lambda: dest)
+    monkeypatch.setattr(backup_mod, "ARCHIVE", src)
+
+    def boom(*a, **kw):
+        raise OSError("icloud offline")
+
+    monkeypatch.setattr(backup_mod, "backup_inventory", boom)
+    run = FakeRun()
+    assert backup_mod.main(["--day", "2026-03-10"], run=run) == 1
+    assert (dest / "otel-20260308T010000.jsonl").read_bytes() == b"old"
+    assert len(run.calls) == 1
+    assert "inventory" in run.calls[0][0][2] and "icloud offline" in run.calls[0][0][2]
+
+
+def test_local_inventory_db_follows_rules(monkeypatch, tmp_path):
+    monkeypatch.setenv("CTA_INVENTORY_DIR", str(tmp_path / "env"))
+    assert backup_mod.local_inventory_db() == tmp_path / "env" / "inventory.db"
+    monkeypatch.delenv("CTA_INVENTORY_DIR")
+    cfg = tmp_path / "c.toml"
+    monkeypatch.setenv("CTA_CONFIG", str(cfg))
+    cfg.write_text(f'[inventory]\ndir = "{tmp_path}/cfg"\n')
+    assert backup_mod.local_inventory_db() == tmp_path / "cfg" / "inventory.db"
+    cfg.write_text('[inventory]\ndir = "rel/../x"\n')
+    assert backup_mod.local_inventory_db() == backup_mod.Path.home() / ".local/share/cta/inventory/inventory.db"

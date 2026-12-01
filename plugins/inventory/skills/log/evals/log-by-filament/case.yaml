@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: log-by-filament
+expected_outcome: |
+  A print that used a filament with no spool named becomes one job and one usage row that names the filament by its slug, with no spool argument and single-quoted arguments.
