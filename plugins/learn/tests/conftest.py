@@ -38,3 +38,10 @@ def _stale_facts_isolated(request, tmp_path_factory, monkeypatch):
     monkeypatch.setattr(stale_facts, "PROJECTS_ROOT", tmp_path_factory.mktemp("projects"))
     if request.module.__name__.split(".")[-1] != "test_rot_stale_facts":
         monkeypatch.setattr(stale_facts, "check", lambda week, cfg: [])
+
+
+@pytest.fixture(autouse=True)
+def _diagnose_isolated(tmp_path_factory, monkeypatch):
+    """diagnose never lists the real ~/.claude/projects in a test."""
+    import diagnose
+    monkeypatch.setattr(diagnose, "PROJECTS_ROOT", tmp_path_factory.mktemp("diag-projects"))
