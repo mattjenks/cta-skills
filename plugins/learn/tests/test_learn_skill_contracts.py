@@ -459,6 +459,7 @@ def test_rules_drift_stops_on_exit_2_without_repair():
 def test_rules_checker_agent_returns_no_quoted_text():
     body = RULES_AGENT.read_text()
     assert re.search(r"tracked file in the same repo", body, re.I)
+    assert re.search(r"letters, digits", body) and re.search(r"unclear", body)
     shape = body[body.index('{"checked"'):]
     shape = shape[:shape.index("```")]
     assert '"claim"' not in shape and '"rule"' not in shape

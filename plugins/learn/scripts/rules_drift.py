@@ -221,9 +221,15 @@ def _claim(raw: object, cfg, by_path: dict[Path, ScopeFile]) -> dict:
     line = audit_common.positive_int(raw.get("line"), "line")
     rule = audit_common.line_text(scope_file.path, line)
     confine = ((scope_file.root,) if scope_file.group != "kb" else tuple(audit_common.search_roots(cfg)))
-    evidence, ev_path = audit_common.validate_evidence(
-        raw.get("evidence"), cfg, set(by_path), relative_to=scope_file.root, need_date=False,
-        confine=confine, require_tracked=True)
+    try:
+        evidence, ev_path = audit_common.validate_evidence(
+            raw.get("evidence"), cfg, set(by_path), relative_to=scope_file.root, need_date=False,
+            confine=confine, require_tracked=True)
+    except ValueError as exc:
+        if str(exc) != "evidence path is not plain":
+            raise
+        # a KB note name with a space is common; the claim stays, unproven, and the name is never printed
+        status, evidence, ev_path = "unclear", None, None
     if status == "false" and evidence is None:
         raise ValueError("a false claim must name its evidence")
     if evidence is not None:

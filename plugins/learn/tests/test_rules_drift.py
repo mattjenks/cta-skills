@@ -719,12 +719,17 @@ def test_scope_skips_unsafe_file_name(tmp_path, cli, capsys):
     assert "ignore" not in out and "instructions" not in out
 
 
-def test_record_refuses_unplain_evidence_path(tmp_path):
+def test_record_downgrades_unplain_evidence_to_unclear(tmp_path, capsys):
     repo = mkrepo(tmp_path)
-    write(repo / "src" / "odd name.py")
+    write(repo / "notes file.md", "x\n")
     commit_on(repo, date(2026, 1, 2))
     cfg = make_cfg(repos=[repo])
-    ev = {"file": "src/odd name.py", "line": 1}
-    with pytest.raises(ValueError, match="evidence path is not plain"):
-        rules_drift.record(cfg, results(claim(repo / "CLAUDE.md", ev=ev)), D1)
-    assert not any(p.exists() for p in ledger_files(cfg))
+    odd = claim(repo / "CLAUDE.md", 3, ev={"file": "notes file.md", "line": 1})
+    good = claim(repo / "CLAUDE.md", 4)
+    led = rules_drift.record(cfg, results(odd, good), D1)
+    by_line = {f["line"]: f for f in led["findings"]}
+    assert by_line[3]["status"] == "unclear" and by_line[3]["evidence"] is None
+    assert by_line[4]["status"] == "false"
+    stored = "".join(p.read_text() for p in ledger_files(cfg) if p.exists())
+    out = capsys.readouterr()
+    assert "notes file" not in stored + out.out + out.err

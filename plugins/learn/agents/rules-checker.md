@@ -34,3 +34,5 @@ You are given the scope JSON from `rules_drift.py scope`: `files` (each with `pa
 `evidence` is required for `false`: a tracked file in the same repo as the claim, and the line that shows
 the truth. A file elsewhere, an untracked file or anything under `.git` is refused by `record`. Its `file`
 is an absolute path; `date` is optional, as `YYYY-MM-DD`. For `unclear`, `evidence` is `null`.
+Cite evidence only in files whose path uses letters, digits, `.`, `_`, `-`, `/` and `@`; otherwise return the
+claim as `unclear` with null evidence.
