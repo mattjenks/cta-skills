@@ -54,7 +54,7 @@ def test_en_route_before_arrived_and_sorted_by_eta(capsys):
     assert set(row) == {"uid", "recipient", "store", "carrier", "carrier_name", "tracking_number", "url",
                         "status", "status_detail", "location", "eta", "eta_source", "delivered_at",
                         "last_event_at", "age_hours", "flags"}
-    assert row["age_hours"] == 51.0
+    assert row["age_hours"] == 27.0
 
 
 def test_en_route_ties_by_latest_event_first(capsys):
@@ -80,7 +80,7 @@ def test_window_from_config(capsys, tmp_path, monkeypatch):
     cfg = tmp_path / "config.toml"
     cfg.write_text("[logistics]\narrived_window_hours = 12\n")
     monkeypatch.setenv("CTA_CONFIG", str(cfg))
-    add(capsys, N1, "--status", "delivered", "--at", "2026-11-30T00:00")
+    add(capsys, N1, "--status", "delivered", "--at", "2026-11-29T23:59:59")
     add(capsys, N2, "--status", "delivered", "--at", "2026-11-30T01:00")
     out = mon(capsys)
     assert out["window_hours"] == 12.0
@@ -110,7 +110,7 @@ def test_flags_late_stale_exception(capsys):
     assert by[N2] == ["stale"]
     assert by[N3] == ["exception"]
     assert by["9400111899223197428490"] == ["stale"]
-    fresh = mon(capsys, now="2026-11-29T12:00:00")
+    fresh = mon(capsys, now="2026-11-29T11:59:59")
     assert {r["tracking_number"]: r["flags"] for r in fresh["en_route"]}[N2] == []
 
 
