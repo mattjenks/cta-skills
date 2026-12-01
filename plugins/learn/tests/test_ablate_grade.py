@@ -64,7 +64,7 @@ def test_extract_rules_cuts_long_line():
 def test_build_rules_numbers_across_files(tmp_path):
     run = _run_dir(tmp_path, {"CLAUDE.md": "- Rule one here\n- Rule two here\n",
                               "AGENTS.md": "- Rule three here\n"})
-    rules = build_rules(run)
+    rules, _ = build_rules(run)
     assert [r.id for r in rules] == [1, 2, 3]
     assert rules[2].file == "AGENTS.md" and rules[2].line == 1
     assert json.loads((run / "rules.json").read_text())
@@ -72,7 +72,8 @@ def test_build_rules_numbers_across_files(tmp_path):
 
 def test_build_rules_caps_at_max(tmp_path):
     run = _run_dir(tmp_path, {"CLAUDE.md": "".join(f"- Rule number {i}\n" for i in range(250))})
-    assert len(build_rules(run)) == MAX_RULES == 200
+    rules, cut = build_rules(run)
+    assert len(rules) == MAX_RULES == 200 and cut is True
 
 
 def test_build_rules_sanitizes_text(tmp_path):
@@ -196,3 +197,59 @@ def test_cli_blind_output_names_no_arm(tmp_path, capsys):
     assert "control" not in out and "stripped" not in out
     assert f"BLIND: {run}/blind" in out
     assert len(re.findall(r"^DIFF: r[0-9a-f]{6}$", out, re.M)) == 4
+
+
+def _rules_cli(tmp_path, n, capsys):
+    run = _run_dir(tmp_path, {"CLAUDE.md": "".join(f"- Rule number {i}\n" for i in range(n))})
+    cfg_file = tmp_path / "cfg.toml"
+    cfg_file.write_text(f'[learn]\nreports_dir = "{tmp_path / "reports"}"\n')
+    assert ablate_grade.main(["rules", "--run-dir", str(run), "--config", str(cfg_file)]) == 0
+    return capsys.readouterr().out
+
+
+def test_cli_rules_exactly_max_not_truncated(tmp_path, capsys):
+    out = _rules_cli(tmp_path, 200, capsys)
+    assert "RULES: 200" in out and "TRUNCATED" not in out
+
+
+def test_cli_rules_over_max_truncated(tmp_path, capsys):
+    out = _rules_cli(tmp_path, 201, capsys)
+    assert "RULES: 200" in out and "TRUNCATED: 200" in out
+
+
+def test_blind_twice_leaves_only_new_ids(tmp_path):
+    run = _run_dir(tmp_path, runs=FOUR)
+    first = make_blind(run)
+    second = make_blind(run)
+    files = {p.stem for p in (run / "blind").glob("r*.diff")}
+    assert files == set(second)
+    assert len(first) == 4
+
+
+def test_blind_keeps_rules_md_on_rerun(tmp_path):
+    run = _run_dir(tmp_path, runs=FOUR)
+    build_rules(run)
+    make_blind(run)
+    assert (run / "blind" / "rules.md").exists()
+
+
+def test_blind_refuses_symlinked_blind_folder(tmp_path):
+    run = _run_dir(tmp_path, runs=FOUR)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (run / "blind").symlink_to(elsewhere)
+    with pytest.raises(ValueError):
+        make_blind(run)
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_cli_blind_bad_diff_path_names_no_arm(tmp_path, capsys):
+    run = _run_dir(tmp_path, runs=[("control", 1, True, b"a\n")])
+    data = json.loads((run / "runs.json").read_text())
+    data["runs"][0]["diff_file"] = "../x"
+    (run / "runs.json").write_text(json.dumps(data))
+    cfg_file = tmp_path / "cfg.toml"
+    cfg_file.write_text(f'[learn]\nreports_dir = "{tmp_path / "reports"}"\n')
+    assert ablate_grade.main(["blind", "--run-dir", str(run), "--config", str(cfg_file)]) == 2
+    cap = capsys.readouterr()
+    assert "control" not in cap.out + cap.err and "../x" not in cap.err

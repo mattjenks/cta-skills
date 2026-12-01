@@ -96,10 +96,20 @@ def extract_rules(text: str, file: str) -> list[tuple[int, str]]:
     return out
 
 
-def build_rules(run_dir: Path) -> list[Rule]:
+def _blind_dir(run_dir: Path) -> Path:
+    blind = run_dir / "blind"
+    if blind.is_symlink():
+        raise ValueError("the blind folder is a symlink")
+    blind.mkdir(mode=0o700, exist_ok=True)
+    return blind
+
+
+def build_rules(run_dir: Path) -> tuple[list[Rule], bool]:
+    """The numbered rules and whether any were dropped at MAX_RULES."""
     rows = json.loads((run_dir / "layer.json").read_text())
     root = run_dir.resolve()
     rules: list[Rule] = []
+    truncated = False
     for row in rows:
         snap = (run_dir / row["snapshot"]).resolve()
         if not snap.is_relative_to(root) or not snap.is_file():
@@ -107,14 +117,14 @@ def build_rules(run_dir: Path) -> list[Rule]:
         name = sanitize.path(row["path"])
         for line_no, claim in extract_rules(snap.read_text(encoding="utf-8", errors="replace"), name):
             if len(rules) >= MAX_RULES:
+                truncated = True
                 break
             rules.append(Rule(len(rules) + 1, name, line_no, claim))
     (run_dir / "rules.json").write_text(json.dumps([asdict(r) for r in rules], indent=2) + "\n")
-    blind = run_dir / "blind"
-    blind.mkdir(mode=0o700, exist_ok=True)
+    blind = _blind_dir(run_dir)
     (blind / "rules.md").write_text("".join(
         f"{r.id}. [{r.file}:{r.line}] {sanitize.line(r.text)}\n" for r in rules))
-    return rules
+    return rules, truncated
 
 
 def _write_blind(dst: Path, data: bytes) -> None:
@@ -137,14 +147,15 @@ def make_blind(run_dir: Path, rng: random.Random | None = None) -> dict[str, dic
         ids[rid] = r
     order = list(ids)
     (rng or random.SystemRandom()).shuffle(order)
-    blind = run_dir / "blind"
-    blind.mkdir(mode=0o700, exist_ok=True)
+    blind = _blind_dir(run_dir)
+    for old in blind.glob("r*.diff"):
+        old.unlink()
     mapping: dict[str, dict] = {}
     for rid in order:
         r = ids[rid]
         src = (run_dir / r["diff_file"]).resolve()
         if not src.is_relative_to(root) or not src.is_file():
-            raise ValueError(f"diff outside the run folder: {r['diff_file']}")
+            raise ValueError("a diff file is missing or outside the run folder")
         with src.open("rb") as fh:
             data = fh.read(MAX_DIFF_BYTES + 1)
         if len(data) > MAX_DIFF_BYTES:
@@ -165,9 +176,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         run_dir = run_folder(args.run_dir, cfg)
         if args.command == "rules":
-            rules = build_rules(run_dir)
+            rules, truncated = build_rules(run_dir)
             print(f"RULES: {len(rules)}")
-            if len(rules) >= MAX_RULES:
+            if truncated:
                 print(f"TRUNCATED: {MAX_RULES}")
             print(f"RULES-FILE: {run_dir}/blind/rules.md")
         else:
