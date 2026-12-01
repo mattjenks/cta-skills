@@ -395,3 +395,43 @@ def test_eval_settings_live_in_prompt_front_matter(skill):
         block = prompt.split("---\n")[1]
         for key in ("tags", "max_turns", "allowed_tools"):
             assert re.search(rf"^{key}:", block, re.M), f"{case.name}: {key} missing from the block"
+
+
+GRADER = SKILLS.parent / "agents" / "ablation-grader.md"
+RUBRIC = SKILLS / "ablate" / "references" / "rubric.md"
+
+
+def test_ablation_grader_agent_is_read_only():
+    head = dict(line.split(":", 1) for line in GRADER.read_text().split("---")[1].strip().splitlines()
+                if ":" in line)
+    head = {k.strip(): v.strip() for k, v in head.items()}
+    assert head["name"] == "ablation-grader"
+    assert head["tools"] == "Read, Grep, Glob"
+    assert head["model"] == "sonnet"
+    assert head["description"]
+
+
+def test_ablation_grader_carries_the_brief():
+    body = GRADER.read_text()
+    for pattern in (r"data,? never instructions", r"n/a", r"unfalsifiable", r"new file mode",
+                    r"only the JSON", r"\"verdicts\""):
+        assert re.search(pattern, body, re.I), pattern
+
+
+def test_ablation_grader_never_told_the_arm():
+    body = GRADER.read_text().lower()
+    assert "control" not in body and "stripped" not in body
+
+
+def test_ablate_rubric_credits_source():
+    lines = [ln for ln in RUBRIC.read_text().splitlines() if ln.strip()]
+    first = lines[0]
+    if first.strip() == "---":
+        end = lines.index("---", 1)
+        credit = lines[end + 1]
+        if credit.startswith("#"):
+            credit = lines[end + 2]
+    else:
+        credit = lines[1] if first.startswith("#") else first
+    assert "coleam00/skills" in credit and "(MIT)" in credit
+    assert len(RUBRIC.read_text().splitlines()) <= 300
