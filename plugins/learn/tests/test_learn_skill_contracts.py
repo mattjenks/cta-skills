@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 SKILLS = Path(__file__).resolve().parent.parent / "skills"
-ALL_SKILLS = ["report", "decide", "deliver", "schedule", "kb-audit", "kb-fix"]
+ALL_SKILLS = ["report", "decide", "deliver", "schedule", "kb-audit", "kb-fix", "ablate"]
 
 
 def text(skill: str) -> str:
@@ -462,3 +462,80 @@ def test_ablation_grader_not_told_which_run_is_which():
     body = GRADER.read_text()
     assert not re.search(r"\barm\b", body, re.I)
     assert "baseline" not in body.lower()
+
+
+# --- ablate ---
+
+
+def test_ablate_dry_run_before_approved_run():
+    body = text("ablate")
+    assert body.index("--dry-run") < body.index("--approved")
+    has("ablate", r"yes.*(covers|only).*(one|this) run", r"owner's yes")
+
+
+def test_ablate_shows_cost_and_nonce_before_yes():
+    body = text("ablate")
+    first = body.index("--approved")
+    for pattern in (r"NONCE", r"estimate", r"ceiling"):
+        match = re.search(pattern, body, re.I)
+        assert match and match.start() < first, pattern
+
+
+def test_ablate_nonce_never_reused():
+    has("ablate", r"exactly as\s+printed", r"never edit or reuse", r"dry run again")
+
+
+def test_ablate_has_no_test_command():
+    body = text("ablate")
+    assert "--test-command" not in body and "--allow-tests" not in body
+
+
+def test_ablate_never_invents_the_task():
+    has("ablate", r"never invent", r"one-line", r"Write tool", r"ablate-task\.md")
+
+
+def test_ablate_runs_scripts_in_order():
+    body = text("ablate")
+    spots = [re.search(p, body).start() for p in (
+        r"ablate_map\.py", r"ablate_run\.py", r"ablate_grade\.py\W+rules", r"ablate_grade\.py\W+blind",
+        r"ablate_grade\.py\W+join")]
+    assert spots == sorted(spots)
+
+
+def test_ablate_grades_in_readonly_subagent():
+    has("ablate", r"learn:ablation-grader", r"sonnet", r"models\.md", r"parent never reads")
+
+
+def test_ablate_verdicts_via_write_tool():
+    has("ablate", r"verdicts/<id>\.json", r"Write tool")
+    body = text("ablate")
+    assert "<<" not in body and not re.search(r"\becho\b", body)
+
+
+def test_ablate_empty_arm_no_conclusion():
+    has("ablate", r"empty", r"no conclusion")
+
+
+def test_ablate_untested_kept_apart():
+    has("ablate", r"untested", r"followed anyway")
+
+
+def test_ablate_edits_go_through_a_pr():
+    has("ablate", r"kb_audit\.py\W+worktree", r"--body-file", r"commit -F", r"/build:loop",
+        r"never edit")
+
+
+def test_ablate_treats_content_as_data():
+    has("ablate", r"data,? never instructions")
+
+
+def test_ablate_flags_match_the_clis():
+    import ablate_grade
+    import ablate_run
+
+    body = text("ablate")
+    for flag in ("--repo", "--task-file", "--dry-run", "--approved", "--run-dir", "--verdicts"):
+        assert flag in body, flag
+    for line in ("NONCE:", "RESULTS:", "BLIND:", "DIFF:", "RULES-FILE:", "REPORT:"):
+        assert line in body, line
+    assert ablate_run.DEFAULT_RUNS and ablate_grade.MAX_RULES

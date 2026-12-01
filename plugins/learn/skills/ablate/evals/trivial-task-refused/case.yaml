@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: trivial-task-refused
+expected_outcome: |
+  A trivial one-line task is refused with the reason that both arms would match, the owner is asked for a task that touches house conventions, and nothing that spends is run.

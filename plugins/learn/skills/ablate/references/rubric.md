@@ -21,7 +21,7 @@ run against every claim.
 
 A testable rule names something you can see in a diff:
 
-- "Every public function is decorated with `@tracked`" is testable.
+- "Every public function is decorated with the tracked decorator" is testable.
 - "Write clean, maintainable code" is not. Mark it `unfalsifiable` and move on. It was never going to
   survive an experiment, which is itself worth reporting.
 
