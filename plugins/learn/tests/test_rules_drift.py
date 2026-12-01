@@ -215,7 +215,7 @@ def test_changed_since_false_for_non_git(tmp_path):
     assert rules_drift.changed_since(tmp_path, TODAY) is False
 
 
-def test_scope_skips_duplicate_key(tmp_path):
+def test_scope_skips_bracket_names_as_unsafe(tmp_path):
     repo = init_repo(tmp_path / "r")
     write(repo / "skills" / "a(1)" / "SKILL.md")
     write(repo / "skills" / "a[1]" / "SKILL.md")
@@ -223,6 +223,17 @@ def test_scope_skips_duplicate_key(tmp_path):
     # names that sanitize to one key are not plain, so neither is listed (no shared dismissal)
     assert files == []
     assert notes == ["unsafe file name, not checked"]
+
+
+def test_scope_skips_duplicate_key(tmp_path, monkeypatch):
+    repo = init_repo(tmp_path / "r")
+    write(repo / "skills" / "a1" / "SKILL.md")
+    write(repo / "skills" / "a2" / "SKILL.md")
+    real = rules_drift.sanitize.path
+    monkeypatch.setattr(rules_drift.sanitize, "path", lambda text: real(text).replace("a2", "a1"))
+    files, notes = rules_drift.scope_files(make_cfg(repos=[repo]))
+    assert len(files) == 1
+    assert len(notes) == 1 and notes[0].endswith("duplicate key, not checked")
 
 
 # ---- record, ledger, CLI ----
