@@ -175,6 +175,18 @@ def test_cwd_below_worktree_refused(personal, root):
         diagnose.check_transcript(p, personal["cfg"])
 
 
+def test_cwd_symlinked_worktree_refused(personal, root, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    wts = personal["repo"] / ".claude" / "worktrees"
+    wts.mkdir(parents=True)
+    link = wts / "x"
+    link.symlink_to(outside, target_is_directory=True)
+    p = make_session(root, encode_project(link), SID, [rec("user", cwd=str(link))])
+    with pytest.raises(diagnose.Refused, match="not a personal session"):
+        diagnose.check_transcript(p, personal["cfg"])
+
+
 def test_cwd_in_subfolder_of_root_refused(personal, root):
     sub = personal["repo"] / "sub"
     sub.mkdir()

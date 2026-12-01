@@ -159,16 +159,21 @@ def _folder_matches(folder: str, p: Path) -> bool:
 
 
 def _cwd_is_root_or_worktree(cwd: Path, p: Path) -> bool:
-    """True only for the personal root itself or a direct child of <root>/.claude/worktrees/."""
-    for q in {p, p.resolve()}:
-        if cwd == q or cwd.parent == q / ".claude" / "worktrees":
-            return True
+    """True only for the personal root itself or a direct child of <root>/.claude/worktrees/.
+
+    An existing cwd is judged by its resolved form only, so a symlink cannot lend it a location.
+    """
     try:
-        real = cwd.resolve()
-    except (OSError, RuntimeError):
-        return False
-    r = p.resolve()
-    return real == r or real.parent == r / ".claude" / "worktrees"
+        exists = cwd.exists()
+    except OSError:
+        exists = False
+    if exists:
+        try:
+            real, r = cwd.resolve(), p.resolve()
+        except (OSError, RuntimeError):
+            return False
+        return real == r or real.parent == r / ".claude" / "worktrees"
+    return cwd == p or cwd.parent == p / ".claude" / "worktrees"
 
 
 def _first_cwd(path: Path) -> str | None:
