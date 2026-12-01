@@ -539,3 +539,20 @@ def test_ablate_flags_match_the_clis():
     for line in ("NONCE:", "RESULTS:", "BLIND:", "DIFF:", "RULES-FILE:", "REPORT:"):
         assert line in body, line
     assert ablate_run.DEFAULT_RUNS and ablate_grade.MAX_RULES
+
+
+def test_readme_lists_ablate():
+    readme = (SKILLS.parent / "README.md").read_text()
+    assert "`learn:ablate`" in readme
+    assert "--approved <nonce>" in readme
+    assert "Read, Edit, Write, Glob and Grep" in readme
+    assert re.search(r"real usage", readme, re.I)
+    assert "--restricted" in readme
+    assert re.search(r"`claude` CLI on your `PATH`, for\s+`learn:ablate` only", readme)
+    import ablate_grade
+
+    for line in ablate_grade.FRAMING:
+        assert line in readme, line
+    assert "report.md" in readme
+    prompt = (SKILLS / "schedule" / "references" / "task-prompt.md").read_text()
+    assert "ablate" not in prompt.lower()
