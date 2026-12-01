@@ -21,29 +21,32 @@ lists and a timeout.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
-import os
-import re
 import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date
 from pathlib import Path
 from typing import Literal
 
+import audit_common
 import candidates
 import learn_config
 import sanitize
+from audit_common import MAX_CLAIM, blame_dates, load_input, search_roots  # noqa: F401
+from audit_common import evidence_text as _evidence_text  # noqa: F401
+from audit_common import fence as _fence
+from audit_common import git as _git
+from audit_common import line_text as _line_text
+from audit_common import positive_int as _int
+from audit_common import safe as _safe
+from audit_common import under as _under  # noqa: F401
+from audit_common import write_atomic as _write_atomic
 from rot import _common
 
 PROJECTS_ROOT = Path.home() / ".claude" / "projects"
 EXCLUDED = frozenset({"DECISIONS.md", "inbox.md"})
 STATUSES = ("confirmed", "contradicted", "unsupported")
-MAX_CLAIM = 500
-_NORM_DROP = re.compile(r"[^a-z0-9 ]")
-_HEADER = re.compile(r"^[0-9a-f]{40} \d+ (\d+)")
 
 
 @dataclass(frozen=True)
@@ -57,16 +60,6 @@ class ScopeFile:
 def encode_project(path: Path) -> str:
     """Auto-memory folder name: the absolute path with `/` and `.` replaced by `-`."""
     return str(path).replace("/", "-").replace(".", "-")
-
-
-def _safe(path: Path, root: Path) -> bool:
-    """A regular, non-symlink file whose resolved path stays under the resolved root."""
-    try:
-        if path.is_symlink() or not path.is_file():
-            return False
-        return path.resolve().is_relative_to(root.resolve())
-    except OSError:
-        return False
 
 
 def scope(cfg, projects_root: Path = PROJECTS_ROOT) -> list[ScopeFile]:
@@ -109,40 +102,6 @@ def scope(cfg, projects_root: Path = PROJECTS_ROOT) -> list[ScopeFile]:
     return found
 
 
-def search_roots(cfg) -> list[Path]:
-    """The KB and the repos whose owner is not excluded: where evidence may live and the audit may search."""
-    return [p for p in (cfg.kb, *cfg.repos) if p is not None and _common.personal_repo(p, cfg)]
-
-
-def _git(cwd: Path, *args: str) -> str | None:
-    try:
-        done = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True,
-                              timeout=10, check=False)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return done.stdout if done.returncode == 0 else None
-
-
-def blame_dates(path: Path) -> dict[int, str]:
-    """Line number to ISO committer date; empty when git does not track the file."""
-    out = _git(path.parent, "blame", "--line-porcelain", "--", path.name)
-    if not out:
-        return {}
-    dates: dict[int, str] = {}
-    line = 0
-    for row in out.splitlines():
-        header = _HEADER.match(row)
-        if header:
-            line = int(header.group(1))
-        elif row.startswith("committer-time ") and line:
-            try:
-                stamp = int(row.split()[1])
-            except ValueError:
-                continue
-            dates[line] = datetime.fromtimestamp(stamp, timezone.utc).date().isoformat()
-    return dates
-
-
 def _default_branch(kb: Path) -> str:
     out = _git(kb, "symbolic-ref", "refs/remotes/origin/HEAD")
     if out and out.strip():
@@ -159,8 +118,7 @@ def branch_changed(kb: Path) -> set[str]:
 
 def fingerprint(file: str, claim: str) -> str:
     """`fact|<file>|<12 hex of sha256(normalized claim)>`; the line number is not part of it."""
-    norm = _NORM_DROP.sub("", re.sub(r"\s+", " ", str(claim).lower())).strip()
-    return f"fact|{sanitize.path(file)}|{hashlib.sha256(norm.encode()).hexdigest()[:12]}"
+    return audit_common.fingerprint("fact", file, claim)
 
 
 def fingerprint_key(scope_file: ScopeFile, kb: Path | None) -> str:
@@ -187,90 +145,8 @@ def load_ledger(cfg) -> dict | None:
     return data
 
 
-def _under(path: Path, root: Path) -> bool:
-    try:
-        return path.resolve().is_relative_to(root.resolve())
-    except (OSError, RuntimeError):
-        return False
-
-
-def _int(value: object, what: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise ValueError(f"{what} must be a positive integer")
-    return value
-
-
-_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
-
-
-def _line_text(path: Path, line: int) -> str:
-    """The text of line `line` (1-based) of a scope file, trimmed; the audit never takes claim text from the model."""
-    try:
-        lines = path.read_text(errors="replace").splitlines()
-    except OSError as exc:
-        raise ValueError("scope file cannot be read") from exc
-    if line > len(lines) or not lines[line - 1].strip():
-        raise ValueError("claim line is out of range or empty")
-    return lines[line - 1].strip()[:MAX_CLAIM]
-
-
 def _evidence(raw: object, cfg, scope_paths: set[Path]) -> tuple[dict | None, Path | None]:
-    if raw is None:
-        return None, None
-    if not isinstance(raw, dict) or not isinstance(raw.get("file"), str):
-        raise ValueError("evidence must be null or an object with a file")
-    base = Path(raw["file"])
-    if not base.is_absolute() and cfg.kb is not None:
-        base = cfg.kb / base
-    try:
-        resolved = base.resolve()
-    except (OSError, RuntimeError) as exc:
-        raise ValueError("evidence file does not resolve") from exc
-    roots = search_roots(cfg)
-    if resolved not in scope_paths and not any(_under(resolved, r) for r in roots):
-        raise ValueError("evidence file is outside the knowledge base and repos")
-    if base.is_symlink() or not resolved.is_file():
-        raise ValueError("evidence file must be an existing regular file")
-    day = raw.get("date")
-    if not isinstance(day, str) or not _DATE.fullmatch(day):
-        raise ValueError("evidence date must be YYYY-MM-DD")
-    try:
-        date.fromisoformat(day)
-    except ValueError as exc:
-        raise ValueError("evidence date must be YYYY-MM-DD") from exc
-    number = _int(raw.get("line"), "evidence line")
-    blamed = blame_dates(resolved)
-    if blamed:  # git-tracked: the commit date, never the model's word
-        if number not in blamed:
-            raise ValueError("evidence line is out of range")
-        day = blamed[number]
-    shown = str(resolved)
-    for root in roots:
-        if _under(resolved, root):
-            shown = resolved.relative_to(root.resolve()).as_posix()
-            break
-    return ({"file": sanitize.path(shown), "line": number, "date": day}, resolved)
-
-
-def _write_atomic(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w") as fh:
-            fh.write(text)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-
-
-def _fence(lines: list[str]) -> str:
-    longest = max((len(m) for t in lines for m in re.findall(r"`+", t)), default=0)
-    mark = "`" * max(3, longest + 1)
-    return "\n".join([mark, *lines, mark])
+    return audit_common.validate_evidence(raw, cfg, scope_paths, relative_to=cfg.kb, need_date=True)
 
 
 def _render(led: dict) -> str:
@@ -455,8 +331,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "record":
         try:
-            raw = Path(args.input).read_text() if args.input else sys.stdin.read()
-            led = record(cfg, json.loads(raw), date.today(), PROJECTS_ROOT)
+            led = record(cfg, load_input(args.input), date.today(), PROJECTS_ROOT)
         except (OSError, ValueError) as exc:
             print(f"kb_audit record: {exc}", file=sys.stderr)
             return 2
