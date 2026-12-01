@@ -18,10 +18,10 @@ Every real finding gets a failing test, a fix, a passing test and a record. Mode
 ## Plan mode
 
 Dispatch one reviewer subagent on opus (model map: `../implement/references/models.md`) with the plan-review
-prompt in `references/checklist.md`, passing the design and `plan.md` paths. It applies the nine checks to
+prompt in `references/checklist.md`, passing the design and `<topic>-plan.md` paths. It applies the nine checks to
 what the plan will build and returns: the threat model, plan changes that close real routes (graded Critical,
 High, Medium, Low), and the gaps worth accepting. Fold the Critical and High changes into the tasks, write
-the `## Threat model and accepted gaps` section into `plan.md`, and return to `/build:plan` for its stop.
+the `## Threat model and accepted gaps` section into `<topic>-plan.md`, and return to `/build:plan` for its stop.
 No scanners, no `security.json` in plan mode.
 
 ## 0. Preconditions

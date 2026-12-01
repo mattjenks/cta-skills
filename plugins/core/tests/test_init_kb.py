@@ -50,7 +50,7 @@ def test_templates_have_no_personal_data():
 
 def test_project_standard_stated():
     text = (TEMPLATES / "projects/README.md").read_text()
-    for name in ("design.md", "reqs.md", "plan.md", "backlog.md", "progress.md",
+    for name in ("design.md", "prd.md", "<topic>-plan.md", "backlog.md", "progress.md",
                  "security.json", "retro.md", "builds/<YYYY-MM-DD>-<topic>/"):
         assert name in text, name
 
