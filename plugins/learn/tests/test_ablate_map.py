@@ -62,7 +62,7 @@ def test_cta_context_lists_persona_and_context(tmp_path):
     items = ablate_map.cta_context(cfg)
     assert [i.path for i in items] == ["cta-context/p.md", "cta-context/c1.md", "cta-context/c2.md"]
     assert all(i.kind == ALWAYS and i.agent == "CTA" for i in items)
-    assert items[0].source == persona.resolve() or items[0].source == persona
+    assert items[0].source == persona.resolve()
 
 
 def test_cta_context_skips_missing(tmp_path):
