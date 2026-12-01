@@ -104,8 +104,17 @@ def test_quote_list_cheapest_first(capsys):
     assert [q["service"] for q in out["quotes"]] == ["a", "c", "b"]
     assert out["quotes"][0]["price_cents"] == 450 and out["quotes"][0]["is_estimate"] == 1
     assert len(ok(capsys, "quote", "list", "--last", "2")["quotes"]) == 2
-    ok(capsys, "quote", "add", "--carrier", "ups", "--price", "$2.00", "--no-estimate")
-    assert ok(capsys, "quote", "list")["quotes"][0]["is_estimate"] == 0
+    ok(capsys, "quote", "add", "--carrier", "ups", "--price", "$2.00")
+    assert ok(capsys, "quote", "list")["quotes"][0]["is_estimate"] == 1
+
+
+def test_quote_no_estimate_is_rejected(capsys):
+    try:
+        code = logi.main(["quote", "add", "--carrier", "ups", "--price", "$2.00", "--no-estimate"])
+    except SystemExit as e:
+        code = e.code
+    capsys.readouterr()
+    assert code == 2
 
 
 def test_reconcile_without_inventory(capsys):

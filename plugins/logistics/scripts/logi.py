@@ -829,7 +829,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--carrier", required=True)
     p.add_argument("--service")
     p.add_argument("--price", required=True, help="$12.40 or ~$12.40")
-    p.add_argument("--estimate", action=argparse.BooleanOptionalAction, default=True)
+    p.add_argument("--estimate", action="store_true", default=True)
     p.add_argument("--days", type=int)
     p.add_argument("--from-zip", dest="from_zip")
     p.add_argument("--to-zip", dest="to_zip")
