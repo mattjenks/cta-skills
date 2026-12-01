@@ -240,3 +240,17 @@ def test_write_atomic_leaves_no_temp_file(tmp_path):
 def test_fence_outgrows_backticks():
     assert audit_common.fence(["a"]) == "```\na\n```"
     assert audit_common.fence(["a ```` b"]).startswith("`````\n")
+
+
+def test_validate_evidence_refuses_nested_ignored_repo(tmp_path):
+    outer = init_repo(tmp_path / "outer")
+    write(outer / ".gitignore", "nested/\n")
+    write(outer / "a.md")
+    commit(outer, ".gitignore", "a.md")
+    nested = init_repo(outer / "nested")
+    write(nested / "priv.txt")
+    commit(nested, "priv.txt")
+    with pytest.raises(ValueError, match="evidence is not tracked"):
+        audit_common.validate_evidence(
+            {"file": str(nested / "priv.txt"), "line": 1, "date": "2026-01-02"}, cfg_for(outer), set(),
+            relative_to=None, confine=(outer,), require_tracked=True)

@@ -109,8 +109,15 @@ def evidence_text(path: Path, line: int) -> str:
     return _lines(path, line)[line - 1].strip()[:MAX_CLAIM]
 
 
-def tracked(path: Path) -> bool:
-    return git(path.parent, "ls-files", "--error-unmatch", "--", path.name) is not None
+def tracked(path: Path, root: Path | None = None) -> bool:
+    """Whether git tracks the file. With `root`, ask that repo (a nested repo cannot answer for it)."""
+    if root is None:
+        return git(path.parent, "ls-files", "--error-unmatch", "--", path.name) is not None
+    try:
+        name = path.resolve().relative_to(root.resolve()).as_posix()
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return git(root, "ls-files", "--error-unmatch", "--", name) is not None
 
 
 def in_dotgit(path: Path) -> bool:
@@ -150,7 +157,8 @@ def validate_evidence(raw: object, cfg, allowed: set[Path], *, relative_to: Path
     if require_tracked:
         if in_dotgit(resolved):
             raise ValueError("evidence is inside .git")
-        if not tracked(resolved):
+        home = next((r for r in confine if under(resolved, r)), None) if confine is not None else None
+        if not tracked(resolved, home):
             raise ValueError("evidence is not tracked")
     day = raw.get("date")
     if day is not None or need_date:
