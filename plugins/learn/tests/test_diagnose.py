@@ -1554,3 +1554,15 @@ def test_report_removes_analyst_and_input_files(personal, root, tmp_path, monkey
     left = {x.name for x in d.iterdir()}
     assert not any(n.startswith("analyst-") for n in left)
     assert "report-input.json" not in left and "slices-plan.json" not in left
+
+
+def test_diagnosis_dir_refuses_inside_any_git_repo(personal, tmp_path):
+    other = git_init(tmp_path / "other")
+    cfg = make_cfg(personal["kb"], [personal["repo"]], reports_dir=other / "reports")
+    with pytest.raises(diagnose.Refused, match="diagnosis folder must not be inside"):
+        diagnose.diagnosis_dir(cfg, SID)
+    (tmp_path / "wt").mkdir()
+    (tmp_path / "wt" / ".git").write_text("gitdir: /nowhere")
+    cfg = make_cfg(personal["kb"], [personal["repo"]], reports_dir=tmp_path / "wt")
+    with pytest.raises(diagnose.Refused, match="diagnosis folder must not be inside"):
+        diagnose.diagnosis_dir(cfg, SID)

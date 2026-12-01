@@ -327,6 +327,10 @@ def diagnosis_dir(cfg, session_id: str) -> Path:
     for p in [cfg.kb, *cfg.repos]:
         if p is not None and real.is_relative_to(Path(p).resolve()):
             raise Refused("diagnosis folder must not be inside the KB or a repo")
+    if any((q / ".git").exists() or (q / ".git").is_symlink() for q in [real, *real.parents]):
+        raise Refused("diagnosis folder must not be inside the KB or a repo")
+    if any((q / ".git").exists() or (q / ".git").is_symlink() for q in [real, *real.parents]):
+        raise Refused("diagnosis folder must not be inside the KB or a repo")
     return path
 
 
@@ -611,11 +615,12 @@ def telemetry(cfg, session_id: str, now: datetime, projects_root: Path | None = 
         for r in skills:
             try:
                 ns = int(r.get("ts"))
-            except (TypeError, ValueError):
+                iso = gather._iso_ns(ns)
+            except (TypeError, ValueError, OverflowError, OSError):
                 continue
-            stamped.append((ns, sanitize.name(r.get("skill_name"))))
+            stamped.append((ns, sanitize.name(r.get("skill_name")), iso))
         stamped.sort()
-        out["skills"] = [{"skill": name, "ts": gather._iso_ns(ns)} for ns, name in stamped]
+        out["skills"] = [{"skill": name, "ts": iso} for _, name, iso in stamped]
         if tools:
             ms: dict[str, float] = {}
             for r in tools:
@@ -939,7 +944,7 @@ def build_report(cfg, session_id: str, input_name: str,
                 good = valid_cites(cites, lines, tel or {})
                 if good:
                     kept += 1
-                    items.append(f"- {sanitize.line(text)} ({', '.join(good)})")
+                    items.append(f"- {_md_line(text)} ({', '.join(good)})")
                 else:
                     dropped += 1
             if items:
