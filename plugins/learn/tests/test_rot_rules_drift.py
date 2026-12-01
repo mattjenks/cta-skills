@@ -142,3 +142,12 @@ def test_dismissed_drift_suppressed(tmp_path):
 def test_discovered():
     mods, errors = rot.discover()
     assert rot_drift in mods and errors == []
+
+
+@pytest.mark.parametrize("fp", ["fact|local:r:CLAUDE.md|path|aaa", "stale|local:r:CLAUDE.md|path|aaa"])
+def test_rot_skips_foreign_fingerprint(tmp_path, fp):
+    cfg = _cfg(tmp_path)
+    _ledger(cfg, [_row(fp=fp)])
+    items = rot_drift.check(WEEK, cfg)
+    assert all(i.fingerprint != fp for i in items)
+    assert not any(i.problem.startswith("path no longer matches") for i in items)

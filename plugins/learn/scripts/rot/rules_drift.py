@@ -33,7 +33,8 @@ def _false(led: dict) -> list[RotItem]:
         if not isinstance(f, dict) or f.get("status") != "false":
             continue
         ev, line, fp, kind = f.get("evidence"), f.get("line"), f.get("fingerprint"), f.get("kind")
-        if (not isinstance(ev, dict) or kind not in FIXES or not isinstance(fp, str) or not fp
+        if (not isinstance(ev, dict) or kind not in FIXES or not isinstance(fp, str)
+                or not fp.startswith("drift|")
                 or not isinstance(line, int) or isinstance(line, bool)
                 or not isinstance(ev.get("line"), int) or isinstance(ev.get("line"), bool)):
             continue
