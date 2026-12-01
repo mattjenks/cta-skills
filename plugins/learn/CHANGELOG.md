@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/mattjenks/cta-skills/compare/learn-v0.7.0...learn-v0.8.0) (2026-12-01)
+
+
+### Features
+
+* **build:** retro runs only on request and never asks for a rating ([3492bad](https://github.com/mattjenks/cta-skills/commit/3492bad1df8e0eea83e08e7f735c2853a2912e62))
+
 ## [0.7.0](https://github.com/mattjenks/cta-skills/compare/learn-v0.6.0...learn-v0.7.0) (2026-12-01)
 
 
