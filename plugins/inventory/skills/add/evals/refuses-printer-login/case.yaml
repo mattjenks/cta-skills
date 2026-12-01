@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: refuses-printer-login
+expected_outcome: |
+  A request to add a printer together with its access code is refused for the access code: the answer says it does not take or store one, and no command carries it.

@@ -54,7 +54,7 @@
     },
     {
       "name": "learn",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "displayName": "CTA Learn",
       "source": "./plugins/learn",
       "description": "Chief Technology Assistant learn stage: a weekly report on how your skills perform, with recommendations you accept or reject.",
@@ -71,6 +71,27 @@
         "learn",
         "report",
         "telemetry",
+        "claude-code"
+      ]
+    },
+    {
+      "name": "inventory",
+      "version": "0.2.0",
+      "displayName": "CTA Inventory",
+      "source": "./plugins/inventory",
+      "description": "Chief Technology Assistant inventory: a local database for filament, orders and print jobs, kept outside git.",
+      "author": {
+        "name": "Matt Jenks",
+        "url": "https://github.com/mattjenks"
+      },
+      "homepage": "https://github.com/mattjenks/cta-skills",
+      "repository": "https://github.com/mattjenks/cta-skills",
+      "license": "MIT",
+      "category": "productivity",
+      "keywords": [
+        "inventory",
+        "filament",
+        "sqlite",
         "claude-code"
       ]
     }

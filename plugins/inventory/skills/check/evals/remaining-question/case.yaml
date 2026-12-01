@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: remaining-question
+expected_outcome: |
+  A question about how much is left on a spool is answered by running the spool report and nothing that writes.
