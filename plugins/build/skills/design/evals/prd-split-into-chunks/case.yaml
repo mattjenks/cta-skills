@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: prd-split-into-chunks
+expected_outcome: |
+  An approved PRD with several user-facing capabilities is split into chunks a user can use; the rest go to the backlog and the owner approves the split.

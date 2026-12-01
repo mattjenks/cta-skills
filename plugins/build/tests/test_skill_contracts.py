@@ -63,7 +63,8 @@ def test_design_resolves_the_knowledge_base():
 
 
 def test_design_paths_in_the_knowledge_base():
-    has("design", r"<projects_dir>/<slug>/<topic>-design\.md", r"worktree")
+    has("design", r"<folder>/<topic>-design\.md", r"worktree")
+    assert not re.search(r"<projects_dir>/<slug>/<topic>-design\.md", text("design"))
 
 
 def test_design_stop_and_classification():
@@ -71,13 +72,41 @@ def test_design_stop_and_classification():
         "design",
         r"STOP",
         r"approves? the design",
+        r"Normal[^.]*STOP|STOP[^.]*normal",
         r"Small: plan review skipped",
+        r"Small: design review skipped",
+        r"Status: approved — Small \(no owner review\)",
         r"5 files or fewer",
         r"no new production dependency",
         r"security boundary",
         r"allow/block|allow or block",
         r"override",
     )
+
+
+def test_design_reads_the_prd():
+    has(
+        "design",
+        r"prd\.md",
+        r"Status: approved",
+        r"/plan:prd",
+        r"carry on",
+        r"cite",
+        r"## Proposed requirements",
+    )
+    assert not re.search(r"prd\.md.{0,40}\brow\b", text("design"), re.I | re.S)
+
+
+def test_design_chunks():
+    has("design", r"## Chunks", r"see and use", r"backlog\.md")
+
+
+def test_design_issue_builds_always_stop():
+    has("design", r"issue[^.]*STOP|STOP[^.]*issue", r"whatever (its|the) size")
+
+
+def test_design_owner_override():
+    has("design", r"\"stop\"[^.]*make it normal|make it normal[^.]*\"stop\"", r"before (/build:)?implement")
 
 
 def test_design_commits_and_pushes_the_worktree_after_approval():
@@ -179,7 +208,7 @@ def test_plan_reads_status_line_and_refuses_without_approval():
 
 
 def test_design_push_step_handles_no_remote_and_failure():
-    step = (SKILLS / "design/SKILL.md").read_text().split("## 6.")[1]
+    step = (SKILLS / "design/SKILL.md").read_text().split("## 7.")[1]
     assert re.search(r"no (git )?remote", step, re.I)
     assert re.search(r"push fails|fails|failed", step, re.I)
     assert re.search(r"keep the commit", step, re.I)
