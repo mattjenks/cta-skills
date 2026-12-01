@@ -1,6 +1,6 @@
 ---
 name: loop
-description: Runs the whole build from request to PR - prime, design, plan (normal changes only), implement, validate, secure, review, pr and retro - announcing each stop and the small or normal call. Use when asked to "build this", "run the loop", "take this from idea to PR" or when /build:fix-issue hands over work.
+description: Runs the whole build from request to PR - prime, design, plan (normal changes only), implement, validate, secure, review and pr - announcing each stop and the small or normal call. Use when asked to "build this", "run the loop", "take this from idea to PR" or when /build:fix-issue hands over work.
 argument-hint: "<what to build> [--unattended]"
 ---
 
@@ -28,7 +28,7 @@ step is `/build:<skill>`, and each skill's own preconditions apply. Execution al
 
 ## 1. The chain
 
-Announce each step as it starts ("Step 3 of 9: implement") and each stop as it is reached.
+Announce each step as it starts ("Step 3 of 8: implement") and each stop as it is reached.
 
 1. `/build:prime` (skip if the session already primed this repo).
 2. `/build:design`. **STOP**: the owner approves the design. The classification is announced here, as
@@ -45,7 +45,9 @@ Announce each step as it starts ("Step 3 of 9: implement") and each stop as it i
    fix rounds.
 8. `/build:pr`. Open findings, the review's closures and known gaps go in the PR; the owner decides
    before merge. No extra stop.
-9. `/build:retro`.
+
+The loop never runs `/build:retro` and never asks for a rating; the owner runs the retro when they
+want one.
 
 Size decides the reviews: a small change gets the one code review (step 7); a normal change gets the
 plan-stage security review (step 3), a spec check per task (step 4) and the code review (step 7).
@@ -57,4 +59,4 @@ plan-stage security review (step 3), a spec check per task (step 4) and the code
   not hidden.
 - After a hand-off to a fresh session (`/build:implement` section on hand-off; attended runs only), the new session resumes at the
   next unfinished step from the ledger and the design's `Status:` line.
-- Merges are the owner's. The loop ends with the PR links and the retro summary.
+- Merges are the owner's. The loop ends with the PR links.

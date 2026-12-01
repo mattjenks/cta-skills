@@ -62,7 +62,7 @@ def _report(skill="alpha", problem="cost grew"):
                        prev_cost_usd=2.0, prev_invocations=None)
     return Report(date="2026-11-23", status="green", headline="ok", top=[usage],
                   total_cost=None, total_prev_cost=None, recommendations=[rec], followups=[],
-                  builds={"count": 0, "ratings": [], "repeated": []},
+                  builds={"count": 0, "repeated": []},
                   rot={k: [] for k in ("broken", "stale", "permission")},
                   rot_totals={k: 0 for k in ("broken", "stale", "permission")},
                   health={}, errors=[], links={})

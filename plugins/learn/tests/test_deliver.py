@@ -21,7 +21,7 @@ def _report(**kw):
     base = dict(
         date=DAY, status="amber", headline="2 recommendation(s) to decide", top=[],
         total_cost=None, total_prev_cost=None, recommendations=[], followups=[],
-        builds={"count": 0, "ratings": [], "repeated": []},
+        builds={"count": 0, "repeated": []},
         rot={k: [] for k in KINDS}, rot_totals={k: 0 for k in KINDS},
         health={}, errors=[], links={})
     base.update(kw)
