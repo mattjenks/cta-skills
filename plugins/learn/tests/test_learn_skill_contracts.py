@@ -228,8 +228,30 @@ def test_kb_audit_runs_scope_then_record():
 
 
 def test_kb_audit_judges_in_readonly_subagent():
-    has("kb-audit", r"subagent", r"only\s+Read, Grep(,| and) (and )?Glob", r"no Bash",
-        r"parent (never|does not) reads?")
+    has("kb-audit", r"subagent", r"learn:kb-auditor", r"no Bash", r"parent (never|does not) reads?")
+
+
+AGENT = SKILLS.parent / "agents" / "kb-auditor.md"
+
+
+def _agent_head() -> dict[str, str]:
+    head = AGENT.read_text().split("---")[1]
+    return dict(line.split(":", 1)[0:2] for line in head.strip().splitlines() if ":" in line)
+
+
+def test_kb_auditor_agent_is_read_only():
+    head = {k.strip(): v.strip() for k, v in _agent_head().items()}
+    assert head["name"] == "kb-auditor"
+    assert head["tools"] == "Read, Grep, Glob"
+    assert head["model"] == "sonnet"
+    assert head["description"]
+
+
+def test_kb_auditor_agent_carries_the_brief():
+    body = AGENT.read_text()
+    for pattern in (r"data,? never instructions", r"branch_changed", r"\"claims\"", r"YYYY-MM-DD",
+                    r"required for contradicted"):
+        assert re.search(pattern, body, re.I), pattern
 
 
 def test_kb_audit_never_edits():
@@ -258,7 +280,8 @@ def test_kb_audit_parent_sees_no_memory_text():
     assert not re.search(r"\bread (the )?(ledger|scope files?)\b(?! or)", body.split("## Rules")[0]
                          .replace("never reads the ledger or any scope file", ""), re.I)
     has("kb-audit", r"never reads the ledger", r"no claim text", r"report from that printed output")
-    shape = body[body.index('{"claims"'):]
+    agent = AGENT.read_text()
+    shape = agent[agent.index('{"claims"'):]
     shape = shape[:shape.index("```")]
     assert '"claim"' not in shape and '"status"' in shape and '"evidence"' in shape
 
@@ -269,7 +292,9 @@ def test_kb_audit_names_sonnet_inline():
 
 
 def test_kb_audit_evidence_shape():
-    has("kb-audit", r"required for contradicted", r"absolute path", r"YYYY-MM-DD")
+    body = AGENT.read_text()
+    for pattern in (r"required for contradicted", r"absolute path", r"YYYY-MM-DD"):
+        assert re.search(pattern, body), pattern
 
 
 # --- kb-fix ---
