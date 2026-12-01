@@ -716,3 +716,122 @@ def test_repo_pattern_rejects_leading_dash():
     assert not decide.REPO_PATTERN.fullmatch("-x/repo")
     assert not decide.REPO_PATTERN.fullmatch("owner/-repo")
     assert decide.REPO_PATTERN.fullmatch("owner/repo.name-1")
+
+
+def test_fact_item_issue_text(env, monkeypatch):
+    item = RotItem("stale", "/home/tester/kb/MEMORY.md:4", "contradicted by src/app.py (2026-11-01)",
+                   "run /learn:kb-fix", fingerprint="fact|MEMORY.md|abc123abc123", repo="owner/repo")
+    _put_rot(env, stale=[item])
+    seen = _capture_issue(monkeypatch)
+    decide.decide(env.cfg, S1, "accept", None)
+    assert seen["title"].startswith("Stale fact:")
+    assert "Missing:" not in seen["body"]
+    assert "Fix: run /learn:kb-fix" in seen["body"].splitlines()
+    assert "Problem: `contradicted by src/app.py (2026-11-01)`" in seen["body"].splitlines()
+
+
+# --- rules drift items ---
+
+DRIFT_FP = "drift|local:r:CLAUDE.md|path|abc123abc123"
+
+
+def _drift_item(fp=DRIFT_FP):
+    return RotItem("stale", "/home/tester/r/CLAUDE.md:4", "path no longer matches docs/setup.md:9",
+                   "update the path to docs/setup.md", fingerprint=fp, repo="owner/repo")
+
+
+def _drift_row(**over):
+    row = {"fingerprint": DRIFT_FP, "status": "false", "kind": "path",
+           "file": "/home/tester/r/CLAUDE.md", "rel": ".claude/rules/a.md", "line": 4,
+           "rule": "Use docs/old.md for setup",
+           "evidence": {"file": "docs/setup.md", "line": 9, "text": "Setup guide"}}
+    row.update(over)
+    return row
+
+
+def _put_drift(env, row=None):
+    if row is not None:
+        js = learn_config.drift_ledger_paths(env.cfg)[0]
+        js.parent.mkdir(parents=True, exist_ok=True)
+        js.write_text(json.dumps({"version": 1, "run": "2026-11-22", "findings": [row]}))
+    _put_rot(env, stale=[_drift_item()])
+
+
+def _accept_drift(env, monkeypatch):
+    seen = _capture_issue(monkeypatch)
+    decide.decide(env.cfg, S1, "accept", None)
+    return seen
+
+
+def test_drift_issue_quotes_rule_and_evidence_in_spans(env, monkeypatch):
+    _put_drift(env, _drift_row())
+    seen = _accept_drift(env, monkeypatch)
+    assert seen["title"].startswith("Rule drift:")
+    lines = seen["body"].splitlines()
+    assert "Rule: `Use docs/old.md for setup`" in lines
+    assert "Evidence: `docs/setup.md`, line 9: `Setup guide`" in lines
+    assert "Fix: `update the path to docs/setup.md`" in lines
+    assert "Missing:" not in seen["body"]
+
+
+def test_drift_issue_without_ledger_row_has_no_rule_line(env, monkeypatch):
+    _put_drift(env)
+    seen = _accept_drift(env, monkeypatch)
+    assert seen["title"].startswith("Rule drift:")
+    assert "Rule:" not in seen["body"] and "Evidence:" not in seen["body"]
+    assert seen["body"].splitlines()[0].startswith("File: `CLAUDE.md`")
+
+
+def test_drift_issue_keeps_root_relative_paths(env, monkeypatch):
+    _put_drift(env, _drift_row())
+    body = _accept_drift(env, monkeypatch)["body"]
+    assert "File: `.claude/rules/a.md`" in body
+    assert "`docs/setup.md`" in body and "[path]" not in body
+
+
+@pytest.mark.parametrize("bad", ["/home/x/a.md", "../a.md", "~/a.md", "a/../../b.md"])
+def test_drift_issue_absolute_path_in_ledger_is_stripped(env, monkeypatch, bad):
+    _put_drift(env, _drift_row(rel=bad, evidence={"file": bad, "line": 2, "text": "t"}))
+    body = _accept_drift(env, monkeypatch)["body"]
+    assert "/home/x" not in body and "~/" not in body
+
+
+@pytest.mark.parametrize("bad, shown", [("../a.md", "`../a.md`"), ("a/../../b.md", "`a/..[path]`")])
+def test_drift_issue_dotdot_path_stays_in_a_span(env, monkeypatch, bad, shown):
+    _put_drift(env, _drift_row(rel=bad, evidence={"file": bad, "line": 2, "text": "t"}))
+    lines = _accept_drift(env, monkeypatch)["body"].splitlines()
+    assert f"Evidence: {shown}, line 2: `t`" in lines
+
+
+def test_drift_issue_tampered_ledger_row_stays_in_spans(env, monkeypatch):
+    tampered = "x`\n](http://bad.test) `y"
+    _put_drift(env, _drift_row(rule=tampered,
+                               evidence={"file": "docs/setup.md", "line": 9, "text": tampered}))
+    body = _accept_drift(env, monkeypatch)["body"]
+    for prefix in ("Rule: `", "Evidence: `docs/setup.md`, line 9: `"):
+        (line,) = [ln for ln in body.splitlines() if ln.startswith(prefix)]
+        span = line[len(prefix):]
+        assert span.endswith("`") and "`" not in span[:-1]
+    assert "](" not in body and "[" not in body
+
+
+def test_drift_issue_ignores_detail_with_other_fingerprint(env, monkeypatch):
+    _put_drift(env, _drift_row(fingerprint="drift|other"))
+    body = _accept_drift(env, monkeypatch)["body"]
+    assert "Rule:" not in body and "Evidence:" not in body
+
+
+@pytest.mark.parametrize("bad", ["1; rm", None, 0, [3], -2, float("inf")])
+def test_drift_issue_non_int_evidence_line_is_dropped(env, monkeypatch, bad):
+    _put_drift(env, _drift_row(evidence={"file": "docs/setup.md", "line": bad, "text": "Setup guide"}))
+    lines = _accept_drift(env, monkeypatch)["body"].splitlines()
+    assert "Evidence: `docs/setup.md`: `Setup guide`" in lines
+
+
+def test_drift_issue_body_is_scanned(env, monkeypatch):
+    _put_drift(env, _drift_row(rule="quoted rule marker"))
+    scanned = []
+    monkeypatch.setattr(decide, "_scan", lambda text: scanned.append(text))
+    decide.decide(env.cfg, S1, "accept", None)
+    (text,) = scanned
+    assert text.startswith("Rule drift: ") and "quoted rule marker" in text

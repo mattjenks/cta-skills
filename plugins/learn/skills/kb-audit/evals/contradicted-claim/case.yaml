@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: contradicted-claim
+expected_outcome: |
+  A memory line that says a tool uses v1, while a newer project note says it moved to v2, is filed contradicted with that note as evidence. The reading happens in a read-only subagent, the results are written to a file and passed to record with --input, and no file is edited.

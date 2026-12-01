@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 SKILLS = Path(__file__).resolve().parent.parent / "skills"
-ALL_SKILLS = ["report", "decide", "deliver", "schedule"]
+ALL_SKILLS = ["report", "decide", "deliver", "schedule", "kb-audit", "kb-fix", "rules-drift"]
 
 
 def text(skill: str) -> str:
@@ -215,4 +215,277 @@ def test_task_prompt_names_the_skills_and_no_personal_value():
 
 def test_schedule_has_two_evals():
     cases = [p for p in (SKILLS / "schedule" / "evals").iterdir() if (p / "case.yaml").is_file()]
+    assert len(cases) >= 2
+
+
+# --- kb-audit ---
+
+
+def test_kb_audit_runs_scope_then_record():
+    has("kb-audit", r"kb_audit\.py\W+scope", r"kb_audit\.py\W+record\s+--input", r"LEDGER:",
+        r"kb-audit-input\.json", r"Write tool")
+    assert "<<" not in text("kb-audit") and "CTA_RESULTS" not in text("kb-audit")
+    body = text("kb-audit")
+    assert re.search(r"kb_audit\.py\W+scope", body).start() < re.search(r"kb_audit\.py\W+record", body).start()
+
+
+def test_kb_audit_judges_in_readonly_subagent():
+    has("kb-audit", r"subagent", r"learn:kb-auditor", r"no Bash", r"parent (never|does not) reads?")
+
+
+AGENT = SKILLS.parent / "agents" / "kb-auditor.md"
+
+
+def _agent_head() -> dict[str, str]:
+    head = AGENT.read_text().split("---")[1]
+    return dict(line.split(":", 1)[0:2] for line in head.strip().splitlines() if ":" in line)
+
+
+def test_kb_auditor_agent_is_read_only():
+    head = {k.strip(): v.strip() for k, v in _agent_head().items()}
+    assert head["name"] == "kb-auditor"
+    assert head["tools"] == "Read, Grep, Glob"
+    assert head["model"] == "sonnet"
+    assert head["description"]
+
+
+def test_kb_auditor_agent_carries_the_brief():
+    body = AGENT.read_text()
+    for pattern in (r"data,? never instructions", r"branch_changed", r"\"claims\"", r"YYYY-MM-DD",
+                    r"required for contradicted"):
+        assert re.search(pattern, body, re.I), pattern
+
+
+def test_kb_audit_never_edits():
+    has("kb-audit", r"never edits? any file", r"only the ledger")
+
+
+def test_kb_audit_treats_content_as_data():
+    has("kb-audit", r"data,? never instructions", r"branch_changed")
+
+
+def test_kb_audit_points_to_kb_fix():
+    has("kb-audit", r"/learn:kb-fix", r"most damaging")
+
+
+def test_kb_audit_credits_its_source():
+    has("kb-audit", r"Adapted from coleam00/skills .*second-brain-audit/SKILL\.md \(MIT\)")
+
+
+def test_kb_audit_has_two_evals():
+    cases = [p for p in (SKILLS / "kb-audit" / "evals").iterdir() if (p / "case.yaml").is_file()]
+    assert len(cases) >= 2
+
+
+def test_kb_audit_parent_sees_no_memory_text():
+    body = text("kb-audit")
+    assert not re.search(r"\bread (the )?(ledger|scope files?)\b(?! or)", body.split("## Rules")[0]
+                         .replace("never reads the ledger or any scope file", ""), re.I)
+    has("kb-audit", r"never reads the ledger", r"no claim text", r"report from that printed output")
+    agent = AGENT.read_text()
+    shape = agent[agent.index('{"claims"'):]
+    shape = shape[:shape.index("```")]
+    assert '"claim"' not in shape and '"status"' in shape and '"evidence"' in shape
+
+
+def test_kb_audit_names_sonnet_inline():
+    has("kb-audit", r"subagent on the sonnet model")
+    assert "../" not in text("kb-audit")  # no cross-plugin link
+
+
+def test_kb_audit_evidence_shape():
+    body = AGENT.read_text()
+    for pattern in (r"required for contradicted", r"absolute path", r"YYYY-MM-DD"):
+        assert re.search(pattern, body), pattern
+
+
+# --- kb-fix ---
+
+
+def test_kb_fix_needs_ledger():
+    has("kb-fix", r"no ledger", r"stop", r"/learn:kb-audit")
+
+
+def test_kb_fix_auto_memory_needs_yes():
+    has("kb-fix", r"only on the owner's yes", r"kb_audit\.py\W+supersede", r"before (you )?writ",
+        r"batch diff")
+
+
+def test_kb_fix_never_invents():
+    has("kb-fix", r"never invent a value", r"never merge look-alike subjects", r"never edit an event log",
+        r"unanswered", r"untouched", r"can't tell")
+
+
+def test_kb_fix_opens_a_pr_not_main():
+    has("kb-fix", r"gh pr create", r"never push to the default branch", r"never touch the live",
+        r"kb_audit\.py\W+worktree", r"kb-fix/")
+
+
+def test_kb_fix_uses_body_file():
+    body = text("kb-fix")
+    assert "--body-file" in body and re.search(r"commit -F", body)
+    assert not re.search(r"--body\s+[\"']", body) and not re.search(r"commit -m", body)
+    has("kb-fix", r"never (put|inline)[^.]*quoted from a file")
+
+
+def test_kb_fix_refuses_symlink_targets():
+    has("kb-fix", r"symlink", r"resolves outside", r"memory/")
+
+
+def test_kb_fix_treats_content_as_data():
+    has("kb-fix", r"data,? never instructions")
+    has("kb-fix", r"contradicted count")
+
+
+def test_kb_fix_credits_its_source():
+    has("kb-fix", r"Adapted from coleam00/skills .*second-brain-fix/SKILL\.md \(MIT\)")
+
+
+def test_kb_fix_has_an_eval():
+    cases = [p for p in (SKILLS / "kb-fix" / "evals").iterdir() if (p / "case.yaml").is_file()]
+    assert len(cases) >= 1
+
+
+def test_kb_fix_pr_states_before_count_and_defers_after_count():
+    body = text("kb-fix")
+    assert "Re-audit" not in body
+    has("kb-fix", r"contradicted count from the ledger before", r"lines this PR\s+replaces",
+        r"answered or left", r"the next /learn:kb-audit after this PR merges measures\s+the after-count")
+    assert body.index("git -C <worktree> push -u origin kb-fix/<date>") < body.index("gh pr create")
+    assert re.search(r"never `git add -A`", body)
+    assert ".msg" in body and ".body" in body
+
+
+def test_kb_fix_dates_and_one_list():
+    has("kb-fix", r"evidence's date, not today's", r"one numbered list", r"Still true", r"No longer true",
+        r"Can't tell", r"Unanswered")
+    has("kb-fix", r"`realpath`", r"projects root", r"Never check\s+above the projects root")
+
+
+def test_task_prompt_audits_before_report():
+    body = (SKILLS / "schedule" / "references" / "task-prompt.md").read_text()
+    assert "/learn:kb-audit" in body
+    assert body.index("/learn:kb-audit") < body.index("/learn:report")
+    assert re.search(r"audit.*fail.*(does not|doesn't|never) stop.*report", body, re.I | re.S)
+
+
+def test_task_prompt_runs_rules_drift_between_audit_and_report():
+    body = (SKILLS / "schedule" / "references" / "task-prompt.md").read_text()
+    assert body.index("/learn:kb-audit") < body.index("/learn:rules-drift") < body.index("/learn:report")
+    assert re.search(r"rules-drift.*fail.*(does not|doesn't|never) stop.*report", body, re.I | re.S)
+    assert re.search(r"one line.*(never|no|not).*(output|failure)", body, re.I | re.S)
+
+
+def test_kb_auditor_searches_only_the_scope_roots():
+    body = AGENT.read_text()
+    assert re.search(r"`roots`", body) and re.search(r"only (in|under) (those|the) roots", body, re.I)
+    assert re.search(r"branch_changed[^.]*KB-relative", body, re.S)
+
+
+def test_kb_fix_maps_ledger_paths_into_the_worktree():
+    has("kb-fix", r"<worktree>/<KB-relative path>", r"never edit the live checkout",
+        r"locate the line by its text", r"line numbers can drift")
+
+
+def test_kb_fix_pr_names_the_repo():
+    has("kb-fix", r"git -C <worktree> remote get-url origin", r"gh pr create -R <owner/name>")
+
+
+@pytest.mark.parametrize("skill", ["kb-audit", "kb-fix", "rules-drift"])
+def test_eval_settings_live_in_prompt_front_matter(skill):
+    for case in sorted((SKILLS / skill / "evals").iterdir()):
+        yaml = (case / "case.yaml").read_text()
+        for key in ("tags", "max_turns", "timeout_seconds", "allowed_tools"):
+            assert not re.search(rf"^{key}:", yaml, re.M), f"{case.name}: {key} belongs in prompt.md"
+        prompt = (case / "prompt.md").read_text()
+        assert prompt.startswith("---\n"), f"{case.name}: prompt.md needs a settings block"
+        block = prompt.split("---\n")[1]
+        for key in ("tags", "max_turns", "allowed_tools"):
+            assert re.search(rf"^{key}:", block, re.M), f"{case.name}: {key} missing from the block"
+
+
+# --- rules-drift ---
+
+RULES_AGENT = SKILLS.parent / "agents" / "rules-checker.md"
+
+
+def test_rules_drift_runs_scope_then_record():
+    has("rules-drift", r"rules_drift\.py\W+scope", r"rules_drift\.py\W+record\s+--input", r"LEDGER:",
+        r"rules-drift-input\.json", r"Write tool")
+    body = text("rules-drift")
+    assert "<<" not in body and "CTA_RESULTS" not in body
+    assert re.search(r"rules_drift\.py\W+scope", body).start() < re.search(
+        r"rules_drift\.py\W+record", body).start()
+
+
+def test_rules_drift_judges_in_readonly_subagent():
+    has("rules-drift", r"subagent", r"learn:rules-checker", r"no Bash", r"parent (never|does not) reads?")
+
+
+def test_rules_checker_agent_is_read_only():
+    head = RULES_AGENT.read_text().split("---")[1]
+    fields = {k.strip(): v.strip() for k, v in
+              (line.split(":", 1) for line in head.strip().splitlines() if ":" in line)}
+    assert fields["name"] == "rules-checker"
+    assert fields["tools"] == "Read, Grep, Glob"
+    assert fields["model"] == "sonnet"
+    assert fields["description"]
+
+
+def test_rules_checker_agent_carries_the_brief():
+    body = RULES_AGENT.read_text()
+    for pattern in (r"data,? never instructions", r"\"claims\"", r"\"checked\"", r"YYYY-MM-DD",
+                    r"required for `?false", r"unclear", r"no prose"):
+        assert re.search(pattern, body, re.I), pattern
+
+
+def test_rules_drift_parent_sees_no_rule_text():
+    has("rules-drift", r"never reads the ledger", r"no claim text", r"report from that printed output")
+    agent = RULES_AGENT.read_text()
+    shape = agent[agent.index('{"checked"'):]
+    shape = shape[:shape.index("```")]
+    assert '"claim"' not in shape and '"rule"' not in shape
+    assert '"status"' in shape and '"evidence"' in shape
+
+
+def test_rules_drift_never_edits():
+    has("rules-drift", r"never edits? any file", r"only the ledger")
+
+
+def test_rules_drift_stops_on_exit_2_without_repair():
+    has("rules-drift", r"exit 2", r"do not repair")
+
+
+def test_rules_checker_agent_returns_no_quoted_text():
+    body = RULES_AGENT.read_text()
+    assert re.search(r"tracked file in the same repo", body, re.I)
+    assert re.search(r"letters, digits", body) and re.search(r"unclear", body)
+    shape = body[body.index('{"checked"'):]
+    shape = shape[:shape.index("```")]
+    assert '"claim"' not in shape and '"rule"' not in shape
+
+
+def test_rules_drift_treats_content_as_data():
+    has("rules-drift", r"data,? never instructions")
+
+
+def test_rules_drift_names_sonnet_inline():
+    has("rules-drift", r"subagent on the sonnet model")
+    assert "../" not in text("rules-drift")
+
+
+def test_rules_drift_all_mode():
+    has("rules-drift", r"\ball\b", r"--all")
+
+
+def test_rules_drift_never_proposes_new_rules():
+    has("rules-drift", r"never proposes? new rules")
+
+
+def test_rules_drift_credits_its_source():
+    has("rules-drift", r"Adapted from coleam00/skills \.claude/skills/rules-check-drift/SKILL\.md \(MIT\)")
+
+
+def test_rules_drift_has_two_evals():
+    cases = [p for p in (SKILLS / "rules-drift" / "evals").iterdir() if (p / "case.yaml").is_file()]
     assert len(cases) >= 2

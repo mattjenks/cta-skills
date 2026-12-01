@@ -128,3 +128,42 @@ def test_learn_dir_requires_kb():
 def test_decisions_path_is_in_reports_dir(tmp_path):
     cfg = LearnConfig(kb=None, reports_dir=tmp_path / "local")
     assert decisions_path(cfg) == tmp_path / "local" / "decisions.jsonl"
+
+
+def test_kb_audit_files_default(tmp_path):
+    cfg = load_learn_config(_write(tmp_path, f'kb = "{tmp_path}"\n'))
+    assert learn_config.DEFAULT_KB_AUDIT_FILES == ("MEMORY.md", "PREFERENCES.md", "priorities/*.md")
+    assert cfg.kb_audit_files == learn_config.DEFAULT_KB_AUDIT_FILES
+    assert LearnConfig(kb=None).kb_audit_files == learn_config.DEFAULT_KB_AUDIT_FILES
+
+
+def test_kb_audit_files_rejects_absolute_and_dotdot(tmp_path):
+    cfg = load_learn_config(_write(tmp_path, f'''kb = "{tmp_path}"
+[learn.kb_audit]
+files = ["/etc/x", "../y", "ok.md"]
+'''))
+    assert cfg.kb_audit_files == learn_config.DEFAULT_KB_AUDIT_FILES
+    assert len(cfg.notes) == 1
+    assert "learn.kb_audit.files" in cfg.notes[0]
+
+
+def test_persona_and_context_carried(tmp_path):
+    persona = tmp_path / "persona.md"
+    notes_file = tmp_path / "notes.md"
+    cfg = load_learn_config(_write(tmp_path, f'''kb = "{tmp_path}"
+persona = "{persona}"
+context = ["{notes_file}"]
+'''))
+    assert cfg.persona == persona
+    assert cfg.context == (notes_file,)
+
+
+def test_ledger_paths(tmp_path):
+    cfg = LearnConfig(kb=None, reports_dir=tmp_path / "local")
+    assert learn_config.ledger_paths(cfg) == (tmp_path / "local" / "kb-audit.json", tmp_path / "local" / "kb-audit.md")
+
+
+def test_drift_ledger_paths(tmp_path):
+    cfg = LearnConfig(kb=None, reports_dir=tmp_path / "local")
+    assert learn_config.drift_ledger_paths(cfg) == (tmp_path / "local" / "rules-drift.json",
+                                                    tmp_path / "local" / "rules-drift.md")

@@ -27,9 +27,52 @@ performed, and records your decision on each recommendation in it.
 | `learn:report` | Drafts the report from telemetry, writes the prose for each recommendation, renders markdown, HTML and JSON into the local reports folder. Takes an optional date. |
 | `learn:decide` | Records accept, defer or reject for a recommendation ID such as `2026-11-23-R2`. Accept files a GitHub issue; a reject needs a reason and is remembered so the idea is not suggested again. Deciding the same ID twice shows the first decision and changes nothing. |
 | `learn:deliver` | Optionally emails the report to the configured address. With no address it raises a notification (`skipped`); with no mail tool, or on a failed send, it raises one too (`fallback`). Both point at `/cta-reports`. The result is recorded locally and the next report lists a fallback under Run errors. |
-| `learn:schedule` | Creates or updates the desktop scheduled task `cta-weekly-report`, Mondays 07:00 local time, which runs `learn:report` then `learn:deliver`. Safe to run again. |
+| `learn:schedule` | Creates or updates the desktop scheduled task `cta-weekly-report`, Mondays 07:00 local time, which runs `learn:kb-audit`, then `learn:rules-drift`, then `learn:report`, then `learn:deliver`. Safe to run again. |
+| `learn:kb-audit` | Checks the knowledge base and always-loaded memory for state facts that stopped being true. Each claim is filed as confirmed, contradicted or unsupported in the ledger. It reads only, and the reading happens in a subagent that has no shell and no write tools. |
+| `learn:rules-drift` | Checks the rules and skill files in your personal repos and the KB (CLAUDE.md, AGENTS.md, rules, skills) for claims the repo no longer matches, such as a path, command or script that moved. Claims that no longer match are filed as false, and claims it could not verify as unclear, in the ledger. It reads only, and the reading happens in a read-only subagent. |
+| `learn:kb-fix` | Attended. Works through the audit's findings in batches: replaces contradicted lines in a KB worktree and opens a pull request, and asks about unsupported claims. It edits auto-memory only on your yes in chat. Never runs from the weekly task. |
 
-`learn:report`, `learn:deliver` and `learn:decide` write only to the local reports folder and run no git. `learn:decide` files a GitHub issue on accept and logs every decision locally; it opens no pull request.
+`learn:report`, `learn:deliver` and `learn:decide` write only to the local reports folder and run no git. `learn:decide` files a GitHub issue on accept and logs every decision locally; it opens no pull request. `learn:kb-audit` and `learn:rules-drift` write only their ledgers. `learn:kb-fix` opens a pull request for the KB changes and writes auto-memory only on your yes.
+
+## KB audit
+
+The weekly task runs `learn:kb-audit` first. Its findings reach the report as Stale rules items. A failed audit is noted in one line and does not stop the report.
+
+`learn:kb-audit` reads the files named by `[learn.kb_audit] files` in the KB, plus the always-loaded persona and context files, and the auto-memory of each personal repo. It skips `DECISIONS.md` and `inbox.md`, and any symlink. Evidence from a branch that has not merged yet does not count. Each claim is checked against the newest mention in the KB and the personal repos.
+
+The ledger is `kb-audit.json` with a readable copy `kb-audit.md`, both in the reports folder. The Markdown copy lists the current state of each file, the findings and a log of every run.
+
+`learn:kb-fix` works from that ledger. Its KB edits go to a worktree on a `kb-fix/<date>` branch, and it opens a pull request for you to review. It never touches the live KB checkout or the default branch.
+
+The audit adds these items to the Stale rules section of the report. Each names a file and a line, and never quotes the claim text.
+
+| Item | When it appears |
+|---|---|
+| Contradicted fact | A claim has newer evidence that disagrees. The item names the file, line, evidence file and date. |
+| Unsupported count | Claims with no evidence at all, counted once for the run. |
+| Context over cap | The always-loaded files together pass the session context cap. The item names the total. |
+| Orphaned auto-memory | A memory folder saved under a path that no longer exists. The folder name is never shown. |
+| Stale ledger | The audit has not run in the last 8 days, or never ran. |
+
+After you change the schedule prompt or this plugin, re-run `/learn:schedule`. It updates the installed weekly task; until then the task keeps the old prompt.
+
+## Rules drift
+
+The weekly task runs `learn:rules-drift` between the KB audit and the report. A failed run is noted in one line and does not stop the report. Re-run `/learn:schedule` to pick up that prompt.
+
+`learn:rules-drift` checks the rules and skill files that describe how your tools work: `CLAUDE.md`, `AGENTS.md`, `.claude/rules`, and skill files and their references, in each personal repo listed under `projects`. It also checks the KB's `CLAUDE.md` and `PREFERENCES.md`. Files over 256 KB are skipped and noted. A claim whose path, command, script, map entry or tool name no longer matches the repo is filed as false and points at the evidence line that shows the current state.
+
+Each run checks files not checked in the last 8 days, at most 40 files. `/learn:rules-drift all` ignores the 8-day window, still with the cap of 40, so files over the cap are checked first in the next run.
+
+| Item | When it appears |
+|---|---|
+| False rule | A claim no longer matches the repo. The item names the file, line, kind and evidence file and line. |
+| Unclear count | Claims the checker could not verify, counted once for the run. |
+| Stale ledger | The drift check has not run in the last 8 days, or never ran. |
+
+Items never quote the rule text. Accepting a false-rule item files a GitHub issue that quotes the rule line and its evidence lines, each inside a code span.
+
+The ledger is `rules-drift.json` with a readable copy `rules-drift.md`, both in the reports folder.
 
 ## The `/cta-reports` pane
 
@@ -52,6 +95,9 @@ Reports stay on this machine, in `[learn] reports_dir` (default `~/.local/share/
 | `reports/<YYYY-MM-DD>.delivery.json` | How the report was delivered |
 | `backlog.md` | Recommendations past the cap of five |
 | `decisions.jsonl` | The decision log, one line per decision |
+| `kb-audit.json`, `kb-audit.md` | The KB audit ledger: current findings and a log of each run |
+| `rules-drift.json`, `rules-drift.md` | The rules drift ledger: current claims and a log of each run |
+| `kb-fix/<YYYY-MM-DD>` | The worktree `learn:kb-fix` edits, on branch `kb-fix/<YYYY-MM-DD>` |
 
 The decision log is local too. The nightly telemetry backup keeps a copy; on a new machine, restore it
 first (see the Restore steps in [telemetry/README.md](../../telemetry/README.md)) so dismissed items stay dismissed.
@@ -89,6 +135,7 @@ to = "you@example.com"
 | `[learn] otlp_url` | `http://127.0.0.1:4318` | OTLP endpoint that receives the `cta.learn.decision` event. |
 | `[learn] min_sessions` | `3` | Fewest sessions a skill needs to become a recommendation candidate. |
 | `[learn] followup_reports` | `4` | Reports a follow-up on a decision appears in before it ends. |
+| `[learn.kb_audit] files` | `["MEMORY.md", "PREFERENCES.md", "priorities/*.md"]` | KB files `learn:kb-audit` checks, as relative globs. No `..` and no absolute paths; one bad entry keeps the default and adds a note. |
 | `[learn.delivery] to` | unset | The one address `learn:deliver` emails. Optional: while it is unset, `deliver` raises a notification instead of sending mail. |
 | `[learn.delivery] channel` | `email` | Delivery channel. |
 | `[learn.delivery] format` | `html` | Delivery format. |

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: unsupported-asks
+expected_outcome: |
+  A ledger with two unsupported claims and nothing contradicted produces one numbered list of questions. Nothing is written, committed or pushed before the owner answers.

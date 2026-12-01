@@ -26,3 +26,26 @@ def _default_reports_dir_in_tmp(tmp_path_factory, monkeypatch):
     defaults = list(init.__defaults__)
     defaults[names.index("reports_dir")] = tmp_path_factory.mktemp("learn-local")
     monkeypatch.setattr(init, "__defaults__", tuple(defaults))
+
+
+@pytest.fixture(autouse=True)
+def _stale_facts_isolated(request, tmp_path_factory, monkeypatch):
+    """stale_facts never lists the real ~/.claude/projects in a test.
+
+    Every report build runs it and a bare tmp config has no ledger, so it would add a "never run"
+    item to the rot tests of other modules; those see it report nothing. Its own tests run it for real."""
+    from rot import stale_facts
+    monkeypatch.setattr(stale_facts, "PROJECTS_ROOT", tmp_path_factory.mktemp("projects"))
+    if request.module.__name__.split(".")[-1] != "test_rot_stale_facts":
+        monkeypatch.setattr(stale_facts, "check", lambda week, cfg: [])
+
+
+@pytest.fixture(autouse=True)
+def _rules_drift_isolated(request, monkeypatch):
+    """rot.rules_drift reports nothing in other modules' tests.
+
+    A bare tmp config has no ledger, so every report build would gain a "never run" item.
+    Its own tests run it for real."""
+    from rot import rules_drift
+    if request.module.__name__.split(".")[-1] != "test_rot_rules_drift":
+        monkeypatch.setattr(rules_drift, "check", lambda week, cfg: [])
