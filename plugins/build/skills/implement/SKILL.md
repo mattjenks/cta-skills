@@ -19,15 +19,15 @@ prompts pass file paths, never pasted content. Model map: `references/models.md`
    (`worktree`, `folder`, slug, topic). `null` means no build is open: refuse and point to `/build:design`.
 2. Read `<topic>-design.md` in the project folder and find the `Status:` line under its title.
    - Missing or not `Status: approved`: refuse, and point to `/build:design`.
-   - `Status: approved — Small`: the design is the spec; there is no `plan.md`. Treat its parts as the tasks.
-   - `Status: approved — Normal`: `plan.md` must exist in the same folder and be approved; if it does not,
+   - `Status: approved — Small`: the design is the spec; there is no `<topic>-plan.md`. Treat its parts as the tasks.
+   - `Status: approved — Normal`: `<topic>-plan.md` must exist in the same folder and be approved; if it does not,
      refuse and point to `/build:plan`.
-3. Read `reqs.md` and the spec whole. Read the plan's Global Constraints and Review Focus; every brief and
+3. Read `prd.md` and the spec whole. Read the plan's Global Constraints and Review Focus; every brief and
    review carries them.
 
 ## 1. Workspace and ledger
 
-- Workspace: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.py" workspace PLAN` (PLAN is `plan.md`, or the
+- Workspace: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.py" workspace PLAN` (PLAN is `<topic>-plan.md`, or the
   design file for a Small change). Briefs and review packages are written there, outside git status.
 - Ledger: `<build.folder>/progress.md` (the build's `folder` from the pointer, in the knowledge-base
   worktree). One row per task: number, title, status (`todo`, `building`, `reviewing`, `fixing`, `done`,
@@ -75,7 +75,7 @@ Repeat for each task in order, never in parallel.
    build dependencies do not count.
 9. **Push and ledger.** Push the code branch (the commits already exist: the builder's, then one per fix
    round; nothing is rewritten). If the code repo is on its default branch, stop and tell the owner; never
-   commit or push there. Then commit the ledger and any `reqs.md` change in the knowledge-base worktree
+   commit or push there. Then commit the ledger and any `prd.md` change in the knowledge-base worktree
    (`docs(<slug>): progress after task <n>`) and push the build branch. Never push to the default branch,
    never touch the live knowledge-base checkout. A failed push: keep the commits, say so in the ledger and
    tell the owner; do not retry in a loop.

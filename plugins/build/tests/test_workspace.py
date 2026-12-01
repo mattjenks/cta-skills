@@ -30,23 +30,23 @@ def test_workspace_marker_and_collision(tmp_path):
     (repo / "alpha").mkdir()
     (repo / "beta").mkdir()
     (repo / "gamma").mkdir()
-    plans = [repo / d / "plan.md" for d in ("alpha", "beta", "gamma")]
+    plans = [repo / d / "topic-plan.md" for d in ("alpha", "beta", "gamma")]
     for p in plans:
         p.write_text("# plan\n")
     first = workspace.workspace_dir(repo, plans[0])
-    assert first == (repo / ".cta/sdd/plan").resolve()
-    assert (first / "plan-path").read_text().strip() == "alpha/plan.md"
+    assert first == (repo / ".cta/sdd/topic-plan").resolve()
+    assert (first / "plan-path").read_text().strip() == "alpha/topic-plan.md"
     # same plan again resolves to the same directory
     assert workspace.workspace_dir(repo, plans[0]) == first
     # different plan, same slug: disambiguated by parent dir name
     second = workspace.workspace_dir(repo, plans[1])
-    assert second.name == "plan-beta"
-    assert (second / "plan-path").read_text().strip() == "beta/plan.md"
+    assert second.name == "topic-plan-beta"
+    assert (second / "plan-path").read_text().strip() == "beta/topic-plan.md"
     # a third plan whose parent-name slug is taken gets a counter
-    (repo / ".cta/sdd/plan-gamma").mkdir()
-    (repo / ".cta/sdd/plan-gamma/plan-path").write_text("other/plan.md\n")
+    (repo / ".cta/sdd/topic-plan-gamma").mkdir()
+    (repo / ".cta/sdd/topic-plan-gamma/plan-path").write_text("other/topic-plan.md\n")
     third = workspace.workspace_dir(repo, plans[2])
-    assert third.name == "plan-gamma-2"
+    assert third.name == "topic-plan-gamma-2"
     # self-ignoring gitignore, and .cta/ excluded: nothing shows in status
     assert (repo / ".cta/sdd/.gitignore").read_text() == "*\n"
     assert ".cta" not in git(repo, "status", "--porcelain")
@@ -82,7 +82,7 @@ ten body
 
 
 def test_task_brief_extracts_10b(tmp_path):
-    plan = tmp_path / "plan.md"
+    plan = tmp_path / "topic-plan.md"
     plan.write_text(PLAN)
     out = workspace.task_brief(plan, "10b", tmp_path / "out")
     assert out.name == "task-10b-brief.md"
@@ -118,13 +118,13 @@ def test_review_package_multi_commit(tmp_path):
 
 def test_cli_prints_paths(tmp_path):
     repo = make_repo(tmp_path / "repo")
-    plan = repo / "plan.md"
+    plan = repo / "topic-plan.md"
     plan.write_text(PLAN)
     run = lambda *a: subprocess.run(
         [sys.executable, str(SCRIPT), *a], capture_output=True, text=True, cwd=repo
     )
     ws = run("workspace", str(plan))
-    assert ws.returncode == 0 and ws.stdout.strip().endswith(".cta/sdd/plan")
+    assert ws.returncode == 0 and ws.stdout.strip().endswith(".cta/sdd/topic-plan")
     br = run("brief", str(plan), "1")
     assert br.returncode == 0 and br.stdout.strip().endswith("task-1-brief.md")
     bad = run("brief", str(plan), "42")
@@ -135,7 +135,7 @@ def test_security_toml_stays_visible(tmp_path):
     import kbwork
 
     repo = make_repo(tmp_path / "repo")
-    plan = repo / "plan.md"
+    plan = repo / "topic-plan.md"
     plan.write_text(PLAN)
     build = kbwork.Build("app", "t", __import__("datetime").date(2026, 1, 2), tmp_path / "w", "b", tmp_path / "f")
     kbwork.write_pointer(repo, build)
@@ -149,7 +149,7 @@ def test_security_toml_stays_visible(tmp_path):
 def test_brief_last_task_to_eof_and_spaces(tmp_path):
     d = tmp_path / "my plans"
     d.mkdir()
-    plan = d / "my plan.md"
+    plan = d / "my topic-plan.md"
     plan.write_text("### Task 1: A\n\na\n\n### Task 2: B\n\nlast line still b\nend", encoding="utf-8")
     out = workspace.task_brief(plan, "2", tmp_path / "o")
     assert out.read_text(encoding="utf-8").endswith("last line still b\nend\n")

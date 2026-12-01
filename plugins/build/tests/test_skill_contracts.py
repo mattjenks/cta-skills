@@ -102,8 +102,8 @@ def test_plan_normal_only():
     has("plan", r"small", r"implement", r"skip")
 
 
-def test_plan_writes_plan_md_in_project_folder():
-    has("plan", r"<projects_dir>/<slug>/plan\.md", r"plan-format\.md")
+def test_plan_writes_topic_plan_md_in_project_folder():
+    has("plan", r"<projects_dir>/<slug>/<topic>-plan\.md", r"plan-format\.md")
 
 
 def test_plan_format_has_required_sections():
@@ -198,7 +198,7 @@ def test_implement_reads_the_approval_status():
         "implement",
         r"Status: approved — Small",
         r"Status: approved — Normal",
-        r"plan\.md",
+        r"<topic>-plan\.md",
         r"/build:design",
         r"refuse",
     )

@@ -5,12 +5,12 @@ A project is work with an outcome. Each project is a folder, `projects/<slug>/`,
 | File | Purpose |
 |---|---|
 | `design.md` | What is being built and why: goals, approach, decisions, what is out of scope |
-| `reqs.md` | One row per requirement, with an id, the requirement and its status |
-| `plan.md` | The ordered steps to deliver the design, small enough to review one at a time |
+| `prd.md` | One row per requirement, with an id, the requirement and its status; grows into the product requirements document written by `plan:prd` |
+| `<topic>-plan.md` | One build's ordered tasks to deliver the design, small enough to review one at a time |
 | `backlog.md` | Ideas and follow-ups that are not part of the current plan |
 | `builds/<YYYY-MM-DD>-<topic>/` | One folder per build run, described below |
 
-A new requirement is a row in `reqs.md`, added in the same commit as the work that meets it.
+A new requirement is a row in `prd.md`, added in the same commit as the work that meets it.
 
 ## Build folders
 

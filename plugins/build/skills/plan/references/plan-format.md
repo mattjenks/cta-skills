@@ -3,7 +3,7 @@
 
 # Plan format
 
-Read before writing `plan.md`. The plan argues from the design, so the design travels with it.
+Read before writing `<topic>-plan.md`. The plan argues from the design, so the design travels with it.
 
 ## Header (every plan starts with this)
 

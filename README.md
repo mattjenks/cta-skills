@@ -20,6 +20,7 @@ Skills are invoked as `/core:<skill>`.
 | `core` | `/plugin install core@cta` | `/core:<skill>` |
 | `build` | `/plugin install build@cta` | `/build:<skill>` (scaffold; skills land in later releases) |
 | `learn` | `/plugin install learn@cta` | `/learn:report`, `/learn:decide`, `/learn:deliver`, `/learn:schedule`, and the `/cta-reports` pane |
+| `plan` | `/plugin install plan@cta` | `/plan:brainstorm`, `/plan:prd` |
 | `logistics` | `/plugin install logistics@cta` | `/logistics:track`, `/logistics:scan`, `/logistics:monitor`, `/logistics:receive`, `/logistics:ship`, `/logistics:return`, `/logistics:reconcile`, `/logistics:quote` |
 
 ## Learn

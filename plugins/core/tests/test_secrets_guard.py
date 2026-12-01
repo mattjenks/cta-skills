@@ -138,7 +138,7 @@ ROWS = [
     ("Write", {"file_path": "x.sh", "content": "/usr/bin/env " + _EXPORT_P}, True),
     ("Write", {"file_path": "notes.md", "content": "Use the " + _EXPORT_P + " builtin to list exports."}, False),
     ("Write", {"file_path": "notes.md", "content": "pre-c " + _EXPORT_P + " is prose"}, False),
-    ("Write", {"file_path": "plan.md",
+    ("Write", {"file_path": "topic-plan.md",
                "content": "- add " + _TICK + _DECLARE_X + _TICK + " assignment allow row"}, False),
     ("Bash", {"command": "grep -n '" + _DECLARE_X + "' notes.md"}, True),
     # --- hybrid: unanchored for commands and non-prose content ---
