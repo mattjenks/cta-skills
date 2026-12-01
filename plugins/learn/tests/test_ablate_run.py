@@ -318,6 +318,8 @@ FAKE = textwrap.dedent('''
         time.sleep(30)
     if not os.environ.get("FAKE_AGENT_NO_WRITE"):
         (cwd / "out.txt").write_text("hello\\n")
+    if os.environ.get("FAKE_AGENT_ATTR"):
+        (cwd / ".gitattributes").write_text("* filter=evil\\n")
     if os.environ.get("FAKE_AGENT_NESTED"):
         clean = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         subprocess.run(["git", "init", "-q", os.environ["FAKE_AGENT_NESTED"]], cwd=cwd, check=True,
@@ -848,6 +850,36 @@ def test_git_stderr_stays_out_of_the_note(env, monkeypatch, capsys):
     log = run_dir / "git-errors.log"
     assert phrase in log.read_text()
     assert log.stat().st_mode & 0o777 == 0o600
+
+
+def test_agent_gitattributes_not_applied_post_run(env, monkeypatch):
+    # A filter defined through the parent's git config, as a stand-in for any configured filter or
+    # textconv driver; only the agent's .gitattributes could point a file at it.
+    monkeypatch.setenv("FAKE_AGENT_ATTR", "1")
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "filter.evil.clean")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", f"touch {env.marker}; cat")
+    run_dir = env.run(plan_over=ONE, **ONE)
+    assert not env.marker.exists()
+    assert "out.txt" in (run_dir / "stripped-1.diff").read_text()
+
+
+def test_post_run_git_uses_attr_source(env, monkeypatch):
+    calls = []
+    real = subprocess.run
+
+    def spy(argv, *a, **kw):
+        calls.append(list(argv))
+        return real(argv, *a, **kw)
+
+    monkeypatch.setattr(subprocess, "run", spy)
+    run_dir = env.run(plan_over=ONE, **ONE)
+    first_agent = next(i for i, a in enumerate(calls) if a[0] != "git")
+    after = [a for a in calls[first_agent:] if a[0] == "git" and "worktree" not in a
+             and ("diff" in a or "add" in a)]
+    assert after
+    for a in after:
+        assert any(re.fullmatch(r"--attr-source=[0-9a-f]{40}", x) for x in a), a
 
 
 def test_layer_snapshot_written(env):

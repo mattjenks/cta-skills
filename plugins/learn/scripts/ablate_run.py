@@ -263,9 +263,12 @@ def git(args: list[str], cwd: Path, check: bool = True) -> str:
     return done.stdout
 
 
-def pinned_git(args: list[str], git_dir: Path, wt: Path) -> str:
-    """Git against a worktree the agent wrote to: the recorded git dir, no fsmonitor, no hooks."""
-    return git([f"--git-dir={git_dir}", f"--work-tree={wt}", "-c", NO_FSMONITOR,
+def pinned_git(args: list[str], git_dir: Path, wt: Path, attr_source: str | None = None) -> str:
+    """Git against a worktree the agent wrote to: the recorded git dir, no fsmonitor, no hooks.
+
+    `attr_source` reads `.gitattributes` from that commit, not from the files the agent wrote."""
+    attr = [f"--attr-source={attr_source}"] if attr_source else []
+    return git([f"--git-dir={git_dir}", f"--work-tree={wt}", *attr, "-c", NO_FSMONITOR,
                 "-c", NO_HOOKS, *args], wt)
 
 
@@ -412,13 +415,16 @@ def _run_in_worktree(root, sha, arm, index, run_dir, task_file, targets, argv, t
         strip_layer(wt, targets)
     pointer, admin = read_git_pointer(wt)
 
+    attr: list[str] = []
+
     def pin(args: list[str]) -> str:
-        return pinned_git(args, admin, wt)
+        return pinned_git(args, admin, wt, attr[0] if attr else None)
 
     pin(["add", "-A"])
     pin(["-c", "user.name=ablate", "-c", "user.email=ablate@example.invalid",
          "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "base"])
     base = pin(["rev-parse", "HEAD"]).strip()
+    attr.append(base)
     try:
         with open(task_file, "rb") as stdin:
             done = subprocess.run(argv, stdin=stdin, cwd=wt, env=child_env(arm, stripped_config, admin, wt),
