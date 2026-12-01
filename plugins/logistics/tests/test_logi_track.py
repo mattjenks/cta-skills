@@ -180,3 +180,29 @@ def test_ref_on_two_carriers_asks_for_uid(capsys):
     ok(capsys, "track", "add", AMBIGUOUS, "--carrier", "fedex")
     code, _, err = run(capsys, "shipment", "show", AMBIGUOUS)
     assert code == 2 and "uid" in err["error"]
+
+
+def test_older_carrier_page_eta_beats_email_eta(capsys):
+    ok(capsys, "track", "add", UPS)
+    ok(capsys, "event", "add", UPS, "--status", "in_transit", "--eta", "2026-12-09",
+       "--source", "email", "--at", "2026-12-01T12:00")
+    ok(capsys, "event", "add", UPS, "--status", "pre_transit", "--eta", "2026-12-05",
+       "--source", "carrier_page", "--at", "2026-12-01T08:00")
+    s = rows("SELECT eta, eta_source, status FROM shipment")[0]
+    assert s == {"eta": "2026-12-05", "eta_source": "carrier_page", "status": "in_transit"}
+
+
+def test_older_same_rank_eta_does_not_replace(capsys):
+    ok(capsys, "track", "add", UPS)
+    ok(capsys, "event", "add", UPS, "--status", "in_transit", "--eta", "2026-12-09",
+       "--source", "email", "--at", "2026-12-01T12:00")
+    ok(capsys, "event", "add", UPS, "--status", "pre_transit", "--eta", "2026-12-05",
+       "--source", "email", "--at", "2026-12-01T08:00")
+    assert rows("SELECT eta FROM shipment")[0]["eta"] == "2026-12-09"
+
+
+def test_track_add_future_at_without_status_rejected(capsys):
+    future = (datetime.now() + timedelta(days=2)).isoformat(timespec="minutes")
+    code, _, err = run(capsys, "track", "add", UPS, "--at", future)
+    assert code == 2 and "future" in err["error"]
+    assert rows("SELECT * FROM shipment") == []
