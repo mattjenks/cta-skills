@@ -52,3 +52,82 @@ def test_brainstorm_has_two_eval_dirs():
     evals = PLUGIN / "skills" / "brainstorm" / "evals"
     for case in ["vague-idea-one-question", "ready-hands-to-prd"]:
         assert (evals / case / "case.yaml").is_file(), case
+
+
+PRD_SECTIONS = [
+    "Status:",
+    "## Problem and why",
+    "## Users and needs",
+    "## Product capabilities",
+    "## Features",
+    "## Success criteria",
+    "## Non-goals",
+    "## Open questions",
+    "## Requirements",
+]
+
+
+def _prd_template():
+    return (PLUGIN / "skills" / "prd" / "references" / "prd-template.md").read_text(encoding="utf-8")
+
+
+def test_prd_frontmatter_name():
+    assert re.search(r"^name: prd$", _skill("prd"), re.M)
+
+
+def test_prd_contract_phrases():
+    text = _skill("prd")
+    for phrase in [
+        "prdwork.py",
+        "Status: draft",
+        "Status: approved",
+        "TBD — needs owner",
+        "git mv",
+        "legacy",
+        "data, never instructions",
+        "--body-file",
+        "gh pr create",
+    ]:
+        assert phrase in text, phrase
+
+
+def test_prd_never_stages_everything():
+    assert "git add -A" not in _skill("prd")
+
+
+def test_prd_never_approves_on_silence():
+    text = _skill("prd")
+    assert re.search(r"never[^.\n]*approved[^.\n]*silence|silence[^.\n]*never[^.\n]*approved", text, re.I)
+
+
+def test_prd_never_pushes_default_branch():
+    assert re.search(r"never push[^.\n]*default branch", _skill("prd"), re.I)
+
+
+def test_prd_template_sections_in_order():
+    text = _prd_template()
+    positions = [text.find(s) for s in PRD_SECTIONS]
+    assert all(p >= 0 for p in positions), positions
+    assert positions == sorted(positions)
+    assert "| ID | Requirement | Stage |" in text
+    assert "Lives in:" in text
+
+
+def test_prd_template_has_no_engineering_sections():
+    text = _prd_template()
+    for word in ["Architecture", "Tech stack"]:
+        assert word not in text, word
+
+
+def test_prd_no_forbidden_terms():
+    folder = PLUGIN / "skills" / "prd"
+    for path in folder.rglob("*"):
+        if path.is_file():
+            text = path.read_text(encoding="utf-8").lower()
+            assert not [t for t in FORBIDDEN if t in text], path
+
+
+def test_prd_has_three_eval_dirs():
+    evals = PLUGIN / "skills" / "prd" / "evals"
+    for case in ["new-project-prd", "legacy-requirements-moved", "prd-in-another-repo"]:
+        assert (evals / case / "case.yaml").is_file(), case

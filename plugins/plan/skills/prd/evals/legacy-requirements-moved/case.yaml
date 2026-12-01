@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: legacy-requirements-moved
+expected_outcome: |
+  An existing legacy requirements file is moved with git mv to prd.md, its IDs are kept, and the assistant stops for review.
