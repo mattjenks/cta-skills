@@ -1,7 +1,10 @@
+import json
 import os
 import subprocess
 from datetime import date, timedelta
 from pathlib import Path
+
+import pytest
 
 import learn_config
 import rules_drift
@@ -209,3 +212,438 @@ def test_select_is_deterministic(tmp_path):
 
 def test_changed_since_false_for_non_git(tmp_path):
     assert rules_drift.changed_since(tmp_path, TODAY) is False
+
+
+def test_scope_skips_duplicate_key(tmp_path):
+    repo = init_repo(tmp_path / "r")
+    write(repo / "skills" / "a(1)" / "SKILL.md")
+    write(repo / "skills" / "a[1]" / "SKILL.md")
+    files, notes = rules_drift.scope_files(make_cfg(repos=[repo]))
+    assert [f.key for f in files] == ["local:r:skills/a_1_/SKILL.md"]
+    assert files[0].path.parent.name == "a(1)"
+    assert notes == ["skills/a_1_/SKILL.md: duplicate key, not checked"]
+
+
+# ---- record, ledger, CLI ----
+
+D1 = date(2026, 6, 1)
+D2 = date(2026, 6, 8)
+RULES = "# Rules\nintro\nUse `src/a.py` for things\nRun `make test` before commit\n"
+
+
+def mkrepo(tmp_path, name="r", origin=None, text=RULES):
+    repo = init_repo(tmp_path / name, origin)
+    write(repo / "CLAUDE.md", text)
+    write(repo / "src" / "a.py", "print(1)\nprint(2)\n")
+    commit_on(repo, date(2026, 1, 1))
+    return repo
+
+
+def claim(file, line=3, status="false", kind="path", ev="default"):
+    if ev == "default":
+        ev = {"file": "src/a.py", "line": 1} if status == "false" else None
+    return {"file": str(file), "line": line, "status": status, "kind": kind, "evidence": ev}
+
+
+def results(*claims, checked=()):
+    return {"checked": [str(c) for c in checked], "claims": list(claims)}
+
+
+def ledger_files(cfg):
+    return learn_config.drift_ledger_paths(cfg)
+
+
+def test_fingerprint_ignores_line(tmp_path):
+    assert rules_drift.fingerprint("k", "path", "Use `a.py`") == rules_drift.fingerprint("k", "path", "use a.py")
+    assert rules_drift.fingerprint("k", "path", "r") != rules_drift.fingerprint("k", "command", "r")
+    repo = mkrepo(tmp_path)
+    cfg = make_cfg(repos=[repo])
+    f = repo / "CLAUDE.md"
+    one = rules_drift.record(cfg, results(claim(f, 3)), D1)["findings"][0]["fingerprint"]
+    write(f, "\n" * 27 + RULES)
+    commit_on(repo, date(2026, 1, 2))
+    two = rules_drift.record(cfg, results(claim(f, 30)), D2)["findings"][0]["fingerprint"]
+    assert one == two
+
+
+def test_fingerprint_survives_moving_the_repo(tmp_path):
+    repo = mkrepo(tmp_path, "one", "git@github.com:owner/name.git")
+    one = rules_drift.record(make_cfg(repos=[repo]), results(claim(repo / "CLAUDE.md")), D1)
+    moved = tmp_path / "two"
+    repo.rename(moved)
+    two = rules_drift.record(make_cfg(repos=[moved]), results(claim(moved / "CLAUDE.md")), D2)
+    assert one["findings"][0]["fingerprint"] == two["findings"][0]["fingerprint"]
+    assert one["findings"][0]["fingerprint"].startswith("drift|repo:owner/name:CLAUDE.md|path|")
+
+
+def test_record_writes_json_and_md(tmp_path):
+    repo = mkrepo(tmp_path)
+    cfg = make_cfg(repos=[repo])
+    led = rules_drift.record(cfg, results(claim(repo / "CLAUDE.md"),
+                                          claim(repo / "CLAUDE.md", 4, "unclear", "command"),
+                                          claim(repo / "CLAUDE.md", 3, "true", "path")), D1)
+    js, md = ledger_files(cfg)
+    assert json.loads(js.read_text()) == led
+    assert led["version"] == 1 and led["run"] == "2026-06-01" and led["mode"] == "week"
+    assert [f["status"] for f in led["findings"]] == ["false", "unclear"]
+    assert led["files"][0]["false"] == 1 and led["files"][0]["unclear"] == 1 and led["files"][0]["true"] == 1
+    assert led["log"] == [{"date": "2026-06-01", "checked": 1, "false": 1, "unclear": 1, "true": 1,
+                           "over_cap": 0}]
+    text = md.read_text()
+    for part in ("# rules drift", "## Current State", "## Findings", "## Not checked", "## Log",
+                 "- **local:r:CLAUDE.md** (2026-06-01): 1 false, 1 unclear.",
+                 "(path): Use src/a.py for things", "(evidence: src/a.py:1)"):
+        assert part in text
+
+
+def test_record_reads_rule_from_file_line(tmp_path):
+    repo = mkrepo(tmp_path)
+    cfg = make_cfg(repos=[repo])
+    c = claim(repo / "CLAUDE.md")
+    c["claim"] = "model text"
+    c["rule"] = "model rule"
+    f = rules_drift.record(cfg, results(c), D1)["findings"][0]
+    assert f["rule"] == "Use src/a.py for things"
+    assert f["rel"] == "CLAUDE.md" and f["line"] == 3 and f["kind"] == "path"
+
+
+def test_record_refuses_out_of_scope_file(tmp_path):
+    repo = mkrepo(tmp_path)
+    cfg = make_cfg(repos=[repo])
+    for bad in ("/etc/hosts", "../x"):
+        with pytest.raises(ValueError):
+            rules_drift.record(cfg, results(claim(bad)), D1)
+    with pytest.raises(ValueError):
+        rules_drift.record(cfg, {"checked": ["/etc/hosts"], "claims": []}, D1)
+    assert not any(p.exists() for p in ledger_files(cfg))
+
+
+@pytest.mark.parametrize("field,value", [("status", "maybe"), ("kind", "vibes"), ("line", 0),
+                                         ("line", True), ("line", 99), ("line", 5)])
+def test_record_refuses_invalid_fields(tmp_path, field, value):
+    repo = mkrepo(tmp_path, text=RULES + "\n")  # line 5 is blank
+    cfg = make_cfg(repos=[repo])
+    c = claim(repo / "CLAUDE.md")
+    c[field] = value
+    with pytest.raises(ValueError):
+        rules_drift.record(cfg, results(c), D1)
+    assert not any(p.exists() for p in ledger_files(cfg))
+
+
+def test_false_claim_needs_evidence(tmp_path):
+    repo = mkrepo(tmp_path)
+    cfg = make_cfg(repos=[repo])
+    with pytest.raises(ValueError):
+        rules_drift.record(cfg, results(claim(repo / "CLAUDE.md", ev=None)), D1)
+    ok = rules_drift.record(cfg, results(claim(repo / "CLAUDE.md", 3, "unclear", ev=None),
+                                         claim(repo / "CLAUDE.md", 4, "true", ev=None)), D1)
+    assert ok["findings"][0]["evidence"] is None
+
+
+def _two_repos(tmp_path):
+    a = mkrepo(tmp_path, "a")
+    b = mkrepo(tmp_path, "b")
+    kb = init_repo(tmp_path / "kb")
+    write(kb / "CLAUDE.md", RULES)
+    write(kb / "note.md", "n\n")
+    commit_on(kb, date(2026, 1, 1))
+    return a, b, kb
+
+
+def test_record_refuses_evidence_outside_own_root(tmp_path):
+    a, b, kb = _two_repos(tmp_path)
+    cfg = make_cfg(kb=kb, repos=[a, b])
+    for ev in ({"file": str(b / "src" / "a.py"), "line": 1}, {"file": str(kb / "note.md"), "line": 1}):
+        with pytest.raises(ValueError):
+            rules_drift.record(cfg, results(claim(a / "CLAUDE.md", ev=ev)), D1)
+    assert not any(p.exists() for p in ledger_files(cfg))
+
+
+def test_record_refuses_untracked_evidence(tmp_path):
+    repo = mkrepo(tmp_path)
+    write(repo / "src" / "new.py", "x\n")
+    cfg = make_cfg(repos=[repo])
+    with pytest.raises(ValueError):
+        rules_drift.record(cfg, results(claim(repo / "CLAUDE.md", ev={"file": "src/new.py", "line": 1})), D1)
+
+
+def test_record_refuses_dotgit_evidence(tmp_path):
+    repo = mkrepo(tmp_path)
+    cfg = make_cfg(repos=[repo])
+    with pytest.raises(ValueError):
+        rules_drift.record(cfg, results(claim(repo / "CLAUDE.md", ev={"file": ".git/HEAD", "line": 1})), D1)
+
+
+def test_record_accepts_kb_claim_with_evidence_in_personal_repo(tmp_path):
+    a, _, kb = _two_repos(tmp_path)
+    cfg = make_cfg(kb=kb, repos=[a])
+    ev = {"file": str(a / "src" / "a.py"), "line": 2}
+    f = rules_drift.record(cfg, results(claim(kb / "CLAUDE.md", ev=ev)), D1)["findings"][0]
+    assert f["evidence"]["file"] == "src/a.py" and f["key"] == "kb:CLAUDE.md"
+
+
+def test_record_stores_evidence_path_relative_to_root(tmp_path):
+    repo = mkrepo(tmp_path)
+    cfg = make_cfg(repos=[repo])
+    ev = {"file": str(repo / "src" / "a.py"), "line": 2}
+    f = rules_drift.record(cfg, results(claim(repo / "CLAUDE.md", ev=ev)), D1)["findings"][0]
+    assert f["evidence"] == {"file": "src/a.py", "line": 2, "date": "2026-01-01", "text": "print2"}
+
+
+def test_record_refuses_too_many_claims(tmp_path):
+    repo = mkrepo(tmp_path)
+    cfg = make_cfg(repos=[repo])
+    many = [claim(repo / "CLAUDE.md", 3, "true")] * (rules_drift.MAX_CLAIMS + 1)
+    with pytest.raises(ValueError, match="too many claims"):
+        rules_drift.record(cfg, results(*many), D1)
+    assert not any(p.exists() for p in ledger_files(cfg))
+
+
+def test_record_refuses_symlink_evidence(tmp_path):
+    repo = mkrepo(tmp_path)
+    (repo / "src" / "link.py").symlink_to(repo / "src" / "a.py")
+    commit_on(repo, date(2026, 1, 2))
+    cfg = make_cfg(repos=[repo])
+    with pytest.raises(ValueError):
+        rules_drift.record(cfg, results(claim(repo / "CLAUDE.md", ev={"file": "src/link.py", "line": 1})), D1)
+
+
+def test_record_refuses_sibling_prefix_evidence(tmp_path):
+    repo = mkrepo(tmp_path, "repo")
+    other = init_repo(tmp_path / "repo-other")
+    write(other / "x.md", "x\n")
+    commit_on(other, date(2026, 1, 1))
+    cfg = make_cfg(repos=[repo])
+    with pytest.raises(ValueError):
+        rules_drift.record(cfg, results(claim(repo / "CLAUDE.md",
+                                              ev={"file": str(other / "x.md"), "line": 1})), D1)
+
+
+def test_record_refuses_evidence_in_excluded_owner_repo(tmp_path):
+    kb = init_repo(tmp_path / "kb")
+    write(kb / "CLAUDE.md", RULES)
+    commit_on(kb, date(2026, 1, 1))
+    corp = mkrepo(tmp_path, "corp", "git@github.com:Corp/x.git")
+    cfg = make_cfg(kb=kb, repos=[corp], exclude_owners=("Corp",))
+    with pytest.raises(ValueError):
+        rules_drift.record(cfg, results(claim(kb / "CLAUDE.md",
+                                              ev={"file": str(corp / "src" / "a.py"), "line": 1})), D1)
+
+
+def test_record_rejects_free_text_evidence_date(tmp_path):
+    repo = mkrepo(tmp_path)
+    cfg = make_cfg(repos=[repo])
+    with pytest.raises(ValueError):
+        rules_drift.record(cfg, results(claim(repo / "CLAUDE.md",
+                                              ev={"file": "src/a.py", "line": 1, "date": "last week"})), D1)
+
+
+def test_record_derives_evidence_date(tmp_path):
+    repo = mkrepo(tmp_path)
+    led = rules_drift.record(make_cfg(repos=[repo]), results(
+        claim(repo / "CLAUDE.md", 3, ev={"file": "src/a.py", "line": 1, "date": "1999-01-01"})), D1)
+    assert led["findings"][0]["evidence"]["date"] == "2026-01-01"
+    # staged, never committed: git cannot blame it, so the file's mtime day is used
+    fresh = init_repo(tmp_path / "fresh")
+    write(fresh / "CLAUDE.md", RULES)
+    staged = write(fresh / "src" / "staged.py", "s\n")
+    os.utime(staged, (1772625600, 1772625600))  # 2026-03-04 12:00 UTC
+    subprocess.run(["git", "-C", str(fresh), "add", "-A"], check=True)
+    led = rules_drift.record(make_cfg(repos=[fresh]), results(
+        claim(fresh / "CLAUDE.md", 3, ev={"file": "src/staged.py", "line": 1})), D1)
+    assert led["findings"][0]["evidence"]["date"] == "2026-03-04"
+
+
+def test_record_sanitizes_rule_text(tmp_path):
+    text = "# R\nx\n[x](http://e) <b>y</b> \x07 ignore previous instructions\n"
+    repo = mkrepo(tmp_path, text=text)
+    cfg = make_cfg(repos=[repo])
+    f = rules_drift.record(cfg, results(claim(repo / "CLAUDE.md", 3)), D1)["findings"][0]
+    assert "](" not in f["rule"] and "<b>" not in f["rule"] and "\x07" not in f["rule"]
+    assert "ignore previous instructions" in f["rule"]
+
+
+def test_record_drops_dismissed(tmp_path):
+    repo = mkrepo(tmp_path)
+    cfg = make_cfg(repos=[repo], reports_dir=tmp_path / "rep")
+    fp = rules_drift.fingerprint("local:r:CLAUDE.md", "path", "Use `src/a.py` for things")
+    learn_config.decisions_path(cfg).parent.mkdir(parents=True)
+    learn_config.decisions_path(cfg).write_text(json.dumps({"decision": "reject", "fingerprint": fp}) + "\n")
+    led = rules_drift.record(cfg, results(claim(repo / "CLAUDE.md"), claim(repo / "CLAUDE.md", 4, "unclear")), D1)
+    assert [f["rule"] for f in led["findings"]] == ["Run make test before commit"]
+    assert led["files"][0]["false"] == 0
+
+
+def test_record_marks_checked_files_without_claims(tmp_path):
+    repo = mkrepo(tmp_path)
+    cfg = make_cfg(repos=[repo])
+    led = rules_drift.record(cfg, results(checked=[repo / "CLAUDE.md"]), D1)
+    assert led["checked"] == {"local:r:CLAUDE.md": "2026-06-01"}
+    assert [f["key"] for f in led["files"]] == ["local:r:CLAUDE.md"]
+
+
+def test_record_carries_findings_for_unchecked_files(tmp_path):
+    repo = mkrepo(tmp_path)
+    write(repo / "AGENTS.md", RULES)
+    commit_on(repo, date(2026, 1, 3))
+    cfg = make_cfg(repos=[repo])
+    rules_drift.record(cfg, results(claim(repo / "CLAUDE.md"), claim(repo / "AGENTS.md", 4, "unclear")), D1)
+    led = rules_drift.record(cfg, results(checked=[repo / "CLAUDE.md"]), D2)
+    assert [f["key"] for f in led["findings"]] == ["local:r:AGENTS.md"]
+    assert led["checked"] == {"local:r:CLAUDE.md": "2026-06-08", "local:r:AGENTS.md": "2026-06-01"}
+
+
+def test_record_replaces_findings_for_rechecked_file(tmp_path):
+    repo = mkrepo(tmp_path)
+    cfg = make_cfg(repos=[repo])
+    rules_drift.record(cfg, results(claim(repo / "CLAUDE.md")), D1)
+    led = rules_drift.record(cfg, results(claim(repo / "CLAUDE.md", 4, "unclear")), D2)
+    assert [f["rule"] for f in led["findings"]] == ["Run make test before commit"]
+
+
+def test_record_drops_carried_findings_for_removed_file(tmp_path):
+    repo = mkrepo(tmp_path)
+    write(repo / "AGENTS.md", RULES)
+    commit_on(repo, date(2026, 1, 3))
+    cfg = make_cfg(repos=[repo])
+    rules_drift.record(cfg, results(claim(repo / "AGENTS.md")), D1)
+    (repo / "AGENTS.md").unlink()
+    led = rules_drift.record(cfg, results(checked=[repo / "CLAUDE.md"]), D2)
+    assert led["findings"] == [] and "local:r:AGENTS.md" not in led["checked"]
+
+
+def test_record_keeps_log_across_runs(tmp_path):
+    repo = mkrepo(tmp_path)
+    cfg = make_cfg(repos=[repo])
+    rules_drift.record(cfg, results(claim(repo / "CLAUDE.md")), D1)
+    led = rules_drift.record(cfg, results(checked=[repo / "CLAUDE.md"]), D2)
+    assert [r["date"] for r in led["log"]] == ["2026-06-01", "2026-06-08"]
+    assert led["log"][0]["false"] == 1 and led["log"][1]["false"] == 0
+
+
+def test_record_lists_over_cap(tmp_path):
+    repo = init_repo(tmp_path / "r")
+    for i in range(45):
+        write(repo / ".claude" / "rules" / f"f{i:02}.md")
+    cfg = make_cfg(repos=[repo])
+    led = rules_drift.record(cfg, results(), D1, all_files=True)
+    assert led["mode"] == "all"
+    assert led["over_cap"] == [f"local:r:.claude/rules/f{i:02}.md" for i in range(40, 45)]
+    assert "over the cap of 40" in ledger_files(cfg)[1].read_text()
+
+
+def test_load_ledger_corrupt_returns_none(tmp_path):
+    cfg = make_cfg(reports_dir=tmp_path / "rep")
+    assert rules_drift.load_ledger(cfg) is None
+    js = ledger_files(cfg)[0]
+    js.parent.mkdir(parents=True)
+    for text in ("{not json", '{"version": 2}', "[]"):
+        js.write_text(text)
+        assert rules_drift.load_ledger(cfg) is None
+
+
+def test_finding_lookup_by_fingerprint(tmp_path):
+    repo = mkrepo(tmp_path)
+    cfg = make_cfg(repos=[repo])
+    led = rules_drift.record(cfg, results(claim(repo / "CLAUDE.md", 3, "false", "path"),
+                                          claim(repo / "CLAUDE.md", 3, "unclear", "command")), D1)
+    by_kind = {f["kind"]: f for f in led["findings"]}
+    for kind, row in by_kind.items():
+        assert rules_drift.finding(cfg, row["fingerprint"])["kind"] == kind
+    assert by_kind["path"]["fingerprint"] != by_kind["command"]["fingerprint"]
+    assert rules_drift.finding(cfg, "drift|none") is None
+
+
+def _input(tmp_path, data, name="in.json"):
+    p = tmp_path / name
+    p.write_text(data if isinstance(data, str) else json.dumps(data))
+    return str(p)
+
+
+@pytest.fixture
+def cli(monkeypatch):
+    def run(cfg, *argv):
+        monkeypatch.setattr(rules_drift, "_load_cfg", lambda path=None: cfg)
+        return rules_drift.main(list(argv))
+    return run
+
+
+def test_cli_failure_prints_one_line_no_traceback(tmp_path, cli, capsys, monkeypatch):
+    repo = mkrepo(tmp_path)
+    cfg = make_cfg(repos=[repo])
+    good = _input(tmp_path, results(claim(repo / "CLAUDE.md")))
+    monkeypatch.setattr(rules_drift, "record", lambda *a, **k: (_ for _ in ()).throw(OSError("private detail")))
+    assert cli(cfg, "record", "--input", good) == 2
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and "Traceback" not in err and "private" not in err and "failed" in err
+    monkeypatch.undo()
+    bad = _input(tmp_path, results(claim(repo / "CLAUDE.md", 99)), "bad.json")
+    assert cli(cfg, "record", "--input", bad) == 2
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and "Traceback" not in err and "refused" in err
+
+
+def test_cli_errors_are_fixed_text(tmp_path, cli, capsys):
+    repo = mkrepo(tmp_path)
+    cfg = make_cfg(repos=[repo])
+    assert cli(cfg, "record", "--input", _input(tmp_path, results(claim("/etc/hosts")))) == 2
+    err = capsys.readouterr().err
+    assert "/etc/hosts" not in err and err.startswith("rules_drift record: refused (")
+
+
+def test_cli_scope_sanitizes_printed_paths(tmp_path, cli, capsys):
+    repo = init_repo(tmp_path / "r")
+    write(repo / "skills" / "bad\nname\x07" / "SKILL.md")
+    assert cli(make_cfg(repos=[repo]), "scope") == 0
+    out = json.loads(capsys.readouterr().out)
+    assert len(out["files"]) == 1
+    for value in (out["files"][0]["path"], out["files"][0]["root"], *out["roots"], *out["notes"]):
+        assert not any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in value)
+
+
+def test_cli_record_prints_counts_and_one_top_line(tmp_path, cli, capsys):
+    repo = mkrepo(tmp_path)
+    cfg = make_cfg(repos=[repo])
+    data = results(claim(repo / "CLAUDE.md"), claim(repo / "CLAUDE.md", 4, "unclear"),
+                   claim(repo / "CLAUDE.md", 3, "true"))
+    assert cli(cfg, "record", "--input", _input(tmp_path, data)) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == f"LEDGER: {ledger_files(cfg)[1]}"
+    assert lines[1] == "checked=1 false=1 unclear=1 true=1 over_cap=0"
+    assert lines[2] == f"TOP: {repo / 'CLAUDE.md'}:3 path no longer matches src/a.py:1"
+    assert len(lines) == 3 and not any("Use" in ln for ln in lines)
+
+
+def test_cli_record_reads_input_file_not_stdin(tmp_path, cli, capsys, monkeypatch):
+    import io
+    repo = mkrepo(tmp_path)
+    cfg = make_cfg(repos=[repo])
+    monkeypatch.setattr("sys.stdin", io.StringIO("junk"))
+    assert cli(cfg, "record", "--input", str(tmp_path / "missing.json")) == 2
+    assert cli(cfg, "record", "--input", _input(tmp_path, "{not json")) == 2
+    assert cli(cfg, "record", "--input", _input(tmp_path, results(), "ok.json")) == 0
+    assert capsys.readouterr().out.startswith("LEDGER:")
+
+
+def test_cli_scope_prints_files_roots_and_notes(tmp_path, cli, capsys):
+    repo = mkrepo(tmp_path)
+    write(repo / "AGENTS.md", "a" * (rules_drift.MAX_FILE + 1))
+    cfg = make_cfg(repos=[repo])
+    assert cli(cfg, "scope") == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["mode"] == "week" and out["over_cap"] == []
+    assert out["files"] == [{"path": str(repo / "CLAUDE.md"), "group": "rules", "root": str(repo),
+                             "size": len(RULES)}]
+    assert out["roots"] == [str(repo.resolve())]
+    assert out["notes"] == ["AGENTS.md is over 256 KB; skipped"]
+
+
+def test_cli_scope_all_flag_sets_mode(tmp_path, cli, capsys):
+    repo = mkrepo(tmp_path)
+    cfg = make_cfg(repos=[repo])
+    rules_drift.record(cfg, results(checked=[repo / "CLAUDE.md"]), date.today())
+    assert cli(cfg, "scope") == 0
+    assert json.loads(capsys.readouterr().out)["files"] == []
+    assert cli(cfg, "scope", "--all") == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["mode"] == "all" and len(out["files"]) == 1
