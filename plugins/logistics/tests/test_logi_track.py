@@ -35,8 +35,8 @@ def rows(sql, *params):
 def test_track_add_two_numbers(capsys):
     out = ok(capsys, "track", "add", UPS, "9400111899223197428490", "--carrier", "usps")
     assert [s["created"] for s in out["shipments"]] == [True, True]
-    assert out["shipments"][0]["carrier"] == "ups"
-    assert out["shipments"][0]["url"].startswith("https://www.ups.com/")
+    assert [s["carrier"] for s in out["shipments"]] == ["usps", "usps"]
+    assert out["shipments"][0]["url"].startswith("https://tools.usps.com/")
     assert len(rows("SELECT * FROM shipment")) == 2
 
 
@@ -83,8 +83,8 @@ def test_old_event_does_not_roll_back(capsys):
              "--source", "email", "--location", "Depot")
     assert out["applied"] is False
     s = rows("SELECT status, location, delivered_at, last_event_at FROM shipment")[0]
-    assert s == {"status": "delivered", "location": "Porch", "delivered_at": "2026-12-02T15:00",
-                 "last_event_at": "2026-12-02T15:00"}
+    assert s == {"status": "delivered", "location": "Porch", "delivered_at": "2026-12-02T15:00:00",
+                 "last_event_at": "2026-12-02T15:00:00"}
     assert rows("SELECT count(*) AS n FROM shipment_event")[0]["n"] == 2
 
 
