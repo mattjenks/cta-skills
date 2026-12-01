@@ -49,8 +49,12 @@ new dry run and a new yes.
 ## 4. The run
 
 Run the same command with every other argument unchanged, `--approved <nonce>` in place of `--dry-run`,
-the nonce exactly as printed. Run it once; it takes minutes. Report the `RESULTS:` folder `D` and the
-per-run lines.
+the nonce exactly as printed. Start it with the Bash tool's `run_in_background`: a real run can last up to
+about 40 minutes, far past a foreground command's limit. Wait for the completion notice and do not poll.
+Then report the `RESULTS:` folder `D` and the per-run lines from its output.
+
+- Never re-run it after a timeout, a kill or a lost notice: the nonce is spent and a rerun would be a
+  second experiment. Report the newest run folder under `<reports_dir>/ablate/` and stop.
 
 - Exit 2 (a mismatch, an old plan, a changed argument, a refusal): run the dry run again and ask for a
   new yes. Never edit or reuse a nonce.

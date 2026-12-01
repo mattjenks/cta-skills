@@ -485,6 +485,15 @@ def test_ablate_nonce_never_reused():
     has("ablate", r"exactly as\s+printed", r"never edit or reuse", r"dry run again")
 
 
+def test_ablate_real_run_is_background_and_never_rerun():
+    body = text("ablate")
+    step = body[body.index("## 4."):body.index("## 5.")]
+    assert re.search(r"run_in_background", step)
+    assert re.search(r"completion notice", step, re.I)
+    assert re.search(r"never re-?run[^.]*(timeout|kill)", step, re.I)
+    assert re.search(r"run folder", step, re.I)
+
+
 def test_ablate_has_no_test_command():
     body = text("ablate")
     assert "--test-command" not in body and "--allow-tests" not in body
