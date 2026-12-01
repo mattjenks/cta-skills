@@ -91,7 +91,8 @@ Then run:
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/diagnose.py" report <session id> --input report-input.json
 ```
 
-It deletes `slices/` once `report.md` is written and prints `REPORT:`, `kept=N dropped=N` and `SLICES:`. Read
+It deletes `slices/`, the `analyst-*.json` replies, `slices-plan.json` and `report-input.json` once `report.md`
+is written, and prints `REPORT:`, `kept=N dropped=N`, `SLICES:` and `CLEANED:`. Read
 `report.md` at the `REPORT:` path, show it with the `kept` and `dropped` counts, and end the run. A refusal
 (exit 2) is reported as printed; do not repair the JSON by hand.
 

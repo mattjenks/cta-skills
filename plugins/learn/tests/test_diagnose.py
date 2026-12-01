@@ -1512,9 +1512,11 @@ def test_report_cli_prints_counts(personal, root, tmp_path, monkeypatch, capsys)
         finding("A", f"{p.name}:1"), finding("B")]))
     assert diagnose.main(["report", SID, "--input", "report-input.json"]) == 0
     assert capsys.readouterr().out.splitlines() == [
-        f"REPORT: {d / 'report.md'}", "kept=1 dropped=1", "SLICES: removed"]
+        f"REPORT: {d / 'report.md'}", "kept=1 dropped=1", "SLICES: removed",
+        "CLEANED: analyst files and inputs"]
+    put(d, "report-input.json", report_input())
     assert diagnose.main(["report", SID, "--input", "report-input.json"]) == 0
-    assert capsys.readouterr().out.splitlines()[-1] == "SLICES: none"
+    assert capsys.readouterr().out.splitlines()[-2] == "SLICES: none"
     assert diagnose.main(["report", SID, "--input", "../x.json"]) == 2
     cap = capsys.readouterr()
     assert cap.out == "" and cap.err.startswith("diagnose report: ")
@@ -1538,3 +1540,17 @@ def test_slice_clears_old_slices(personal, root, tmp_path, monkeypatch):
     written = diagnose.slice_plan(cfg, SID, "slices-plan.json")
     assert sorted(x.name for x in (d / "slices").iterdir()) == [x.name for x in written]
     assert not (d / "slices" / "old.txt").exists()
+
+
+def test_report_removes_analyst_and_input_files(personal, root, tmp_path, monkeypatch, capsys):
+    cfg, p, d = _rep_env(personal, root, tmp_path, monkeypatch)
+    put(d, "report-input.json", report_input())
+    put(d, "slices-plan.json", one())
+    put(d, "analyst-cost-time.json", analyst("cost-time", [finding("A", f"{p.name}:1")]))
+    put(d, "analyst-stumbles.json", analyst("stumbles", []))
+    assert diagnose.main(["report", SID, "--input", "report-input.json"]) == 0
+    assert "CLEANED: analyst files and inputs" in capsys.readouterr().out.splitlines()
+    assert {"index.tsv", "report.md", "summary.json"} <= {x.name for x in d.iterdir()}
+    left = {x.name for x in d.iterdir()}
+    assert not any(n.startswith("analyst-") for n in left)
+    assert "report-input.json" not in left and "slices-plan.json" not in left

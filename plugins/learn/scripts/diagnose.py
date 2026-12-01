@@ -29,7 +29,8 @@ control-character-free copies of the planned line ranges to `slices/<name>.txt`;
 
 `report` validates `report-input.json` and the `analyst-<dimension>.json` files, keeps only findings
 with a valid citation, writes `report.md` (numbers only from `summary.json` and `telemetry.json`),
-deletes `slices/`, and prints `REPORT: <path>`, `kept=N dropped=N` and `SLICES: removed|none`.
+deletes `slices/`, the `analyst-*.json` replies, `slices-plan.json` and `report-input.json`, and prints
+`REPORT: <path>`, `kept=N dropped=N`, `SLICES: removed|none` and `CLEANED: analyst files and inputs`.
 """
 
 from __future__ import annotations
@@ -897,6 +898,13 @@ def _numbers(summary: dict, tel: dict | None) -> list[str]:
     return ["| Metric | Value |", "| --- | --- |", *[f"| {k} | {v} |" for k, v in rows]]
 
 
+def _remove_inputs(folder: Path) -> None:
+    """Delete the analyst replies and the plan and input files; links are unlinked, never followed."""
+    for p in [*folder.glob("analyst-*.json"), folder / "slices-plan.json", folder / "report-input.json"]:
+        if p.is_symlink() or p.is_file():
+            p.unlink()
+
+
 def build_report(cfg, session_id: str, input_name: str,
                  projects_root: Path | None = None) -> tuple[Path, int, int]:
     """Render report.md from the index files and the validated analyst files; (path, kept, dropped)."""
@@ -949,6 +957,7 @@ def build_report(cfg, session_id: str, input_name: str,
         make_private_dir(folder)
         report = folder / "report.md"
         write_private(report, "\n".join(out))
+        _remove_inputs(folder)
         return report, kept, dropped
     finally:
         remove_slices(folder)
@@ -960,7 +969,8 @@ def _report(args) -> list[str]:
         if SESSION_ID.fullmatch(args.session_id) else False
     path, kept, dropped = build_report(cfg, args.session_id, args.input)
     return [f"REPORT: {path}", f"kept={kept} dropped={dropped}",
-            "SLICES: removed" if had_slices else "SLICES: none"]
+            "SLICES: removed" if had_slices else "SLICES: none",
+            "CLEANED: analyst files and inputs"]
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="diagnose.py", description=__doc__.splitlines()[0])

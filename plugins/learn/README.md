@@ -46,9 +46,9 @@ can run: `cost-time`, `repeated-work`, `stumbles`, `plan-adherence` (only with a
 `skill-timeline`. Each analyst is `learn:session-analyst`, which has Read, Grep and Glob only, no Bash and no
 write tools.
 
-Output goes to `<reports_dir>/diagnoses/<session-id>/`: `index.tsv`, `summary.json`, `telemetry.json`, the
-`analyst-<dimension>.json` replies, and `report.md`. Slices are raw excerpts, and the slices are deleted once the report is written: `report` removes the
-`slices/` folder after `report.md` exists. The folder is private: directories are 0o700 and files 0o600. The folder cannot
+Output goes to `<reports_dir>/diagnoses/<session-id>/`: `index.tsv`, `summary.json`, `telemetry.json` and
+`report.md`. Slices are raw excerpts, and the slices are deleted once the report is written: `report` removes the
+`slices/` folder, the `analyst-<dimension>.json` replies, `slices-plan.json` and `report-input.json`. The folder is private: directories are 0o700 and files 0o600. The folder cannot
 sit inside the KB or a repo: it is refused there, because slices copy raw bodies, secrets included.
 
 The diagnosis is attended, local only and read-only on `~/.claude/projects`; session files are never modified.
