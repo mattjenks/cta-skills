@@ -63,6 +63,27 @@ REFUSED = [
     "git config --remove-section core", "git config --rename-section core old",
     "git config include.path /tmp/a.cfg", "git config --add includeIf.gitdir:/x/.path /tmp/a.cfg",
     "echo x >> .git/config.worktree", "rm -r .git/cta", "echo '{}' > .git/cta/gate.json",
+    # --no-verify still refused wherever it could reach git as an argument or as code
+    "git commit '--no-verify' -m x", "git commit --no-\"\"verify -m x", "git commit -m x -- --no-verify",
+    "git commit -c -m --no-verify", "git commit -C HEAD -m x --no-verify",
+    "git commit --reuse -m --no-verify", "git commit -Sm --no-verify", "git commit -um --no-verify",
+    "git commit -m \"$(git commit --no-verify -m y)\"", "git commit -m \"x `git commit --no-verify`\"",
+    "F=--no-verify; git commit $F -m x", "git commit -m x && git commit --no-verify -m y",
+    "sh -c 'git commit -m \"x\" --no-verify'", "echo git commit --no-verify -m x | bash",
+    "cat <<'EOF' | bash\ngit commit --no-verify -m x\nEOF",
+    "bash <<'EOF'\ngit commit --no-verify -m x\nEOF",
+    "bash -c \"$(cat <<'EOF'\ngit commit --no-verify -m x\nEOF\n)\"",
+    "eval \"$(cat <<'EOF'\ngit commit --no-verify -m x\nEOF\n)\"",
+    "git commit $(cat <<'EOF'\n--no-verify\nEOF\n) -m x",
+    "git commit -c -m \"$(cat <<'EOF'\n--no-verify\nEOF\n)\"",
+    "cat \"x <<END\"\ngit commit --no-verify -m x\nEND",
+    "cat <<EOF\n$(git commit --no-verify -m x)\nEOF",
+    "bash < <(cat <<'EOF'\ngit commit --no-verify -m x\nEOF\n)",
+    "cat <<'EOF' > >(bash)\ngit commit --no-verify -m x\nEOF",
+    "tee >(bash) <<'EOF'\ngit commit --no-verify -m x\nEOF",
+    "git -c alias.x='!git commit --no-verify' x -F - <<'EOF'\nmsg\nEOF",
+    "cat <<'EOF'\nmsg\nEOF\ngit commit --no-verify -m x",
+    "git commit -m 'unbalanced --no-verify",  # cannot be parsed: matched strictly
 ]
 
 
@@ -81,6 +102,16 @@ ALLOWED = [
     "git commit -m x -S", "git commit -mnote", "git log -n 5", "git status", "cat .cta/gate.json",
     "cat .cta/active-build", "git -c user.name=Ada commit -m x", "ls .cta", "git add . && git commit -m x",
     "git config user.name Ada", "echo hi > notes.txt", "git commit -m \"$(cat <<'EOF'\nfeat: x\nEOF\n)\"",
+    # --no-verify named as data: in a commit message, or in a heredoc written to a file
+    "git commit -m \"docs: record why the gate was skipped with --no-verify\"",
+    "git commit -m 'skip: --no-verify was used once' -m 'second paragraph'",
+    "git commit --message=\"mention --no-verify\"", "git commit --message \"mention --no-verify\"",
+    "git commit -am \"mention --no-verify\"", "git -C . commit -m \"mention --no-verify\"",
+    "git commit -m \"$(cat <<'EOF'\nfix: explain --no-verify\n\n1) don't use it (ever\nEOF\n)\"",
+    "cat > notes.md <<'EOF'\nThe gate refuses --no-verify.\nEOF",
+    "cat <<EOF > notes.md\nplain --no-verify text\nEOF",
+    "tee notes.md <<'EOF'\n--no-verify\nEOF",
+    "git commit -F - <<'EOF'\nfix: about --no-verify\nEOF",
 ]
 
 
