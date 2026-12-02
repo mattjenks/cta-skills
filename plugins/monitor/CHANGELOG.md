@@ -1,3 +1,22 @@
+# Changelog
+
+## [0.2.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.1.0...monitor-v0.2.0) (2026-12-02)
+
+
+### Features
+
+* **monitor:** digest controller renders collectors and delivers ([a3c8406](https://github.com/mattjenks/cta-skills/commit/a3c8406916b58c0fa0d392882658f58cff232f5b))
+* **monitor:** releases collector and watch list ([a605672](https://github.com/mattjenks/cta-skills/commit/a6056720d9dbb0be8e8dc815ddd0d0c5ec953273))
+* **monitor:** task 6 schedule skill owns the digest tasks ([c97ee75](https://github.com/mattjenks/cta-skills/commit/c97ee750a90c3dab611c24c0efbd8e67519099ff))
+
+
+### Bug Fixes
+
+* **monitor:** digest carries on when releases check fails ([3998cf4](https://github.com/mattjenks/cta-skills/commit/3998cf4c2bf5b020400a01927eab043770746ee2))
+* **monitor:** keep a collector's own errors when its body is malformed ([b0239ea](https://github.com/mattjenks/cta-skills/commit/b0239ea8420e3b5c8bdb25a8a5f00b389ca9b33d))
+* **monitor:** list a failed repo once and drop the redundant ok-false line ([727cd72](https://github.com/mattjenks/cta-skills/commit/727cd72ae802e45450adfed60b0fc874f12472c2))
+* **monitor:** task 6 keep the digest prompt free of subagent wording ([0299d2f](https://github.com/mattjenks/cta-skills/commit/0299d2fd67855a678d65c2311072c97c622e84a3))
+
 ## 0.1.0 — monitor
 
 - Plugin scaffold, the releases collector and the watch list.
