@@ -1,7 +1,8 @@
 # monitor
 
-Watches the GitHub repos you list and reports releases that are new since the last check. It reads public release
-data only; it never sends, notifies or schedules anything. The CTA digest runs it and delivers the result.
+Watches the GitHub repos you list and reports releases that are new since the last check, and builds the CTA digest
+(packages, new releases and problems) twice a day. The collectors read data only and never send, notify or schedule
+anything; `monitor:digest` sends only through `core:deliver`, to the owner address.
 
 ## Install
 
@@ -32,6 +33,8 @@ asks you to edit the file by hand. An entry that is not `owner/repo` is refused 
 | Skill | What it does |
 |---|---|
 | `monitor:releases` | Reports new releases for the watch list as collector JSON, and adds repos to the list. |
+| `monitor:digest` | Collects mail scan, package board and releases, then sends one email through `core:deliver`. |
+| `monitor:schedule` | Sets up the two daily digest tasks (06:00 and 12:45) as Claude desktop scheduled tasks. |
 
 ## State
 

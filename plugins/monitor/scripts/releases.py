@@ -55,7 +55,9 @@ def fetch(url: str) -> list[dict]:
         raise ValueError("refusing a url outside api.github.com")
     request = urllib.request.Request(url, headers={
         "Accept": "application/vnd.github+json", "User-Agent": "cta-monitor"})
-    opener = urllib.request.build_opener(urllib.request.HTTPSHandler)  # https only: no file: or ftp: scheme
+    # build_opener keeps its default handlers, so a redirect could still reach http or ftp; only the first URL is
+    # pinned to https://api.github.com by the check above.
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler)
     with opener.open(request, timeout=15) as response:
         data = json.load(response)
     if not isinstance(data, list):

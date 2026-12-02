@@ -2,7 +2,7 @@
   "name": "monitor",
   "displayName": "CTA Monitor",
   "version": "0.1.0",
-  "description": "Chief Technology Assistant monitor stage: watch GitHub repos for new releases and report only what is new.",
+  "description": "Chief Technology Assistant monitor stage: watch GitHub repos for new releases, and build and schedule the twice-daily CTA digest.",
   "author": {
     "name": "Matt Jenks",
     "url": "https://github.com/mattjenks"
