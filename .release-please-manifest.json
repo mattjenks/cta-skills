@@ -4,6 +4,6 @@
   "plugins/learn": "0.9.1",
   "plugins/inventory": "0.2.0",
   "plugins/plan": "0.2.0",
-  "plugins/logistics": "1.0.0",
+  "plugins/logistics": "1.0.1",
   "plugins/monitor": "0.2.0"
 }
