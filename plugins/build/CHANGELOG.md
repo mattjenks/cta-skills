@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.4.0](https://github.com/mattjenks/cta-skills/compare/build-v1.3.0...build-v1.4.0) (2026-12-02)
+
+
+### Features
+
+* **build:** a reviewer approves the plan; one gaps list in the design ([13fddc4](https://github.com/mattjenks/cta-skills/commit/13fddc4099912eba6aa48ce3882e34078bfd1de7))
+* **build:** build documents live in the build folder; PR gaps come from the design ([b134162](https://github.com/mattjenks/cta-skills/commit/b13416206727dfd47cf86720a30cfe2714fee8d2))
+* **build:** design takes an approved PRD and skips the stop for small changes ([d8587fc](https://github.com/mattjenks/cta-skills/commit/d8587fc5e69076cdae48f0ba3f0e88c546d298ad))
+* **build:** the build loop takes an approved PRD (stage 4, chunk 3) ([8f410ea](https://github.com/mattjenks/cta-skills/commit/8f410ea5cf6c8f94d5f849fe6acc311943926ddb))
+* **build:** the loop stops only where F51 and F52 leave a stop; issue builds update prd.md under F55 ([f72cb8f](https://github.com/mattjenks/cta-skills/commit/f72cb8f283aee8c8d59fb89fa80dadef9cedf42c))
+
+
+### Bug Fixes
+
+* **build:** design allows the issue build's F55 prd.md edit ([ec59e3a](https://github.com/mattjenks/cta-skills/commit/ec59e3ac15a29b466fcd0aa3efdc684d6039aced))
+* **build:** final-review fixes - older-build fallback in pr and plan, guard rule in design ([4852f6b](https://github.com/mattjenks/cta-skills/commit/4852f6b5d455bca5688635e63f7a457a64f6d79e))
+* **build:** make the fix-issue loop-handoff test match across lines ([09179d0](https://github.com/mattjenks/cta-skills/commit/09179d01d22de33e3195b72c61e8cf1f9e97b0cf))
+* **build:** retro reads only the build folder, with the older-build fallback ([c6563cd](https://github.com/mattjenks/cta-skills/commit/c6563cda599a0ae6ab7b1c71976008dc606e2e3a))
+* **build:** tidy a doubled phrase in the plan skill ([088aa91](https://github.com/mattjenks/cta-skills/commit/088aa91a097d73d6dbec8006b85830eba7169558))
+
 ## [1.3.0](https://github.com/mattjenks/cta-skills/compare/build-v1.2.0...build-v1.3.0) (2026-12-01)
 
 

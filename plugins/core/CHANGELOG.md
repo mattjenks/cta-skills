@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.0](https://github.com/mattjenks/cta-skills/compare/core-v0.5.1...core-v0.6.0) (2026-12-02)
+
+
+### Features
+
+* **build:** build documents live in the build folder; PR gaps come from the design ([b134162](https://github.com/mattjenks/cta-skills/commit/b13416206727dfd47cf86720a30cfe2714fee8d2))
+* **build:** the build loop takes an approved PRD (stage 4, chunk 3) ([8f410ea](https://github.com/mattjenks/cta-skills/commit/8f410ea5cf6c8f94d5f849fe6acc311943926ddb))
+
 ## [0.5.1](https://github.com/mattjenks/cta-skills/compare/core-v0.5.0...core-v0.5.1) (2026-11-23)
 
 
