@@ -183,3 +183,43 @@ def test_watch_add_odd_shape_exits_2(body, tmp_path, capsys):
     assert releases.main(["watch", "add", "acme/widget", "--config", str(config)]) == 2
     assert "edit [monitor] watch by hand" in capsys.readouterr().err
     assert config.read_text() == body
+
+
+class FakeOpener:
+    def __init__(self, body):
+        self.body = body
+        self.calls = []
+
+    def open(self, request, timeout=None):
+        import io
+        self.calls.append((request, timeout))
+        return io.BytesIO(self.body)
+
+
+def fake_opener(monkeypatch, body=b"[]"):
+    opener = FakeOpener(body)
+    monkeypatch.setattr(releases.urllib.request, "build_opener", lambda *handlers: opener)
+    return opener
+
+
+def test_fetch_sends_headers_and_timeout(monkeypatch):
+    opener = fake_opener(monkeypatch)
+    assert releases.fetch("https://api.github.com/repos/acme/widget/releases?per_page=30") == []
+    (request, timeout), = opener.calls
+    assert request.get_header("Accept") == "application/vnd.github+json"
+    assert request.get_header("User-agent") == "cta-monitor"
+    assert timeout == 15
+
+
+def test_fetch_refuses_foreign_url_before_any_request(monkeypatch):
+    opener = fake_opener(monkeypatch)
+    for url in ("https://evil.example/x", "http://api.github.com/repos/a/b", "file:///etc/passwd"):
+        with pytest.raises(ValueError):
+            releases.fetch(url)
+    assert opener.calls == []
+
+
+def test_fetch_rejects_non_list_reply(monkeypatch):
+    fake_opener(monkeypatch, b'{"message": "rate limited"}')
+    with pytest.raises(ValueError):
+        releases.fetch("https://api.github.com/repos/acme/widget/releases?per_page=30")
