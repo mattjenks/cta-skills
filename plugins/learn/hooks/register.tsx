@@ -93,7 +93,7 @@ async function sources($: any): Promise<Sources | undefined> {
   if (!home) return undefined
   const config = (await readText($, `${home}/.config/cta/config.toml`)) ?? ''
   const reportsDir = parseReportsDir(config, home)
-  return { reports: `${reportsDir}/reports`, decisions: `${reportsDir}/decisions.jsonl` }
+  return { reports: `${reportsDir}/reports`, decisions: `${reportsDir}/verdicts.jsonl` }
 }
 
 // S8: each date is checked before it is listed or used in a path.

@@ -14,7 +14,7 @@ Exit 0 done (or already decided: the existing row is printed); 1 a tool failed; 
 (malformed or unknown ID, reject without a reason, a rot item that cannot take the decision); 3 no
 repo to file in; 4 the issue failed the secret scan.
 
-Every decision is appended to the local `decisions.jsonl` in `[learn] reports_dir`; no git, worktree
+Every decision is appended to the local `verdicts.jsonl` in `[learn] reports_dir`; no git, worktree
 or pull request is involved. The reason is read from stdin only, so it never passes through a shell
 argument.
 """
@@ -425,6 +425,7 @@ def decide(cfg: LearnConfig, rec_id: str, decision: Literal["accept", "defer", "
     reason = reason.strip() if reason is not None else None
     if decision == "reject" and not reason:
         raise DecideError(2, "reject needs a reason")
+    learn_config.migrate_names(cfg)
     existing = _find_row(cfg, rec_id)
     if existing is not None:
         return existing

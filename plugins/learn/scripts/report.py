@@ -9,7 +9,7 @@ One `Report` object, three views. Every external string passes through one escap
 never as zero.
 
 Reports are written to the local folder (`[learn] reports_dir`, default `~/.local/share/cta/learn`),
-not to the knowledge base; `decisions.jsonl` is read from the same folder.
+not to the knowledge base; `verdicts.jsonl` is read from the same folder.
 """
 
 from __future__ import annotations
@@ -335,11 +335,12 @@ def main(argv: list[str] | None = None) -> int:
     reports = _reports_dir(cfg)
 
     if args.cmd == "draft":
+        learn_config.migrate_names(cfg)
         r, over = _build(cfg, when)
         reports.mkdir(parents=True, exist_ok=True)
         out = reports / f"{r.date}.json"
         out.write_text(to_json(r))
-        _backlog(reports.parent / "backlog.md", r.date, over)
+        _overflow(learn_config.overflow_path(cfg), r.date, over)
         print(out)
         return 0
 
@@ -558,7 +559,7 @@ def _builds(cfg, week: Week) -> dict:
     return result
 
 
-def _backlog(path: Path, day: str, over: list[Candidate]) -> None:
+def _overflow(path: Path, day: str, over: list[Candidate]) -> None:
     """Append candidates past the cap, once each: a recurring one is not re-added weekly."""
     if not over:
         return

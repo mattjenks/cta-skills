@@ -488,20 +488,20 @@ def test_decisions_dest_is_in_learn_folder_beside_backup_dir(dirs, monkeypatch, 
     src, _ = dirs
     local = tmp_path / "local" / "reports"
     local.mkdir(parents=True)
-    (tmp_path / "local" / "decisions.jsonl").write_text('{"a":1}\n')
+    (tmp_path / "local" / "verdicts.jsonl").write_text('{"a":1}\n')
     monkeypatch.setattr(backup_mod, "local_reports_dir", lambda: local)
     monkeypatch.setattr(backup_mod, "configured_dest", lambda: tmp_path / "CTA" / "telemetry")
     monkeypatch.setattr(backup_mod, "ARCHIVE", src)
     assert backup_mod.main(["--day", "2026-03-10"], run=FakeRun()) == 0
-    assert (tmp_path / "CTA" / "learn" / "decisions.jsonl").read_text() == '{"a":1}\n'
+    assert (tmp_path / "CTA" / "learn" / "verdicts.jsonl").read_text() == '{"a":1}\n'
 
 
 def test_shorter_local_decision_log_is_reported_and_backup_kept(dirs, monkeypatch, tmp_path, capsys):
     src, _ = dirs
     local = tmp_path / "local" / "reports"
     local.mkdir(parents=True)
-    (tmp_path / "local" / "decisions.jsonl").write_text('{"n":0}\n')
-    kept = tmp_path / "CTA" / "learn" / "decisions.jsonl"
+    (tmp_path / "local" / "verdicts.jsonl").write_text('{"n":0}\n')
+    kept = tmp_path / "CTA" / "learn" / "verdicts.jsonl"
     kept.parent.mkdir(parents=True)
     full = "".join(f'{{"n":{i}}}\n' for i in range(5))
     kept.write_text(full)
@@ -671,3 +671,15 @@ def test_local_inventory_db_follows_rules(monkeypatch, tmp_path):
     assert backup_mod.local_inventory_db() == tmp_path / "cfg" / "inventory.db"
     cfg.write_text('[inventory]\ndir = "rel/../x"\n')
     assert backup_mod.local_inventory_db() == backup_mod.Path.home() / ".local/share/cta/inventory/inventory.db"
+
+
+def test_old_named_decision_log_is_backed_up_as_verdicts(dirs, monkeypatch, tmp_path):
+    src, _ = dirs
+    local = tmp_path / "local" / "reports"
+    local.mkdir(parents=True)
+    (tmp_path / "local" / "decisions.jsonl").write_text('{"old":1}\n')
+    monkeypatch.setattr(backup_mod, "local_reports_dir", lambda: local)
+    monkeypatch.setattr(backup_mod, "configured_dest", lambda: tmp_path / "CTA" / "telemetry")
+    monkeypatch.setattr(backup_mod, "ARCHIVE", src)
+    assert backup_mod.main(["--day", "2026-03-10"], run=FakeRun()) == 0
+    assert (tmp_path / "CTA" / "learn" / "verdicts.jsonl").read_text() == '{"old":1}\n'

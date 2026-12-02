@@ -8,7 +8,8 @@ Copies rotated archive files (mtime date <= day) not yet at the destination, plu
 snapshot of the live otel.jsonl (`otel-live-<day>.jsonl`, replaced on same-day re-run).
 Every copy goes to a temp file, is verified by size and SHA-256, then renamed into place.
 Then it mirrors the 5 newest learn reports to `<backup_dir>/../learn/reports` and copies the
-decision log to `<backup_dir>/../learn/decisions.jsonl` (never over a longer backup).
+verdict log (`verdicts.jsonl`, or `decisions.jsonl` before learn renames it) to
+`<backup_dir>/../learn/verdicts.jsonl` (never over a longer backup).
 The source is never modified or deleted. After a successful run only the newest
 LIVE_KEEP live snapshots (by date) are kept at the destination; rotated copies are never pruned.
 Last, it copies the inventory database (`<[inventory] dir>/inventory.db`) with SQLite's online
@@ -333,9 +334,12 @@ def _run_backup(day: date | None) -> str | None:
             print(f"backed up {r} report file(s) to {reports_dest}")
     except Exception as exc:
         reasons.append(f"reports backup failed: {type(exc).__name__}: {exc}")
-    decisions_dest = dest.parent / "learn" / "decisions.jsonl"
+    decisions_dest = dest.parent / "learn" / "verdicts.jsonl"
     try:  # likewise: a decision-log failure never stops the telemetry or reports copies
-        decisions_src = local_reports_dir().parent / "decisions.jsonl"
+        local = local_reports_dir().parent
+        decisions_src = local / "verdicts.jsonl"
+        if not decisions_src.exists() and (local / "decisions.jsonl").exists():
+            decisions_src = local / "decisions.jsonl"  # learn has not renamed it yet
         if decisions_shorter(decisions_src, decisions_dest):
             reasons.append(f"local decision log is shorter than the backup; restore it "
                            f"({decisions_dest})")

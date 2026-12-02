@@ -127,7 +127,7 @@ def test_learn_dir_requires_kb():
 
 def test_decisions_path_is_in_reports_dir(tmp_path):
     cfg = LearnConfig(kb=None, reports_dir=tmp_path / "local")
-    assert decisions_path(cfg) == tmp_path / "local" / "decisions.jsonl"
+    assert decisions_path(cfg) == tmp_path / "local" / "verdicts.jsonl"
 
 
 def test_kb_audit_files_default(tmp_path):
@@ -172,3 +172,34 @@ def test_drift_ledger_paths(tmp_path):
     cfg = LearnConfig(kb=None, reports_dir=tmp_path / "local")
     assert learn_config.drift_ledger_paths(cfg) == (tmp_path / "local" / "rules-drift.json",
                                                     tmp_path / "local" / "rules-drift.md")
+
+
+def test_overflow_path_is_in_reports_dir(tmp_path):
+    cfg = LearnConfig(kb=None, reports_dir=tmp_path / "local")
+    assert learn_config.overflow_path(cfg) == tmp_path / "local" / "overflow.md"
+
+
+def test_migrate_names_moves_both_once(tmp_path):
+    cfg = LearnConfig(kb=None, reports_dir=tmp_path)
+    (tmp_path / "decisions.jsonl").write_text("a\n")
+    (tmp_path / "backlog.md").write_text("b\n")
+    assert learn_config.migrate_names(cfg) == ["verdicts.jsonl", "overflow.md"]
+    assert (tmp_path / "verdicts.jsonl").read_text() == "a\n"
+    assert (tmp_path / "overflow.md").read_text() == "b\n"
+    assert not (tmp_path / "decisions.jsonl").exists() and not (tmp_path / "backlog.md").exists()
+    assert learn_config.migrate_names(cfg) == []
+
+
+def test_migrate_names_never_overwrites(tmp_path):
+    cfg = LearnConfig(kb=None, reports_dir=tmp_path)
+    (tmp_path / "decisions.jsonl").write_text("old\n")
+    (tmp_path / "verdicts.jsonl").write_text("new\n")
+    assert learn_config.migrate_names(cfg) == []
+    assert (tmp_path / "verdicts.jsonl").read_text() == "new\n"
+    assert (tmp_path / "decisions.jsonl").read_text() == "old\n"
+
+
+def test_migrate_names_noop_when_neither_exists(tmp_path):
+    cfg = LearnConfig(kb=None, reports_dir=tmp_path)
+    assert learn_config.migrate_names(cfg) == []
+    assert list(tmp_path.iterdir()) == []

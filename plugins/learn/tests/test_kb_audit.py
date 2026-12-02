@@ -616,3 +616,14 @@ def test_cli_scope_lists_search_roots(tmp_path, capsys, monkeypatch):
     assert kb_audit.main(["scope"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["roots"] == [str(kb.resolve()), str(mine.resolve())]
+
+
+def test_record_honors_an_unrenamed_decision_log(tmp_path):
+    kb, mem, cfg, root = audit_setup(tmp_path)
+    fp = kb_audit.fingerprint("MEMORY.md", "tool uses v1")
+    cfg.reports_dir.mkdir(parents=True)
+    (cfg.reports_dir / "decisions.jsonl").write_text(
+        json.dumps({"decision": "reject", "fingerprint": fp}) + "\n")
+    led = kb_audit.record(cfg, {"claims": [claim(mem, status="unsupported", line=30)]}, TODAY, root)
+    assert led["findings"] == []
+    assert learn_config.decisions_path(cfg).exists()

@@ -33,7 +33,7 @@ def _eps(skill, drifted, total):
 
 
 def _decisions(tmp_path, *rows):
-    path = tmp_path / "decisions.jsonl"
+    path = tmp_path / "verdicts.jsonl"
     path.write_text("".join(json.dumps(r) + "\n" for r in rows))
     return path
 
@@ -88,7 +88,7 @@ def test_rejected_fingerprint_suppressed(tmp_path):
 
 def test_suppressed_tolerates_missing_and_bad_lines(tmp_path):
     assert candidates.suppressed(tmp_path / "absent.jsonl") == set()
-    path = tmp_path / "decisions.jsonl"
+    path = tmp_path / "verdicts.jsonl"
     path.write_text('not json\n[1]\n{"fingerprint": "a|b", "decision": "reject"}\n')
     assert candidates.suppressed(path) == {"a|b"}
 

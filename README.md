@@ -90,7 +90,7 @@ to = "you@example.com"
 | `kb` | unset | Your knowledge-base repo. The `learn` plugin writes reports and decisions under it. |
 | `[notify] min_turn_seconds` | `300` | Minimum turn length before a desktop notification; `0` notifies on every turn. |
 | `[telemetry] backup_dir` | unset | Destination of the nightly telemetry backup; the backup exits 1 while it is unset. |
-| `[learn] kb_dir` | `learn` | Folder under `kb` for reports, `decisions.jsonl` and `backlog.md`. Relative, no `..`. |
+| `[learn] kb_dir` | `learn` | Folder under `kb` for learn files. Reports, `verdicts.jsonl` and `overflow.md` live locally in `[learn] reports_dir` (default `~/.local/share/cta/learn`). Relative, no `..`. |
 | `[learn] exclude_organization_ids` | `[]` | Work organization IDs. Their events are dropped before ranking. Replaces the old `organization_ids` key, which is now ignored with a note. |
 | `[learn] exclude_owners` | `[]` | Marketplace repo owners whose skills are left out of the report. |
 | `[learn] fallback_repo` | unset | `owner/name` repo where `learn:decide` files an issue when the skill's own repo is not writable. |

@@ -186,6 +186,7 @@ def record(cfg, results: dict, today: date, projects_root: Path = PROJECTS_ROOT)
     by_path = {f.path.resolve(): f for f in in_scope}
     scope_paths = set(by_path)
     changed = {(cfg.kb / p).resolve() for p in branch_changed(cfg.kb)} if cfg.kb is not None else set()
+    learn_config.migrate_names(cfg)
     muted = candidates.suppressed(learn_config.decisions_path(cfg))
     counts = {f.path.resolve(): {"contradicted": 0, "unsupported": 0, "confirmed": 0}
               for f in in_scope}
