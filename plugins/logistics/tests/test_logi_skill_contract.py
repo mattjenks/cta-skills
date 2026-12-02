@@ -197,7 +197,9 @@ def test_browser_tabs_are_closed(skill):
     assert "tabs_close_mcp" in body
     heading = re.search(r"^## .*Close the tabs.*$", body, re.M)
     assert heading, f"{skill}: no 'Close the tabs' section"
-    section = " ".join(body[heading.start():].lower().split())
+    nxt = re.search(r"^## ", body[heading.end():], re.M)
+    end = heading.end() + nxt.start() if nxt else len(body)
+    section = " ".join(body[heading.start():end].lower().split())
     for phrase in ("never close a tab you did not open", "before the report or the collector json", "on every stop"):
         assert phrase in section, f"{skill}: missing {phrase!r}"
     report = re.search(r"^## .*(Report|Collector mode).*$", body, re.M)
@@ -205,3 +207,28 @@ def test_browser_tabs_are_closed(skill):
     whole = text(skill)
     for name in ("tabs_context_mcp", "tabs_create_mcp", "tabs_close_mcp", "tabId"):
         assert name in whole, f"{skill}: missing {name}"
+
+
+def _norm(s: str) -> str:
+    return " ".join(s.lower().split())
+
+
+def test_monitor_closes_tabs_before_render_and_collector():
+    body = (SKILLS / "monitor" / "SKILL.md").read_text()
+    sec3 = re.search(r"^## 3\..*?(?=^## )", body, re.M | re.S)
+    assert sec3, "no section 3"
+    s3 = _norm(sec3.group(0))
+    assert "close the tabs" in s3 and "render the board again" in s3
+    assert s3.index("close the tabs") < s3.index("render the board again")
+    coll = re.search(r"^## .*Collector mode.*?(?=^## )", body, re.M | re.S)
+    assert coll, "no collector section"
+    c = _norm(coll.group(0))
+    assert "close the tabs" in c and "--collector" in c
+    assert c.index("close the tabs") < c.index("--collector")
+
+
+def test_no_catch_all_tab_id_wording():
+    for path in SKILLS.rglob("*.md"):
+        if "evals" in path.parts:
+            continue
+        assert "any id a result report" not in _norm(path.read_text()), path
