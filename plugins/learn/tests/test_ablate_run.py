@@ -869,17 +869,23 @@ def test_post_run_git_uses_attr_source(env, monkeypatch):
     real = subprocess.run
 
     def spy(argv, *a, **kw):
-        calls.append(list(argv))
+        calls.append((list(argv), str(kw.get("cwd"))))
         return real(argv, *a, **kw)
 
     monkeypatch.setattr(subprocess, "run", spy)
-    run_dir = env.run(plan_over=ONE, **ONE)
-    first_agent = next(i for i, a in enumerate(calls) if a[0] != "git")
-    after = [a for a in calls[first_agent:] if a[0] == "git" and "worktree" not in a
-             and ("diff" in a or "add" in a)]
-    assert after
-    for a in after:
-        assert any(re.fullmatch(r"--attr-source=[0-9a-f]{40}", x) for x in a), a
+    env.run(plan_over=ONE, **ONE)
+    # arms run in parallel threads, so each worktree is checked against its own agent call
+    agents = {cwd: i for i, (a, cwd) in enumerate(calls) if a[0] != "git"}
+    assert agents
+    checked = 0
+    for wt, first_agent in agents.items():
+        after = [a for a, cwd in calls[first_agent:] if cwd == wt and a[0] == "git"
+                 and "worktree" not in a and ("diff" in a or "add" in a)]
+        assert after, wt
+        for a in after:
+            assert any(re.fullmatch(r"--attr-source=[0-9a-f]{40}", x) for x in a), a
+        checked += len(after)
+    assert checked
 
 
 def test_git_failure_after_nonce_is_refused_cleanly(env, monkeypatch, capsys):

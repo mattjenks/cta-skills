@@ -620,6 +620,28 @@ def test_skipped_binary_and_symlink_are_findings(tmp_path):
     assert run.argv("semgrep")[0][9:] == ["./ok.py"]
 
 
+@pytest.mark.parametrize("name", [
+    "deck.pptx", "memo.docx", "sheet.xlsx", "old.doc", "Budget.XLS", "slides.key",
+    "notes.odt", "photo.HEIC", "scan.tiff", "clip.mkv", "voice.m4a", "bundle.7z",
+    "font.eot", "part.stl", "plate.3mf", "scene.blend"])
+def test_known_document_and_media_types_are_info(tmp_path, name):
+    repo = make_repo(tmp_path / "r", {"README.md": "x\n"})
+    (repo / name).write_bytes(b"PK\x03\x04\x00\x01")
+    git(repo, "add", ".")
+    out = scan.fast_scan(repo, run=FakeRun({"semgrep": CLEAN, "gitleaks": gl("[]")}))
+    assert {f.rule: f for f in out}[f"scan.skipped-binary:{name}"].severity == "info"
+
+
+@pytest.mark.parametrize("name", ["tool.exe", "lib.dll", "lib.so", "lib.dylib", "setup.msi",
+                                  "app.dmg", "data.sqlite", "disk.iso"])
+def test_executables_images_and_databases_stay_high(tmp_path, name):
+    repo = make_repo(tmp_path / "r", {"README.md": "x\n"})
+    (repo / name).write_bytes(b"MZ\x00\x01")
+    git(repo, "add", ".")
+    out = scan.fast_scan(repo, run=FakeRun({"semgrep": CLEAN, "gitleaks": gl("[]")}))
+    assert {f.rule: f for f in out}[f"scan.skipped-binary:{name}"].severity == "high"
+
+
 def test_gitleaks_uses_bundled_config_and_flags_config_changes(tmp_path):
     repo = make_repo(tmp_path / "r", {"README.md": "x\n"})
     (repo / ".gitleaks.toml").write_text("[allowlist]\n")
