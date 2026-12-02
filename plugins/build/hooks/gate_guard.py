@@ -28,9 +28,15 @@ command is refused when its text contains:
   to the first letter that takes a value (`m F C c t u S`), so `-mnote` and `-uno` pass;
 - while a build is active (`.cta/active-build` exists): rm, mv or unlink together with
   `active-build`.
-False positives are accepted and expected: the text is matched wherever it appears, so a
-commit message or an echo that contains `--no-verify` or ` -n` after `git commit`, a
-`git push --no-verify`, `cat .git/config 2>/dev/null`, or `ls .git/hooks` are refused too.
+`--no-verify` is not matched inside data: a `git commit` message value (-m, --message, plain text
+or a `$(cat <<'EOF' ... EOF)` heredoc with a quoted delimiter), or the body of a top-level
+heredoc read by `cat`, `tee` or `git commit -F -` with no pipe or process substitution on its
+line (and a quoted delimiter, or no substitution in the body). Everything else is matched
+strictly, including any command the parser cannot follow, so a message written to a file and
+committed with `git commit -F <file>` (or `-F -` from a heredoc) records why a gate was skipped.
+Other false positives are accepted and expected: the text is matched wherever it appears, so an
+echo that contains `--no-verify`, ` -n` after `git commit`, a `git push --no-verify`,
+`cat .git/config 2>/dev/null`, or `ls .git/hooks` are refused too.
 
 Write / Edit / MultiEdit: refused for any `cta/gate.json` (the gate record in the git common
 dir) and any file under this plugin's git-hook directory (symlinks resolved), in any repository;
@@ -112,8 +118,6 @@ def _commit_short_n(text: str) -> bool:
 def _rules(text: str) -> list[tuple[str, str]]:
     """(rule, reason) for every refusal rule the text matches."""
     hits = []
-    if _NO_VERIFY.search(text):
-        hits.append(("any", "--no-verify skips the commit gate."))
     if _HOOKS_PATH.search(text):
         hits.append(("any", "changing core.hooksPath disables the commit gate."))
     if _GIT_CONFIG.search(text):
@@ -171,9 +175,242 @@ def _gated_dirs(texts: list[str], cwd: Path) -> list[Path]:
     return tops
 
 
+# --- data spans for the --no-verify rule -------------------------------------------------------
+# Only two kinds of text are treated as data, everything else is matched strictly:
+#  1. the message value of `git commit` (-m, -mVALUE, --message[=]VALUE), when it is plain text or
+#     exactly a `$(cat <<'DELIM' ... DELIM)` heredoc with a quoted delimiter;
+#  2. the body of a top-level heredoc read by `cat`, `tee` or `git commit -F -`, when nothing on
+#     its line pipes or process-substitutes, and its delimiter is quoted or its body runs no
+#     substitution.
+_HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|(\\?)([^\s;&|<>()'\"`$]+))")
+_GIT_COMMIT_STDIN = re.compile(r"^\s*git\s+commit\s(?:.*\s)?(?:-F|--file)(?:\s+|=)-(?:\s|$)")
+_MSG_BEFORE_SUB = re.compile(r"(?:^|\s)(?:-m\s*|--message=|--message\s+)\"$")
+_PLAIN = r"(?:[^$`\x00]|\$(?!\())*"
+_MSG_VALUE = re.compile(
+    _PLAIN + r"(?:\$\(\s*cat\s*<<-?\s*(['\"])[^'\"\n]+\1\n\x00\d+\x00\n?\)" + _PLAIN + r")?")
+_GIT_GLOBAL_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix",
+                     "--config-env"}
+_COMMIT_VALUE_LONG = ("message", "file", "reuse-message", "reedit-message", "template", "author",
+                      "date", "fixup", "squash", "trailer", "cleanup", "pathspec-from-file")
+_CODE = ("top", "sub", "proc", "paren", "bq")
+
+
+def _first_word(segment: str) -> str:
+    for w in segment.split():
+        if not re.match(r"[A-Za-z_]\w*=", w):
+            return os.path.basename(w.strip("'\""))
+    return ""
+
+
+def _mark_heredocs(text: str) -> tuple[str, dict[str, str]]:
+    """Drop data heredoc bodies; replace commit-message heredoc bodies with placeholders.
+
+    A small quote- and substitution-aware scan, so `<<` inside quotes is not a heredoc and a
+    heredoc's context (top level, `$(...)`, process substitution, subshell) is known.
+    """
+    stack: list[list] = [["top", 0, 0]]  # [kind, open position, segment start]
+    pending: list[dict] = []
+    edits: list[tuple[int, int, str | None]] = []  # (start, end, kind) kind: drop | msg | None
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        kind = stack[-1][0]
+        if kind == "sq":
+            if c == "'":
+                stack.pop()
+            i += 1
+            continue
+        if c == "\\":
+            i += 2
+            continue
+        if kind == "dq":
+            if c == '"':
+                stack.pop()
+            elif text.startswith("$(", i):
+                stack.append(["sub", i, i + 2])
+                i += 1
+            elif c == "`":
+                stack.append(["bq", i, i + 1])
+            i += 1
+            continue
+        # code context
+        if c == "'":
+            stack.append(["sq", i, 0])
+        elif c == '"':
+            stack.append(["dq", i, 0])
+        elif c == "`":
+            if kind == "bq":
+                stack.pop()
+            else:
+                stack.append(["bq", i, i + 1])
+        elif text.startswith("$(", i):
+            stack.append(["sub", i, i + 2])
+            i += 1
+        elif c in "<>" and text.startswith("(", i + 1):
+            for p in pending:
+                p["data"] = None
+            stack.append(["proc", i, i + 2])
+            i += 1
+        elif c == "(":
+            stack.append(["paren", i, i + 1])
+        elif c == ")":
+            if len(stack) > 1 and kind in ("sub", "proc", "paren"):
+                stack.pop()
+        elif c == "#" and (i == 0 or text[i - 1] in " \t\n;&|("):
+            end = text.find("\n", i)
+            i = n if end < 0 else end
+            continue
+        elif c in ";&|":
+            if c == "|":
+                for p in pending:
+                    p["data"] = None
+            stack[-1][2] = i + 1
+        elif text.startswith("<<", i) and not text.startswith("<<<", i):
+            m = _HEREDOC.match(text, i)
+            if m:
+                quoted = m.group(2) is not None or m.group(3) is not None or bool(m.group(4))
+                delim = next(g for g in (m.group(2), m.group(3), m.group(5)) if g is not None)
+                segment = text[stack[-1][2]:i]
+                line_end = text.find("\n", i)
+                rest = text[i:n if line_end < 0 else line_end]
+                consumer = _first_word(segment)
+                data = None
+                if re.search(r"[<>]\(", segment + rest):
+                    pass  # process substitution: the body may be run
+                elif kind == "top" and (consumer in ("cat", "tee")
+                                      or _GIT_COMMIT_STDIN.match(segment + rest)):
+                    data = "drop"
+                elif (kind == "sub" and consumer == "cat" and quoted
+                      and _MSG_BEFORE_SUB.search(text[:stack[-1][1]])):
+                    data = "msg"
+                pending.append({"dash": m.group(1) == "-", "delim": delim, "quoted": quoted,
+                                "data": data})
+                i = m.end()
+                continue
+            i += 2
+            continue
+        elif c == "\n":
+            stack[-1][2] = i + 1
+            j = i + 1
+            for p in pending:
+                start, found = j, False
+                while j <= n:
+                    end = text.find("\n", j)
+                    end = n if end < 0 else end
+                    line = text[j:end]
+                    if (line.lstrip("\t") if p["dash"] else line) == p["delim"]:
+                        found = True
+                        body = text[start:j]
+                        data = p["data"]
+                        if data == "drop" and not p["quoted"] and ("$(" in body or "`" in body):
+                            data = None
+                        edits.append((start, end, data))
+                        j = end + 1
+                        break
+                    j = end + 1
+                if not found:
+                    edits.append((start, n, None))
+                    j = n
+            pending = []
+            i = j
+            continue
+        i += 1
+    placeholders: dict[str, str] = {}
+    out = text
+    for k, (start, end, data) in enumerate(reversed(edits)):
+        if data == "drop":
+            out = out[:start] + out[end:]
+        elif data == "msg":
+            key = f"\x00{k}\x00"
+            placeholders[key] = out[start:end]
+            out = out[:start] + key + out[end:]
+    return out, placeholders
+
+
+def _message_words(words: list[str]) -> set[int]:
+    """Indexes of the words that are a `git commit` message value (data)."""
+    i = 0
+    while i < len(words) and re.match(r"[A-Za-z_]\w*=", words[i]):
+        i += 1
+    if i >= len(words) or os.path.basename(words[i]) != "git":
+        return set()
+    i += 1
+    while i < len(words) and words[i].startswith("-"):
+        i += 2 if words[i] in _GIT_GLOBAL_VALUE else 1
+    if i >= len(words) or words[i] != "commit":
+        return set()
+    drop: set[int] = set()
+    i += 1
+    while i < len(words):
+        w = words[i]
+        if w == "--":
+            break
+        if w.startswith("--"):
+            name, eq, value = w[2:].partition("=")
+            is_msg = name == "message" or (len(name) >= 3 and "message".startswith(name))
+            if eq:
+                if is_msg and _MSG_VALUE.fullmatch(value):
+                    drop.add(i)
+            elif name and any(o.startswith(name) for o in _COMMIT_VALUE_LONG):
+                if is_msg and i + 1 < len(words) and _MSG_VALUE.fullmatch(words[i + 1]):
+                    drop.add(i + 1)
+                i += 1
+        elif w.startswith("-") and len(w) > 1:
+            for k, letter in enumerate(w[1:], start=1):
+                if letter in "uS":  # optional value, attached only
+                    break
+                if letter in "mFCct":
+                    attached = w[k + 1:]
+                    if attached:
+                        if letter == "m" and _MSG_VALUE.fullmatch(attached):
+                            drop.add(i)
+                    else:
+                        if letter == "m" and i + 1 < len(words) and _MSG_VALUE.fullmatch(words[i + 1]):
+                            drop.add(i + 1)
+                        i += 1
+                    break
+        i += 1
+    return drop
+
+
+def _without_data(command: str) -> str:
+    """The command with commit-message values and data heredoc bodies taken out."""
+    text, placeholders = _mark_heredocs(shelltext.unify_newlines(command))
+    parts: list[str] = []
+    words: list[str] = []
+
+    def flush() -> None:
+        drop = _message_words(words)
+        parts.extend(w for k, w in enumerate(words) if k not in drop)
+        words.clear()
+
+    for kind, value in shelltext.lex(text):
+        if kind == "word":
+            words.append(value)
+        else:
+            flush()
+            parts.append(value)
+    flush()
+    out = " ".join(parts)
+    for key, original in placeholders.items():
+        out = out.replace(key, original)
+    return out
+
+
+def _no_verify(command: str) -> bool:
+    """--no-verify (or a prefix git accepts) anywhere outside the data spans `_without_data` drops."""
+    try:
+        text = _without_data(command)
+    except Exception:
+        text = command  # anything the parser cannot follow is matched strictly
+    return any(_NO_VERIFY.search(t) for t in shelltext.variants(text))
+
+
 def _bash(command: str, cwd: Path) -> str | None:
     texts = shelltext.variants(command)
     hits = [h for t in texts for h in _rules(t)]
+    if _no_verify(command):
+        hits.insert(0, ("any", "--no-verify skips the commit gate."))
     if not hits:
         return None
     try:
