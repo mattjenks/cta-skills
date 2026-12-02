@@ -10,15 +10,19 @@ Dispatch on opus (`../../implement/references/models.md`). Pass paths, never pas
 You are doing the security review of a planned change in [REPO_PATH], before any code is written.
 
 Read [DESIGN_PATH] (with its Accepted gaps) and [PLAN_PATH]. Open the existing code the plan changes and
-the code that calls it. Apply each of the nine checks below to what the plan will build. Report only
+the code that calls it. First check the plan's quality against the design: every design part has a task,
+names and types agree across tasks, no step is a placeholder, Review Focus is present. Then apply each of
+the nine checks below to what the plan will build. Report only
 routes you can trace to a concrete input an attacker or a malformed file could control. Do not edit files.
 
-Return three parts:
+Return four parts:
 1. Threat model: who or what supplies untrusted input, and what it can reach once this is built.
 2. Plan changes: for each real route, severity (Critical, High, Medium, Low), the task it belongs to, the
    attack in one sentence, and the smallest change to the plan that closes it.
 3. Accepted gaps: routes not worth closing in this change, each with one line on why that is good enough.
    A guard can always be probed one more way; name the line instead of chasing every permutation.
+4. A final line, exactly `Verdict: APPROVED` or `Verdict: CHANGES REQUESTED`. Any Critical or High plan
+   change, or any design part without a task, means `CHANGES REQUESTED`.
 ```
 
 The code review in `/build:review` applies the same nine checks to the diff, graded against part 3.

@@ -50,9 +50,13 @@ def test_templates_have_no_personal_data():
 
 def test_project_standard_stated():
     text = (TEMPLATES / "projects/README.md").read_text()
-    for name in ("design.md", "prd.md", "<topic>-plan.md", "backlog.md", "progress.md",
-                 "security.json", "retro.md", "builds/<YYYY-MM-DD>-<topic>/"):
+    for name in ("design.md", "prd.md", "<topic>-design.md", "<topic>-plan.md", "backlog.md",
+                 "progress.md", "security.json", "retro.md", "builds/<YYYY-MM-DD>-<topic>/"):
         assert name in text, name
+    build_part = text.split("## Build folders")[1]
+    assert "<topic>-design.md" in build_part and "<topic>-plan.md" in build_part
+    project_part = text.split("## Build folders")[0]
+    assert "prd.md" in project_part and "<topic>-plan.md" not in project_part
 
 
 def test_workflows_sha_pinned():

@@ -23,12 +23,12 @@ files, not memory. Model map: `../implement/references/models.md`.
 
 ## 2. Gather
 
-Read these from `<folder>` and the project folder:
+Read these from `<folder>`:
 
 - `progress.md`, the ledger: tasks, rounds and notes
 - `security.json`
 - `pr-notes.md`
-- the design and `<topic>-plan.md`
+- `<folder>/<topic>-design.md` and `<folder>/<topic>-plan.md` (an older build may keep them in the project folder)
 - the commit log of the branch
 
 For a long build, dispatch one subagent on sonnet (model map: `../implement/references/models.md`) to digest

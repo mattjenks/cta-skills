@@ -63,7 +63,8 @@ def test_design_resolves_the_knowledge_base():
 
 
 def test_design_paths_in_the_knowledge_base():
-    has("design", r"<projects_dir>/<slug>/<topic>-design\.md", r"worktree")
+    has("design", r"<folder>/<topic>-design\.md", r"worktree")
+    assert not re.search(r"<projects_dir>/<slug>/<topic>-design\.md", text("design"))
 
 
 def test_design_stop_and_classification():
@@ -71,13 +72,41 @@ def test_design_stop_and_classification():
         "design",
         r"STOP",
         r"approves? the design",
+        r"Normal[^.]*STOP|STOP[^.]*normal",
         r"Small: plan review skipped",
+        r"Small: design review skipped",
+        r"Status: approved — Small \(no owner review\)",
         r"5 files or fewer",
         r"no new production dependency",
         r"security boundary",
         r"allow/block|allow or block",
         r"override",
     )
+
+
+def test_design_reads_the_prd():
+    has(
+        "design",
+        r"prd\.md",
+        r"Status: approved",
+        r"/plan:prd",
+        r"carry on",
+        r"cite",
+        r"## Proposed requirements",
+    )
+    assert not re.search(r"prd\.md.{0,40}\brow\b", text("design"), re.I | re.S)
+
+
+def test_design_chunks():
+    has("design", r"## Chunks", r"see and use", r"backlog\.md")
+
+
+def test_design_issue_builds_always_stop():
+    has("design", r"issue[^.]*STOP|STOP[^.]*issue", r"whatever (its|the) size")
+
+
+def test_design_owner_override():
+    has("design", r"\"stop\"[^.]*make it normal|make it normal[^.]*\"stop\"", r"before (/build:)?implement")
 
 
 def test_design_commits_and_pushes_the_worktree_after_approval():
@@ -102,8 +131,10 @@ def test_plan_normal_only():
     has("plan", r"small", r"implement", r"skip")
 
 
-def test_plan_writes_topic_plan_md_in_project_folder():
-    has("plan", r"<projects_dir>/<slug>/<topic>-plan\.md", r"plan-format\.md")
+def test_plan_writes_topic_plan_md_in_the_build_folder():
+    has("plan", r"<folder>/<topic>-plan\.md", r"plan-format\.md")
+    body = (SKILLS / "plan/SKILL.md").read_text()
+    assert not re.search(r"<projects_dir>/<slug>/<topic>-plan", body)
 
 
 def test_plan_format_has_required_sections():
@@ -111,19 +142,43 @@ def test_plan_format_has_required_sections():
     for needle in ("Global Constraints", "Review Focus", "Files:", "Interfaces", "failing test"):
         assert needle in fmt, needle
     assert re.search(r"five|5 ", fmt, re.I)
+    assert "## Threat model" in fmt and "## Threat model and accepted gaps" not in fmt
 
 
-def test_plan_stops():
+def test_plan_stops_only_for_dependencies_and_unresolved_review():
     has(
         "plan",
-        r"STOP",
-        r"approves? the plan",
+        r"STOP[^.]*production dependenc|production dependenc[^.]*STOP",
+        r"STOP[^.]*CHANGES REQUESTED|CHANGES REQUESTED[^.]*STOP",
         r"new production dependency",
         r"name",
         r"version",
         r"license",
         r"reason",
     )
+    assert not re.search(r"approves? the plan", text("plan"), re.I)
+
+
+def test_plan_review_by_reviewer_two_rounds_and_status_line():
+    has(
+        "plan",
+        r"/build:secure plan",
+        r"APPROVED",
+        r"CHANGES REQUESTED",
+        r"at most two|at most 2",
+        r"Status: approved \(plan review",
+        r"Critical or High[^.]*CHANGES REQUESTED[^.]*whatever",
+        r"Owner verified \(",
+        r"only after the owner answers",
+    )
+
+
+def test_plan_writes_no_requirement():
+    body = (SKILLS / "plan/SKILL.md").read_text()
+    for m in re.finditer(r"prd\.md", body):
+        line = body[body.rfind("\n", 0, m.start()) + 1 : body.find("\n", m.end())]
+        assert re.search(r"read|from", line, re.I), line
+    assert not re.search(r"(add|write)[^.\n]*rows[^.\n]*prd\.md", body, re.I)
 
 
 def test_plan_credits_both_sources():
@@ -179,7 +234,7 @@ def test_plan_reads_status_line_and_refuses_without_approval():
 
 
 def test_design_push_step_handles_no_remote_and_failure():
-    step = (SKILLS / "design/SKILL.md").read_text().split("## 6.")[1]
+    step = (SKILLS / "design/SKILL.md").read_text().split("## 7.")[1]
     assert re.search(r"no (git )?remote", step, re.I)
     assert re.search(r"push fails|fails|failed", step, re.I)
     assert re.search(r"keep the commit", step, re.I)
@@ -202,6 +257,20 @@ def test_implement_reads_the_approval_status():
         r"/build:design",
         r"refuse",
     )
+
+
+def test_implement_reads_the_build_folder_with_a_fallback():
+    has(
+        "implement",
+        r"<folder>/<topic>-design\.md",
+        r"<folder>/<topic>-plan\.md",
+        r"an older build may still keep them in the project folder",
+        r"plan[^.]*Status: approved|Status: approved[^.]*plan",
+    )
+
+
+def test_implement_accepts_only_owner_verified_dependencies():
+    has("implement", r"Owner verified \(", r"never from (the )?design")
 
 
 def test_implement_never_asks_the_execution_method():
@@ -417,6 +486,20 @@ def test_secure_scan_stop_and_status_rules():
     )
 
 
+def test_secure_plan_mode_returns_a_verdict_and_adds_gaps_to_the_design():
+    has(
+        "secure",
+        r"APPROVED",
+        r"CHANGES REQUESTED",
+        r"From the plan review",
+        r"## Accepted gaps",
+        r"## Threat model",
+        r"Verdict:",
+        r"every design part has a task",
+    )
+    assert "## Threat model and accepted gaps" not in text("secure")
+
+
 def test_secure_builder_only_proposes():
     has(
         "secure",
@@ -470,7 +553,7 @@ def test_review_final_review_shape():
         r"two fix rounds|2 fix rounds|at most two",
         r"scoped",
         r"pr-notes\.md",
-        r"Known gaps",
+        r"Proposed requirements",
         r"sonnet",
         r"Critical",
         r"check_skill\.py",
@@ -478,6 +561,20 @@ def test_review_final_review_shape():
         r"budget",
     )
     assert (SKILLS / "review/references/final-review.md").is_file()
+    assert "Known gaps" not in text("review")
+
+
+def test_review_grades_against_the_design_gaps_and_lists_plan_review_waves():
+    has(
+        "review",
+        r"Accepted gaps",
+        r"Threat model",
+        r"Open findings[^.]*Proposed requirements",
+    )
+    assert re.search(r"<folder>/<topic>-design\.md|\[DESIGN_PATH\]", text("review"))
+    ref = (SKILLS / "review/references/final-review.md").read_text()
+    assert re.search(r"From the plan review", ref)
+    assert re.search(r"list[^.]*(never|not)[^.]*drop|never silently drop|not silently drop", ref, re.I)
 
 
 def test_review_credits_sources():
@@ -539,6 +636,17 @@ def test_pr_lists_closures_and_open_findings_and_never_writes_closures():
     assert not re.search(r"finding[-_]guard|hook|owner applies|apply[\s\S]{0,80}themselves", body, re.I)
 
 
+def test_pr_reads_gaps_from_the_design_and_lists_proposed_requirements():
+    has(
+        "pr",
+        r"Known gaps[^.]*(design|Accepted gaps)|(design|Accepted gaps)[^.]*Known gaps",
+        r"Accepted gaps",
+        r"Proposed requirements",
+        r"From the plan review",
+        r"not owner-approved",
+    )
+
+
 def test_pr_pushes_and_opens_two_linked_prs_then_clears_pointer_last():
     body = text("pr")
     has("pr", r"gh pr create", r"knowledge-base", r"each (PR )?link", r"clear_pointer|kbwork\.py close|clear the pointer")
@@ -585,6 +693,12 @@ def test_retro_contents_and_event():
     )
 
 
+def test_retro_reads_the_design_and_plan_from_the_folder():
+    has("retro", r"<folder>/<topic>-design\.md|`<topic>-design\.md`", r"<topic>-plan\.md")
+    gather = (SKILLS / "retro/SKILL.md").read_text().split("## 2.")[1].split("## 3.")[0]
+    assert gather.count("project folder") == 1 and "older build" in gather
+
+
 def _only_negative_rating_lines(body: str) -> bool:
     """Every line that mentions a rating says there is none."""
     return all(re.search(r"\bnever\b|\bno\b", line, re.I)
@@ -627,6 +741,45 @@ def test_fix_issue_chain():
         r"5 files or fewer")
 
 
+def test_fix_issue_prd_impact_and_guards():
+    body = text("fix-issue")
+    has(
+        "fix-issue",
+        r"## PRD impact",
+        r"prd\.md",
+        r"#<n>",
+        r"add[^.]*remove[^.]*change|adds?, removes?,? or changes?",
+        r"left\s+alone",
+        r"bug fix",
+        r"does not specify|unspecified|not specif",
+        r"no PRD entry|needs? no PRD",
+        r"always stops? for (the owner's )?design approval|always STOPs? for (the owner's )?design approval",
+        r"never (removes?|weakens?)[^.]*non-goal[^.]*anti-goal[^.]*security",
+        r"design step[^.]*prd\.md|prd\.md[^.]*design step",
+        r"commit[^.]*with the design",
+        r"PRD changes \(#<n>\)",
+    )
+    assert re.search(r"/build:loop.{0,250}passing.{0,120}always stops", body, re.I | re.S)
+
+
+def test_design_issue_small_status_and_handoff():
+    body = text("design")
+    has("design", r"Status: approved — Small(?! \()", r"owner approves[^.]*Small|Small[^.]*owner approves")
+    assert re.search(r"/build:implement", body[body.index("Status: approved — Small"):])
+
+
+def test_secure_plan_rerun_dedupes():
+    body = text("secure")
+    plan = body[body.index("## Plan mode"):body.index("## 0. Preconditions")]
+    assert re.search(r"re-run|rerun", plan, re.I)
+    assert re.search(r"not already listed|already listed", plan)
+    assert re.search(r"## Threat model.{0,80}replacing|replace.{0,80}## Threat model", plan, re.I)
+
+
+def test_pr_quotes_prd_changes_for_issue_builds():
+    has("pr", r"PRD changes \(#<n>\)", r"prd\.md")
+
+
 def test_loop_chain_and_announcements():
     body = text("loop")
     body = body[body.index("## 1. The chain"):]
@@ -635,6 +788,22 @@ def test_loop_chain_and_announcements():
     order = [m.start() for m in found]
     assert order == sorted(order)
     has("loop", r"announce", r"Small: plan review skipped", r"skip[^.]*plan", r"never ask[^.]*execution|never asks[^.]*execution")
+
+
+def test_loop_stops_follow_the_size():
+    body = text("loop")
+    chain = body[body.index("## 1. The chain"):]
+    step2 = chain[chain.index("2. `/build:design`"):chain.index("3. `/build:plan`")]
+    step3 = chain[chain.index("3. `/build:plan`"):chain.index("4. `/build:implement`")]
+    assert re.search(r"Normal[^.]*STOP|STOP[^.]*normal", step2, re.I)
+    assert "Small: design review skipped" in " ".join(step2.split())
+    assert re.search(r"issue[^.]*(always )?stop|stop[^.]*issue", step2, re.I)
+    assert "STOP" not in step3 and "owner approves the plan" not in step3
+    assert re.search(r"plan review|reviewer", step3)
+    assert re.search(r"stops it raises", chain)
+    assert re.search(r"production dependenc", step3 + chain)
+    assert re.search(r"failed review", chain)
+    assert not re.search(r"approves the design \(and the plan\)", body)
 
 
 def test_loop_gate_carry_and_kb_without_git():
@@ -685,3 +854,21 @@ def test_loop_passes_unattended_to_implement():
         r"--unattended.{0,80}/build:implement|/build:implement.{0,80}--unattended",
         r"hand-off.{0,80}attended runs|attended runs.{0,80}hand-off",
     )
+
+
+def test_design_allows_the_issue_build_prd_edit():
+    text = " ".join((SKILLS / "design/SKILL.md").read_text().split())
+    assert "## PRD impact" in text
+    assert "#<n>" in text
+    assert "committed with the design" in text
+
+
+def test_pr_and_plan_fall_back_to_older_builds():
+    for skill in ("pr", "plan"):
+        body = " ".join((SKILLS / skill / "SKILL.md").read_text().split())
+        assert "an older build may keep it in the project folder" in body
+
+
+def test_design_issue_prd_edit_never_weakens_guards():
+    body = " ".join((SKILLS / "design/SKILL.md").read_text().split())
+    assert "never removes or weakens a non-goal, anti-goal or security line" in body

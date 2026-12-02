@@ -42,9 +42,14 @@ closes false positives; this skill never writes `false-positive` or `accepted-ri
    risk is the owner merging with the finding listed there.
 2. List every reviewer closure under **Closed by review**: `id`, severity, `path:line`, the
    `reason` and `closed_by`, so the owner can overrule any of them before merge.
-3. If the owner gives words in the session (an overrule or an accepted risk), record them verbatim in
+3. An issue build that edited `prd.md` (the design's `## PRD impact`): quote each edit in the code PR body
+   under `PRD changes (#<n>)`, so the owner sees what changed in the PRD.
+4. If the owner gives words in the session (an overrule or an accepted risk), record them verbatim in
    `<folder>/closures.md` (one section per `id`) and commit it.
-4. Add the **Known gaps** from `pr-notes.md`.
+5. Add **Known gaps**, read from the design's `## Accepted gaps` (`<folder>/<topic>-design.md`; an older build may keep it in the project folder), not from
+   `pr-notes.md`. List the gaps under `From the plan review` in their own heading, marked `not owner-approved`:
+   a model added them and the owner has not seen them. Add **Proposed requirements** from `pr-notes.md`, for
+   the owner to add with `/plan:prd`.
 
 ## 3. Push
 
@@ -57,7 +62,7 @@ closes false positives; this skill never writes `false-positive` or `accepted-ri
 ## 4. Open both PRs
 
 1. Code PR: `gh pr create --base BASE --head <branch> --title "<conventional title>" --body-file <body>`. The
-   body gives the why, the changes, the validation and security result, the Open findings, closures and Known gaps
+   body gives the why, the changes, the validation and security result, the Open findings, closures, Known gaps and Proposed requirements
    (section 2), and a link to the design.
 2. Knowledge-base PR: `gh pr create` in the worktree against the knowledge base's default branch, titled
    `docs(<slug>): <topic> build record`.

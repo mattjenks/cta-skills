@@ -8,8 +8,8 @@ Dispatch on opus (`../../implement/references/models.md`). Pass paths, never pas
 ```text
 You are doing the one code review of a whole branch in [REPO_PATH] before its PR.
 
-Read [PACKAGE_PATH] (the full diff), [DESIGN_PATH] (with its Accepted gaps), [PLAN_PATH] if given (Global
-Constraints, Review Focus, Threat model and accepted gaps), [OPEN_ITEMS_PATH] (findings earlier rounds left
+Read [PACKAGE_PATH] (the full diff), [DESIGN_PATH] (its `## Accepted gaps` are the one list you grade against), [PLAN_PATH] if given (Global
+Constraints, Review Focus, `## Threat model`, as context only), [OPEN_ITEMS_PATH] (findings earlier rounds left
 open), [CHECK_SKILL_PATH] (skill budget output, may be empty) and [CHECKLIST_PATH] (the nine security
 checks) and [FINDINGS_PATH] (`<folder>/security.json`). Open the changed files and the code they call; do not trust the ledger or any builder report.
 
@@ -24,7 +24,9 @@ checks) and [FINDINGS_PATH] (`<folder>/security.json`). Open the changed files a
 6. Skills: a SKILL.md added or changed with no evals, or over a budget in [CHECK_SKILL_PATH].
 
 Grade against the stated line. A finding inside an accepted gap is not a defect: list it under "Inside
-accepted gaps" in one line and do not grade it. A guard can always be probed one more way; report a
+accepted gaps" in one line and do not grade it. Gaps under `From the plan review` were added by a model and
+the owner has not approved them: for each finding you wave through under one, list it by name in that
+section, with file and line; never drop it silently. A guard can always be probed one more way; report a
 permutation only when it is a route the accepted gaps do not already cover.
 
 Grade every other finding:

@@ -23,19 +23,22 @@ step is `/build:<skill>`, and each skill's own preconditions apply. Execution al
    updates: run `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/kbwork.py" gate --repo "$PWD"`. It calls
    `gate_installed` and, when the gate is missing or its hooksPath is stale, runs `install_gate` again and
    prints `reinstalled`. Announce a repair.
-3. Say the plan in one line: the stops ahead and that the owner approves the design (and the plan). The
-   owner's other decisions wait for the PR.
+3. Say the plan in one line: the stops ahead. A normal change stops for the owner's design approval; a small
+   change does not, unless it comes from a GitHub issue. A reviewer approves the plan. The owner's other
+   decisions wait for the PR.
 
 ## 1. The chain
 
 Announce each step as it starts ("Step 3 of 8: implement") and each stop as it is reached.
 
 1. `/build:prime` (skip if the session already primed this repo).
-2. `/build:design`. **STOP**: the owner approves the design. The classification is announced here, as
-   "Small: plan review skipped" or "Normal: plan review required", with its reason; the owner can override.
-3. `/build:plan`, **normal changes only**: it runs the security review of the design and plan together
-   (secure's plan mode). A small change skips the plan and goes straight to implement.
-   **STOP**: the owner approves the plan, with its threat model and accepted gaps.
+2. `/build:design`. Normal: **STOP**, the owner approves the design. Small: no stop; announced as "Small:
+   design review skipped" and "Small: plan review skipped". A request from a GitHub issue always stops for
+   the owner's design approval, whatever its size. The classification and its reason are announced here;
+   the owner can override.
+3. `/build:plan`, **normal changes only**: a reviewer approves the plan, with the security review
+   of the design and plan together (secure's plan mode). No owner stop; the stops it raises are a new
+   production dependency and a failed review. A small change skips the plan and goes straight to implement.
 4. `/build:implement`, passing `--unattended` on to `/build:implement` when given. Stops it raises (a production
    dependency, a builder reporting `BLOCKED`, the usage cap, and for attended runs the hand-off) are the loop's stops too; relay them and continue only on the owner's answer. Review findings
    never stop it: two fix rounds, then the rest goes to the PR.
@@ -50,7 +53,7 @@ The loop never runs `/build:retro` and never asks for a rating; the owner runs t
 want one.
 
 Size decides the reviews: a small change gets the one code review (step 7); a normal change gets the
-plan-stage security review (step 3), a spec check per task (step 4) and the code review (step 7).
+plan review (step 3), a spec check per task (step 4) and the code review (step 7).
 
 ## 2. Rules
 
