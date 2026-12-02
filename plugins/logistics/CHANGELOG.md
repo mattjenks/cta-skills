@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.0.1](https://github.com/mattjenks/cta-skills/compare/logistics-v1.0.0...logistics-v1.0.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **logistics:** close the Chrome tabs scan and monitor open ([1b3a67e](https://github.com/mattjenks/cta-skills/commit/1b3a67e1bef4b35a5f26865488bec0e539285236))
+* **logistics:** open the refresh tab once, before the first row ([b8d5c77](https://github.com/mattjenks/cta-skills/commit/b8d5c778542f6049164b358022b2f195daea0546))
+* **logistics:** tighten tab cleanup wording, tests and evals ([35dd655](https://github.com/mattjenks/cta-skills/commit/35dd65553218e9ce92f6fe0ec96c98d92c573413))
+
 ## [1.0.0](https://github.com/mattjenks/cta-skills/compare/logistics-v0.2.0...logistics-v1.0.0) (2026-12-02)
 
 
