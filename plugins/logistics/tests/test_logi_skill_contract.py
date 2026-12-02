@@ -38,6 +38,7 @@ NEVER_CALL = [
 ]
 WRITE_WORDS = re.compile(r"\b(add|update|archive|seen|done|undo|receive)\b")
 CHROME_ALLOWED = {"navigate", "get_page_text", "read_page"}
+CHROME_TABS = {"tabs_context_mcp", "tabs_create_mcp", "tabs_close_mcp"}
 
 
 def text(skill: str) -> str:
@@ -179,7 +180,7 @@ def test_mailboxes_md_is_read_only_and_single_quoted():
     body = path.read_text()
     used = set(re.findall(r"mcp__claude-in-chrome__(\w+)", body))
     assert used, "names no Chrome action"
-    assert used <= CHROME_ALLOWED, used - CHROME_ALLOWED
+    assert used <= CHROME_ALLOWED | CHROME_TABS, used - (CHROME_ALLOWED | CHROME_TABS)
     assert "#search/" in body
     for ln in run_lines(path):
         assert '"' not in ln.replace(SCRIPT, ""), ln
@@ -188,3 +189,46 @@ def test_mailboxes_md_is_read_only_and_single_quoted():
 @pytest.mark.parametrize("skill", ["ship", "return"])
 def test_label_and_payment_refused(skill):
     assert "never buy" in text(skill).lower()
+
+
+@pytest.mark.parametrize("skill", ["scan", "monitor"])
+def test_browser_tabs_are_closed(skill):
+    body = (SKILLS / skill / "SKILL.md").read_text()
+    assert "tabs_close_mcp" in body
+    heading = re.search(r"^## .*Close the tabs.*$", body, re.M)
+    assert heading, f"{skill}: no 'Close the tabs' section"
+    nxt = re.search(r"^## ", body[heading.end():], re.M)
+    end = heading.end() + nxt.start() if nxt else len(body)
+    section = " ".join(body[heading.start():end].lower().split())
+    for phrase in ("never close a tab you did not open", "before the report or the collector json", "on every stop"):
+        assert phrase in section, f"{skill}: missing {phrase!r}"
+    report = re.search(r"^## .*(Report|Collector mode).*$", body, re.M)
+    assert report and heading.start() < report.start(), f"{skill}: close section must come first"
+    whole = text(skill)
+    for name in ("tabs_context_mcp", "tabs_create_mcp", "tabs_close_mcp", "tabId"):
+        assert name in whole, f"{skill}: missing {name}"
+
+
+def _norm(s: str) -> str:
+    return " ".join(s.lower().split())
+
+
+def test_monitor_closes_tabs_before_render_and_collector():
+    body = (SKILLS / "monitor" / "SKILL.md").read_text()
+    sec3 = re.search(r"^## 3\..*?(?=^## )", body, re.M | re.S)
+    assert sec3, "no section 3"
+    s3 = _norm(sec3.group(0))
+    assert "close the tabs" in s3 and "render the board again" in s3
+    assert s3.index("close the tabs") < s3.index("render the board again")
+    coll = re.search(r"^## .*Collector mode.*?(?=^## )", body, re.M | re.S)
+    assert coll, "no collector section"
+    c = _norm(coll.group(0))
+    assert "close the tabs" in c and "--collector" in c
+    assert c.index("close the tabs") < c.index("--collector")
+
+
+def test_no_catch_all_tab_id_wording():
+    for path in SKILLS.rglob("*.md"):
+        if "evals" in path.parts:
+            continue
+        assert "any id a result report" not in _norm(path.read_text()), path
