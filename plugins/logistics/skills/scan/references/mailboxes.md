@@ -27,7 +27,15 @@ A delegated mailbox belongs to someone else. Read it; never change it. `mail act
 message in it, and `keep` means nothing is touched.
 
 Tools, loaded with ToolSearch: `mcp__claude-in-chrome__navigate`, `mcp__claude-in-chrome__get_page_text`,
-`mcp__claude-in-chrome__read_page`. These three only.
+`mcp__claude-in-chrome__read_page`. These three page tools, plus the tab tools
+`mcp__claude-in-chrome__tabs_context_mcp`, `mcp__claude-in-chrome__tabs_create_mcp` and
+`mcp__claude-in-chrome__tabs_close_mcp`, which only manage tabs.
+
+- **Tabs:** before the first page, `tabs_context_mcp` and note the ids already open; those are never closed.
+  `tabs_create_mcp` opens one tab of your own; keep its id. With no group yet, `tabs_context_mcp` with
+  `createIfEmpty` creates one; keep the new ids it returns. Every `navigate` passes that `tabId`, never a
+  navigate without one. Any id a result reports that was not noted is kept too. Reuse that one tab for every
+  browser mailbox. Close with `tabs_close_mcp` as SKILL.md section 5 says.
 
 - **Navigate** only to the mailbox's configured `url` from `mailbox list`, or that `url` plus
   `#search/<query>`, for example `<url>#search/tracking+OR+shipped+newer_than:3d`. Never to a URL found in a
