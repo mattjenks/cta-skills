@@ -30,10 +30,22 @@ def test_digest_prompt_rules():
 
 def test_digest_skill_contract():
     body = read("digest", "SKILL.md")
-    for phrase in ("as a collector", "releases.py check", "digest.py render", "/core:deliver", "Write", "--board",
+    for phrase in ("as a collector", "releases.py check", "digest.py render", "/core:deliver", "with the Write tool", "--board",
                    "never through Bash"):
         assert phrase in body, phrase
     assert "send_message" not in body
+
+
+def test_digest_carries_on_when_releases_check_fails():
+    body = read("digest", "SKILL.md")
+    flat = " ".join(body.split())
+    assert "If `releases.py check` fails, carry on; `render` reports the missing file as a Problems line." in flat
+
+
+def test_schedule_names_its_reference_files():
+    body = read("schedule", "SKILL.md")
+    assert "references/tasks.md" in body
+    assert "references/digest-prompt.md" in body
 
 
 def section(body: str, heading: str) -> str:

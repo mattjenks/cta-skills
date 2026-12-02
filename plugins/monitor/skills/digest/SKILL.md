@@ -34,6 +34,7 @@ In parallel, in one message:
 - A subagent (model sonnet; model map in the build plugin's `models.md`) runs `/logistics:scan as a collector`
   and returns only its JSON.
 - You run `releases.py check --out '<dir>/releases.json'`.
+  If `releases.py check` fails, carry on; `render` reports the missing file as a Problems line.
 
 Then a second sonnet subagent runs `/logistics:monitor refresh as a collector` and returns only its JSON.
 
