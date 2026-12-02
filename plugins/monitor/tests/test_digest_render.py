@@ -209,6 +209,15 @@ def test_repo_error_is_a_problem(tmp_path, capsys):
     assert "acme/widget" in md.split("Problems", 1)[1] and "fetch failed" in md
 
 
+def test_collector_errors_survive_a_malformed_body(tmp_path, capsys):
+    result, _, md = render(tmp_path, capsys, scan_doc=scan(
+        ok=False, errors=["mailbox x unreachable"], mailboxes="nope"))
+    problems = md.split("Problems", 1)[1]
+    assert "scan: mailbox x unreachable" in problems
+    assert "scan: unusable reply" in problems
+    assert result["problems"] == 2
+
+
 def test_one_bad_collector_does_not_hide_the_others(tmp_path, capsys):
     result, _, md = render(tmp_path, capsys, board_doc={"schema": "nope"})
     assert result["problems"] == 1

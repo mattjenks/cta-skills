@@ -184,10 +184,10 @@ def collect(kind: str, path: str, problems: list[str]) -> dict | None:
             problems.append(f"{kind}: {problem}")
             return None
         errors = check_envelope(doc, kind)
-        data = READERS[kind](doc)
         if doc.get("ok") is not True:
             problems.append(f"{kind}: collector reported ok false")
         problems.extend(f"{kind}: {line}" for line in errors)
+        data = READERS[kind](doc)
         problems.extend(f"{kind}: {line}" for line in data.pop("problems", []))
         return data
     except Exception as exc:  # noqa: BLE001 - nothing in a reply may crash the digest
