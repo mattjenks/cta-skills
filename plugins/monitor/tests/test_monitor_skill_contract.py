@@ -25,6 +25,7 @@ def test_digest_prompt_rules():
     assert re.search(r"never send, reply to or forward", body, re.I)
     assert re.search(r"do not work around it with other tools", body, re.I)
     assert "one line" in body
+    assert "one closing line" in body
 
 
 def test_digest_skill_contract():
@@ -35,14 +36,43 @@ def test_digest_skill_contract():
     assert "send_message" not in body
 
 
-def test_schedule_skill_contract():
+def section(body: str, heading: str) -> str:
+    """The text of the `## ` section whose heading contains `heading`."""
+    parts = re.split(r"^## ", body, flags=re.M)
+    hits = [p for p in parts[1:] if heading.lower() in p.splitlines()[0].lower()]
+    assert len(hits) == 1, heading
+    return hits[0]
+
+
+def test_schedule_lists_before_writing_and_never_copies():
     body = read("schedule", "SKILL.md")
-    for phrase in ("list_scheduled_tasks", "update_scheduled_task", "create_scheduled_task", "run_scheduled_task",
-                   "cta-digest-am", "cta-digest-pm", "cta-logistics-scan", "bypass"):
-        assert phrase in body, phrase
-    assert re.search(r"only on the owner's yes", body)
-    assert re.search(r"delete_scheduled_task", body)
-    assert "tasks.md" in body and "digest-prompt.md" in body
+    lst = section(body, "update or create")
+    assert lst.index("list_scheduled_tasks") < lst.index("update_scheduled_task")
+    assert lst.index("list_scheduled_tasks") < lst.index("create_scheduled_task")
+    assert re.search(r"never create a second (copy|task)", body, re.I)
+    for name in ("taskId", "prompt", "description", "cronExpression", "title"):
+        assert f"`{name}`" in lst, name
+    assert "cta-digest-am" in body and "cta-digest-pm" in body
+
+
+def test_schedule_reports_permission_mode_and_flags_bypass():
+    mode = section(read("schedule", "SKILL.md"), "permission mode")
+    assert "permission mode" in mode
+    assert re.search(r"bypass mode, say so and ask the owner to change it", mode)
+
+
+def test_schedule_test_run_only_after_yes():
+    run = section(read("schedule", "SKILL.md"), "test run")
+    assert "run_scheduled_task" in run
+    assert re.search(r"only\s+after the owner says yes", run)
+
+
+def test_schedule_delete_gated_on_owner_yes_in_its_own_section():
+    old = section(read("schedule", "SKILL.md"), "old scan task")
+    assert "cta-logistics-scan" in old
+    assert "delete_scheduled_task" in old
+    assert re.search(r"only on the owner's yes", old)
+    assert "delete_scheduled_task" not in section(read("schedule", "SKILL.md"), "update or create")
 
 
 def test_every_monitor_skill_has_evals():

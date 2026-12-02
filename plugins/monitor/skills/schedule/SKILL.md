@@ -27,8 +27,8 @@ Call `list_scheduled_tasks` first. For each row of `tasks.md`:
 
 - The ID is in the list: call `update_scheduled_task` with that `taskId`, the `prompt`, the row's
   `cronExpression` and `enabled: true`.
-- It is not in the list: call `create_scheduled_task` with that `taskId`, the `prompt`, the row's
-  `cronExpression`, a one-line `description` and the row's title.
+- It is not in the list: call `create_scheduled_task` with that `taskId`, the `prompt`, a one-line `description`,
+  the row's `cronExpression` and the row's `title`.
 
 Never create a second copy of a task. If a create is refused because the ID is taken and suggests another ID, do not
 take the suggestion: list again and update the existing task.
