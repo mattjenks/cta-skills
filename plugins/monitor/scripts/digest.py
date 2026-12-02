@@ -1,0 +1,342 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# ///
+"""Digest renderer: turns the three collector replies into one email body. Standard library only.
+
+Usage:
+  digest.py render --scan PATH --board PATH --releases PATH --out DIR [--now ISO]
+
+Each PATH holds a collector's raw reply, which may not be JSON. A missing or empty file is no reply, and a file
+over 1 MB is not read; each becomes a Problems line. Writes DIR/digest.html and DIR/digest.md and prints
+`{"subject", "html_path", "md_path", "problems"}`. It reads and writes files only; it never sends anything.
+
+Exit 0 done; 2 bad input. An error is `{"error": "<message>"}` on stderr.
+"""
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import re
+import sys
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlsplit
+
+MAX_BYTES = 1024 * 1024
+TEXT_CAP = 200
+# The hosts of carriers.URLS in plugins/logistics/scripts/carriers.py (a test pins them) plus github.com.
+LINK_HOSTS = frozenset({
+    "tools.usps.com", "www.ups.com", "www.fedex.com", "www.dhl.com", "www.ontrac.com", "track.amazon.com",
+    "github.com",
+})
+SCHEMAS = {
+    "scan": "cta.logistics.scan",
+    "board": "cta.logistics.board",
+    "releases": "cta.monitor.releases",
+}
+STYLE = {
+    "body": "font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:15px;color:#1f2933;max-width:760px;",
+    "table": "border-collapse:collapse;width:100%;margin:8px 0 16px;",
+    "cell": "border:1px solid #d5dae0;padding:6px 8px;text-align:left;vertical-align:top;",
+    "head": "background:#f0f2f5;",
+}
+COLUMNS = ("For", "Arrives", "Where", "Carrier", "Tracking")
+
+
+class DigestError(Exception):
+    """Bad input: reported on stderr with exit 2."""
+
+
+def clean(value, cap: int = TEXT_CAP) -> str:
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return ""
+    return "".join(c for c in str(value) if c.isprintable())[:cap]
+
+
+def link_ok(url) -> bool:
+    """True for an https URL with no userinfo or port on a fixed host; anything else is shown as text."""
+    if not isinstance(url, str) or not url.isprintable() or " " in url:
+        return False
+    try:
+        parts = urlsplit(url)
+        return (parts.scheme == "https" and parts.hostname in LINK_HOSTS and "@" not in parts.netloc
+                and parts.port is None and parts.username is None and parts.password is None)
+    except ValueError:
+        return False
+
+
+def md_text(text: str) -> str:
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return re.sub(r"([\\`*_{}\[\]()#+|!~])", r"\\\1", text)
+
+
+def read_reply(path: str):
+    """Returns (document, problem). One of the two is None."""
+    try:
+        file = Path(path).expanduser()
+        if not file.is_file():
+            return None, "no reply (file missing)"
+        if file.stat().st_size > MAX_BYTES:
+            return None, "reply over 1 MB, not read"
+        raw = file.read_bytes()
+    except OSError:
+        return None, "no reply (file unreadable)"
+    if not raw.strip():
+        return None, "no reply (empty)"
+    try:
+        return json.loads(raw.decode("utf-8")), None
+    except (ValueError, RecursionError):
+        return None, "reply is not JSON"
+
+
+def check_envelope(doc, kind: str) -> list[str]:
+    """Raises ValueError when the document cannot be used; returns its cleaned `errors` lines."""
+    if not isinstance(doc, dict):
+        raise ValueError("reply is not a JSON object")
+    if doc.get("schema") != SCHEMAS[kind]:
+        raise ValueError(f"wrong schema (expected {SCHEMAS[kind]})")
+    version = doc.get("version")
+    if isinstance(version, bool) or not isinstance(version, int):
+        raise ValueError("version is not an integer")
+    if version > 1:
+        raise ValueError(f"version {version} is newer than this digest understands")
+    if version != 1:
+        raise ValueError(f"unsupported version {version}")
+    errors = doc.get("errors", [])
+    if not isinstance(errors, list):
+        raise ValueError("errors is not a list")
+    return [clean(e) for e in errors if isinstance(e, str)]
+
+
+def as_list(value, what: str) -> list:
+    if not isinstance(value, list):
+        raise ValueError(f"{what} is not a list")
+    return value
+
+
+def as_dict(value, what: str) -> dict:
+    if not isinstance(value, dict):
+        raise ValueError(f"{what} is not an object")
+    return value
+
+
+def package_row(item, arrived: bool) -> dict:
+    item = as_dict(item, "a package row")
+    flags = item.get("flags", [])
+    flags = [clean(f, 40) for f in flags if isinstance(f, str)] if isinstance(flags, list) else []
+    arrives = clean(item.get("delivered_at") if arrived else item.get("eta"))
+    if not arrived and "stale" in flags:
+        age = item.get("age_hours")
+        if isinstance(age, (int, float)) and not isinstance(age, bool):
+            flags = [f"stale {int(age // 24)}d" if f == "stale" else f for f in flags]
+    if flags:
+        arrives = f"{arrives} ({', '.join(flags)})".strip()
+    return {
+        "For": clean(item.get("recipient")),
+        "Arrives": arrives,
+        "Where": clean(item.get("location")),
+        "Carrier": clean(item.get("carrier_name") or item.get("carrier")),
+        "Tracking": clean(item.get("tracking_number")),
+        "url": item.get("url"),
+    }
+
+
+def read_board(doc) -> dict:
+    return {
+        "en_route": [package_row(r, False) for r in as_list(doc.get("en_route"), "en_route")],
+        "arrived": [package_row(r, True) for r in as_list(doc.get("arrived"), "arrived")],
+    }
+
+
+def read_scan(doc) -> dict:
+    boxes = []
+    for box in as_list(doc.get("mailboxes"), "mailboxes"):
+        box = as_dict(box, "a mailbox entry")
+        boxes.append({k: clean(box.get(k)) for k in ("label", "read", "captured", "updated")}
+                     | {"reachable": box.get("reachable") is not False})
+    return {"mailboxes": boxes}
+
+
+def read_releases(doc) -> dict:
+    new, problems = [], []
+    for repo in as_list(doc.get("repos"), "repos"):
+        repo = as_dict(repo, "a repo entry")
+        name = clean(repo.get("repo"))
+        if repo.get("error"):
+            problems.append(f"{name}: {clean(repo.get('error'))}")
+        for rel in as_list(repo.get("new", []), "new"):
+            rel = as_dict(rel, "a release entry")
+            new.append({"repo": name, "tag": clean(rel.get("tag")), "name": clean(rel.get("name")),
+                        "published_at": clean(rel.get("published_at")), "url": rel.get("url")})
+    return {"new": new, "problems": problems}
+
+
+READERS = {"scan": read_scan, "board": read_board, "releases": read_releases}
+
+
+def collect(kind: str, path: str, problems: list[str]) -> dict | None:
+    """Parse and read one collector inside its own try/except; a failure becomes a Problems line."""
+    try:
+        doc, problem = read_reply(path)
+        if problem:
+            problems.append(f"{kind}: {problem}")
+            return None
+        errors = check_envelope(doc, kind)
+        data = READERS[kind](doc)
+        if doc.get("ok") is not True:
+            problems.append(f"{kind}: collector reported ok false")
+        problems.extend(f"{kind}: {line}" for line in errors)
+        problems.extend(f"{kind}: {line}" for line in data.pop("problems", []))
+        return data
+    except Exception as exc:  # noqa: BLE001 - nothing in a reply may crash the digest
+        problems.append(f"{kind}: unusable reply ({clean(type(exc).__name__ + ': ' + str(exc))})")
+        return None
+
+
+# --- rendering -------------------------------------------------------------------------------------------------
+
+def esc(text: str) -> str:
+    return html.escape(text, quote=True)
+
+
+def html_link(text: str, url) -> str:
+    if link_ok(url):
+        return f'<a href="{esc(url)}">{esc(text)}</a>'
+    return esc(text)
+
+
+def md_link(text: str, url) -> str:
+    if link_ok(url) and ")" not in url and "(" not in url:
+        return f"[{md_text(text)}]({url})"
+    return md_text(text)
+
+
+def html_table(rows: list[dict]) -> str:
+    cells = "".join(f'<th style="{STYLE["cell"]}{STYLE["head"]}">{c}</th>' for c in COLUMNS)
+    body = ""
+    for r in rows:
+        tds = "".join(
+            f'<td style="{STYLE["cell"]}">{html_link(r[c], r["url"]) if c == "Tracking" else esc(r[c])}</td>'
+            for c in COLUMNS)
+        body += f"<tr>{tds}</tr>"
+    return f'<table style="{STYLE["table"]}"><tr>{cells}</tr>{body}</table>'
+
+
+def md_table(rows: list[dict]) -> str:
+    lines = ["| " + " | ".join(COLUMNS) + " |", "|" + "---|" * len(COLUMNS)]
+    for r in rows:
+        cells = [md_link(r[c], r["url"]) if c == "Tracking" else md_text(r[c]) for c in COLUMNS]
+        lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
+def scan_line(scan: dict | None) -> str:
+    if not scan:
+        return ""
+    read = captured = 0
+    for box in scan["mailboxes"]:
+        read += int(box["read"]) if box["read"].isdigit() else 0
+        captured += int(box["captured"]) if box["captured"].isdigit() else 0
+    return f"Mail scan: {read} read, {captured} new tracking numbers."
+
+
+def render_html(subject: str, scan, board, rel, problems: list[str]) -> str:
+    out = [f"<h1>{esc(subject)}</h1>", "<h2>Packages</h2>"]
+    if scan_line(scan):
+        out.append(f"<p>{esc(scan_line(scan))}</p>")
+    for title, key, empty in (("En route", "en_route", "Nothing en route."), ("Arrived", "arrived", "Nothing arrived.")):
+        out.append(f"<h3>{title}</h3>")
+        rows = board[key] if board else []
+        out.append(html_table(rows) if rows else f"<p>{empty}</p>")
+    out.append("<h2>Reference skills</h2>")
+    if rel and rel["new"]:
+        items = "".join(
+            f"<li>{esc(r['repo'])} {html_link(r['tag'], r['url'])}: {esc(r['name'])} ({esc(r['published_at'])})</li>"
+            for r in rel["new"])
+        out.append(f"<ul>{items}</ul>")
+    else:
+        out.append("<p>No new releases.</p>")
+    out.append("<h2>Problems</h2>")
+    if problems:
+        out.append("<ul>" + "".join(f"<li>{esc(p)}</li>" for p in problems) + "</ul>")
+    else:
+        out.append("<p>None.</p>")
+    return (f'<!doctype html><html><head><meta charset="utf-8"><title>{esc(subject)}</title></head>'
+            f'<body style="{STYLE["body"]}">' + "\n".join(out) + "</body></html>\n")
+
+
+def render_md(subject: str, scan, board, rel, problems: list[str]) -> str:
+    out = [f"# {md_text(subject)}", "", "## Packages", ""]
+    if scan_line(scan):
+        out += [md_text(scan_line(scan)), ""]
+    for title, key, empty in (("En route", "en_route", "Nothing en route."), ("Arrived", "arrived", "Nothing arrived.")):
+        out += [f"### {title}", ""]
+        rows = board[key] if board else []
+        out += [md_table(rows) if rows else empty, ""]
+    out += ["## Reference skills", ""]
+    if rel and rel["new"]:
+        out += [f"- {md_text(r['repo'])} {md_link(r['tag'], r['url'])}: {md_text(r['name'])} "
+                f"({md_text(r['published_at'])})" for r in rel["new"]]
+    else:
+        out.append("No new releases.")
+    out += ["", "## Problems", ""]
+    out += [f"- {md_text(p)}" for p in problems] if problems else ["None."]
+    return "\n".join(out) + "\n"
+
+
+def parse_now(text: str | None) -> datetime:
+    if not text:
+        return datetime.now()
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise DigestError(f"--now is not an ISO time: {clean(text)}") from exc
+
+
+def cmd_render(args) -> int:
+    now = parse_now(args.now)
+    problems: list[str] = []
+    scan = collect("scan", args.scan, problems)
+    board = collect("board", args.board, problems)
+    rel = collect("releases", args.releases, problems)
+    n_route = len(board["en_route"]) if board else 0
+    n_arrived = len(board["arrived"]) if board else 0
+    n_new = len(rel["new"]) if rel else 0
+    subject = (f"CTA Digest {now:%Y-%m-%d} {'AM' if now.hour < 12 else 'PM'}: "
+               f"{n_route} en route, {n_arrived} arrived, {n_new} new releases")
+    if problems:
+        subject += f", {len(problems)} problem{'' if len(problems) == 1 else 's'}"
+    out = Path(args.out).expanduser()
+    out.mkdir(parents=True, exist_ok=True)
+    html_path, md_path = out / "digest.html", out / "digest.md"
+    html_path.write_text(render_html(subject, scan, board, rel, problems))
+    md_path.write_text(render_md(subject, scan, board, rel, problems))
+    print(json.dumps({"subject": subject, "html_path": str(html_path), "md_path": str(md_path),
+                      "problems": len(problems)}))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="digest.py", description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    render = sub.add_parser("render", help="render digest.html and digest.md from the three replies")
+    for name in ("scan", "board", "releases", "out"):
+        render.add_argument(f"--{name}", required=True)
+    render.add_argument("--now")
+    render.set_defaults(func=cmd_render)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return args.func(args)
+    except DigestError as exc:
+        print(json.dumps({"error": str(exc)}), file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
