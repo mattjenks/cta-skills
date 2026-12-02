@@ -415,9 +415,23 @@ def cmd_monitor(conn, a) -> dict:
     arrived = [r for r in keep if r["status"] == "delivered" and r["delivered_at"]
                and now - _dt(r["delivered_at"]) <= window]
     arrived.sort(key=lambda r: _dt(r["delivered_at"]), reverse=True)
-    return {"now": now.isoformat(timespec="seconds"), "window_hours": settings.arrived_window_hours,
-            "en_route": [_monitor_row(r, now, stale_after) for r in en_route],
-            "arrived": [_monitor_row(r, now, stale_after) for r in arrived]}
+    board = {"now": now.isoformat(timespec="seconds"), "window_hours": settings.arrived_window_hours,
+             "en_route": [_monitor_row(r, now, stale_after) for r in en_route],
+             "arrived": [_monitor_row(r, now, stale_after) for r in arrived]}
+    if not a.collector:
+        return board
+    since = _when(a.refreshed_since, "refreshed-since")
+    blocked = {carriers.normalize(n) for n in a.blocked}
+    refreshed = set()
+    if since:
+        refreshed = {r["shipment_id"] for r in conn.execute(
+            "SELECT DISTINCT shipment_id FROM shipment_event WHERE source='carrier_page' AND at >= ?", (since,))}
+    by_uid = {r["uid"]: r for r in en_route}
+    for row in board["en_route"]:
+        src = by_uid[row["uid"]]
+        row["refresh"] = ("updated" if src["id"] in refreshed
+                          else "blocked" if row["tracking_number"] in blocked else "kept")
+    return {"schema": "cta.logistics.board", "version": 1, "ok": True, "errors": [], **board}
 
 
 # ------------------------------------------------------------------ parser
@@ -496,6 +510,33 @@ def cmd_mail_actions(conn, a) -> dict:
                          "ORDER BY id", (a.mailbox, *CAPTURED)).fetchall()
     return {"mailbox": a.mailbox,
             "actions": [{"message_id": r["message_id"], "action": _mail_action(mb, r)[0]} for r in found]}
+
+
+def _clean(text: str) -> str:
+    """One error line: control characters removed, at most 200 characters."""
+    return "".join(c for c in text if c.isprintable())[:200]
+
+
+def cmd_mail_summary(conn, a) -> dict:
+    since = _when(a.since, "since")
+    down = {}
+    for item in a.unreachable:
+        label, _, reason = item.partition("=")
+        _mailbox(label)
+        down[label] = reason
+    mailboxes = []
+    for mb in logi_config.load().mailboxes:
+        found = conn.execute("SELECT outcome, action FROM mail_seen WHERE mailbox=? AND seen_at >= ?",
+                             (mb.label, since)).fetchall()
+        entry = {"label": mb.label, "read": len(found)}
+        entry.update({o: sum(1 for r in found if r["outcome"] == o) for o in OUTCOMES if o != "skipped"})
+        entry["skipped"] = sum(1 for r in found if r["outcome"] == "skipped")
+        entry.update({k: sum(1 for r in found if r["action"] == k) for k in DONE_ACTIONS})
+        entry["reachable"] = mb.label not in down
+        mailboxes.append(entry)
+    errors = [_clean(f"mailbox {label} unreachable: {reason}") for label, reason in down.items()]
+    return {"schema": "cta.logistics.scan", "version": 1, "ok": not errors, "errors": errors,
+            "since": since, "mailboxes": mailboxes}
 
 
 def cmd_mail_done(conn, a) -> dict:
@@ -756,6 +797,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--recipient", action="append", default=[])
     p.add_argument("--direction", choices=(*DIRECTIONS, "all"), default="in")
     p.add_argument("--now", help="ISO 8601 time to treat as now (tests)")
+    p.add_argument("--collector", action="store_true", help="wrap the board as a cta.logistics.board object")
+    p.add_argument("--refreshed-since", dest="refreshed_since",
+                   help="a carrier_page event at or after this ISO time marks a row updated")
+    p.add_argument("--blocked", action="append", default=[], help="tracking number a carrier page refused (repeatable)")
     p.set_defaults(fn=cmd_monitor)
 
     # -- mailbox, mail
@@ -782,6 +827,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = mail.add_parser("actions")
     p.add_argument("mailbox")
     p.set_defaults(fn=cmd_mail_actions)
+    p = mail.add_parser("summary")
+    p.add_argument("--since", required=True, help="ISO 8601 time; counts mail_seen rows seen at or after it")
+    p.add_argument("--unreachable", action="append", default=[], metavar="LABEL=reason")
+    p.set_defaults(fn=cmd_mail_summary)
     p = mail.add_parser("done")
     p.add_argument("mailbox")
     p.add_argument("message_id")
