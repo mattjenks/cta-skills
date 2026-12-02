@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.0.0](https://github.com/mattjenks/cta-skills/compare/logistics-v0.2.0...logistics-v1.0.0) (2026-12-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **logistics:** scan drops its schedule; scan and refresh return collector JSON
+
+### Features
+
+* **logistics:** collector JSON from mail summary and monitor ([3468968](https://github.com/mattjenks/cta-skills/commit/3468968e04e73b3dbe682bbd3180e160df362ea7))
+* **logistics:** scan drops its schedule; scan and refresh return collector JSON ([15267f9](https://github.com/mattjenks/cta-skills/commit/15267f9ceadf71ba5d6097da85d0a2cb4cae5ed7))
+
+
+### Bug Fixes
+
+* **logistics:** board refresh state reads the write time ([fd74216](https://github.com/mattjenks/cta-skills/commit/fd74216344258df24992e02976317b5b25d222e2))
+
 ## [0.2.0](https://github.com/mattjenks/cta-skills/compare/logistics-v0.1.0...logistics-v0.2.0) (2026-12-01)
 
 
