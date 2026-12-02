@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.4.1](https://github.com/mattjenks/cta-skills/compare/build-v1.4.0...build-v1.4.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **build:** commit gate reports common document and media files at info ([ff4c229](https://github.com/mattjenks/cta-skills/commit/ff4c2296927f8d58ecb2018e00f580be9ccd9e9e))
+* **build:** commit gate reports common document and media files at info ([8f4f6a7](https://github.com/mattjenks/cta-skills/commit/8f4f6a772c632a613697a90c41879cc44ea02064))
+* **build:** gate guard no longer refuses --no-verify named in a message ([c9e6b7f](https://github.com/mattjenks/cta-skills/commit/c9e6b7f997e7fb11b089714d1f540385e5f1a431))
+* **build:** gate guard treats commit messages and file heredocs as data ([1c4777c](https://github.com/mattjenks/cta-skills/commit/1c4777cadad17e53ec931c38b7950814d547e3a8))
+
 ## [1.4.0](https://github.com/mattjenks/cta-skills/compare/build-v1.3.0...build-v1.4.0) (2026-12-02)
 
 
