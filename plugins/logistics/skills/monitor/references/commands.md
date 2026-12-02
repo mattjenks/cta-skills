@@ -21,3 +21,11 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" monitor --number '1Z999A
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" event add '1Z999AA10123456784' --status 'out_for_delivery' --location 'Springfield' --at '2026-12-01T08:15:00' --eta '2026-12-01' --source 'carrier_page'
 ```
+
+## Collector (run by a controller)
+
+Pass the refresh start time and each number whose page blocked. Result keys are in `schema.md`.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" monitor --direction 'all' --collector --refreshed-since '2026-12-01T06:00:00' --blocked '1Z999AA10123456784'
+```

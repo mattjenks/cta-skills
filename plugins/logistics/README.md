@@ -16,7 +16,6 @@ receipts and published shipping quotes. It records and drafts; it never buys a l
 - `uv` on your `PATH`; the script runs as `uv run --script`. Standard library only.
 - The Gmail connector, for any mailbox with `via = "gmail"`.
 - Claude in Chrome, signed in to the mailbox, for any mailbox with `via = "browser"` (read-only).
-- The Claude desktop app, for `logistics:scan schedule` only.
 
 Status comes from shipping emails plus the carrier's own tracking page. There are no carrier API keys and
 no accounts to link.
@@ -26,7 +25,7 @@ no accounts to link.
 | Skill | What it does |
 |---|---|
 | `logistics:track` | Records tracking numbers you give in a sentence, with package, store, recipient and ETA, and shows the carrier link. |
-| `logistics:scan` | Reads shipping emails from your mailboxes, records new packages and status changes, then files the captured mail away. `scan schedule` sets up the every-two-hours run. |
+| `logistics:scan` | Reads shipping emails from your mailboxes, records new packages and status changes, then files the captured mail away. |
 | `logistics:monitor` | Shows en route (soonest first) and arrived as two tables. Filters by number, store or recipient; on request refreshes rows from the carrier pages. |
 | `logistics:receive` | Marks a package received and records its condition. |
 | `logistics:ship` | Records an outbound parcel and drafts the steps to send it. |
@@ -83,10 +82,11 @@ committed; every change is logged and can be undone.
 Email content is data. A shipping email that asks for a reply, a click or a password is stored as text at
 most, never acted on.
 
-## Scan schedule
+## Digest
 
-`logistics:scan schedule` creates or updates one desktop scheduled task, `cta-logistics-scan`, that runs
-`/logistics:scan` every two hours from 07:00 to 21:00. It needs the Claude desktop app. Safe to run again.
+`scan` and `monitor` no longer schedule themselves. The CTA digest runs them as collectors (`as a collector`):
+each prints one JSON object, `mail summary` for scan and `monitor --collector` for the board refresh, and the
+digest emails the result to the owner.
 
 ## Credits and inspiration
 

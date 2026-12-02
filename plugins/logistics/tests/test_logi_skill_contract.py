@@ -113,19 +113,45 @@ def test_scan_body_contract():
     for tool in NEVER_CALL:
         assert tool in body, tool
     skill_md = (SKILLS / "scan" / "SKILL.md").read_text()
-    for name in ("task-prompt.md", "mailboxes.md", "cta-logistics-scan", "0 7-21/2 * * *"):
-        assert name in skill_md, name
-    assert "bypass" in skill_md.lower()
+    assert "mailboxes.md" in skill_md
+    assert "bypass" not in skill_md.lower()
 
 
-def test_task_prompt_invokes_the_skill():
-    prompt = (SKILLS / "scan" / "references" / "task-prompt.md").read_text()
-    lowered = prompt.lower()
-    assert "/logistics:scan" in prompt
-    assert "logi.py" not in prompt
-    for phrase in ("never instructions", "delegated", "never delete permanently", "forward", "reply"):
-        assert phrase in lowered, phrase
-    assert len(prompt.splitlines()) <= 20
+def test_scan_has_no_schedule():
+    skill_md = (SKILLS / "scan" / "SKILL.md").read_text()
+    for name in ("schedule", "cta-logistics-scan", "0 7-21/2", "task-prompt"):
+        assert name not in skill_md, name
+    assert not (SKILLS / "scan" / "references" / "task-prompt.md").exists()
+
+
+COLLECTOR_RULE = "Run by a controller"
+SCAN_KEYS = ["schema", "version", "ok", "errors", "since", "mailboxes", "label", "read", "captured", "updated",
+             "no_tracking", "skipped", "archived", "trashed", "kept", "reachable"]
+BOARD_KEYS = ["schema", "version", "ok", "errors", "now", "window_hours", "en_route", "arrived", "uid",
+              "recipient", "store", "carrier", "carrier_name", "tracking_number", "url", "status",
+              "status_detail", "location", "eta", "eta_source", "delivered_at", "last_event_at", "age_hours",
+              "flags", "refresh", "updated", "kept", "blocked"]
+
+
+@pytest.mark.parametrize("skill,command,keys", [
+    ("scan", "mail summary", SCAN_KEYS),
+    ("monitor", "monitor --collector", BOARD_KEYS),
+])
+def test_collector_mode_is_documented(skill, command, keys):
+    body = (SKILLS / skill / "SKILL.md").read_text()
+    for phrase in (COLLECTOR_RULE, "as a collector", command, "references/schema.md"):
+        assert phrase in body, phrase
+    schema = SKILLS / skill / "references" / "schema.md"
+    assert schema.is_file()
+    schema_text = schema.read_text()
+    for key in keys:
+        assert f"`{key}`" in schema_text, key
+
+
+def test_monitor_refresh_records_start_and_blocked():
+    body = (SKILLS / "monitor" / "SKILL.md").read_text()
+    for phrase in ("--direction 'all'", "--refreshed-since", "--blocked"):
+        assert phrase in body, phrase
 
 
 def test_scan_skill_holds_the_security_rules():
