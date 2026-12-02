@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/mattjenks/cta-skills/compare/core-v0.6.0...core-v0.7.0) (2026-12-02)
+
+
+### Features
+
+* **core:** deliver skill sends finished content to the one owner address ([dfac1c9](https://github.com/mattjenks/cta-skills/commit/dfac1c96cb1abcd92294a3a9227b1a2fd9741456))
+
 ## [0.6.0](https://github.com/mattjenks/cta-skills/compare/core-v0.5.1...core-v0.6.0) (2026-12-02)
 
 
