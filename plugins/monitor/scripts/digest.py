@@ -161,11 +161,14 @@ def read_scan(doc) -> dict:
 
 def read_releases(doc) -> dict:
     new, problems = [], []
+    errors = doc.get("errors")
+    reported = {clean(e) for e in errors if isinstance(e, str)} if isinstance(errors, list) else set()
     for repo in as_list(doc.get("repos"), "repos"):
         repo = as_dict(repo, "a repo entry")
         name = clean(repo.get("repo"))
-        if repo.get("error"):
-            problems.append(f"{name}: {clean(repo.get('error'))}")
+        line = f"{name}: {clean(repo.get('error'))}"
+        if repo.get("error") and line not in reported:  # releases.py also lists it in the top-level errors
+            problems.append(line)
         for rel in as_list(repo.get("new", []), "new"):
             rel = as_dict(rel, "a release entry")
             new.append({"repo": name, "tag": clean(rel.get("tag")), "name": clean(rel.get("name")),
@@ -184,7 +187,7 @@ def collect(kind: str, path: str, problems: list[str]) -> dict | None:
             problems.append(f"{kind}: {problem}")
             return None
         errors = check_envelope(doc, kind)
-        if doc.get("ok") is not True:
+        if doc.get("ok") is not True and not errors:  # a reported error already says what failed
             problems.append(f"{kind}: collector reported ok false")
         problems.extend(f"{kind}: {line}" for line in errors)
         data = READERS[kind](doc)

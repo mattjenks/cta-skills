@@ -218,6 +218,16 @@ def test_collector_errors_survive_a_malformed_body(tmp_path, capsys):
     assert result["problems"] == 2
 
 
+def test_failed_repo_is_one_problem_line(tmp_path, capsys):
+    # the shape releases.py writes: the message sits in the repo's error and in the top-level errors
+    doc = releases([{"repo": "acme/widget", "seeded": False, "new": [], "error": "fetch failed"}],
+                   ok=False, errors=["acme/widget: fetch failed"])
+    result, _, md = render(tmp_path, capsys, releases_doc=doc)
+    assert md.count("fetch failed") == 1
+    assert result["problems"] == 1
+    assert result["subject"].endswith(", 1 problem")
+
+
 def test_one_bad_collector_does_not_hide_the_others(tmp_path, capsys):
     result, _, md = render(tmp_path, capsys, board_doc={"schema": "nope"})
     assert result["problems"] == 1
