@@ -113,7 +113,7 @@ test('an undecided recommendation shows three buttons', async ($, on) => {
 
 test('a decided recommendation shows its decision and no buttons', async ($, on) => {
   seed(on, base({
-    [`${LOCAL}/decisions.jsonl`]: [
+    [`${LOCAL}/verdicts.jsonl`]: [
       JSON.stringify({ id: '2026-11-30-R1', decision: 'accept', issue_url: 'https://github.com/o/r/issues/3', reason: '', date: '2026-11-30' }),
       'not json',
     ].join('\n'),
@@ -130,7 +130,7 @@ test('a decided recommendation shows its decision and no buttons', async ($, on)
 
 test('an issue link that is not github is not shown', async ($, on) => {
   seed(on, base({
-    [`${LOCAL}/decisions.jsonl`]: JSON.stringify({ id: '2026-11-30-R1', decision: 'accept', issue_url: 'https://evil.example/x', reason: '' }),
+    [`${LOCAL}/verdicts.jsonl`]: JSON.stringify({ id: '2026-11-30-R1', decision: 'accept', issue_url: 'https://evil.example/x', reason: '' }),
   }))
   const ui = await $.ui.mount(PANE)
 
@@ -283,10 +283,10 @@ const withRot = (items: Record<string, unknown>[], kind = 'broken', md = '# Repo
 for (const surface of ['terminal', 'desktop'] as const) {
   const pane = { ...PANE, surface } as any
 
-  test(`${surface}: decisions are read from decisions.jsonl in reports_dir`, async ($, on) => {
+  test(`${surface}: decisions are read from verdicts.jsonl in reports_dir`, async ($, on) => {
     seed(on, base({
-      [`${LOCAL}/decisions.jsonl`]: JSON.stringify({ id: '2026-11-30-R1', decision: 'accept', issue_url: '' }),
-      [`${KB}/learn/decisions.jsonl`]: JSON.stringify({ id: '2026-11-30-R2', decision: 'accept', issue_url: '' }),
+      [`${LOCAL}/verdicts.jsonl`]: JSON.stringify({ id: '2026-11-30-R1', decision: 'accept', issue_url: '' }),
+      [`${KB}/learn/verdicts.jsonl`]: JSON.stringify({ id: '2026-11-30-R2', decision: 'accept', issue_url: '' }),
     }))
     const ui = await $.ui.mount(pane)
 
@@ -341,7 +341,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface}: a decided rot item shows its decision and issue link, no buttons`, async ($, on) => {
     seed(on, {
       ...withRot([rot('2026-11-30-B1'), rot('2026-11-30-B2')]),
-      [`${LOCAL}/decisions.jsonl`]: JSON.stringify({
+      [`${LOCAL}/verdicts.jsonl`]: JSON.stringify({
         id: '2026-11-30-B1', decision: 'accept', issue_url: 'https://github.com/o/r/issues/9',
       }),
     })

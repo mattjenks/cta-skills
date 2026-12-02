@@ -222,7 +222,22 @@ def local_dir(cfg: LearnConfig) -> Path:
 
 
 def decisions_path(cfg: LearnConfig) -> Path:
-    return cfg.reports_dir / "decisions.jsonl"
+    return cfg.reports_dir / "verdicts.jsonl"
+
+
+def overflow_path(cfg: LearnConfig) -> Path:
+    return cfg.reports_dir / "overflow.md"
+
+
+def migrate_names(cfg: LearnConfig) -> list[str]:
+    """Rename learn's old local files to their new names once; never overwrite. Returns the names moved."""
+    moved = []
+    for old, new in (("decisions.jsonl", "verdicts.jsonl"), ("backlog.md", "overflow.md")):
+        src, dst = cfg.reports_dir / old, cfg.reports_dir / new
+        if src.exists() and not dst.exists():
+            src.rename(dst)
+            moved.append(new)
+    return moved
 
 
 def ledger_paths(cfg: LearnConfig) -> tuple[Path, Path]:

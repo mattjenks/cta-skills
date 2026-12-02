@@ -23,7 +23,7 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/report.py" draft --end <date>
 ```
 
 It prints the path of `<reports_dir>/reports/<date>.json` and writes the overflow to
-`<reports_dir>/backlog.md` itself. Read the JSON.
+`<reports_dir>/overflow.md` itself. Read the JSON.
 
 ## 2. Write the prose
 

@@ -140,7 +140,7 @@ recommendation and lets you accept, defer or reject it with a reason. Below the 
 every rot audit item (broken, stale and permission) from the report JSON, each with its ID, location,
 problem and fix, and an Accept button (not for connectors) and a Dismiss button that asks for a reason.
 A decided item shows its decision and issue link; an item from an older report with no ID shows no
-buttons. Decisions are read from `decisions.jsonl` in your reports folder. It uses only the
+buttons. Decisions are read from `verdicts.jsonl` in your reports folder. It uses only the
 `claude-code` mod API.
 
 ## Where things live
@@ -152,8 +152,8 @@ Reports stay on this machine, in `[learn] reports_dir` (default `~/.local/share/
 | `reports/<YYYY-MM-DD>.md`, `.json`, `.html` | The weekly report in three forms |
 | `reports/index.json` | The list of reports |
 | `reports/<YYYY-MM-DD>.delivery.json` | How the report was delivered |
-| `backlog.md` | Recommendations past the cap of five |
-| `decisions.jsonl` | The decision log, one line per decision |
+| `overflow.md` | Recommendations past the cap of five |
+| `verdicts.jsonl` | The decision log, one line per decision |
 | `kb-audit.json`, `kb-audit.md` | The KB audit ledger: current findings and a log of each run |
 | `rules-drift.json`, `rules-drift.md` | The rules drift ledger: current claims and a log of each run |
 | `kb-fix/<YYYY-MM-DD>` | The worktree `learn:kb-fix` edits, on branch `kb-fix/<YYYY-MM-DD>` |
@@ -184,7 +184,7 @@ to = "you@example.com"
 |---|---|---|
 | `kb` (top level) | unset | Knowledge-base repo. Optional: the report and `learn:decide` run without it. |
 | `[learn] kb_dir` | `learn` | Folder under `kb` for learn files. Relative, no `..`. |
-| `[learn] reports_dir` | `~/.local/share/cta/learn` | Local folder for reports, `backlog.md` and `decisions.jsonl`. Absolute or starting with `~/`, no `..`. |
+| `[learn] reports_dir` | `~/.local/share/cta/learn` | Local folder for reports, `overflow.md` and `verdicts.jsonl`. Absolute or starting with `~/`, no `..`. |
 | `[learn] exclude_organization_ids` | `[]` | Work organization IDs. Their events are dropped before ranking. Replaces the old `organization_ids` key, which is now ignored with a note. |
 | `[learn] exclude_owners` | `[]` | Marketplace repo owners whose skills are left out of the report. |
 | `[learn] fallback_repo` | unset | `owner/name` repo where `learn:decide` files an issue when the skill's own repo is not writable. |

@@ -325,7 +325,7 @@ def test_no_previous_report_means_nothing_is_new(tmp_path, monkeypatch):
 
 
 def _decisions(tmp_path, *rows):
-    path = tmp_path / "local" / "decisions.jsonl"
+    path = tmp_path / "local" / "verdicts.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(json.dumps(r) + "\n" for r in rows))
 
@@ -417,18 +417,18 @@ def _draft(tmp_path, monkeypatch, over, cfgp=None):
     return report.main(["draft", "--end", "2026-11-23", "--config", str(cfgp or _config(tmp_path))])
 
 
-def test_draft_appends_overflow_to_backlog(tmp_path, monkeypatch):
+def test_draft_appends_overflow_to_overflow_file(tmp_path, monkeypatch):
     assert _draft(tmp_path, monkeypatch, _overflow(2)) == 0
-    text = (tmp_path / "local" / "backlog.md").read_text()
+    text = (tmp_path / "local" / "overflow.md").read_text()
     assert text.startswith("# Backlog")
     assert "- 2026-11-23 skill0: cost\\_growth (skill0\\|cost\\_growth)" in text
     assert "skill1" in text
 
 
-def test_backlog_overflow_not_duplicated(tmp_path, monkeypatch):
+def test_overflow_not_duplicated(tmp_path, monkeypatch):
     assert _draft(tmp_path, monkeypatch, _overflow(1)) == 0
     assert _draft(tmp_path, monkeypatch, _overflow(2)) == 0
-    text = (tmp_path / "local" / "backlog.md").read_text()
+    text = (tmp_path / "local" / "overflow.md").read_text()
     assert text.count("skill0") == 2  # skill and fingerprint of one line
     assert text.count("skill1") == 2
 
@@ -439,17 +439,17 @@ def _over_one(skill):
                      panel="p")
 
 
-def test_backlog_overflow_prefix_collision(tmp_path):
-    path = tmp_path / "backlog.md"
-    report._backlog(path, "2026-11-16", [_over_one("code-review")])
-    report._backlog(path, "2026-11-23", [_over_one("review")])
+def test_overflow_prefix_collision(tmp_path):
+    path = tmp_path / "overflow.md"
+    report._overflow(path, "2026-11-16", [_over_one("code-review")])
+    report._overflow(path, "2026-11-23", [_over_one("review")])
     lines = path.read_text().splitlines()
     assert any(l.startswith("- 2026-11-16 code-review") for l in lines)
     assert any(l.startswith("- 2026-11-23 review") for l in lines)
 
 
-def test_backlog_read_error_does_not_overwrite(tmp_path, monkeypatch):
-    path = tmp_path / "backlog.md"
+def test_overflow_read_error_does_not_overwrite(tmp_path, monkeypatch):
+    path = tmp_path / "overflow.md"
     path.write_text("# Backlog\n\n- keep me\n")
     real = type(path).read_text
 
@@ -460,7 +460,7 @@ def test_backlog_read_error_does_not_overwrite(tmp_path, monkeypatch):
 
     monkeypatch.setattr(type(path), "read_text", boom)
     with pytest.raises(OSError):
-        report._backlog(path, "2026-11-23", [_over_one("review")])
+        report._overflow(path, "2026-11-23", [_over_one("review")])
     monkeypatch.undo()
     assert path.read_text() == "# Backlog\n\n- keep me\n"
 
@@ -526,7 +526,7 @@ def test_draft_and_render_write_to_reports_dir(tmp_path, monkeypatch, capsys):
     cfgp.write_text(f'kb = "{kb}"\n[learn]\nreports_dir = "{local}"\n')
     assert _draft(tmp_path, monkeypatch, _overflow(1), cfgp) == 0
     path = local / "reports" / "2026-11-23.json"
-    assert path.exists() and (local / "backlog.md").exists()
+    assert path.exists() and (local / "overflow.md").exists()
     path.write_text(report.to_json(_report()))
     capsys.readouterr()
     assert report.main(["render", "--date", "2026-11-23", "--config", str(cfgp)]) == 0
@@ -540,7 +540,7 @@ def test_followups_read_decisions_from_reports_dir_not_kb(tmp_path, monkeypatch)
     _stub(monkeypatch, _growing_week(), cands=[])
     cfg = _cfg(tmp_path)
     (tmp_path / "learn").mkdir()
-    (tmp_path / "learn" / "decisions.jsonl").write_text(
+    (tmp_path / "learn" / "verdicts.jsonl").write_text(
         json.dumps(_accepted("2026-11-16-R1", "2026-11-16")) + "\n")
     assert report.build(cfg, END).followups == []
     _decisions(tmp_path, _accepted("2026-11-09-R1", "2026-11-09"))
@@ -599,7 +599,7 @@ def test_report_runs_without_kb(tmp_path, monkeypatch, capsys):
     _stub(monkeypatch, _growing_week(), cands=[])
     local = tmp_path / "local"
     local.mkdir()
-    (local / "decisions.jsonl").write_text(
+    (local / "verdicts.jsonl").write_text(
         json.dumps(_accepted("2026-11-09-R1", "2026-11-09")) + "\n")
     cfgp = tmp_path / "c.toml"
     cfgp.write_text(f'[learn]\nreports_dir = "{local}"\n')
@@ -607,3 +607,16 @@ def test_report_runs_without_kb(tmp_path, monkeypatch, capsys):
     assert "kb is not configured" not in capsys.readouterr().err
     saved = report.from_json((local / "reports" / "2026-11-23.json").read_text())
     assert [f.id for f in saved.followups] == ["2026-11-09-R1"]
+
+
+def test_draft_migrates_old_names_first(tmp_path, monkeypatch):
+    local = tmp_path / "local"
+    local.mkdir()
+    (local / "backlog.md").write_text("old overflow\n")
+    (local / "decisions.jsonl").write_text("")
+    cfgp = tmp_path / "c.toml"
+    cfgp.write_text(f'kb = "{tmp_path}"\n[learn]\nreports_dir = "{local}"\n')
+    assert _draft(tmp_path, monkeypatch, _overflow(1), cfgp) == 0
+    assert "old overflow" in (local / "overflow.md").read_text()
+    assert not (local / "backlog.md").exists() and not (local / "decisions.jsonl").exists()
+    assert (local / "verdicts.jsonl").exists()

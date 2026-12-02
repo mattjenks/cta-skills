@@ -338,7 +338,7 @@ def test_row_feeds_followups_and_suppression(env):
     row = env.rows()[0]
     assert row["signal"] == "cost_growth" and row["metric"] == "cost_ratio"
     assert row["value"] == 2.0
-    assert not (env.kb / "learn" / "decisions.jsonl").exists()
+    assert not (env.kb / "learn" / "verdicts.jsonl").exists()
     week = Week(start=date(2026, 11, 23), end=date(2026, 11, 30))
     got = report._followups(env.cfg, week, env.local / "reports", date(2026, 11, 30),
                             report._decision_files(env.cfg))
@@ -347,9 +347,9 @@ def test_row_feeds_followups_and_suppression(env):
 
 def test_rejection_suppresses_from_the_local_log(env):
     decide.decide(env.cfg, RID, "reject", "not now")
-    assert not (env.kb / "learn" / "decisions.jsonl").exists()
+    assert not (env.kb / "learn" / "verdicts.jsonl").exists()
     files = report._decision_files(env.cfg)
-    assert files == [env.local / "decisions.jsonl"]
+    assert files == [env.local / "verdicts.jsonl"]
     assert candidates.suppressed(files) == {"alpha|cost_growth"}
 
 
@@ -357,7 +357,7 @@ def test_decision_appends_to_local_log(env, monkeypatch):
     calls = _record_subprocess(monkeypatch)
     row = decide.decide(env.cfg, RID, "defer", None)
     assert env.rows() == [row]
-    assert env.decisions == env.local / "decisions.jsonl"
+    assert env.decisions == env.local / "verdicts.jsonl"
     assert [c for c in calls if c[0] == "git"] == []
 
 
@@ -835,3 +835,12 @@ def test_drift_issue_body_is_scanned(env, monkeypatch):
     decide.decide(env.cfg, S1, "accept", None)
     (text,) = scanned
     assert text.startswith("Rule drift: ") and "quoted rule marker" in text
+
+
+def test_decide_migrates_old_log_first(env):
+    old = env.local / "decisions.jsonl"
+    old.parent.mkdir(parents=True, exist_ok=True)
+    old.write_text(json.dumps({"id": RID, "decision": "defer"}) + "\n")
+    row = decide.decide(env.cfg, RID, "accept", None)
+    assert row["decision"] == "defer"
+    assert env.decisions.exists() and not old.exists()
