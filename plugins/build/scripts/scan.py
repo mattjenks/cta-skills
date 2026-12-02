@@ -44,7 +44,7 @@ removed from the export before any audit runs; a symlinked manifest is reported
 as not audited. A covering tool that fails raises ScanError.
 
 Not scanned but reported: NUL-containing files (this includes UTF-16 text) are
-`high` `scan.skipped-binary:<path>`; known media/archive/font extensions are
+`high` `scan.skipped-binary:<path>`; known document/media/archive/font/model extensions are
 `info` with the same rule; symlinks are `info` `scan.skipped-symlink:<path>`;
 other non-regular entries (submodule gitlinks) are `info` `scan.skipped-other:<path>`.
 `.gitignore`/`.semgrepignore`/`.gitleaksignore`/`.gitleaks.toml` files (any depth)
@@ -138,8 +138,32 @@ _IGNORE_FILES = (".semgrepignore", ".gitignore", ".gitleaksignore", ".gitleaks.t
 # suffix given to ignore/config files in the gitleaks source: content scanned, never honoured
 _HIDDEN = ".cta-scan-hidden"
 _REQ_DIRS = ("requirements", "reqs")
-_MEDIA_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".zip", ".gz", ".woff",
-              ".woff2", ".ttf", ".otf", ".mp4", ".mov", ".mp3", ".wav"}
+# Known document, media, archive, font and design formats people commit on Windows, macOS and
+# Linux. Neither scanner can read them (most are zip containers or binary), so they are reported
+# at `info`, not blocked. Executables, installers, disk images and databases are left out on
+# purpose: an unknown binary stays `high` so a person looks at it.
+_DOC_EXT = {
+    ".pdf", ".rtf", ".epub",
+    # Microsoft Office: Open XML (zip) and legacy binary
+    ".docx", ".docm", ".dotx", ".dotm", ".doc", ".dot",
+    ".xlsx", ".xlsm", ".xlsb", ".xltx", ".xltm", ".xls", ".xlt",
+    ".pptx", ".pptm", ".potx", ".potm", ".ppsx", ".ppsm", ".ppt", ".pps", ".pot",
+    ".vsdx", ".vsd", ".one", ".pub", ".mpp",
+    # OpenDocument (LibreOffice and others)
+    ".odt", ".ott", ".ods", ".ots", ".odp", ".otp", ".odg", ".otg", ".odf",
+    # Apple iWork
+    ".pages", ".numbers", ".key",
+}
+_IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".icns", ".bmp", ".tif",
+              ".tiff", ".heic", ".heif", ".avif", ".psd", ".xcf", ".sketch", ".fig"}
+_AV_EXT = {".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm", ".wmv", ".mpg", ".mpeg", ".3gp",
+           ".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".oga", ".opus", ".wma", ".aif",
+           ".aiff"}
+_ARCHIVE_EXT = {".zip", ".gz", ".tgz", ".bz2", ".xz", ".zst", ".tar", ".7z", ".rar"}
+_FONT_EXT = {".woff", ".woff2", ".ttf", ".otf", ".eot"}
+# CAD, 3D and printing: binary STL, zip-based 3MF, Blender, Fusion, binary G-code
+_MODEL_EXT = {".stl", ".3mf", ".blend", ".f3d", ".f3z", ".bgcode", ".glb", ".fbx"}
+_MEDIA_EXT = _DOC_EXT | _IMAGE_EXT | _AV_EXT | _ARCHIVE_EXT | _FONT_EXT | _MODEL_EXT
 # lockfiles / manifests osv-scanner reads
 _OSV_READS = {"poetry.lock", "uv.lock", "pdm.lock", "Pipfile.lock", "package-lock.json",
               "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "go.mod", "Gemfile.lock",
