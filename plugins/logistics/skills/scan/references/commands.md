@@ -40,3 +40,11 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" mail done 'alex-home' 'm
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" mail done 'alex-home' 'msg-0002' --action 'trashed'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" mail done 'sam-shared' 'msg-0009' --action 'kept'
 ```
+
+## Summary (run by a controller)
+
+Prints the collector JSON; keys are in `schema.md`. Writes nothing.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" mail summary --since '2026-12-01T06:00:00' --unreachable 'sam-shared=login expired'
+```

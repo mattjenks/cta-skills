@@ -137,6 +137,27 @@
         "sqlite",
         "claude-code"
       ]
+    },
+    {
+      "name": "monitor",
+      "version": "0.1.0",
+      "displayName": "CTA Monitor",
+      "source": "./plugins/monitor",
+      "description": "Chief Technology Assistant monitor stage: watch GitHub repos for new releases and report only what is new.",
+      "author": {
+        "name": "Matt Jenks",
+        "url": "https://github.com/mattjenks"
+      },
+      "homepage": "https://github.com/mattjenks/cta-skills",
+      "repository": "https://github.com/mattjenks/cta-skills",
+      "license": "MIT",
+      "category": "productivity",
+      "keywords": [
+        "monitor",
+        "releases",
+        "github",
+        "claude-code"
+      ]
     }
   ]
 }

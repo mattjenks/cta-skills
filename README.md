@@ -22,6 +22,7 @@ Skills are invoked as `/core:<skill>`.
 | `learn` | `/plugin install learn@cta` | `/learn:report`, `/learn:decide`, `/learn:deliver`, `/learn:schedule`, and the `/cta-reports` pane |
 | `plan` | `/plugin install plan@cta` | `/plan:brainstorm`, `/plan:prd` |
 | `logistics` | `/plugin install logistics@cta` | `/logistics:track`, `/logistics:scan`, `/logistics:monitor`, `/logistics:receive`, `/logistics:ship`, `/logistics:return`, `/logistics:reconcile`, `/logistics:quote` |
+| `monitor` | `/plugin install monitor@cta` | `/monitor:releases`, `/monitor:digest`, `/monitor:schedule` |
 
 ## Learn
 
@@ -42,6 +43,27 @@ The `logistics` plugin tracks the household's packages. It reads shipping emails
 local database and shows what is en route and what just arrived. Captured email is archived and labelled,
 never deleted, and a delegated mailbox is read-only. Setup and config are in
 [`plugins/logistics/README.md`](plugins/logistics/README.md).
+
+## Monitor
+
+The `monitor` plugin builds the CTA Digest: one email to the owner address, twice a day (about 06:00 and 12:45), with
+your packages, new releases from the upstream repos you watch, and any problems the collectors hit. Collectors only
+read; `core:deliver` sends, and only to the owner address. Setup and config are in
+[`plugins/monitor/README.md`](plugins/monitor/README.md).
+
+The digest goes to `[owner] email`, or `[learn.delivery] to` when that is unset. The watch list is `[monitor] watch`.
+
+```toml
+[owner]
+email = "you@example.com"             # where the digest goes; falls back to [learn.delivery] to
+
+[monitor]
+watch = ["coleam00/skills", "obra/superpowers", "jkeen/tracking_number_data"]
+```
+
+- `/monitor:schedule` sets up the two desktop scheduled tasks (`cta-digest-am`, `cta-digest-pm`); safe to run again.
+- `/monitor:digest` builds and delivers one digest now.
+- `/monitor:releases` reports new releases for the watch list and adds repos to it.
 
 ## Requirements
 
@@ -100,7 +122,9 @@ to = "you@example.com"
 | `[learn] otlp_url` | `http://127.0.0.1:4318` | OTLP endpoint that receives the `cta.learn.decision` event. |
 | `[learn] min_sessions` | `3` | Fewest sessions a skill needs to become a recommendation candidate. |
 | `[learn] followup_reports` | `4` | Reports a follow-up on a decision appears in before it ends. |
-| `[learn.delivery] to` | unset | The one address `learn:deliver` emails. `deliver` exits 2 while it is unset. |
+| `[owner] email` | unset | The owner address the CTA Digest is emailed to; `[learn.delivery] to` is the fallback. |
+| `[monitor] watch` | `[]` | `owner/repo` entries the digest reports new releases for. |
+| `[learn.delivery] to` | unset | The address `learn:deliver` emails the weekly report to, and the fallback owner address for `core:deliver` when `[owner] email` is unset. |
 | `[learn.delivery] channel` | `email` | Delivery channel. |
 | `[learn.delivery] format` | `html` | Delivery format. |
 | `projects` (top level) | `{}` | Repo path to slug table. The learn report scans each listed repo for broken skills and stale rules. |

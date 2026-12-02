@@ -37,7 +37,7 @@ def test_readme_credits_section_and_inventory_pattern():
     assert "inventory" in text
 
 
-@pytest.mark.parametrize("word", ["after_capture", "delegated", "Logistics/Captured", "cta-logistics-scan"])
+@pytest.mark.parametrize("word", ["after_capture", "delegated", "Logistics/Captured"])
 def test_readme_explains_mail_rules(word):
     assert word in _text(README)
 
@@ -55,3 +55,10 @@ def test_root_readme_has_logistics_row_and_credits():
     assert "plugins/logistics/README.md" in text
     for url in CREDITS:
         assert url in text
+
+
+def test_readme_drops_schedule_and_names_digest():
+    text = _text(README)
+    assert "cta-logistics-scan" not in text and "Scan schedule" not in text
+    assert "scan schedule" not in text.lower() and "desktop app" not in text
+    assert "digest" in text

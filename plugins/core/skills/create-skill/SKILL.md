@@ -44,6 +44,8 @@ cases, run with and without the skill, tune the description); the budgets below 
 7. **Source line for adapted work.** A file adapted from another project starts with
    `<!-- Adapted from <repo> <path> (MIT) -->` right after the frontmatter, and the source is credited in the
    repository's `NOTICE`.
+8. **New upstream, new watch.** Adapting from a repo not yet in `NOTICE` adds its entry there and, where `monitor` is
+   installed, runs `releases.py watch add OWNER/REPO` so the CTA Digest reports its releases.
 
 ## Workflow
 
