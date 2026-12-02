@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.9.0](https://github.com/mattjenks/cta-skills/compare/learn-v0.8.0...learn-v0.9.0) (2026-12-02)
+
+
+### Features
+
+* **learn:** distinct local file names verdicts.jsonl and overflow.md (F61) ([f781f4f](https://github.com/mattjenks/cta-skills/commit/f781f4fffeeb64c842bfcd88be097d986cc36913))
+* **learn:** distinct names for learn's local files (stage 4, chunk 4) ([8c12265](https://github.com/mattjenks/cta-skills/commit/8c122651502055f13e832830bf2194f88c9140d9))
+
+
+### Bug Fixes
+
+* **learn:** audits move an unrenamed decision log before reading dismissals ([26f64fa](https://github.com/mattjenks/cta-skills/commit/26f64fa238ed9d3c197e7fb780cab915378f9296))
+
 ## [0.8.0](https://github.com/mattjenks/cta-skills/compare/learn-v0.7.0...learn-v0.8.0) (2026-12-01)
 
 
