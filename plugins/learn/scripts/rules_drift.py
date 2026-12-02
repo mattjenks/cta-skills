@@ -282,6 +282,7 @@ def record(cfg, results: dict, today: date, *, all_files: bool = False) -> dict:
     checked_files = [_resolve_in_scope(raw, by_path) for raw in raw_checked]
     claims = [_claim(raw, cfg, by_path) for raw in results["claims"]]
 
+    learn_config.migrate_names(cfg)
     muted = candidates.suppressed(learn_config.decisions_path(cfg))
     previous_checked, previous_findings, previous_log = _load_prior(cfg)
 

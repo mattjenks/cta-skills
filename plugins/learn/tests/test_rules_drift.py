@@ -733,3 +733,14 @@ def test_record_downgrades_unplain_evidence_to_unclear(tmp_path, capsys):
     stored = "".join(p.read_text() for p in ledger_files(cfg) if p.exists())
     out = capsys.readouterr()
     assert "notes file" not in stored + out.out + out.err
+
+
+def test_record_honors_an_unrenamed_decision_log(tmp_path):
+    repo = mkrepo(tmp_path)
+    cfg = make_cfg(repos=[repo], reports_dir=tmp_path / "rep")
+    fp = rules_drift.fingerprint("local:r:CLAUDE.md", "path", "Use `src/a.py` for things")
+    cfg.reports_dir.mkdir(parents=True)
+    (cfg.reports_dir / "decisions.jsonl").write_text(
+        json.dumps({"decision": "reject", "fingerprint": fp}) + "\n")
+    led = rules_drift.record(cfg, results(claim(repo / "CLAUDE.md"), claim(repo / "CLAUDE.md", 4, "unclear")), D1)
+    assert [f["rule"] for f in led["findings"]] == ["Run make test before commit"]
