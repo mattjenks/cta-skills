@@ -97,12 +97,26 @@ def test_monitor_collector_wraps_board(capsys):
     assert len(out["en_route"]) == 3
 
 
+def set_event_created(carrier_at, created_at):
+    conn = logi_db.connect()
+    try:
+        conn.execute("UPDATE shipment_event SET created_at=? WHERE at=? AND source='carrier_page'",
+                     (created_at, carrier_at))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def test_monitor_collector_refresh_states(capsys):
     add_board(capsys)
-    ok(capsys, "event", "add", N1, "--status", "in_transit", "--at", "2026-11-30T09:00:00",
+    # written during the refresh (after SINCE) but carrying an older carrier time: updated
+    ok(capsys, "event", "add", N1, "--status", "in_transit", "--at", "2026-11-29T20:00:00",
        "--source", "carrier_page")
-    ok(capsys, "event", "add", N2, "--status", "in_transit", "--at", "2026-11-29T20:00:00",
+    set_event_created("2026-11-29T20:00:00", "2026-11-30T09:00:00")
+    # carrier time after SINCE but written before the refresh started: kept
+    ok(capsys, "event", "add", N2, "--status", "in_transit", "--at", "2026-11-30T09:00:00",
        "--source", "carrier_page")
+    set_event_created("2026-11-30T09:00:00", "2026-11-30T05:00:00")
     out = ok(capsys, "monitor", "--now", NOW, "--collector", "--refreshed-since", SINCE, "--blocked", N3)
     state = {r["tracking_number"]: r["refresh"] for r in out["en_route"]}
     assert state == {N1: "updated", N2: "kept", N3: "blocked"}

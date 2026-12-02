@@ -425,7 +425,7 @@ def cmd_monitor(conn, a) -> dict:
     refreshed = set()
     if since:
         refreshed = {r["shipment_id"] for r in conn.execute(
-            "SELECT DISTINCT shipment_id FROM shipment_event WHERE source='carrier_page' AND at >= ?", (since,))}
+            "SELECT DISTINCT shipment_id FROM shipment_event WHERE source='carrier_page' AND created_at >= ?", (since,))}
     by_uid = {r["uid"]: r for r in en_route}
     for row in board["en_route"]:
         src = by_uid[row["uid"]]
