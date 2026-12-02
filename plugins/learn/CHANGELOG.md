@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.1](https://github.com/mattjenks/cta-skills/compare/learn-v0.9.0...learn-v0.9.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **build:** commit gate reports common document and media files at info ([ff4c229](https://github.com/mattjenks/cta-skills/commit/ff4c2296927f8d58ecb2018e00f580be9ccd9e9e))
+
 ## [0.9.0](https://github.com/mattjenks/cta-skills/compare/learn-v0.8.0...learn-v0.9.0) (2026-12-02)
 
 
