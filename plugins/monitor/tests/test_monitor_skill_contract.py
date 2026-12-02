@@ -79,3 +79,19 @@ def test_every_monitor_skill_has_evals():
     for skill in sorted(p for p in SKILLS.iterdir() if p.is_dir()):
         cases = [c for c in (skill / "evals").iterdir() if c.is_dir()]
         assert len(cases) >= 2, skill.name
+
+
+REPO = Path(__file__).resolve().parents[3]
+
+
+def test_create_skill_house_rule_names_watch_add():
+    body = (REPO / "plugins" / "core" / "skills" / "create-skill" / "SKILL.md").read_text()
+    assert "watch add" in body
+    assert "NOTICE" in body
+
+
+def test_root_readme_documents_digest_setup():
+    body = (REPO / "README.md").read_text()
+    for needle in ("[owner] email", "[monitor] watch", "/monitor:schedule"):
+        assert needle in body, needle
+    assert "logistics:scan schedule" not in body
