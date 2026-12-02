@@ -11,5 +11,5 @@ Printed by `monitor --collector`. One object, nothing else.
 - `en_route`, `arrived`: lists of rows. Each row has `uid`, `recipient`, `store`, `carrier`, `carrier_name`,
   `tracking_number`, `url`, `status`, `status_detail`, `location`, `eta`, `eta_source`, `delivered_at`,
   `last_event_at`, `age_hours` and `flags`.
-- Each `en_route` row also has `refresh`: `updated` (a carrier page event at or after `--refreshed-since`),
+- Each `en_route` row also has `refresh`: `updated` (a carrier page event written at or after `--refreshed-since`, by `created_at`, not the carrier's event time),
   `blocked` (the number passed with `--blocked`) or `kept` (neither).
