@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.0](https://github.com/mattjenks/cta-skills/compare/inventory-v0.3.0...inventory-v0.4.0) (2026-12-03)
+
+
+### Features
+
+* **inventory:** photo confirmations and in-store receipt photos (task 5) ([0b82e49](https://github.com/mattjenks/cta-skills/commit/0b82e492d29531fc985d144e6c714e60fc775353))
+* **inventory:** tag commands and tag filters ([bea5934](https://github.com/mattjenks/cta-skills/commit/bea5934f04aee9eaabce8477d62533db260678f1))
+* **inventory:** tag new orders at intake and list untagged lines ([6a71236](https://github.com/mattjenks/cta-skills/commit/6a712368b8d91c6c23c87d8bbb94d35796f25862))
+* **inventory:** tag table, tag config and effective tags ([d26f004](https://github.com/mattjenks/cta-skills/commit/d26f0041ac2f8e6cfc785be8d0691dd1b40f6f0b))
+* **logistics,inventory:** tags and photo channel in the purchase event ([2534592](https://github.com/mattjenks/cta-skills/commit/253459299a912eba1cdd66680067e44243a30788))
+
 ## [0.3.0](https://github.com/mattjenks/cta-skills/compare/inventory-v0.2.0...inventory-v0.3.0) (2026-12-03)
 
 
