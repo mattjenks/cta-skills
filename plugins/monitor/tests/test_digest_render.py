@@ -339,3 +339,35 @@ def test_status_row_fields_never_link(tmp_path, capsys):
     _, html, md = quiet(tmp_path, capsys, status(to_me=[unit()]))
     assert "1Z999AA10123456784" in html and "<a " not in html
     assert "1Z999AA10123456784" in md and "](" not in md
+
+
+def test_arrived_outbound_rows_under_delivered_tagged(tmp_path, capsys):
+    arrived = [row(uid="a1", tracking_number="1ZOUTARR000000001", direction="out", status="delivered",
+                   delivered_at="2026-12-02T04:00:00"),
+               row(uid="a2", tracking_number="1ZRETARR000000002", direction="return", status="delivered",
+                   delivered_at="2026-12-02T04:00:00")]
+    result, html, md = render(tmp_path, capsys, board_doc=board(en_route=[], arrived=arrived), status_doc=status())
+    for text, lp, rp in ((html, "(", ")"), (md, "\\(", "\\)")):  # Markdown escapes parentheses
+        delivered = text.split("Delivered", 1)[1].split("Not yet received", 1)[0]
+        assert "1ZOUTARR000000001" in delivered and f"{lp}out{rp}" in delivered
+        assert "1ZRETARR000000002" in delivered and f"{lp}return{rp}" in delivered
+    assert "0 awaiting receipt" in result["subject"]
+
+
+def test_unknown_direction_is_inbound(tmp_path, capsys):
+    odd = row(uid="x1", tracking_number="1ZODD0000000000001", direction="foo")
+    bare = row(uid="x2", tracking_number="1ZBARE000000000002")
+    _, html, md = render(tmp_path, capsys, board_doc=board(en_route=[odd, bare]), status_doc=status())
+    for text in (html, md):
+        to_me = text.split("In transit to me", 1)[1].split("In transit from me", 1)[0]
+        assert "1ZODD0000000000001" in to_me and "1ZBARE000000000002" in to_me
+
+
+def test_status_bare_links_inert_in_markdown(tmp_path, capsys):
+    doc = status(to_me=[unit(item="https://evil.example", store="www.evil.example")])
+    _, _, md = quiet(tmp_path, capsys, doc)
+    assert "https://evil.example" not in md and "www.evil.example" not in md
+    assert "https\\://evil" in md and "www\\.evil" in md
+    # a deliberate board tracking link still works
+    _, _, md2 = render(tmp_path, capsys, board_doc=board(en_route=[row(direction="out")]), status_doc=status())
+    assert "](https://www.ups.com/track" in md2
