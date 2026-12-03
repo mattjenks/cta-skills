@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.12"
 # ///
-"""Digest renderer: turns the three collector replies into one email body. Standard library only.
+"""Digest renderer: turns the four collector replies into one email body. Standard library only.
 
 Usage:
   digest.py render --scan PATH --board PATH --releases PATH [--status PATH] --out DIR [--now ISO]
@@ -73,7 +73,10 @@ def link_ok(url) -> bool:
 
 def md_text(text: str) -> str:
     text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    return re.sub(r"([\\`*_{}\[\]()#+|!~])", r"\\\1", text)
+    text = re.sub(r"([\\`*_{}\[\]()#+|!~])", r"\\\1", text)
+    # Defang text GFM would auto-link: a scheme separator, or a word-start www.
+    text = text.replace("://", "\\://")
+    return re.sub(r"(?<![\w.])(www)\.", r"\1\\.", text, flags=re.I)
 
 
 def read_reply(path: str):
@@ -291,16 +294,18 @@ def scan_line(scan: dict | None) -> str:
 def board_unit_row(r: dict) -> dict:
     """An unlinked board package shown in a unit-style table; its tracking number keeps the carrier link."""
     ship = " ".join(p for p in (r["Carrier"], r["Tracking"]) if p)
-    return {"Item": f"Package for {r['For']}" if r["For"] else "Package", "Qty": "", "Store": r["Store"], "Order": "",
-            "Status": r["Status"], "Shipment": ship, "When": r["Arrives"], "Age": "", "url": r["url"]}
+    tag = r["direction"] if r["direction"] in ("out", "return") else ""
+    return {"outbound": bool(tag), "Item": f"Package for {r['For']}" if r["For"] else "Package", "Qty": "", "Store": r["Store"], "Order": "",
+            "Status": f"{r['Status']} ({tag})" if tag else r["Status"], "Shipment": ship, "When": r["Arrives"], "Age": "", "url": r["url"]}
 
 
 def status_sections(status: dict, board) -> list[tuple]:
     """(title, columns, rows, empty text) for the seven sections, in order."""
     linked = status["shipment_uids"]
-    inbound = [r for r in (board["en_route"] if board else []) if r["direction"] == "in" and r["uid"] not in linked]
+    inbound = [r for r in (board["en_route"] if board else []) if r["direction"] not in ("out", "return") and r["uid"] not in linked]
     outbound = [r for r in (board["en_route"] if board else []) if r["direction"] in ("out", "return")]
-    arrived = [r for r in (board["arrived"] if board else []) if r["direction"] == "in" and r["uid"] not in linked]
+    arrived = [r for r in (board["arrived"] if board else [])
+               if r["direction"] in ("out", "return") or r["uid"] not in linked]
     return [
         ("Ordered", UNIT_COLUMNS, status["ordered"], "Nothing ordered.", "Shipment"),
         ("In transit to me", UNIT_COLUMNS, status["to_me"] + [board_unit_row(r) for r in inbound],
@@ -398,7 +403,7 @@ def cmd_render(args) -> int:
     if status:
         sections = status_sections(status, board)
         n_route = len(sections[1][2]) + len(sections[2][2])
-        n_await = len(sections[3][2]) + len(sections[4][2])
+        n_await = sum(1 for r in sections[3][2] if not r.get("outbound")) + len(sections[4][2])
         subject = f"{when}: {n_route} en route, {n_await} awaiting receipt, {n_new} new releases"
     else:
         n_route = len(board["en_route"]) if board else 0
@@ -419,7 +424,7 @@ def cmd_render(args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="digest.py", description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
-    render = sub.add_parser("render", help="render digest.html and digest.md from the three replies")
+    render = sub.add_parser("render", help="render digest.html and digest.md from the four replies")
     for name in ("scan", "board", "releases", "out"):
         render.add_argument(f"--{name}", required=True)
     render.add_argument("--status")
