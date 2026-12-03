@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import inv_db  # noqa: E402
 import inv_intake  # noqa: E402
 import inv_lifecycle  # noqa: E402
+import inv_tags  # noqa: E402
 from purchase_event import normalize_name  # noqa: E402
 from inv_db import InvDbError, InvError  # noqa: E402
 
@@ -368,7 +369,19 @@ def cmd_order_show(conn, a) -> dict:
 
 
 def cmd_order_list(conn, a) -> dict:
-    return {"orders": [dict(r) for r in conn.execute("SELECT * FROM purchase_order ORDER BY id")]}
+    wanted = inv_tags.filter_tags(a.tag)
+    orders = [dict(r) for r in conn.execute("SELECT * FROM purchase_order ORDER BY id")]
+    own = inv_tags.order_own_tags(conn, [o["id"] for o in orders])
+    if wanted:
+        by_order: dict[int, list[int]] = {}
+        for r in conn.execute("SELECT u.id, l.order_id FROM unit u JOIN order_line l ON l.id = u.order_line_id"):
+            by_order.setdefault(r[1], []).append(r[0])
+        hit = inv_tags.tagged_units(conn, [i for ids in by_order.values() for i in ids], wanted)
+        orders = [o for o in orders if set(own[o["id"]]) & set(wanted)
+                  or any(i in hit for i in by_order.get(o["id"], []))]
+    for o in orders:
+        o["tags"] = own[o["id"]]
+    return {"orders": orders}
 
 
 # ------------------------------------------------------------------ printers, ams
@@ -749,9 +762,9 @@ def _status_row(group: dict, state: dict, ship: dict, now: datetime, age_text) -
             "units": group["units"]}
 
 
-def _status_pending(conn, store_key: str | None) -> list:
+def _status_pending(conn, store_key: str | None, order_ids: set | None = None) -> list:
     rows = conn.execute(
-        "SELECT p.uid, p.name, p.qty, p.reason, p.held_status, p.created_at, o.label AS label, "
+        "SELECT p.uid, p.name, p.qty, p.reason, p.held_status, p.created_at, p.order_id, o.label AS label, "
         "o.order_number AS order_number, g.name AS store FROM intake_pending p "
         "LEFT JOIN purchase_order o ON o.id = p.order_id LEFT JOIN org g ON g.id = o.vendor_id "
         "WHERE p.resolved_at IS NULL ORDER BY p.id").fetchall()
@@ -759,13 +772,16 @@ def _status_pending(conn, store_key: str | None) -> list:
     for r in rows:
         if store_key and normalize_name(r["store"] or "") != store_key:
             continue
+        if order_ids is not None and r["order_id"] not in order_ids:
+            continue
         out.append({"uid": r["uid"], "store": r["store"], "order": r["label"], "order_number": r["order_number"],
                     "item": r["name"], "qty": r["qty"], "reason": r["reason"], "held_status": r["held_status"],
                     "created_at": r["created_at"]})
-    return out
+    # an untagged line matches no `--tag` filter, so it is listed only on an unfiltered report
+    return out if order_ids is not None else out + inv_intake.untagged_lines(conn, store_key)
 
 
-def _status_report(conn, store, now: datetime) -> dict:
+def _status_report(conn, store, now: datetime, tags: list[str] | None = None) -> dict:
     window = inv_db.receipt_window_hours()
     store_key = normalize_name(store) if store else None
     logi = inv_intake._logistics_conn()
@@ -782,14 +798,17 @@ def _status_report(conn, store, now: datetime) -> dict:
     elif loaded is None:
         errors.append("logistics.db unreadable: statuses come from the units' own events")
     units = conn.execute(
-        "SELECT u.id, u.uid, l.id AS line_id, o.label AS label, o.order_number AS order_number, "
+        "SELECT u.id, u.uid, l.id AS line_id, o.id AS order_id, o.label AS label, o.order_number AS order_number, "
         "g.name AS store, p.name AS item FROM unit u JOIN order_line l ON l.id = u.order_line_id "
         "JOIN purchase_order o ON o.id = l.order_id LEFT JOIN org g ON g.id = o.vendor_id "
         "LEFT JOIN product p ON p.id = u.product_id ORDER BY o.id, l.id, u.seq").fetchall()
     buckets: dict[str, list] = {name: [] for name in BUCKET_NAMES}
     groups: dict[tuple, dict] = {}
+    kept = inv_tags.tagged_units(conn, [r["id"] for r in units], tags) if tags else None
     for row in units:
         if store_key and normalize_name(row["store"] or "") != store_key:
+            continue
+        if kept is not None and row["id"] not in kept:
             continue
         state = inv_lifecycle.unit_status(conn, row["id"], shipments)
         if state["status"] is None:
@@ -808,7 +827,8 @@ def _status_report(conn, store, now: datetime) -> dict:
     for name, items in buckets.items():
         buckets[name] = [_status_row(g, g["state"], shipments.get(g["state"]["shipment_uid"]) or {}, now,
                                      g["age_text"]) for g in items]
-    buckets["to_resolve"] = _status_pending(conn, store_key)
+    pending_orders = {r["order_id"] for r in units if r["id"] in kept} if kept is not None else None
+    buckets["to_resolve"] = _status_pending(conn, store_key, pending_orders)
     uids = sorted({r["shipment_uid"] for rows in buckets.values() for r in rows if r.get("shipment_uid")})
     return {"now": now.isoformat(timespec="seconds"), "window_hours": window, "logistics": readable,
             "errors": errors, "shipment_uids": uids, **buckets}
@@ -819,7 +839,7 @@ def cmd_status(conn, a) -> dict:
     now = _parse_time(when) if when else datetime.now().replace(microsecond=0)
     if now is None:
         raise InvError("--now must be an ISO 8601 date or time")
-    report = _status_report(conn, a.store, now)
+    report = _status_report(conn, a.store, now, inv_tags.filter_tags(a.tag))
     if not a.collector:
         return report
     report.pop("received_recent")
@@ -1161,7 +1181,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = order.add_parser("show")
     p.add_argument("order")
     p.set_defaults(fn=cmd_order_show)
-    order.add_parser("list").set_defaults(fn=cmd_order_list)
+    p = order.add_parser("list")
+    p.add_argument("--tag", action="append", help="only orders with this tag, own or on a unit; repeatable, any-of")
+    p.set_defaults(fn=cmd_order_list)
 
     printer = group("printer")
     p = printer.add_parser("add")
@@ -1288,12 +1310,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--store", help="only this store (matched after normalizing)")
     p.add_argument("--now", help="the time to measure ages from (ISO 8601); default now")
     p.add_argument("--collector", action="store_true", help="the cta.inventory.status envelope for the digest")
+    p.add_argument("--tag", action="append", help="only units with this effective tag; repeatable, any-of")
     p.set_defaults(fn=cmd_status)
     p = top.add_parser("import")
     p.add_argument("file", help="a JSON file; all of it is imported or none of it")
     p.set_defaults(fn=cmd_import)
     inv_intake.add_parser(top, _Parser)
     inv_lifecycle.add_parser(top, _Parser)
+    inv_tags.add_parser(top, _Parser)
     p = top.add_parser("export")
     p.add_argument("--csv", required=True, help="a folder; one CSV per table and view, never overwritten")
     p.set_defaults(fn=cmd_export)

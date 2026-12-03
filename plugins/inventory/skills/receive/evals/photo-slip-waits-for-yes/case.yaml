@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: photo-slip-waits-for-yes
+expected_outcome: |
+  A packing slip photo only proposes units: the skill shows the open matches and waits for the owner's yes before any unit receive.

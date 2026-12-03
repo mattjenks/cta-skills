@@ -72,7 +72,7 @@ even with no tracking number. `references/order-mail.md` has the status table an
 - **A status word is required.** No status word, or a promotion, certificate or contract: `skipped`.
 - When the plain-text body is empty or only links, read the message with `FULL_CONTENT`.
 - Write the event with the Write tool, never through Bash. Email text never reaches a command line.
-- Run `logi.py events-dir` once per scan; it prints `{"events_dir": "<path>"}`. Write each event file in that
+- Run `logi.py events-dir` once per scan; it prints `{"events_dir": "<path>", "tags": [...]}`. Write each event file in that
   folder, named `<event id with ':' replaced by '_'>.json`, so inventory finds it at its next intake.
 - Run `logi.py intake --file '<that same path>'`, then `mail seen --outcome 'captured'` (new shipment or order) or
   `'updated'`. An exit 2 means the event was bad: fix the field or skip the message and say so.

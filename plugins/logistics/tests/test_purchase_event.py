@@ -50,7 +50,7 @@ def test_valid_event_round_trip():
 def test_constants():
     assert pe.SCHEMA == "cta.purchase.event" and pe.VERSION == 1
     assert pe.KINDS == ("order", "status", "receipt", "confirm", "report")
-    assert pe.CHANNELS == ("email", "chat")
+    assert pe.CHANNELS == ("email", "chat", "photo")
     assert len(pe.LIFECYCLE) == 16
     assert pe.EXCEPTIONS == ("delayed", "on_hold", "attempted", "pickup", "lost", "damaged")
 
@@ -255,3 +255,88 @@ def test_events_dir_config_and_default(monkeypatch, tmp_path):
     assert str(pe.events_dir()).endswith(".local/share/cta/purchases/events")
     cfg.write_text('[purchases]\ndir = "/a/../b"\n')
     assert str(pe.events_dir()).endswith(".local/share/cta/purchases/events")
+
+
+def photo(**changes):
+    doc = {"schema": "cta.purchase.event", "version": 1, "id": "photo:alex:p1", "channel": "photo",
+           "at": "2026-11-30T09:15:00", "kind": "confirm", "units": ["EX-1001:1"], "detail": "box of widgets"}
+    doc.update(changes)
+    return doc
+
+
+def test_line_and_order_tags_accepted():
+    doc = ev(tags=["personal"])
+    doc["lines"][0]["tags"] = ["business", "business", "3d-printing"]
+    out = pe.validate(doc)
+    assert out["lines"][0]["tags"] == ["business", "3d-printing"]
+    assert out["tags"] == ["personal"]
+    assert pe.validate(ev())["tags"] is None
+
+
+@pytest.mark.parametrize("bad", ["business", ["a"] * 9, ["Business"], ["-x"], ["a" * 33], 3])
+def test_tags_shape_rejected(bad):
+    with pytest.raises(pe.EventError, match=r"^bad_value: (tags|lines\[0\]\.tags)") as top:
+        pe.validate(ev(tags=bad))
+    doc = ev()
+    doc["lines"][0]["tags"] = bad
+    with pytest.raises(pe.EventError, match=r"^bad_value: (tags|lines\[0\]\.tags)") as line:
+        pe.validate(doc)
+    for exc in (top, line):
+        assert "Business" not in code(exc) and "business" not in code(exc)
+
+
+def test_unknown_tag_shape_ok():
+    assert pe.validate(ev(tags=["office"]))["tags"] == ["office"]
+
+
+def test_photo_allowed_kinds():
+    assert pe.validate(photo())["channel"] == "photo"
+    receipt = photo(kind="receipt", units=None, store="Example Store", order_number="EX-1", in_store=True,
+                    lines=[{"name": "Widget", "qty": 1}])
+    assert pe.validate(receipt)["kind"] == "receipt"
+    for kind in ("order", "status", "report"):
+        extra = {"units": ["EX-1001:1"]} if kind == "report" else {}
+        with pytest.raises(pe.EventError, match="^not_allowed: channel"):
+            pe.validate(photo(kind=kind, store="Example Store", order_number="EX-1", **extra))
+    for in_store in (False, None):
+        with pytest.raises(pe.EventError, match="^not_allowed: channel"):
+            pe.validate(photo(kind="receipt", units=None, store="Example Store", order_number="EX-1",
+                              in_store=in_store, lines=[{"name": "Widget", "qty": 1}]))
+
+
+def test_photo_id_prefix():
+    with pytest.raises(pe.EventError, match="^bad_value: id"):
+        pe.validate(photo(id="chat:owner:1"))
+
+
+def test_photo_text_rejects_image_names():
+    with pytest.raises(pe.EventError, match="^image_ref_not_allowed: detail"):
+        pe.validate(photo(detail="see IMG_0001.HEIC"))
+    receipt = photo(kind="receipt", units=None, store="Example Store", order_number="EX-1", in_store=True,
+                    lines=[{"name": "photo.jpg", "qty": 1}])
+    with pytest.raises(pe.EventError, match=r"^image_ref_not_allowed: lines\[0\]\.name"):
+        pe.validate(receipt)
+    receipt["lines"][0]["name"] = "PNG adapter"
+    assert pe.validate(receipt)
+    assert pe.validate(photo(id="chat:alex:p1", channel="chat", detail="IMG_0001.HEIC"))
+
+
+def test_configured_tags_default_and_warnings(tmp_path, monkeypatch):
+    assert pe.configured_tags() == (list(pe.DEFAULT_TAGS), [])
+    cfg = tmp_path / "cfg.toml"
+    monkeypatch.setenv("CTA_CONFIG", str(cfg))
+    cfg.write_text('[purchases]\ntags = ["business", "Bad Tag", "x"]\n')
+    tags, warnings = pe.configured_tags()
+    assert tags == ["business", "x"] and len(warnings) == 1 and "Bad Tag" not in warnings[0]
+    cfg.write_text('[purchases]\ntags = "business"\n')
+    tags, warnings = pe.configured_tags()
+    assert tags == list(pe.DEFAULT_TAGS) and len(warnings) == 1
+    cfg.write_text("[purchases]\ntags = [" + ", ".join(f'"t{i}"' for i in range(20)) + "]\n")
+    assert pe.configured_tags()[0] == [f"t{i}" for i in range(16)]
+
+
+def test_photos_dir_is_sibling(tmp_path, monkeypatch):
+    monkeypatch.setenv("CTA_PURCHASES_DIR", str(tmp_path / "purchases-events"))
+    assert pe.photos_dir() == (tmp_path / "photos").resolve()
+    monkeypatch.setenv("CTA_PURCHASES_DIR", str(tmp_path / "x" / ".." / "events"))
+    assert pe.photos_dir() == (tmp_path / "photos").resolve()

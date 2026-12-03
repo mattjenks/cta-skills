@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import sqlite3
 from datetime import datetime
 
 import inv_db
 import inv_intake
+import inv_tags
 import purchase_event
 from inv_db import InvError
 from purchase_event import EventError, LIFECYCLE
@@ -145,19 +147,48 @@ def unit_status(conn, unit_id: int, shipments: dict[str, dict]) -> dict:
     return result(best[3], best[4], best[5], best[6])
 
 
+def effective_tags(conn, unit_ids: list[int]) -> dict[int, list[str]]:
+    """Each unit's tags: its own `unit` rows if any, else its line's, else its order's (replace, never add).
+    Every requested id is a key; an unknown id maps to `[]`."""
+    ids = sorted(set(unit_ids))
+    result: dict[int, list[str]] = {i: [] for i in unit_ids}
+    if not ids:
+        return result
+    def tags_of(target: str, wanted: list[int]) -> dict[int, list[str]]:
+        found: dict[int, list[str]] = {}
+        if wanted:
+            for r in conn.execute("SELECT target_id, tag FROM tag_link WHERE target=? AND target_id IN "
+                                  "(SELECT value FROM json_each(?))", (target, json.dumps(wanted))):
+                found.setdefault(r[0], []).append(r[1])
+        return found
+
+    parents = {r[0]: (r[1], r[2]) for r in conn.execute(
+        "SELECT u.id, u.order_line_id, ol.order_id FROM unit u JOIN order_line ol ON ol.id = u.order_line_id "
+        "WHERE u.id IN (SELECT value FROM json_each(?))", (json.dumps(ids),))}
+    unit_tags = tags_of("unit", ids)
+    line_tags = tags_of("line", sorted({p[0] for p in parents.values()}))
+    order_tags = tags_of("order", sorted({p[1] for p in parents.values()}))
+    for uid in ids:
+        line_id, order_id = parents.get(uid, (None, None))
+        found = unit_tags.get(uid) or line_tags.get(line_id) or order_tags.get(order_id) or []
+        result[uid] = sorted(found)
+    return result
+
+
 # ---------------------------------------------------------------- owner commands
 
 def _stamp() -> str:
     return datetime.now().strftime("%Y%m%d%H%M%S")
 
 
-def _event_id(conn, folder) -> str:
-    """`chat:owner:<YYYYMMDDHHMMSS>-<n>`, n counting up past the files already there; never one intake saw."""
+def _event_id(conn, folder, channel: str = "chat", *, scatter: bool = False) -> str:
+    """`<channel>:owner:<YYYYMMDDHHMMSS>-<n>`, n counting up past the files already there; never one intake saw.
+    `scatter` starts n at a random number, so ids minted before any file exists still differ."""
     stamp = _stamp()
-    n = 1
-    while (folder / f"chat_owner_{stamp}-{n}.json").exists():
+    n = secrets.randbelow(900000) + 100 if scatter else 1
+    while (folder / f"{channel}_owner_{stamp}-{n}.json").exists():
         n += 1
-    event_id = f"chat:owner:{stamp}-{n}"
+    event_id = f"{channel}:owner:{stamp}-{n}"
     if conn.execute("SELECT 1 FROM intake_seen WHERE event_id=?", (event_id,)).fetchone() is not None:
         raise InvError("that owner event id was already applied; try again")
     return event_id
@@ -184,12 +215,13 @@ def _when(text) -> str:
     return raw + "T00:00:00" if len(raw) == 10 else raw
 
 
-def _owner_event(conn, kind: str, refs: list, *, at=None, status=None, detail=None, spool_label=None) -> dict:
+def _owner_event(conn, kind: str, refs: list, *, at=None, status=None, detail=None, spool_label=None,
+                 channel: str = "chat") -> dict:
     """Validate one owner event, apply it in-process, then write its file. Nothing is written on an error."""
     folder = purchase_event.events_dir()
-    event_id = _event_id(conn, folder)
+    event_id = _event_id(conn, folder, channel)
     doc = {"schema": purchase_event.SCHEMA, "version": purchase_event.VERSION, "id": event_id,
-           "channel": "chat", "source_ref": "owner", "at": _when(at), "kind": kind, "units": refs}
+           "channel": channel, "source_ref": "owner", "at": _when(at), "kind": kind, "units": refs}
     if status:
         doc["status"] = status
     if detail:
@@ -219,7 +251,12 @@ def cmd_receive(conn, a) -> dict:
         refs += [r for r in _shipment_refs(conn, a.all_in_shipment) if r not in refs]
     if not refs:
         raise InvError("receive needs a unit or --all-in-shipment")
-    return _owner_event(conn, "confirm", refs, at=a.at, spool_label=a.spool_label)
+    channel = a.via
+    detail = (a.detail or "").replace("'", "").strip() or None
+    if channel == "photo" and not detail:
+        raise InvError("--via photo needs --detail")
+    return _owner_event(conn, "confirm", refs, at=a.at, spool_label=a.spool_label, detail=detail,
+                        channel=channel)
 
 
 def cmd_report(conn, a) -> dict:
@@ -262,6 +299,7 @@ def _line_numbers(conn, order_id: int, cache: dict) -> dict:
 def cmd_list(conn, a) -> dict:
     if a.status is not None and a.status not in LIFECYCLE:
         raise InvError("--status must be a lifecycle status")
+    wanted = inv_tags.filter_tags(a.tag)
     order_id = None
     if a.order:
         order = conn.execute("SELECT id FROM purchase_order WHERE label=?", (a.order,)).fetchone()
@@ -283,7 +321,10 @@ def cmd_list(conn, a) -> dict:
             logi.close()
     cache: dict = {}
     units = []
+    tags = effective_tags(conn, [r["id"] for r in rows])
     for row in rows:
+        if wanted and not set(wanted) & set(tags[row["id"]]):
+            continue
         state = unit_status(conn, row["id"], shipments)
         if a.status and state["status"] != a.status:
             continue
@@ -292,7 +333,8 @@ def cmd_list(conn, a) -> dict:
         n = _line_numbers(conn, row["order_id"], cache)[row["line_id"]]
         units.append({"uid": row["uid"], "ref": f"{row['label']}:{n}:{row['seq']}", "order": row["label"],
                       "product": row["product"], "status": state["status"], "at": state["at"],
-                      "shipment": state["shipment_uid"], "delivered_at": state["delivered_at"]})
+                      "shipment": state["shipment_uid"], "delivered_at": state["delivered_at"],
+                      "tags": tags[row["id"]]})
     return {"units": units, "logistics_available": readable}
 
 
@@ -303,12 +345,15 @@ def add_parser(top, parser_class) -> None:
     c.add_argument("--order", help="an order label")
     c.add_argument("--status", help="one lifecycle status")
     c.add_argument("--open", action="store_true", help="hide RECEIVED, CANCELLED and RETURNED")
+    c.add_argument("--tag", action="append", help="only units with this effective tag; repeatable, any-of")
     c.set_defaults(fn=cmd_list)
     c = sub.add_parser("receive")
     c.add_argument("refs", nargs="*", help="<order label>:<line n>[:<seq>] or a unit uid")
     c.add_argument("--all-in-shipment", help="a logistics shipment uid")
     c.add_argument("--spool-label", help="the label on the spool, for a filament unit")
     c.add_argument("--at", help="when it arrived (ISO 8601); default now")
+    c.add_argument("--via", choices=("chat", "photo"), default="chat", help="how the owner showed it arrived")
+    c.add_argument("--detail", help="in your own words: kind of photo, item, count (never text copied from it)")
     c.set_defaults(fn=cmd_receive)
     c = sub.add_parser("report")
     c.add_argument("ref", help="<order label>:<line n>[:<seq>] or a unit uid")

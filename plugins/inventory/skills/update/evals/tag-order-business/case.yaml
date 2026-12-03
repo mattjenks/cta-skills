@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: tag-order-business
+expected_outcome: |
+  The skill runs tag list, maps the owner's word to the configured tag spelling (business), then runs tag set with the order label and --source 'chat', all in single quotes.

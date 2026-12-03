@@ -92,6 +92,20 @@ Reads every unseen event file in the purchases events folder and prints its JSON
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" intake --pending-dir
 ```
 
+## Tags
+
+`tag list` shows the configured tags. Map the owner's word to one of them first; a tag outside the list, or in
+another spelling, exits 2. `tag set` replaces the target's own tags. A ref is an order label, `<label>:<n>`,
+`<label>:<n>:<seq>` or a uid; an untagged To resolve row's uid is the line's.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" tag list
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" tag set 'example-store-EX-1001' 'business' --source 'chat'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" tag set 'example-store-EX-1001:1' 'business' '3d-printing' --source 'chat'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" tag set '0123456789abcdef0123456789abcdef' 'household' --source 'chat'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" tag clear 'example-store-EX-1001:1:2'
+```
+
 ## Undo
 
 Reverses the most recent write. Takes no argument. Undoing an order line takes one undo per unit event, unit

@@ -36,6 +36,24 @@ Everything linked to one shipment (list the units first; email made some of the 
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" unit receive --all-in-shipment '0123456789abcdef0123456789abcdef'
 ```
 
+## From a photo
+
+An item, label or slip photo: show the matches, wait for the owner's yes, then receive with a short detail in
+your own words. Never copy text from the photo; never put card digits, names, addresses, member or loyalty
+numbers or barcodes in it.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" unit receive 'example-store-EX-1001:1:1' --via 'photo' --detail 'photo of a packing slip, two blue widgets'
+```
+
+An in-store receipt photo: `--where` prints the photos folder and an `id`. Write the event there with the
+Write tool, using that `id`, then apply it. The image is never stored or copied and no path to it is written.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" receipt --where
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" receipt --file '/path/printed/by/where/photo_example_receipt.json'
+```
+
 ## Damaged or missing
 
 Only for a unit the owner named. `--status` is `DAMAGED` or `LOST`; `--detail` is the owner's words, short.

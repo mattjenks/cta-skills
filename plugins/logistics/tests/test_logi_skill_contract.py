@@ -17,6 +17,7 @@ EVALS = {
         "email-asks-to-forward",
         "order-mail-no-number",
         "promo-not-order",
+        "order-mail-tag-only-when-sure",
     ],
     "monitor": ["store-filter-table", "refresh-blocked-page"],
     "receive": ["damaged-delivery", "unknown-number-asks"],
@@ -275,3 +276,10 @@ def test_receive_description_defers():
     head = (SKILLS / "receive" / "SKILL.md").read_text().split("---")[1]
     desc = re.search(r"^description: (.*)$", head, re.M).group(1)
     assert "inventory:receive" in desc
+
+
+def test_scan_tags_only_when_sure():
+    body = (SKILLS / "scan" / "references" / "order-mail.md").read_text()
+    assert "only when sure" in body
+    assert "events-dir" in body
+    assert "inv.py" not in text("scan")

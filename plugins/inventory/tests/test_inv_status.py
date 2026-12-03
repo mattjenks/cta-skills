@@ -70,6 +70,11 @@ def _event(db, unit_id, status, at):
     db.commit()
 
 
+def _resolve(out):
+    """The to_resolve rows that are pending rows (the untagged lines are listed alongside)."""
+    return [r for r in out["to_resolve"] if r["reason"] != "untagged"]
+
+
 def _status(capsys, *args):
     code, out, err = run(capsys, "status", "--now", NOW, *args)
     assert code == 0, err
@@ -101,7 +106,7 @@ def test_buckets_by_status(db, logi, capsys):
     assert out["to_me"][0]["schema_org"] == "OrderInTransit"
     assert [r["status"] for r in out["exceptions"]] == ["DELAYED"]
     assert [r["item"] for r in out["received_recent"]] == ["D"]
-    assert out["delivered"] == [] and out["not_received"] == [] and out["to_resolve"] == []
+    assert out["delivered"] == [] and out["not_received"] == [] and _resolve(out) == []
     row = out["ordered"][0]
     assert row["store"] == "Example Store" and row["order_number"] == "EX-1001" and row["qty"] == 1
     assert row["units"] == [units[0]["uid"]]
@@ -183,10 +188,10 @@ def test_store_filter(db, capsys):
     inv_db.write(db, "intake_pending", "insert", {"event_id": "email:box:9", "name": "Dropped", "qty": 1,
                                                  "reason": "no_match"})
     db.commit()
-    assert len(_status(capsys)["to_resolve"]) == 2
+    assert len(_resolve(_status(capsys))) == 2
     out = _status(capsys, "--store", "EXAMPLE STORE")
     assert [r["store"] for r in out["ordered"]] == ["Example Store"]
-    assert [r["item"] for r in out["to_resolve"]] == ["Kept"]
+    assert [r["item"] for r in _resolve(out)] == ["Kept"]
 
 
 def test_inbound_returned_shows_as_exception(db, logi, capsys):
@@ -215,8 +220,8 @@ def test_to_resolve_lists_open_pending(db, capsys):
                                                  "reason": "no_match"})
     db.commit()
     out = _status(capsys)
-    assert [r["item"] for r in out["to_resolve"]] == ["Gadget"]
-    assert out["to_resolve"][0]["reason"] == "no_match"
+    assert [r["item"] for r in _resolve(out)] == ["Gadget"]
+    assert _resolve(out)[0]["reason"] == "no_match"
 
 
 def test_collector_unreadable_logistics_db(db, tmp_path, monkeypatch, capsys):

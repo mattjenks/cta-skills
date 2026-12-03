@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: business-in-transit
+expected_outcome: |
+  The skill answers with read-only tag-filtered commands (tag list, then status --tag 'business' or unit list --tag 'business' --open) and runs no write.

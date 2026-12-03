@@ -477,3 +477,32 @@ def test_pending_dir_unexpected_exception_is_listed_and_rolled_back(db, events_d
     assert out["errors"] == [{"file": "a-bad.json", "error": "failed: intake"}]
     assert "secret" not in json.dumps(out)
     assert db.execute("SELECT count(*) FROM org WHERE name='Half Written'").fetchone()[0] == 0
+
+
+def _photo(kind="receipt", **over):
+    base = {"schema": "cta.purchase.event", "version": 1, "id": "photo:owner:20261202T1", "channel": "photo",
+            "at": "2026-11-20T10:00:00", "kind": kind, "store": "Example Store", "order_number": "EX-1001",
+            "in_store": True, "detail": "receipt photo", "lines": [{"name": "Widget, blue", "qty": 1}]}
+    if kind == "confirm":
+        base = {k: v for k, v in base.items() if k not in ("store", "order_number", "in_store", "lines")}
+        base["units"] = ["example-store-EX-1001:1:1"]
+    base.update(over)
+    return base
+
+
+def test_pending_dir_refuses_photo_events(db, tmp_path, events_dir, capsys):
+    _write(events_dir, _photo("confirm"), "photo_confirm.json")
+    _write(events_dir, _photo(id="photo:owner:20261202T2"), "photo_receipt.json")
+    code, out, _ = run(capsys, "intake", "--pending-dir")
+    assert code == 0 and out["processed"] == 0
+    assert sorted((e["file"], e["error"]) for e in out["errors"]) == [
+        ("photo_confirm.json", "not_allowed: channel"), ("photo_receipt.json", "not_allowed: channel")]
+    check = inv_db.connect()
+    assert _count(check, "purchase_order") == 0 and _count(check, "unit_event") == 0
+    assert _count(check, "intake_seen") == 0
+
+
+def test_intake_file_refuses_photo_receipt(db, tmp_path, capsys):
+    code, _, err = run(capsys, "intake", "--file", str(_write(tmp_path, _photo())))
+    assert code == 2 and "not_allowed: channel" in err
+    assert _count(db, "purchase_order") == 0

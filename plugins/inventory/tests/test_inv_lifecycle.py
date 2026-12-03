@@ -356,3 +356,38 @@ def test_email_ordered_does_not_step_back_from_processing(db, events_dir, capsys
     _email_status(db, "ORDERED", "2026-11-22T09:00:00", "email:box:3")
     assert _status(db)["status"] == "PROCESSING"
     assert db.execute("SELECT count(*) FROM unit_event WHERE status='ORDERED'").fetchone()[0] == 1
+
+
+def test_receive_via_photo_records_detail(db, events_dir, capsys):
+    label = _order(db)
+    code, out, err = run(capsys, "unit", "receive", f"{label}:1:1", "--via", "photo",
+                         "--detail", "packing slip, 1 widget")
+    assert code == 0, err
+    files = list(events_dir.glob("photo_owner_*.json"))
+    assert len(files) == 1
+    assert json.loads(files[0].read_text())["channel"] == "photo"
+    row = db.execute("SELECT source, source_ref, detail FROM unit_event WHERE status='RECEIVED'").fetchone()
+    assert row["source"] == "chat" and row["detail"] == "packing slip, 1 widget"
+    assert row["source_ref"].startswith("photo:owner:")
+
+
+def test_receive_via_photo_drops_single_quote(db, events_dir, capsys):
+    label = _order(db)
+    code, _, err = run(capsys, "unit", "receive", f"{label}:1:1", "--via", "photo", "--detail", "alex's slip")
+    assert code == 0, err
+    assert db.execute("SELECT detail FROM unit_event WHERE status='RECEIVED'").fetchone()[0] == "alexs slip"
+
+
+def test_receive_via_photo_needs_detail(db, events_dir, capsys):
+    label = _order(db)
+    code, _, err = run(capsys, "unit", "receive", f"{label}:1:1", "--via", "photo")
+    assert code == 2 and "--via photo needs --detail" in err
+    assert not list(events_dir.glob("*"))
+    assert db.execute("SELECT count(*) FROM unit_event WHERE status='RECEIVED'").fetchone()[0] == 0
+
+
+def test_unit_report_refuses_photo(db, events_dir):
+    label = _order(db)
+    with pytest.raises(inv_db.InvError, match="not_allowed: channel"):
+        inv_lifecycle._owner_event(db, "report", [f"{label}:1:1"], status="LOST", channel="photo")
+    assert not list(events_dir.glob("*"))
