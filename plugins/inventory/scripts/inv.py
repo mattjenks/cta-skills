@@ -777,7 +777,8 @@ def _status_pending(conn, store_key: str | None, order_ids: set | None = None) -
         out.append({"uid": r["uid"], "store": r["store"], "order": r["label"], "order_number": r["order_number"],
                     "item": r["name"], "qty": r["qty"], "reason": r["reason"], "held_status": r["held_status"],
                     "created_at": r["created_at"]})
-    return out
+    # an untagged line matches no `--tag` filter, so it is listed only on an unfiltered report
+    return out if order_ids is not None else out + inv_intake.untagged_lines(conn, store_key)
 
 
 def _status_report(conn, store, now: datetime, tags: list[str] | None = None) -> dict:

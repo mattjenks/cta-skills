@@ -300,3 +300,149 @@ def test_status_tag_filter(db, capsys):
     assert code == 0 and out["schema"] == "cta.inventory.status" and out["ok"] is True
     assert {r["store"] for r in out["ordered"]} == {"Example Store"}
     assert run(capsys, "status", "--tag", "nope")[0] == 2
+
+
+# ---------------------------------------------------------------- tags at intake; untagged lines
+
+def _config(tmp_path, monkeypatch, text):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(text)
+    monkeypatch.setenv("CTA_CONFIG", str(cfg))
+
+
+def _ev(**over):
+    base = {"schema": "cta.purchase.event", "version": 1, "id": "email:box:1", "channel": "email",
+            "at": "2026-11-20T10:00:00", "kind": "order", "store": "Example Store", "order_number": "EX-1001",
+            "lines": [{"name": "Widget, blue", "qty": 2, "unit_price": "$12.00"},
+                      {"name": "Gadget", "qty": 1, "unit_price": "$20.00"}]}
+    base.update(over)
+    return base
+
+
+def _apply(db, **over):
+    result = inv_intake.apply_event(db, purchase_event.validate(_ev(**over)), None)
+    db.commit()
+    return result
+
+
+def _status_event(**over):
+    return _ev(id="email:box:2", kind="status", status="ORDERED", **over)
+
+
+def _effective(db):
+    ids = [r[0] for r in db.execute("SELECT id FROM unit ORDER BY id")]
+    return [inv_lifecycle.effective_tags(db, ids)[i] for i in ids]
+
+
+def _untagged(capsys, *args):
+    code, out, _ = run(capsys, "status", "--now", "2026-11-25T12:00:00", *args)
+    assert code == 0
+    return [r for r in out["to_resolve"] if r["reason"] == "untagged"]
+
+
+def test_store_default_tags_order(db, tmp_path, monkeypatch):
+    _config(tmp_path, monkeypatch, '[purchases.store_tags]\n"Example Store" = ["3d-printing"]\n')
+    _apply(db)
+    assert _rows(db) == [("order", "3d-printing", "config")]
+    assert _effective(db) == [["3d-printing"]] * 3
+
+
+def test_store_default_matches_normalized_name(db, tmp_path, monkeypatch):
+    _config(tmp_path, monkeypatch, '[purchases.store_tags]\n"EXAMPLE STORE" = ["3d-printing"]\n')
+    _apply(db, store="Example Store™")
+    assert _rows(db) == [("order", "3d-printing", "config")]
+
+
+def test_store_default_and_event_order_tags_union(db, tmp_path, monkeypatch):
+    _config(tmp_path, monkeypatch, '[purchases.store_tags]\n"Example Store" = ["3d-printing"]\n')
+    _apply(db, tags=["business"])
+    assert sorted(_rows(db)) == [("order", "3d-printing", "config"), ("order", "business", "email")]
+
+
+def test_event_order_and_line_tags(db):
+    _apply(db, tags=["business"], lines=[
+        {"name": "Widget, blue", "qty": 2}, {"name": "Gadget", "qty": 1, "tags": ["household"]}])
+    assert _effective(db) == [["business"], ["business"], ["household"]]
+    assert _rows(db) == [("order", "business", "email"), ("line", "household", "email")]
+
+
+def test_photo_channel_is_the_line_source(db):
+    _apply(db, channel="photo", kind="receipt", id="photo:box:1", in_store=True, tags=["business"], lines=[
+        {"name": "Widget, blue", "qty": 1, "tags": ["household"]}])
+    assert sorted(_rows(db)) == [("line", "household", "photo"), ("order", "business", "photo")]
+
+
+def test_unconfigured_event_tag_dropped_silently(db, capsys):
+    result = _apply(db, lines=[{"name": "Widget, blue", "qty": 1, "tags": ["office"]}])
+    assert result["outcome"] == "recorded"
+    assert db.execute("SELECT count(*) FROM tag_link").fetchone()[0] == 0
+    assert len(_untagged(capsys)) == 1
+
+
+def test_existing_order_tag_write_keeps_outcome_skipped(db):
+    _apply(db)
+    result = _apply(db, id="email:box:2", kind="status", status="ORDERED",
+                    lines=[{"name": "Widget, blue", "qty": 2, "tags": ["business"]}])
+    assert result["outcome"] == "skipped"
+    assert _rows(db) == [("line", "business", "email")]
+
+
+def test_existing_order_tags_never_changed(db, capsys):
+    _apply(db)
+    run(capsys, "tag", "set", "example-store-EX-1001", "personal")
+    _apply(db, id="email:box:2", kind="status", status="ORDERED", tags=["household"], lines=[
+        {"name": "Widget, blue", "qty": 2, "tags": ["business"]}])
+    assert _effective(db) == [["personal"]] * 3
+    assert ("order", "household", "email") not in _rows(db)
+    assert db.execute("SELECT count(*) FROM tag_link WHERE tag='business'").fetchone()[0] == 0
+
+
+def test_existing_untagged_line_gains_event_tags(db, capsys):
+    _apply(db)
+    run(capsys, "tag", "set", "example-store-EX-1001:2", "personal")
+    _apply(db, id="email:box:2", kind="status", status="ORDERED", lines=[
+        {"name": "Widget, blue", "qty": 2, "tags": ["business"]}, {"name": "Gadget", "qty": 1, "tags": ["business"]}])
+    assert _effective(db) == [["business"], ["business"], ["personal"]]
+
+
+def test_existing_untagged_order_gains_event_order_tags(db):
+    _apply(db)
+    _apply(db, id="email:box:2", kind="status", status="ORDERED", tags=["household"])
+    assert _rows(db) == [("order", "household", "email")]
+
+
+def test_untagged_listed_and_cleared(db, capsys):
+    _apply(db)
+    rows = _untagged(capsys)
+    assert len(rows) == 2
+    first = rows[0]
+    assert first["qty"] == 2 and first["item"] == "Widget, blue" and first["held_status"] is None
+    assert first["store"] == "Example Store" and first["order_number"] == "EX-1001"
+    assert first["order"] == "example-store-EX-1001" and first["created_at"]
+    run(capsys, "tag", "set", first["uid"], "business")
+    assert [r["item"] for r in _untagged(capsys)] == ["Gadget"]
+
+
+def test_exempt_order_not_listed(db, capsys):
+    _apply(db)
+    db.execute("UPDATE purchase_order SET tag_exempt = 1")
+    db.commit()
+    assert _untagged(capsys) == []
+
+
+def test_cancelled_line_not_listed_untagged(db, capsys):
+    _apply(db)
+    for uid in [r[0] for r in db.execute("SELECT id FROM unit WHERE order_line_id=(SELECT min(id) FROM order_line)")]:
+        inv_db.write(db, "unit_event", "insert", {"unit_id": uid, "at": "2026-11-21T10:00:00",
+                                                  "status": "CANCELLED", "source": "chat"})
+    last = db.execute("SELECT id FROM unit ORDER BY id DESC LIMIT 1").fetchone()[0]
+    inv_db.write(db, "unit_event", "insert", {"unit_id": last, "at": "2026-11-21T10:00:00",
+                                              "status": "RECEIVED", "source": "chat"})
+    db.commit()
+    assert [r["item"] for r in _untagged(capsys)] == ["Gadget"]
+
+
+def test_untagged_store_filter(db, capsys):
+    _apply(db)
+    assert len(_untagged(capsys, "--store", "Example Store")) == 2
+    assert _untagged(capsys, "--store", "Other Store") == []

@@ -17,6 +17,8 @@ from datetime import datetime
 from pathlib import Path
 
 import inv_db
+import inv_lifecycle
+import inv_tags
 import purchase_event
 from inv_db import InvError
 from purchase_event import EventError, normalize_name
@@ -139,6 +141,8 @@ class _Out:
         self.units: list[str] = []
         self.pending: list[int] = []
         self.skipped: list[str] = []
+        self.lines: list[int] = []  # ids of the order lines a new order created, in event order
+        self.matched: dict[int, int] = {}  # 0-based event line index -> the existing order line it matched
         self.wrote = False
 
     def unit(self, uid: str) -> None:
@@ -253,12 +257,83 @@ def _create_order(conn, event: dict, out: _Out) -> int:
         if cents is not None:
             lvalues["list_unit"] = cents
         line_id = inv_db.write(conn, "order_line", "insert", lvalues)
+        out.lines.append(line_id)
         for seq in range(1, line["qty"] + 1):
             unit_id = inv_db.write(conn, "unit", "insert",
                                    {"order_line_id": line_id, "seq": seq, "product_id": product_id})
             _unit_event(conn, out, unit_id, event["at"], status, "receipt" if in_store else event["channel"],
                         event["id"])
     return order_id
+
+
+def _known(tags, config: dict) -> list[str]:
+    """The event's tags that are in the configured list; the rest are dropped without a word."""
+    return [t for t in tags or [] if t in config["tags"]]
+
+
+def _tag_new_order(conn, event: dict, order_id: int, line_ids: list[int], config: dict) -> None:
+    """Store defaults on the order (source config), then the event's order tags, then each line's own tags."""
+    source = event["channel"]
+    defaults = config["store_tags"].get(normalize_name(event["store"] or ""), [])
+    inv_tags.add_tags(conn, "order", order_id, _known(defaults, config), "config")
+    inv_tags.add_tags(conn, "order", order_id, _known(event.get("tags"), config), source)
+    for line_id, line in zip(line_ids, event["lines"] or []):
+        tags = _known(line.get("tags"), config)
+        if tags:
+            inv_tags.add_tags(conn, "line", line_id, tags, source)
+
+
+def _tag_existing(conn, event: dict, order_id: int, matched: dict[int, int], config: dict) -> None:
+    """Fill only gaps on an existing order: never change a tag already set, never touch the event outcome."""
+    source = event["channel"]
+    lines = event["lines"] or []
+    line_ids = [r["id"] for r in _order_lines(conn, order_id)]
+    order_tags = _known(event.get("tags"), config)
+    order_bare = bool(order_tags) and not _own_tag_count(conn, order_id, line_ids)
+    todo = []
+    for index, line_id in matched.items():
+        tags = _known(lines[index].get("tags"), config)
+        unit_ids = [r["id"] for r in conn.execute("SELECT id FROM unit WHERE order_line_id=?", (line_id,))]
+        if tags and not any(inv_lifecycle.effective_tags(conn, unit_ids).values()):
+            todo.append((line_id, tags))
+    if order_bare:
+        inv_tags.add_tags(conn, "order", order_id, order_tags, source)
+    for line_id, tags in todo:
+        inv_tags.add_tags(conn, "line", line_id, tags, source)
+
+
+def _own_tag_count(conn, order_id: int, line_ids: list[int]) -> int:
+    """How many tag rows sit on the order, its lines and its units."""
+    return conn.execute(
+        "SELECT count(*) FROM tag_link WHERE (target='order' AND target_id=?) "
+        "OR (target='line' AND target_id IN (SELECT value FROM json_each(?))) "
+        "OR (target='unit' AND target_id IN (SELECT id FROM unit WHERE order_line_id IN "
+        "(SELECT value FROM json_each(?))))",
+        (order_id, json.dumps(line_ids), json.dumps(line_ids))).fetchone()[0]
+
+
+def untagged_lines(conn, store_key: str | None) -> list[dict]:
+    """One row per line of a non-exempt order with a unit that has no effective tags, unless every unit of the
+    line is CANCELLED. Rows are shaped like the pending rows; `uid` is the line's uid (usable in `tag set`)."""
+    rows = conn.execute(
+        "SELECT l.id AS line_id, l.uid AS uid, o.label AS label, o.order_number AS order_number, "
+        "o.created_at AS created_at, g.name AS store, p.name AS item FROM order_line l "
+        "JOIN purchase_order o ON o.id = l.order_id LEFT JOIN org g ON g.id = o.vendor_id "
+        "LEFT JOIN product p ON p.id = l.product_id WHERE o.tag_exempt = 0 ORDER BY o.id, l.id").fetchall()
+    out = []
+    for r in rows:
+        if store_key and normalize_name(r["store"] or "") != store_key:
+            continue
+        unit_ids = [u["id"] for u in conn.execute("SELECT id FROM unit WHERE order_line_id=? ORDER BY seq",
+                                                  (r["line_id"],))]
+        if all(inv_lifecycle.unit_status(conn, i, {})["status"] == "CANCELLED" for i in unit_ids):
+            continue  # also an empty line: nothing left to report on
+        bare = sum(1 for tags in inv_lifecycle.effective_tags(conn, unit_ids).values() if not tags)
+        if bare:
+            out.append({"uid": r["uid"], "store": r["store"], "order": r["label"],
+                        "order_number": r["order_number"], "item": r["item"], "qty": bare,
+                        "reason": "untagged", "held_status": None, "created_at": r["created_at"]})
+    return out
 
 
 def _unshipped(conn, line_id: int) -> list:
@@ -354,6 +429,7 @@ def apply_event(conn, event: dict, logi, *, spool_label=None) -> dict:
             _seen(conn, event_id, "skipped")
             return _result(event_id, "skipped", None, out)
         order_id = _create_order(conn, event, out)
+        _tag_new_order(conn, event, order_id, out.lines, inv_db.tag_config())
         created = True
         _link_event_shipment(conn, logi, out, event, order_id)
         found = _shipments_of_order(logi, event["store"], event["order_number"])
@@ -361,6 +437,7 @@ def apply_event(conn, event: dict, logi, *, spool_label=None) -> dict:
             _link_shipment(conn, out, event_id, order_id, ship["uid"], None, several_shipments=len(found) > 1)
     else:
         _apply_to_existing(conn, logi, out, event, order_id)
+        _tag_existing(conn, event, order_id, out.matched, inv_db.tag_config())
     outcome = "pending" if out.pending else ("recorded" if out.wrote or created else "skipped")
     _seen(conn, event_id, outcome)
     return _result(event_id, outcome, _order_uid(conn, order_id), out)
@@ -469,8 +546,10 @@ def _apply_to_existing(conn, logi, out: _Out, event: dict, order_id: int) -> Non
             line_id, reason = _match_line(conn, order_id, line)
             if line_id is None:
                 _pend(conn, out, event_id, order_id, reason, line_index=i, name=line["name"], qty=line["qty"])
-            elif line_id not in targets:
-                targets.append(line_id)
+            else:
+                out.matched[i - 1] = line_id
+                if line_id not in targets:
+                    targets.append(line_id)
     else:
         targets = [r["id"] for r in order_lines]
     status = "RECEIVED" if event["in_store"] is True else event["status"]

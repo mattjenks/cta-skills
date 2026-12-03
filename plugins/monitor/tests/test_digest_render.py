@@ -371,3 +371,12 @@ def test_status_bare_links_inert_in_markdown(tmp_path, capsys):
     # a deliberate board tracking link still works
     _, _, md2 = render(tmp_path, capsys, board_doc=board(en_route=[row(direction="out")]), status_doc=status())
     assert "](https://www.ups.com/track" in md2
+
+
+def test_untagged_reason_renders(tmp_path, capsys):
+    doc = status(to_resolve=[{"uid": "l1", "store": "Example Store", "order": "EX-1001", "order_number": "EX-1001",
+                              "item": "Widget, blue", "qty": 2, "reason": "untagged", "held_status": None,
+                              "created_at": NOW}])
+    _, html, md = quiet(tmp_path, capsys, doc)
+    for text in (html, md):
+        assert "To resolve" in text and "untagged" in text and "Widget, blue" in text
