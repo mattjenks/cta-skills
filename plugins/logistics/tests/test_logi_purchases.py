@@ -215,6 +215,18 @@ def test_intake_refuses_chat_channel(capsys, tmp_path):
     assert code == 2 and _shipments() == []
 
 
+def test_intake_refuses_photo_channel(capsys, tmp_path):
+    path = _event_file(tmp_path, id="photo:alex:p1", channel="photo", kind="receipt", in_store=True,
+                       lines=[{"name": "Widget", "qty": 1}])
+    code, _ = _intake(capsys, path)
+    assert code == 2 and _shipments() == []
+
+
+def test_intake_accepts_email_event_with_tags(capsys, tmp_path):
+    code, _ = _intake(capsys, _event_file(tmp_path, tags=["business"]))
+    assert code == 0 and len(_shipments()) == 1
+
+
 def test_intake_dry_run_writes_nothing(capsys, tmp_path):
     code, out = _intake(capsys, _event_file(tmp_path), "--dry-run")
     assert code == 0 and out["shipment"]["created"] is True and _shipments() == []
@@ -238,7 +250,7 @@ def test_events_dir_command_prints_and_creates_folder(capsys, tmp_path):
     code = logi.main(["events-dir"])
     out = json.loads(capsys.readouterr().out)
     assert code == 0
-    assert out == {"events_dir": str(folder)}
+    assert out == {"events_dir": str(folder), "tags": ["personal", "business", "3d-printing", "household"]}
     assert folder.is_dir() and (folder.stat().st_mode & 0o777) == 0o700
     assert logi.main(["events-dir"]) == 0  # an existing folder is fine
 
@@ -249,7 +261,8 @@ def test_events_dir_command_follows_configured_dir(capsys, tmp_path, monkeypatch
     cfg.write_text('[purchases]\ndir = "' + str(tmp_path / "chosen") + '"\n')
     monkeypatch.setenv("CTA_CONFIG", str(cfg))
     assert logi.main(["events-dir"]) == 0
-    assert json.loads(capsys.readouterr().out) == {"events_dir": str(tmp_path / "chosen")}
+    assert json.loads(capsys.readouterr().out) == {
+        "events_dir": str(tmp_path / "chosen"), "tags": ["personal", "business", "3d-printing", "household"]}
 
 
 def test_event_add_clears_stale_exception_kind(capsys):

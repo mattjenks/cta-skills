@@ -319,7 +319,11 @@ def cmd_events_dir(conn, a) -> dict:
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     except OSError:
         raise LogiError("cannot create the events folder") from None
-    return {"events_dir": str(folder)}
+    tags, warnings = purchase_event.configured_tags()
+    out = {"events_dir": str(folder), "tags": tags}
+    if warnings:
+        out["warnings"] = warnings
+    return out
 
 
 def cmd_event_add(conn, a) -> dict:

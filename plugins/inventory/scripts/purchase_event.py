@@ -15,7 +15,7 @@ from pathlib import Path
 SCHEMA = "cta.purchase.event"
 VERSION = 1
 KINDS = ("order", "status", "receipt", "confirm", "report")
-CHANNELS = ("email", "chat")  # photo is the next build
+CHANNELS = ("email", "chat", "photo")
 LIFECYCLE = ("ORDERED", "PROCESSING", "SHIPPED", "IN_TRANSIT", "OUT_FOR_DELIVERY", "DELIVERED", "RECEIVED",
              "DELAYED", "ON_HOLD", "DELIVERY_ATTEMPTED", "AVAILABLE_FOR_PICKUP", "LOST", "DAMAGED",
              "RETURNING", "RETURNED", "CANCELLED")
@@ -29,8 +29,8 @@ QTY_MAX = 999
 
 TOP_KEYS = ("schema", "version", "id", "channel", "source_ref", "mailbox", "at", "kind", "store",
             "order_number", "ordered_on", "in_store", "status", "exception", "lines", "totals", "shipment",
-            "units", "detail")
-LINE_KEYS = ("name", "qty", "unit_price", "sku")
+            "units", "detail", "tags")
+LINE_KEYS = ("name", "qty", "unit_price", "sku", "tags")
 TOTALS_KEYS = ("subtotal", "tax", "shipping", "discount", "total")
 SHIPMENT_KEYS = ("carrier", "tracking_number", "package_index", "package_count", "eta", "items")
 ITEM_KEYS = ("name", "qty")
@@ -39,6 +39,12 @@ REQUIRED = ("schema", "version", "id", "channel", "at", "kind")
 ID = re.compile(r"[a-z]+:[A-Za-z0-9._-]{1,64}:[A-Za-z0-9._-]{1,128}")
 ORDER_NUMBER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._#-]{0,63}")
 MONEY = re.compile(r"(~?)\$(\d{1,9})(?:\.(\d{2}))?")  # same rule as logi.py and inv_db.parse_money
+TAG = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+TAGS_MAX = 8
+TAG_LIST_MAX = 16
+DEFAULT_TAGS = ("personal", "business", "3d-printing", "household")
+IMAGE_NAME = re.compile(r"[\w.-]+\.(jpe?g|png|hei[cf]|gif|webp|tiff?)\b", re.I)
+PHOTO_KINDS = ("confirm", "receipt")
 UNIT_REF = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9._#-]{0,63}:\d{1,4}(?::\d{1,4})?|[0-9a-f]{32})")
 
 
@@ -75,6 +81,33 @@ def _configured_dir(section: str, env_name: str, default: Path) -> Path:
 def events_dir() -> Path:
     return _configured_dir("purchases", "CTA_PURCHASES_DIR",
                            Path.home() / ".local/share/cta/purchases/events")
+
+
+def configured_tags() -> tuple[list[str], list[str]]:
+    """The `[purchases] tags` list from the config as (tags, warnings). Warnings are fixed text, never a value."""
+    defaults = list(DEFAULT_TAGS)
+    try:
+        raw = tomllib.loads(_config_path().read_text()).get("purchases", {}).get("tags")
+    except (OSError, tomllib.TOMLDecodeError, AttributeError, UnicodeDecodeError):
+        return defaults, []
+    if raw is None:
+        return defaults, []
+    if not isinstance(raw, list):
+        return defaults, ["purchases.tags: invalid, using defaults"]
+    good = []
+    for entry in raw:
+        if isinstance(entry, str) and TAG.fullmatch(entry) and entry not in good:
+            good.append(entry)
+    dropped = len(raw) - len(good)
+    if not good:
+        return defaults, ["purchases.tags: invalid, using defaults"]
+    warnings = [f"purchases.tags: {dropped} entries dropped"] if dropped else []
+    return good[:TAG_LIST_MAX], warnings
+
+
+def photos_dir() -> Path:
+    """The folder next to the events folder where photos may be kept by the owner; never written by scripts."""
+    return (events_dir() / ".." / "photos").resolve()
 
 
 def normalize_name(text: str) -> str:
@@ -143,6 +176,20 @@ def _keys(obj, allowed: tuple, path: str) -> dict:
     return obj
 
 
+def _tags(value, path: str):
+    if value is None:
+        return None
+    if not isinstance(value, list) or len(value) > TAGS_MAX:
+        _fail("bad_value", path)
+    out = []
+    for tag in value:
+        if not isinstance(tag, str) or TAG.fullmatch(tag) is None:
+            _fail("bad_value", path)
+        if tag not in out:
+            out.append(tag)
+    return out
+
+
 def _lines(value, path: str):
     if value is None:
         return None
@@ -155,9 +202,13 @@ def _lines(value, path: str):
         name = _text(line.get("name"), f"{p}.name")
         if not name:
             _fail("bad_value", f"{p}.name")
-        out.append({"name": name, "qty": _qty(line.get("qty", 1), f"{p}.qty"),
-                    "unit_price": _money(line.get("unit_price"), f"{p}.unit_price"),
-                    "sku": _opt_text(line.get("sku"), f"{p}.sku")})
+        item = {"name": name, "qty": _qty(line.get("qty", 1), f"{p}.qty"),
+                "unit_price": _money(line.get("unit_price"), f"{p}.unit_price"),
+                "sku": _opt_text(line.get("sku"), f"{p}.sku")}
+        tags = _tags(line.get("tags"), f"{p}.tags")
+        if tags is not None:
+            item["tags"] = tags
+        out.append(item)
     return out
 
 
@@ -215,6 +266,16 @@ def _units(value, path: str):
     return out
 
 
+def _no_image_names(out: dict):
+    """A photo event keeps a short description only; an image file name in any text field is refused."""
+    fields = [(k, out[k]) for k in ("source_ref", "mailbox", "store", "detail")]
+    for i, line in enumerate(out["lines"] or []):
+        fields += [(f"lines[{i}].name", line["name"]), (f"lines[{i}].sku", line["sku"])]
+    for path, text in fields:
+        if text and IMAGE_NAME.search(text):
+            _fail("image_ref_not_allowed", path)
+
+
 def validate(doc: dict) -> dict:
     """Check one event and return the normalized dict (every top-level key present)."""
     doc = _keys(doc, TOP_KEYS, "event")
@@ -248,6 +309,8 @@ def validate(doc: dict) -> dict:
     if in_store is not None and not isinstance(in_store, bool):
         _fail("bad_value", "in_store")
     out["in_store"] = in_store
+    if channel == "photo" and (kind not in PHOTO_KINDS or (kind == "receipt" and in_store is not True)):
+        _fail("not_allowed", "channel")
     status, exception = doc.get("status"), doc.get("exception")
     if status is not None and status not in LIFECYCLE:
         _fail("bad_value", "status")
@@ -259,6 +322,9 @@ def validate(doc: dict) -> dict:
     out["shipment"] = _shipment(doc.get("shipment"), "shipment")
     out["units"] = _units(doc.get("units"), "units")
     out["detail"] = _opt_text(doc.get("detail"), "detail", DETAIL_CAP)
+    out["tags"] = _tags(doc.get("tags"), "tags")
+    if channel == "photo":
+        _no_image_names(out)
 
     if out["units"] is not None and kind not in ("confirm", "report"):
         _fail("not_allowed", "units")
