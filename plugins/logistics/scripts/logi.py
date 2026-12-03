@@ -310,6 +310,16 @@ def cmd_intake(conn, a) -> dict:
         "package_index": final["package_index"], "created": created, "applied": applied}}
 
 
+def cmd_events_dir(conn, a) -> dict:
+    """Print the folder where event files are written for `inv.py intake --pending-dir`; make it 0700."""
+    folder = purchase_event.events_dir()
+    try:
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    except OSError:
+        raise LogiError("cannot create the events folder") from None
+    return {"events_dir": str(folder)}
+
+
 def cmd_event_add(conn, a) -> dict:
     at = _event_time(a.at)
     row = _shipment(conn, a.ref)
@@ -846,6 +856,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--file", required=True, help="path to a cta.purchase.event JSON file")
     p.add_argument("--dry-run", dest="dry_run", action="store_true", help="validate and print, write nothing")
     p.set_defaults(fn=cmd_intake)
+
+    p = top.add_parser("events-dir")
+    p.set_defaults(fn=cmd_events_dir, no_db=True)
 
     event = group("event")
     p = event.add_parser("add")

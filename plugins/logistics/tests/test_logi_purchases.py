@@ -230,3 +230,23 @@ def test_intake_same_event_twice_skipped(capsys, tmp_path):
     assert len(_shipments()) == 1
     conn = logi_db.connect()
     assert conn.execute("SELECT COUNT(*) FROM shipment_event WHERE source_ref='email:alex:m1'").fetchone()[0] == 1
+
+
+def test_events_dir_command_prints_and_creates_folder(capsys, tmp_path):
+    folder = tmp_path / "purchases-events"
+    assert not folder.exists()
+    code = logi.main(["events-dir"])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert out == {"events_dir": str(folder)}
+    assert folder.is_dir() and (folder.stat().st_mode & 0o777) == 0o700
+    assert logi.main(["events-dir"]) == 0  # an existing folder is fine
+
+
+def test_events_dir_command_follows_configured_dir(capsys, tmp_path, monkeypatch):
+    monkeypatch.delenv("CTA_PURCHASES_DIR")
+    cfg = tmp_path / "cfg.toml"
+    cfg.write_text('[purchases]\ndir = "' + str(tmp_path / "chosen") + '"\n')
+    monkeypatch.setenv("CTA_CONFIG", str(cfg))
+    assert logi.main(["events-dir"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"events_dir": str(tmp_path / "chosen")}

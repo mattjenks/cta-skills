@@ -31,12 +31,14 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" mail seen 'alex-home' 'm
 
 ## Order mail
 
-`intake` takes one event file written with the Write tool (`references/purchase-event.md`). `--dry-run`
-validates and prints without writing. Then mark the message.
+`intake` takes one event file written with the Write tool (`references/purchase-event.md`). Run `events-dir`
+once per scan and write every event file in the folder it prints, named `<id with ':' replaced by '_'>.json`.
+`--dry-run` validates and prints without writing. Then mark the message.
 
 ```
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" intake --file '/path/to/events/email-alex-home-msg-0001.json' --dry-run
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" intake --file '/path/to/events/email-alex-home-msg-0001.json'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" events-dir
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" intake --file '<events_dir>/email_alex-home_msg-0001.json' --dry-run
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" intake --file '<events_dir>/email_alex-home_msg-0001.json'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" mail seen 'alex-home' 'msg-0001' --outcome 'captured'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" mail seen 'alex-home' 'msg-0002' --outcome 'updated'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" mail seen 'alex-home' 'msg-0004' --outcome 'skipped'

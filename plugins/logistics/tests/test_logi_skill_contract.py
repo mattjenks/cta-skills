@@ -252,6 +252,7 @@ def test_scan_order_mail_rules():
         "When the plain-text body is empty or only links, read the message with `FULL_CONTENT`.",
         "Write the event with the Write tool, never through Bash.",
         "intake --file",
+        "logi.py events-dir",
         "--outcome 'captured'",
         "'updated'",
     ):

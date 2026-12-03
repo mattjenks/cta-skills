@@ -2,7 +2,8 @@
 
 One JSON document for one thing a reader learned: an order confirmation, a shipment status, a receipt, or
 (from the owner's own commands) a confirmation or a report. Both tools validate the same schema. Write the
-file with the Write tool, never through a shell, then pass its path to the tool's `intake` command. A bad
+file with the Write tool, never through a shell, in the folder `logi.py events-dir` prints (name it from the id,
+`:` replaced by `_`, plus `.json`), then pass its path to the tool's `intake` command. A bad
 event exits 2 and writes nothing; the error is a fixed code and a field path, never the input value.
 
 This file is the same in the logistics and inventory plugins.
