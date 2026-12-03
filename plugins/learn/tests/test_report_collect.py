@@ -206,3 +206,14 @@ def test_skipped_does_not_mark_next_report(tmp_path, monkeypatch):
     reports = _prior_reports(tmp_path)
     _log(monkeypatch, tmp_path, [_row("skipped")])
     assert report._delivery_errors(reports, END) == []
+
+
+def test_subject_has_status_and_headline():
+    assert report.subject_for(DAY, "amber", "2 recommendation(s) to decide") == \
+        f"CTA weekly report {DAY}: amber — 2 recommendation(s) to decide"
+
+
+def test_subject_is_one_clean_line():
+    subject = report.subject_for(DAY, "amber", "A\r\nBcc: x@example.com\x00\x1b[0m  B")
+    for bad in ("\r", "\n", "\x00", "\x1b", "  "):
+        assert bad not in subject
