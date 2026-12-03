@@ -757,11 +757,17 @@ def _status_report(conn, store, now: datetime) -> dict:
     store_key = normalize_name(store) if store else None
     logi = inv_intake._logistics_conn()
     try:
-        shipments = inv_lifecycle.load_shipments(logi)
+        loaded = inv_lifecycle.load_shipments(logi)
+        shipments = loaded or {}
     finally:
         if logi is not None:
             logi.close()
-    errors = [] if logi is not None else ["logistics unavailable: statuses come from the units' own events"]
+    readable = logi is not None and loaded is not None
+    errors = []
+    if logi is None:
+        errors.append("logistics unavailable: statuses come from the units' own events")
+    elif loaded is None:
+        errors.append("logistics.db unreadable: statuses come from the units' own events")
     units = conn.execute(
         "SELECT u.id, u.uid, l.id AS line_id, o.label AS label, o.order_number AS order_number, "
         "g.name AS store, p.name AS item FROM unit u JOIN order_line l ON l.id = u.order_line_id "
@@ -791,7 +797,7 @@ def _status_report(conn, store, now: datetime) -> dict:
                                      g["age_text"]) for g in items]
     buckets["to_resolve"] = _status_pending(conn, store_key)
     uids = sorted({r["shipment_uid"] for rows in buckets.values() for r in rows if r.get("shipment_uid")})
-    return {"now": now.isoformat(timespec="seconds"), "window_hours": window, "logistics": logi is not None,
+    return {"now": now.isoformat(timespec="seconds"), "window_hours": window, "logistics": readable,
             "errors": errors, "shipment_uids": uids, **buckets}
 
 

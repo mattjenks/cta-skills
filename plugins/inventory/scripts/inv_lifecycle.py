@@ -68,15 +68,16 @@ def mapped_status(ship: dict) -> str | None:
     return SHIPMENT_TO_LIFECYCLE.get(ship.get("status"))
 
 
-def load_shipments(logi) -> dict[str, dict]:
-    """Every shipment keyed by uid, from a read-only logistics connection; `{}` when there is none."""
+def load_shipments(logi) -> dict[str, dict] | None:
+    """Every shipment keyed by uid, from a read-only logistics connection; `{}` when there is no connection,
+    `None` when the database cannot be read (callers treat it as no shipments and report it)."""
     if logi is None:
         return {}
     try:
         rows = logi.execute("SELECT uid, status, exception_kind, delivered_at, last_event_at, direction, "
                             "carrier, tracking_number, package_index, package_count, eta FROM shipment").fetchall()
     except sqlite3.Error:
-        return {}
+        return None
     return {r[0]: {"uid": r[0], "status": r[1], "exception_kind": r[2], "delivered_at": r[3],
                    "last_event_at": r[4], "direction": r[5], "carrier": r[6],
                    "tracking_number": r[7], "package_index": r[8], "package_count": r[9], "eta": r[10]}
@@ -236,7 +237,7 @@ def cmd_link(conn, a) -> dict:
         raise InvError("link needs exactly one unit")
     logi = inv_intake._logistics_conn()
     try:
-        ship = load_shipments(logi).get(a.ret)
+        ship = (load_shipments(logi) or {}).get(a.ret)
     finally:
         if logi is not None:
             logi.close()
@@ -275,6 +276,8 @@ def cmd_list(conn, a) -> dict:
     logi = inv_intake._logistics_conn()
     try:
         shipments = load_shipments(logi)
+        readable = logi is not None and shipments is not None
+        shipments = shipments or {}
     finally:
         if logi is not None:
             logi.close()
@@ -290,7 +293,7 @@ def cmd_list(conn, a) -> dict:
         units.append({"uid": row["uid"], "ref": f"{row['label']}:{n}:{row['seq']}", "order": row["label"],
                       "product": row["product"], "status": state["status"], "at": state["at"],
                       "shipment": state["shipment_uid"], "delivered_at": state["delivered_at"]})
-    return {"units": units, "logistics_available": logi is not None}
+    return {"units": units, "logistics_available": readable}
 
 
 def add_parser(top, parser_class) -> None:

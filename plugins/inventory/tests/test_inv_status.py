@@ -1,6 +1,7 @@
 """`inv.py status` buckets, the receipt window and the digest collector envelope."""
 import importlib.util
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -176,8 +177,16 @@ def test_store_filter(db, capsys):
     _order(db, store="Example Store", number="EX-1001", event_id="email:box:1")
     _order(db, store="Other Shop", number="EX-2002", event_id="email:box:2")
     assert len(_status(capsys)["ordered"]) == 2
+    order_id = db.execute("SELECT id FROM purchase_order WHERE order_number='EX-1001'").fetchone()[0]
+    inv_db.write(db, "intake_pending", "insert", {"event_id": "email:box:8", "name": "Kept", "qty": 1,
+                                                 "reason": "no_match", "order_id": order_id})
+    inv_db.write(db, "intake_pending", "insert", {"event_id": "email:box:9", "name": "Dropped", "qty": 1,
+                                                 "reason": "no_match"})
+    db.commit()
+    assert len(_status(capsys)["to_resolve"]) == 2
     out = _status(capsys, "--store", "EXAMPLE STORE")
     assert [r["store"] for r in out["ordered"]] == ["Example Store"]
+    assert [r["item"] for r in out["to_resolve"]] == ["Kept"]
 
 
 def test_inbound_returned_shows_as_exception(db, logi, capsys):
@@ -208,3 +217,15 @@ def test_to_resolve_lists_open_pending(db, capsys):
     out = _status(capsys)
     assert [r["item"] for r in out["to_resolve"]] == ["Gadget"]
     assert out["to_resolve"][0]["reason"] == "no_match"
+
+
+def test_collector_unreadable_logistics_db(db, tmp_path, monkeypatch, capsys):
+    folder = tmp_path / "bad-logistics"
+    folder.mkdir()
+    sqlite3.connect(folder / "logistics.db").close()  # a database with no shipment table
+    monkeypatch.setenv("CTA_LOGISTICS_DIR", str(folder))
+    _order(db)
+    out = _status(capsys, "--collector")
+    assert out["logistics"] is False and out["ok"] is True
+    assert out["errors"] and "unreadable" in out["errors"][0]
+    assert len(out["ordered"]) == 1
