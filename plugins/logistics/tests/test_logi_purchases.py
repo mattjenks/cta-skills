@@ -1,3 +1,5 @@
+import csv
+import json
 import sqlite3
 
 import pytest
@@ -92,10 +94,45 @@ def test_exception_kind_check():
     logi_db.write(conn, "shipment", "insert", _row(package_index=1, exception_kind="delayed"))
 
 
-def test_show_and_brief_without_number(capsys):
+def _null_number_shipment():
+    conn = logi_db.connect()
+    logi_db.write(conn, "shipment", "insert", _row(package_index=1, package_count=2))
+    conn.commit()
+    conn.close()
+
+
+def test_show_without_number(capsys):
     conn = logi_db.connect()
     rid = logi_db.write(conn, "shipment", "insert", _row(package_index=1, package_count=2))
     uid = conn.execute("SELECT uid FROM shipment WHERE id=?", (rid,)).fetchone()["uid"]
     conn.commit()
     assert logi.main(["shipment", "show", uid]) == 0
     assert '"url": null' in capsys.readouterr().out
+
+
+def test_brief_without_number():
+    conn = logi_db.connect()
+    rid = logi_db.write(conn, "shipment", "insert", _row(package_index=1, package_count=2))
+    row = conn.execute("SELECT * FROM shipment WHERE id=?", (rid,)).fetchone()
+    assert logi._brief(row)["tracking_number"] is None
+
+
+def test_reconcile_lists_shipment_without_number(capsys):
+    conn = logi_db.connect()
+    logi_db.write(conn, "shipment", "insert", _row(package_index=1, package_count=2, status="delivered"))
+    conn.commit()
+    conn.close()
+    assert logi.main(["reconcile"]) == 0  # no inventory database here, so only delivered_not_received is filled
+    out = json.loads(capsys.readouterr().out)
+    assert [r["tracking_number"] for r in out["delivered_not_received"]] == [None]
+    assert out["delivered_not_received"][0]["order_number"] == "EX-1001"
+
+
+def test_export_with_shipment_without_number(capsys, tmp_path):
+    _null_number_shipment()
+    folder = tmp_path / "out"
+    assert logi.main(["export", "--csv", str(folder)]) == 0
+    assert json.loads(capsys.readouterr().out)["exported"]["shipment"] == 1
+    with open(folder / "shipment.csv", newline="", encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh))
+    assert len(rows) == 1 and rows[0]["tracking_number"] == "" and rows[0]["order_number"] == "EX-1001"
