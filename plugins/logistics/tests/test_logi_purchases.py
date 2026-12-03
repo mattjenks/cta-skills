@@ -136,3 +136,85 @@ def test_export_with_shipment_without_number(capsys, tmp_path):
     with open(folder / "shipment.csv", newline="", encoding="utf-8") as fh:
         rows = list(csv.DictReader(fh))
     assert len(rows) == 1 and rows[0]["tracking_number"] == "" and rows[0]["order_number"] == "EX-1001"
+
+
+def _event_file(tmp_path, name="ev.json", **over):
+    doc = {"schema": "cta.purchase.event", "version": 1, "id": "email:alex:m1", "channel": "email",
+           "at": "2026-11-29T08:00:00", "kind": "status", "store": "Example Store", "order_number": "EX-1001",
+           "status": "SHIPPED", "shipment": {"carrier": "fedex", "package_index": 1, "package_count": 2}}
+    doc.update(over)
+    path = tmp_path / name
+    path.write_text(json.dumps(doc))
+    return str(path)
+
+
+def _intake(capsys, path, *extra):
+    code = logi.main(["intake", "--file", path, *extra])
+    out = capsys.readouterr()
+    return code, (json.loads(out.out) if out.out else None)
+
+
+def _shipments():
+    conn = logi_db.connect()
+    rows = conn.execute("SELECT * FROM shipment ORDER BY id").fetchall()
+    conn.close()
+    return rows
+
+
+def test_intake_creates_numberless_shipment(capsys, tmp_path):
+    code, out = _intake(capsys, _event_file(tmp_path))
+    assert code == 0 and out["event"] == "email:alex:m1"
+    assert out["shipment"]["created"] is True and out["shipment"]["tracking_number"] is None
+    row, = _shipments()
+    assert (row["status"], row["package_count"], row["package_index"], row["carrier"]) == ("pre_transit", 2, 1, "fedex")
+    conn = logi_db.connect()
+    assert conn.execute("SELECT source FROM shipment_event").fetchone()["source"] == "email"
+
+
+def test_intake_fills_number_later(capsys, tmp_path):
+    _, first = _intake(capsys, _event_file(tmp_path))
+    ship = {"carrier": "ups", "tracking_number": "1Z999AA10123456784", "package_index": 1, "package_count": 2}
+    code, second = _intake(capsys, _event_file(tmp_path, "b.json", id="email:alex:m2", status="IN_TRANSIT",
+                                               at="2026-11-29T09:00:00", shipment=ship))
+    assert code == 0 and second["shipment"]["uid"] == first["shipment"]["uid"]
+    assert second["shipment"]["created"] is False and second["shipment"]["applied"] is True
+    row, = _shipments()
+    assert (row["tracking_number"], row["carrier"], row["status"]) == ("1Z999AA10123456784", "ups", "in_transit")
+
+
+def test_intake_delayed_sets_exception(capsys, tmp_path):
+    _intake(capsys, _event_file(tmp_path, status="DELAYED"))
+    row, = _shipments()
+    assert (row["status"], row["exception_kind"]) == ("exception", "delayed")
+
+
+def test_intake_no_shipment_block_writes_nothing(capsys, tmp_path):
+    code, out = _intake(capsys, _event_file(tmp_path, shipment=None))
+    assert code == 0 and out["shipment"] is None
+    assert _shipments() == []
+    code, out = _intake(capsys, _event_file(tmp_path, "c.json", status="ORDERED"))
+    assert code == 0 and out["shipment"] is None and _shipments() == []
+
+
+def test_intake_unknown_carrier_is_other(capsys, tmp_path):
+    ship = {"carrier": "Example Freight", "tracking_number": "EXF123456", "package_index": 1}
+    code, out = _intake(capsys, _event_file(tmp_path, shipment=ship))
+    assert code == 0 and out["shipment"]["carrier"] == "other"
+    assert _shipments()[0]["carrier"] == "other"
+
+
+def test_intake_rejects_bad_file(capsys, tmp_path):
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json")
+    code, _ = _intake(capsys, str(bad))
+    assert code == 2 and _shipments() == []
+
+
+def test_intake_refuses_chat_channel(capsys, tmp_path):
+    code, _ = _intake(capsys, _event_file(tmp_path, id="chat:alex:m1", channel="chat"))
+    assert code == 2 and _shipments() == []
+
+
+def test_intake_dry_run_writes_nothing(capsys, tmp_path):
+    code, out = _intake(capsys, _event_file(tmp_path), "--dry-run")
+    assert code == 0 and out["shipment"]["created"] is True and _shipments() == []
