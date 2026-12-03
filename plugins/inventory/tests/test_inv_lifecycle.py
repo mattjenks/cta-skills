@@ -312,3 +312,39 @@ def test_file_intake_still_refuses_owner_events(db, events_dir, capsys):
     code, out, _ = run(capsys, "intake", "--pending-dir")
     assert [e["error"] for e in out["errors"]] == ["not_allowed: kind"]
     assert db.execute("SELECT count(*) FROM unit_event WHERE status='RECEIVED'").fetchone()[0] == 1
+
+
+def _email_status(db, status, at, event_id):
+    event = {"schema": "cta.purchase.event", "version": 1, "id": event_id, "channel": "email", "at": at,
+             "kind": "status", "store": "Example Store", "order_number": "EX-1001", "status": status}
+    inv_intake.apply_event(db, purchase_event.validate(event), None)
+    db.commit()
+
+
+def test_email_status_after_received_leaves_unit_received(db, events_dir, capsys):
+    label = _order(db, qty=1)
+    assert run(capsys, "unit", "receive", f"{label}:1:1")[0] == 0
+    later = "2026-12-01T09:00:00"
+    _email_status(db, "PROCESSING", later, "email:box:2")
+    assert _status(db)["status"] == "RECEIVED"
+    assert db.execute("SELECT count(*) FROM unit_event WHERE status='PROCESSING'").fetchone()[0] == 0
+
+
+def test_email_status_never_follows_any_terminal_event(db, events_dir, capsys):
+    label = _order(db, qty=1)
+    assert run(capsys, "unit", "report", f"{label}:1:1", "--status", "LOST")[0] == 0
+    _email_status(db, "PROCESSING", "2026-12-01T09:00:00", "email:box:2")
+    assert db.execute("SELECT count(*) FROM unit_event WHERE status='PROCESSING'").fetchone()[0] == 0
+    assert _status(db)["status"] == "LOST"
+
+
+def test_owner_can_reconfirm_after_damaged(db, events_dir, capsys):
+    label = _order(db, qty=1)
+    ref = f"{label}:1:1"
+    assert run(capsys, "unit", "receive", ref)[0] == 0
+    assert run(capsys, "unit", "report", ref, "--status", "DAMAGED")[0] == 0
+    code, out, _ = run(capsys, "unit", "receive", ref)
+    assert code == 0 and out["skipped"] == []
+    assert db.execute("SELECT count(*) FROM unit_event WHERE status='RECEIVED'").fetchone()[0] == 2
+    code, out, _ = run(capsys, "unit", "receive", ref)  # newest is already RECEIVED: still a no-op
+    assert len(out["skipped"]) == 1

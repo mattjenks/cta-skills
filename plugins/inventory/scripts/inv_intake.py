@@ -169,10 +169,17 @@ def _pend(conn, out: _Out, event_id, order_id, reason, *, line_index=None, name=
         out.pending.append(pid)
 
 
+def _has_terminal(conn, unit_id: int) -> bool:
+    return conn.execute("SELECT 1 FROM unit_event WHERE unit_id=? "
+                        "AND status IN ('RECEIVED', 'LOST', 'CANCELLED', 'RETURNED')",
+                        (unit_id,)).fetchone() is not None
+
+
 def _unit_event(conn, out: _Out, unit_id: int, at: str, status: str, source: str, source_ref,
                 detail=None) -> None:
-    has = conn.execute("SELECT 1 FROM unit_event WHERE unit_id=? AND status=?", (unit_id, status)).fetchone()
-    if has is not None:
+    newest = conn.execute("SELECT status FROM unit_event WHERE unit_id=? ORDER BY at DESC, id DESC LIMIT 1",
+                          (unit_id,)).fetchone()
+    if newest is not None and newest["status"] == status:
         out.skipped.append(_unit_uid(conn, unit_id) + ": same status")
         return
     values = {"unit_id": unit_id, "at": at, "status": status, "source": source, "source_ref": source_ref}
@@ -462,6 +469,8 @@ def _apply_to_existing(conn, logi, out: _Out, event: dict, order_id: int) -> Non
         source = event["channel"]
         for line_id in targets:
             for unit in conn.execute("SELECT id FROM unit WHERE order_line_id=? ORDER BY seq", (line_id,)):
+                if _has_terminal(conn, unit["id"]):
+                    continue  # mail never moves a unit back out of RECEIVED, LOST, CANCELLED or RETURNED
                 _unit_event(conn, out, unit["id"], event["at"], status, source, event_id)
     _link_event_shipment(conn, logi, out, event, order_id)
 
