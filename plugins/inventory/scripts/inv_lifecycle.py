@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import sqlite3
 from datetime import datetime
 
@@ -180,13 +181,14 @@ def _stamp() -> str:
     return datetime.now().strftime("%Y%m%d%H%M%S")
 
 
-def _event_id(conn, folder) -> str:
-    """`chat:owner:<YYYYMMDDHHMMSS>-<n>`, n counting up past the files already there; never one intake saw."""
+def _event_id(conn, folder, channel: str = "chat", *, scatter: bool = False) -> str:
+    """`<channel>:owner:<YYYYMMDDHHMMSS>-<n>`, n counting up past the files already there; never one intake saw.
+    `scatter` starts n at a random number, so ids minted before any file exists still differ."""
     stamp = _stamp()
-    n = 1
-    while (folder / f"chat_owner_{stamp}-{n}.json").exists():
+    n = secrets.randbelow(900000) + 100 if scatter else 1
+    while (folder / f"{channel}_owner_{stamp}-{n}.json").exists():
         n += 1
-    event_id = f"chat:owner:{stamp}-{n}"
+    event_id = f"{channel}:owner:{stamp}-{n}"
     if conn.execute("SELECT 1 FROM intake_seen WHERE event_id=?", (event_id,)).fetchone() is not None:
         raise InvError("that owner event id was already applied; try again")
     return event_id
@@ -213,12 +215,13 @@ def _when(text) -> str:
     return raw + "T00:00:00" if len(raw) == 10 else raw
 
 
-def _owner_event(conn, kind: str, refs: list, *, at=None, status=None, detail=None, spool_label=None) -> dict:
+def _owner_event(conn, kind: str, refs: list, *, at=None, status=None, detail=None, spool_label=None,
+                 channel: str = "chat") -> dict:
     """Validate one owner event, apply it in-process, then write its file. Nothing is written on an error."""
     folder = purchase_event.events_dir()
-    event_id = _event_id(conn, folder)
+    event_id = _event_id(conn, folder, channel)
     doc = {"schema": purchase_event.SCHEMA, "version": purchase_event.VERSION, "id": event_id,
-           "channel": "chat", "source_ref": "owner", "at": _when(at), "kind": kind, "units": refs}
+           "channel": channel, "source_ref": "owner", "at": _when(at), "kind": kind, "units": refs}
     if status:
         doc["status"] = status
     if detail:
@@ -248,7 +251,12 @@ def cmd_receive(conn, a) -> dict:
         refs += [r for r in _shipment_refs(conn, a.all_in_shipment) if r not in refs]
     if not refs:
         raise InvError("receive needs a unit or --all-in-shipment")
-    return _owner_event(conn, "confirm", refs, at=a.at, spool_label=a.spool_label)
+    channel = a.via
+    detail = (a.detail or "").replace("'", "").strip() or None
+    if channel == "photo" and not detail:
+        raise InvError("--via photo needs --detail")
+    return _owner_event(conn, "confirm", refs, at=a.at, spool_label=a.spool_label, detail=detail,
+                        channel=channel)
 
 
 def cmd_report(conn, a) -> dict:
@@ -344,6 +352,8 @@ def add_parser(top, parser_class) -> None:
     c.add_argument("--all-in-shipment", help="a logistics shipment uid")
     c.add_argument("--spool-label", help="the label on the spool, for a filament unit")
     c.add_argument("--at", help="when it arrived (ISO 8601); default now")
+    c.add_argument("--via", choices=("chat", "photo"), default="chat", help="how the owner showed it arrived")
+    c.add_argument("--detail", help="in your own words: kind of photo, item, count (never text copied from it)")
     c.set_defaults(fn=cmd_receive)
     c = sub.add_parser("report")
     c.add_argument("ref", help="<order label>:<line n>[:<seq>] or a unit uid")

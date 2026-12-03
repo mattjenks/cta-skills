@@ -11,8 +11,10 @@ logistics shipment a pending row is about, so `resolve --line` can finish the li
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
+import stat
 from datetime import datetime
 from pathlib import Path
 
@@ -45,8 +47,9 @@ def _order_lines(conn, order_id: int) -> list:
         "JOIN product p ON p.id = l.product_id WHERE l.order_id=? ORDER BY l.id", (order_id,)).fetchall()
 
 
-def match_order(conn, store: str | None, order_number: str | None) -> int | None:
-    """An order of the store (org name, normalized) with this exact number, else the one order with it."""
+def match_order(conn, store: str | None, order_number: str | None, *, strict: bool = False) -> int | None:
+    """An order of the store (org name, normalized) with this exact number, else the one order with it.
+    `strict` (photo receipts) drops that number-only fallback: store plus exact number or nothing."""
     if not order_number:
         return None
     rows = conn.execute(
@@ -57,6 +60,8 @@ def match_order(conn, store: str | None, order_number: str | None) -> int | None
         for row in rows:
             if row["name"] and normalize_name(row["name"]) == wanted:
                 return row["id"]
+    if strict:
+        return None
     return rows[0]["id"] if len(rows) == 1 else None
 
 
@@ -179,6 +184,14 @@ def _has_terminal(conn, unit_id: int) -> bool:
     return conn.execute("SELECT 1 FROM unit_event WHERE unit_id=? "
                         "AND status IN ('RECEIVED', 'LOST', 'CANCELLED', 'RETURNED')",
                         (unit_id,)).fetchone() is not None
+
+
+def _all_received(conn, line_id: int) -> bool:
+    """True when the line has units and the newest event of each is RECEIVED."""
+    rows = conn.execute(
+        "SELECT (SELECT status FROM unit_event e WHERE e.unit_id = u.id ORDER BY e.at DESC, e.id DESC LIMIT 1) "
+        "FROM unit u WHERE u.order_line_id=?", (line_id,)).fetchall()
+    return bool(rows) and all(r[0] == "RECEIVED" for r in rows)
 
 
 def _unit_event(conn, out: _Out, unit_id: int, at: str, status: str, source: str, source_ref,
@@ -422,7 +435,7 @@ def apply_event(conn, event: dict, logi, *, spool_label=None) -> dict:
     if event["kind"] not in FILE_KINDS:
         raise EventError("not_allowed: kind")
     out = _Out()
-    order_id = match_order(conn, event["store"], event["order_number"])
+    order_id = match_order(conn, event["store"], event["order_number"], strict=event["channel"] == "photo")
     created = False
     if order_id is None:
         if event["kind"] == "status":
@@ -506,7 +519,7 @@ def _create_spools(conn, needed: list, spool_label, received_on: str) -> None:
 def _apply_owner(conn, event: dict, spool_label) -> dict:
     """A chat confirm (RECEIVED) or report (one of REPORT_STATUSES) for the units it names."""
     event_id = event["id"]
-    if event["channel"] != "chat":
+    if event["channel"] != "chat" and not (event["channel"] == "photo" and event["kind"] == "confirm"):
         raise EventError("not_allowed: channel")
     status = event["status"]
     if event["kind"] == "report" and status not in REPORT_STATUSES:
@@ -553,8 +566,16 @@ def _apply_to_existing(conn, logi, out: _Out, event: dict, order_id: int) -> Non
     else:
         targets = [r["id"] for r in order_lines]
     status = "RECEIVED" if event["in_store"] is True else event["status"]
-    if status in HELD:
+    if status == "RECEIVED" and event["channel"] == "photo":
+        for line_id in targets:  # the owner's own receipt photo: open units become RECEIVED, nothing is held
+            for unit in conn.execute("SELECT id FROM unit WHERE order_line_id=? ORDER BY seq", (line_id,)):
+                if not _has_terminal(conn, unit["id"]):
+                    _unit_event(conn, out, unit["id"], event["at"], "RECEIVED", "receipt", event_id,
+                                event["detail"])
+    elif status in HELD:
         for line_id in targets:
+            if status == "RECEIVED" and _all_received(conn, line_id):
+                continue  # already received, nothing to confirm
             qty = next(r["qty"] for r in order_lines if r["id"] == line_id)
             _pend(conn, out, event_id, order_id, "confirm status", line_index=number[line_id], qty=qty,
                   held_status=status)
@@ -582,6 +603,8 @@ def _logistics_conn():
 
 def _refuse_non_file(event: dict) -> dict:
     """File intake takes email order, status and receipt events only; owner events never come from a file."""
+    if event["channel"] == "photo":
+        raise EventError("not_allowed: channel")  # photo events come only through `receipt` and `unit receive`
     if event["kind"] not in FILE_KINDS:
         raise EventError("not_allowed: kind")
     if event["channel"] != "email":
@@ -728,6 +751,64 @@ def cmd_resolve(conn, a) -> dict:
     return _resolve_apply(conn, row, a.spool_label)
 
 
+def _photo_file_fd(path_text: str):
+    """Open a receipt photo description: directly in photos_dir(), never a link, a pipe or a folder."""
+    photos = purchase_event.photos_dir()
+    if photos == purchase_event.events_dir().resolve():
+        raise InvError("not_allowed: file")
+    try:
+        path = Path(os.path.abspath(os.path.expanduser(path_text)))
+        if path.parent.resolve() != photos:
+            raise InvError("not_allowed: file")
+        # O_NONBLOCK only keeps a pipe from hanging the open; fstat then refuses it
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except (OSError, ValueError):
+        raise InvError("not_allowed: file") from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise InvError("not_allowed: file")
+        with os.fdopen(fd, "rb") as fh:
+            fd = None
+            raw = fh.read(purchase_event.MAX_BYTES + 1)
+    except OSError:
+        raise InvError("not_allowed: file") from None
+    finally:
+        if fd is not None:
+            os.close(fd)
+    return raw
+
+
+def cmd_receipt(conn, a) -> dict:
+    """`receipt --where` mints an id and shows the photos folder; `receipt --file` applies one receipt event."""
+    if bool(a.file) == bool(a.where):
+        raise InvError("receipt needs --file or --where")
+    if a.where:
+        photos = purchase_event.photos_dir()
+        if photos == purchase_event.events_dir().resolve():
+            raise InvError("not_allowed: file")
+        try:
+            photos.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError:
+            raise InvError("cannot create the photos folder") from None
+        return {"photos_dir": str(photos), "id": inv_lifecycle._event_id(conn, photos, "photo", scatter=True)}
+    raw = _photo_file_fd(a.file)
+    try:
+        if len(raw) > purchase_event.MAX_BYTES:
+            raise EventError("too_large: file")
+        try:
+            doc = json.loads(raw.decode("utf-8"))
+        except (RecursionError, UnicodeDecodeError, ValueError):
+            raise EventError("bad_json: file") from None
+        event = purchase_event.validate(doc)
+        if event["channel"] != "photo":
+            raise EventError("not_allowed: channel")
+        if event["kind"] != "receipt":
+            raise EventError("not_allowed: kind")
+        return apply_event(conn, event, None)
+    except EventError as exc:
+        raise InvError(str(exc)) from None
+
+
 def cmd_intake(conn, a) -> dict:
     if getattr(a, "isub", None) == "resolve":
         return cmd_resolve(conn, a)
@@ -741,6 +822,10 @@ def cmd_intake(conn, a) -> dict:
 
 
 def add_parser(top, parser_class) -> None:
+    q = top.add_parser("receipt")
+    q.add_argument("--file", help="one photo receipt event JSON file, directly in the photos folder")
+    q.add_argument("--where", action="store_true", help="show the photos folder and a fresh event id")
+    q.set_defaults(fn=cmd_receipt)
     p = top.add_parser("intake")
     p.add_argument("--file", help="one purchase-event JSON file (email events only)")
     p.add_argument("--pending-dir", action="store_true", help="every unseen file in the purchases events folder")
