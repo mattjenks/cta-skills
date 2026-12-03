@@ -23,6 +23,8 @@ from purchase_event import EventError, normalize_name
 
 FILE_NAME = re.compile(r"[A-Za-z0-9._:-]{1,200}")
 FILE_KINDS = ("order", "status", "receipt")  # confirm and report are applied in-process only
+OWNER_KINDS = ("confirm", "report")  # chat only, applied in-process by the unit commands
+REPORT_STATUSES = ("DAMAGED", "LOST", "RETURNING", "RETURNED", "CANCELLED", "ON_HOLD")
 HELD = ("CANCELLED", "RECEIVED")
 STATUS_ON_EXISTING = ("ORDERED", "PROCESSING")
 
@@ -166,12 +168,15 @@ def _pend(conn, out: _Out, event_id, order_id, reason, *, line_index=None, name=
         out.pending.append(pid)
 
 
-def _unit_event(conn, out: _Out, unit_id: int, at: str, status: str, source: str, source_ref) -> None:
+def _unit_event(conn, out: _Out, unit_id: int, at: str, status: str, source: str, source_ref,
+                detail=None) -> None:
     has = conn.execute("SELECT 1 FROM unit_event WHERE unit_id=? AND status=?", (unit_id, status)).fetchone()
     if has is not None:
         return
-    inv_db.write(conn, "unit_event", "insert", {"unit_id": unit_id, "at": at, "status": status,
-                                                "source": source, "source_ref": source_ref})
+    values = {"unit_id": unit_id, "at": at, "status": status, "source": source, "source_ref": source_ref}
+    if detail:
+        values["detail"] = detail
+    inv_db.write(conn, "unit_event", "insert", values)
     out.wrote = True
     out.unit(_unit_uid(conn, unit_id))
 
@@ -316,11 +321,17 @@ def _result(event_id, outcome, order_uid, out: _Out) -> dict:
             "pending": out.pending}
 
 
-def apply_event(conn, event: dict, logi) -> dict:
-    """Apply one validated order, receipt or status event. Records `intake_seen` on every path."""
+def apply_event(conn, event: dict, logi, *, spool_label=None) -> dict:
+    """Apply one validated event. Records `intake_seen` on every path.
+
+    Order, receipt and status events come from files. Confirm and report events are the owner's chat events
+    and are applied only here, in-process; `spool_label` names the spool a received filament unit gets.
+    """
     event_id = event["id"]
     if conn.execute("SELECT 1 FROM intake_seen WHERE event_id=?", (event_id,)).fetchone() is not None:
         return {"event": event_id, "outcome": "skipped", "order": None, "units": [], "pending": []}
+    if event["kind"] in OWNER_KINDS:
+        return _apply_owner(conn, event, spool_label)
     if event["kind"] not in FILE_KINDS:
         raise EventError("not_allowed: kind")
     out = _Out()
@@ -341,6 +352,86 @@ def apply_event(conn, event: dict, logi) -> dict:
     outcome = "pending" if out.pending else ("recorded" if out.wrote or created else "skipped")
     _seen(conn, event_id, outcome)
     return _result(event_id, outcome, _order_uid(conn, order_id), out)
+
+
+def resolve_unit_ref(conn, ref: str) -> list:
+    """Unit rows for `<order label>:<n>` (every unit of the line), `<order label>:<n>:<seq>` or a uid."""
+    if inv_db.UID_PATTERN.fullmatch(ref):
+        return conn.execute("SELECT id, uid FROM unit WHERE uid=?", (ref,)).fetchall()
+    parts = ref.split(":")
+    if len(parts) not in (2, 3) or not parts[0] or not all(p.isdigit() for p in parts[1:]):
+        return []
+    order = conn.execute("SELECT id FROM purchase_order WHERE label=?", (parts[0],)).fetchone()
+    if order is None:
+        return []
+    lines = _order_lines(conn, order["id"])
+    n = int(parts[1])
+    if not 1 <= n <= len(lines):
+        return []
+    if len(parts) == 2:
+        return conn.execute("SELECT id, uid FROM unit WHERE order_line_id=? ORDER BY seq",
+                            (lines[n - 1]["id"],)).fetchall()
+    return conn.execute("SELECT id, uid FROM unit WHERE order_line_id=? AND seq=?",
+                        (lines[n - 1]["id"], int(parts[2]))).fetchall()
+
+
+def _spool_needed(conn, unit_ids: list) -> list:
+    """Filament units with no spool yet, as (unit id, order line id, product id)."""
+    needed = []
+    for unit_id in unit_ids:
+        row = conn.execute(
+            "SELECT l.id AS line_id, l.product_id AS product_id, p.kind AS kind FROM unit u "
+            "JOIN order_line l ON l.id = u.order_line_id JOIN product p ON p.id = l.product_id WHERE u.id=?",
+            (unit_id,)).fetchone()
+        if row is not None and row["kind"] == "filament" and conn.execute(
+                "SELECT 1 FROM spool WHERE unit_id=?", (unit_id,)).fetchone() is None:
+            needed.append((unit_id, row["line_id"], row["product_id"]))
+    return needed
+
+
+def _require_spool_label(needed: list, spool_label) -> None:
+    if needed and not spool_label:
+        raise InvError("filament unit needs a spool label")
+    if len(needed) > 1:
+        raise InvError("several filament units need a spool label each; receive one unit at a time")
+
+
+def _create_spools(conn, needed: list, spool_label, received_on: str) -> None:
+    for unit_id, line_id, product_id in needed:
+        inv_db.write(conn, "spool", "insert", {"label": spool_label, "product_id": product_id,
+                                               "order_line_id": line_id, "unit_id": unit_id,
+                                               "status": "on_hand", "received_on": received_on})
+
+
+def _apply_owner(conn, event: dict, spool_label) -> dict:
+    """A chat confirm (RECEIVED) or report (one of REPORT_STATUSES) for the units it names."""
+    event_id = event["id"]
+    if event["channel"] != "chat":
+        raise EventError("not_allowed: channel")
+    status = event["status"]
+    if event["kind"] == "report" and status not in REPORT_STATUSES:
+        raise EventError("not_allowed: status")
+    units: dict[int, str] = {}
+    for i, ref in enumerate(event["units"] or []):
+        rows = resolve_unit_ref(conn, ref)
+        if not rows:
+            raise EventError(f"unknown_unit: units[{i}]")
+        for row in rows:
+            units[row["id"]] = row["uid"]
+    if not units:
+        raise EventError("missing: units")
+    out = _Out()
+    label = (spool_label or "").strip() or None
+    if status == "RECEIVED":
+        needed = _spool_needed(conn, list(units))
+        _require_spool_label(needed, label)
+        _create_spools(conn, needed, label, event["at"][:10])
+        out.wrote = bool(needed)
+    for unit_id in units:
+        _unit_event(conn, out, unit_id, event["at"], status, "chat", event_id, event["detail"])
+    outcome = "recorded" if out.wrote else "skipped"
+    _seen(conn, event_id, outcome)
+    return _result(event_id, outcome, None, out)
 
 
 def _apply_to_existing(conn, logi, out: _Out, event: dict, order_id: int) -> None:
@@ -383,13 +474,17 @@ def _logistics_conn():
         return None
 
 
-def _load_file_event(path) -> dict:
-    event = purchase_event.load_event(path)
+def _refuse_non_file(event: dict) -> dict:
+    """File intake takes email order, status and receipt events only; owner events never come from a file."""
     if event["kind"] not in FILE_KINDS:
         raise EventError("not_allowed: kind")
     if event["channel"] != "email":
         raise EventError("not_allowed: channel")
     return event
+
+
+def _load_file_event(path) -> dict:
+    return _refuse_non_file(purchase_event.load_event(path))
 
 
 def _intake_file(conn, a) -> dict:
@@ -420,10 +515,11 @@ def _intake_pending_dir(conn) -> dict:
         for index, path in enumerate(files):
             name = path.name if FILE_NAME.fullmatch(path.name) else f"#{index}"
             try:
-                event = _load_file_event(path)
+                event = purchase_event.load_event(path)
                 seen = conn.execute("SELECT 1 FROM intake_seen WHERE event_id=?", (event["id"],)).fetchone()
                 if seen is not None:
-                    continue
+                    continue  # includes the owner's own chat event files, already applied
+                _refuse_non_file(event)
                 results.append(apply_event(conn, event, logi))
                 conn.commit()
             except EventError as exc:
@@ -493,21 +589,11 @@ def _resolve_apply(conn, row, spool_label) -> dict:
     line = lines[n - 1]
     status = row["held_status"]
     units = conn.execute("SELECT id, uid FROM unit WHERE order_line_id=? ORDER BY seq", (line["id"],)).fetchall()
-    needs_spool = []
-    if status == "RECEIVED" and line["kind"] == "filament":
-        needs_spool = [u for u in units if conn.execute("SELECT 1 FROM spool WHERE unit_id=?",
-                                                        (u["id"],)).fetchone() is None]
-        if needs_spool and not spool_label:
-            raise InvError("filament unit needs a spool label")
-        if len(needs_spool) > 1:
-            raise InvError("several filament units need a spool label each; use one pending row per unit")
+    needed = _spool_needed(conn, [u["id"] for u in units]) if status == "RECEIVED" else []
+    _require_spool_label(needed, spool_label)
     out = _Out()
     now = _now()
-    for unit in needs_spool:
-        product_id = conn.execute("SELECT product_id FROM order_line WHERE id=?", (line["id"],)).fetchone()[0]
-        inv_db.write(conn, "spool", "insert", {"label": spool_label, "product_id": product_id,
-                                               "order_line_id": line["id"], "unit_id": unit["id"],
-                                               "status": "on_hand", "received_on": now[:10]})
+    _create_spools(conn, needed, spool_label, now[:10])
     for unit in units:
         _unit_event(conn, out, unit["id"], now, status, "chat", None)
     _close(conn, row["id"], f"applied {status}")
