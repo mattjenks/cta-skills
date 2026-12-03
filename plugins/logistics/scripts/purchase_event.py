@@ -276,7 +276,7 @@ def validate(doc: dict) -> dict:
     return out
 
 
-def load_event(path) -> dict:
+def load_event(path: str | Path) -> dict:
     """Read at most 256 KiB of JSON from `path`, validate it and return the normalized event."""
     try:
         with open(path, "rb") as fh:
