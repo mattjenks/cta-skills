@@ -185,3 +185,39 @@ def test_logistics_db_path(tmp_path, monkeypatch):
     (tmp_path / "logi").mkdir()
     (tmp_path / "logi" / "logistics.db").write_bytes(b"")
     assert inv_db.logistics_db_path() == tmp_path / "logi" / "logistics.db"
+
+
+REBUILT = {"org": "SELECT count(*) FROM org", "product": "SELECT count(*) FROM product",
+           "purchase_order": "SELECT count(*) FROM purchase_order", "order_line": "SELECT count(*) FROM order_line",
+           "spool": "SELECT count(*) FROM spool"}
+VIEWS = {"v_job_cost": "SELECT * FROM v_job_cost", "v_filament_cost": "SELECT * FROM v_filament_cost",
+         "v_filament_on_hand": "SELECT * FROM v_filament_on_hand", "v_spool_cost": "SELECT * FROM v_spool_cost",
+         "v_spool_remaining": "SELECT * FROM v_spool_remaining", "v_stock_on_hand": "SELECT * FROM v_stock_on_hand"}
+
+
+def test_rebuild_keeps_rows_indexes_and_views(tmp_path):
+    conn = _v3_db(tmp_path / "old.db")
+    vendor = _org(conn)
+    product = _product(conn)
+    line = _line(conn, _order(conn, "EX-1", vendor=vendor), product, 2)
+    _line(conn, _order(conn, "EX-2", vendor=vendor), product, 1)
+    conn.execute("INSERT INTO spool(uid, label, order_line_id) VALUES (?, '1', ?)", (_rec(conn, "spool"), line))
+    conn.commit()
+    before = {name: conn.execute(sql).fetchone()[0] for name, sql in REBUILT.items()}
+    assert before == {"org": 1, "product": 1, "purchase_order": 2, "order_line": 2, "spool": 1}
+    inv_db.migrate(conn)
+    assert {name: conn.execute(sql).fetchone()[0] for name, sql in REBUILT.items()} == before
+    names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type IN ('index', 'view')")}
+    assert {"idx_order_line_order", "ux_order_vendor_number"} <= names
+    assert set(VIEWS) <= names
+    for sql in VIEWS.values():
+        conn.execute(sql).fetchall()  # each view still compiles against the rebuilt tables
+
+
+def test_backfill_keeps_a_t_date_received_on(tmp_path):
+    conn = _v3_db(tmp_path / "old.db")
+    line = _line(conn, _order(conn, received_on="2026-11-03T10:00:00"), _product(conn), 1)
+    conn.commit()
+    inv_db.migrate(conn)
+    event = _events(conn, _units(conn, line)[0]["id"])[0]
+    assert (event["status"], event["at"]) == ("RECEIVED", "2026-11-03T10:00:00")
