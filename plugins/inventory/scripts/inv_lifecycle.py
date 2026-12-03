@@ -73,12 +73,14 @@ def load_shipments(logi) -> dict[str, dict]:
     if logi is None:
         return {}
     try:
-        rows = logi.execute("SELECT uid, status, exception_kind, delivered_at, last_event_at, direction "
-                            "FROM shipment").fetchall()
+        rows = logi.execute("SELECT uid, status, exception_kind, delivered_at, last_event_at, direction, "
+                            "carrier, tracking_number, package_index, package_count, eta FROM shipment").fetchall()
     except sqlite3.Error:
         return {}
     return {r[0]: {"uid": r[0], "status": r[1], "exception_kind": r[2], "delivered_at": r[3],
-                   "last_event_at": r[4], "direction": r[5]} for r in rows}
+                   "last_event_at": r[4], "direction": r[5], "carrier": r[6],
+                   "tracking_number": r[7], "package_index": r[8], "package_count": r[9], "eta": r[10]}
+            for r in rows}
 
 
 def unit_status(conn, unit_id: int, shipments: dict[str, dict]) -> dict:

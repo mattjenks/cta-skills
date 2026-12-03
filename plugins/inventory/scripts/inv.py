@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import inv_db  # noqa: E402
 import inv_intake  # noqa: E402
 import inv_lifecycle  # noqa: E402
+from purchase_event import normalize_name  # noqa: E402
 from inv_db import InvDbError, InvError  # noqa: E402
 
 SOURCES = ("hand", "rfid", "slicer", "printer_screen", "import")
@@ -683,6 +684,129 @@ def _one_select(sql: str) -> str:
     return stmt[: first + 1]
 
 
+# ---------------------------------------------------------------- status report
+
+STATUS_BUCKETS = {
+    "ORDERED": "ordered", "PROCESSING": "ordered",
+    "SHIPPED": "to_me", "IN_TRANSIT": "to_me", "OUT_FOR_DELIVERY": "to_me",
+    "DELAYED": "exceptions", "ON_HOLD": "exceptions", "DELIVERY_ATTEMPTED": "exceptions",
+    "AVAILABLE_FOR_PICKUP": "exceptions", "LOST": "exceptions", "DAMAGED": "exceptions",
+    "RETURNING": "exceptions",
+}
+BUCKET_NAMES = ("ordered", "to_me", "delivered", "not_received", "exceptions", "to_resolve", "received_recent")
+
+
+def _parse_time(text) -> datetime | None:
+    if not text:
+        return None
+    raw = text + "T00:00:00" if len(text) == 10 else text
+    try:
+        return datetime.fromisoformat(raw).replace(tzinfo=None)
+    except ValueError:
+        return None
+
+
+def _age_hours(now: datetime, text) -> float | None:
+    then = _parse_time(text)
+    return None if then is None else round((now - then).total_seconds() / 3600, 1)
+
+
+def _status_bucket(state: dict, age: float | None, window: float) -> str | None:
+    status = state["status"]
+    if status in STATUS_BUCKETS:
+        return STATUS_BUCKETS[status]
+    if status == "DELIVERED":
+        return "not_received" if age is not None and age > window else "delivered"
+    if status == "RETURNED" and state["source"] == "shipment":
+        return "exceptions"  # a return the owner never asked for: the inbound shipment came back
+    if status == "RECEIVED":
+        return "received_recent" if age is not None and age <= 24 else None
+    return None  # CANCELLED, or a RETURNED set by a unit event or a return shipment
+
+
+def _status_row(group: dict, state: dict, ship: dict, now: datetime, age_text) -> dict:
+    index, count = ship.get("package_index"), ship.get("package_count")
+    package = f"{index} of {count}" if index is not None and count is not None else None
+    return {"store": group["store"], "order": group["order"], "order_number": group["order_number"],
+            "item": group["item"], "qty": len(group["units"]), "status": state["status"],
+            "schema_org": inv_lifecycle.SCHEMA_ORG.get(state["status"]),
+            "shipment_uid": state["shipment_uid"], "carrier": ship.get("carrier"),
+            "tracking_number": ship.get("tracking_number"), "package": package, "eta": ship.get("eta"),
+            "delivered_at": state["delivered_at"], "age_hours": _age_hours(now, age_text),
+            "units": group["units"]}
+
+
+def _status_pending(conn, store_key: str | None) -> list:
+    rows = conn.execute(
+        "SELECT p.uid, p.name, p.qty, p.reason, p.held_status, p.created_at, o.label AS label, "
+        "o.order_number AS order_number, g.name AS store FROM intake_pending p "
+        "LEFT JOIN purchase_order o ON o.id = p.order_id LEFT JOIN org g ON g.id = o.vendor_id "
+        "WHERE p.resolved_at IS NULL ORDER BY p.id").fetchall()
+    out = []
+    for r in rows:
+        if store_key and normalize_name(r["store"] or "") != store_key:
+            continue
+        out.append({"uid": r["uid"], "store": r["store"], "order": r["label"], "order_number": r["order_number"],
+                    "item": r["name"], "qty": r["qty"], "reason": r["reason"], "held_status": r["held_status"],
+                    "created_at": r["created_at"]})
+    return out
+
+
+def _status_report(conn, store, now: datetime) -> dict:
+    window = inv_db.receipt_window_hours()
+    store_key = normalize_name(store) if store else None
+    logi = inv_intake._logistics_conn()
+    try:
+        shipments = inv_lifecycle.load_shipments(logi)
+    finally:
+        if logi is not None:
+            logi.close()
+    errors = [] if logi is not None else ["logistics unavailable: statuses come from the units' own events"]
+    units = conn.execute(
+        "SELECT u.id, u.uid, l.id AS line_id, o.label AS label, o.order_number AS order_number, "
+        "g.name AS store, p.name AS item FROM unit u JOIN order_line l ON l.id = u.order_line_id "
+        "JOIN purchase_order o ON o.id = l.order_id LEFT JOIN org g ON g.id = o.vendor_id "
+        "LEFT JOIN product p ON p.id = u.product_id ORDER BY o.id, l.id, u.seq").fetchall()
+    buckets: dict[str, list] = {name: [] for name in BUCKET_NAMES}
+    groups: dict[tuple, dict] = {}
+    for row in units:
+        if store_key and normalize_name(row["store"] or "") != store_key:
+            continue
+        state = inv_lifecycle.unit_status(conn, row["id"], shipments)
+        if state["status"] is None:
+            continue
+        age_text = state["delivered_at"] or state["at"] if state["status"] == "DELIVERED" else state["at"]
+        age = _age_hours(now, age_text)
+        bucket = _status_bucket(state, age, window)
+        if bucket is None:
+            continue
+        key = (bucket, row["line_id"], state["status"], state["shipment_uid"])
+        if key not in groups:
+            groups[key] = {"store": row["store"], "order": row["label"], "order_number": row["order_number"],
+                           "item": row["item"], "units": [], "state": state, "age_text": age_text}
+            buckets[bucket].append(groups[key])
+        groups[key]["units"].append(row["uid"])
+    for name, items in buckets.items():
+        buckets[name] = [_status_row(g, g["state"], shipments.get(g["state"]["shipment_uid"]) or {}, now,
+                                     g["age_text"]) for g in items]
+    buckets["to_resolve"] = _status_pending(conn, store_key)
+    uids = sorted({r["shipment_uid"] for rows in buckets.values() for r in rows if r.get("shipment_uid")})
+    return {"now": now.isoformat(timespec="seconds"), "window_hours": window, "logistics": logi is not None,
+            "errors": errors, "shipment_uids": uids, **buckets}
+
+
+def cmd_status(conn, a) -> dict:
+    when = _when(a.now, "--now") if a.now else None
+    now = _parse_time(when) if when else datetime.now().replace(microsecond=0)
+    if now is None:
+        raise InvError("--now must be an ISO 8601 date or time")
+    report = _status_report(conn, a.store, now)
+    if not a.collector:
+        return report
+    report.pop("received_recent")
+    return {"schema": "cta.inventory.status", "version": 1, "ok": True, **report}
+
+
 def cmd_query(conn, a) -> dict:
     stmt = _one_select(a.sql)
     ro = inv_db.connect(readonly=True)  # mode=ro plus query_only: the real guard
@@ -1141,6 +1265,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = top.add_parser("query")
     p.add_argument("sql", help="one SELECT or WITH statement; read-only")
     p.set_defaults(fn=cmd_query)
+    p = top.add_parser("status")
+    p.add_argument("--store", help="only this store (matched after normalizing)")
+    p.add_argument("--now", help="the time to measure ages from (ISO 8601); default now")
+    p.add_argument("--collector", action="store_true", help="the cta.inventory.status envelope for the digest")
+    p.set_defaults(fn=cmd_status)
     p = top.add_parser("import")
     p.add_argument("file", help="a JSON file; all of it is imported or none of it")
     p.set_defaults(fn=cmd_import)

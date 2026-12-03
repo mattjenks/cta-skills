@@ -61,6 +61,18 @@ def inventory_dir() -> Path:
     return path
 
 
+def receipt_window_hours() -> float:
+    """`[inventory] receipt_window_hours` in the config; 48 unless it is a positive finite number."""
+    try:
+        raw = tomllib.loads(_config_path().read_text()).get("inventory", {}).get("receipt_window_hours")
+    except (OSError, tomllib.TOMLDecodeError, AttributeError):
+        return 48.0
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return 48.0
+    value = float(raw)
+    return value if 0 < value < float("inf") else 48.0
+
+
 def db_path() -> Path:
     return inventory_dir() / "inventory.db"
 
