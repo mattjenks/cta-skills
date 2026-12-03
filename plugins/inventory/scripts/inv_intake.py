@@ -1,0 +1,554 @@
+"""Purchase-event intake for the inventory database: new orders, line matching, pending rows, shipment links.
+
+Standard library only. Imported by inv.py. Events arrive as files in `cta.purchase.event` form; every error
+raised from event content is a fixed code and field path, never an input value. Logistics is read through a
+read-only connection and never written (one writer per database).
+
+`intake_pending.line_index` holds the 1-based number of the order line for a held status, and the 1-based
+position in the event's `lines` or `shipment.items` otherwise. `intake_pending.notes` holds JSON naming the
+logistics shipment a pending row is about, so `resolve --line` can finish the link without the event file.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+
+import inv_db
+import purchase_event
+from inv_db import InvError
+from purchase_event import EventError, normalize_name
+
+FILE_NAME = re.compile(r"[A-Za-z0-9._:-]{1,200}")
+FILE_KINDS = ("order", "status", "receipt")  # confirm and report are applied in-process only
+HELD = ("CANCELLED", "RECEIVED")
+STATUS_ON_EXISTING = ("ORDERED", "PROCESSING")
+
+
+def _now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+# ---------------------------------------------------------------- matching
+
+def _order_lines(conn, order_id: int) -> list:
+    return conn.execute(
+        "SELECT l.id, l.qty, p.name AS name, p.sku AS sku, p.kind AS kind FROM order_line l "
+        "JOIN product p ON p.id = l.product_id WHERE l.order_id=? ORDER BY l.id", (order_id,)).fetchall()
+
+
+def match_order(conn, store: str | None, order_number: str | None) -> int | None:
+    """An order of the store (org name, normalized) with this exact number, else the one order with it."""
+    if not order_number:
+        return None
+    rows = conn.execute(
+        "SELECT po.id, o.name FROM purchase_order po LEFT JOIN org o ON o.id = po.vendor_id "
+        "WHERE po.order_number=? ORDER BY po.id", (order_number,)).fetchall()
+    wanted = normalize_name(store or "")
+    if wanted:
+        for row in rows:
+            if row["name"] and normalize_name(row["name"]) == wanted:
+                return row["id"]
+    return rows[0]["id"] if len(rows) == 1 else None
+
+
+def _match_line(conn, order_id: int, line: dict) -> tuple[int | None, str | None]:
+    """(order line id, None) when exactly one line fits, else (None, 'ambiguous' | 'no match')."""
+    lines = _order_lines(conn, order_id)
+    if not lines:
+        return None, "no match"
+    sku = (line.get("sku") or "").strip().lower()
+    name = normalize_name(line.get("name") or "")
+    tiers = []
+    if sku:
+        tiers.append([r for r in lines if (r["sku"] or "").strip().lower() == sku])
+    if name:
+        tiers.append([r for r in lines if normalize_name(r["name"]) == name])
+        tiers.append([r for r in lines if normalize_name(r["name"]) and
+                      (name in normalize_name(r["name"]) or normalize_name(r["name"]) in name)])
+    tiers.append(lines if len(lines) == 1 else [])
+    ambiguous = False
+    for found in tiers:
+        if len(found) == 1:
+            return found[0]["id"], None
+        ambiguous = ambiguous or len(found) > 1
+    return None, "ambiguous" if ambiguous else "no match"
+
+
+def match_line(conn, order_id: int, line: dict) -> int | None:
+    return _match_line(conn, order_id, line)[0]
+
+
+# ---------------------------------------------------------------- logistics, read only
+
+def _ship_dict(row) -> dict:
+    return dict(zip(("uid", "store", "order_number", "carrier", "tracking_number", "package_index",
+                     "direction"), tuple(row)))
+
+
+def _find_shipment(logi, store, order_number, tracking_number, package_index) -> dict | None:
+    """The same lookup logi.py uses: by tracking number, else by store, order and package with no number."""
+    if logi is None:
+        return None
+    try:
+        if tracking_number:
+            number = re.sub(r"[\s\-.]+", "", tracking_number).upper()
+            row = logi.execute("SELECT uid, store, order_number, carrier, tracking_number, package_index, direction FROM shipment WHERE tracking_number=? ORDER BY id",
+                               (number,)).fetchone()
+            if row is not None:
+                return _ship_dict(row)
+        if not store or not order_number:
+            return None
+        rows = logi.execute("SELECT uid, store, order_number, carrier, tracking_number, package_index, direction FROM shipment WHERE order_number=? "
+                            "AND package_index=? AND tracking_number IS NULL ORDER BY id", (order_number, package_index or 1)).fetchall()
+    except sqlite3.Error:
+        return None
+    wanted = normalize_name(store)
+    for row in rows:
+        ship = _ship_dict(row)
+        if ship["store"] and normalize_name(ship["store"]) == wanted:
+            return ship
+    return None
+
+
+def _shipments_of_order(logi, store, order_number) -> list[dict]:
+    if logi is None or not store or not order_number:
+        return []
+    try:
+        rows = logi.execute("SELECT uid, store, order_number, carrier, tracking_number, package_index, direction FROM shipment WHERE order_number=? "
+                            "AND direction='in' ORDER BY package_index, id", (order_number,)).fetchall()
+    except sqlite3.Error:
+        return []
+    wanted = normalize_name(store)
+    out = [_ship_dict(r) for r in rows]
+    return [s for s in out if s["store"] and normalize_name(s["store"]) == wanted]
+
+
+# ---------------------------------------------------------------- writes
+
+class _Out:
+    """What one event did: units touched, pending ids, and whether anything was written."""
+
+    def __init__(self):
+        self.units: list[str] = []
+        self.pending: list[int] = []
+        self.wrote = False
+
+    def unit(self, uid: str) -> None:
+        if uid not in self.units:
+            self.units.append(uid)
+
+
+def _unit_uid(conn, row_id: int) -> str:
+    return conn.execute("SELECT uid FROM unit WHERE id=?", (row_id,)).fetchone()[0]
+
+
+def _order_uid(conn, row_id: int) -> str:
+    return conn.execute("SELECT uid FROM purchase_order WHERE id=?", (row_id,)).fetchone()[0]
+
+
+def _pend(conn, out: _Out, event_id, order_id, reason, *, line_index=None, name=None, qty=None,
+          held_status=None, notes=None) -> None:
+    dup = conn.execute(
+        "SELECT id FROM intake_pending WHERE resolved_at IS NULL AND order_id IS ? AND reason=? AND "
+        "line_index IS ? AND name IS ? AND held_status IS ? AND notes IS ?",
+        (order_id, reason, line_index, name, held_status, notes)).fetchone()
+    if dup is not None:
+        pid = dup["id"]
+    else:
+        pid = inv_db.write(conn, "intake_pending", "insert", {
+            "event_id": event_id, "line_index": line_index, "name": name, "qty": qty, "reason": reason,
+            "order_id": order_id, "held_status": held_status, "notes": notes})
+        out.wrote = True
+    if pid not in out.pending:
+        out.pending.append(pid)
+
+
+def _unit_event(conn, out: _Out, unit_id: int, at: str, status: str, source: str, source_ref) -> None:
+    has = conn.execute("SELECT 1 FROM unit_event WHERE unit_id=? AND status=?", (unit_id, status)).fetchone()
+    if has is not None:
+        return
+    inv_db.write(conn, "unit_event", "insert", {"unit_id": unit_id, "at": at, "status": status,
+                                                "source": source, "source_ref": source_ref})
+    out.wrote = True
+    out.unit(_unit_uid(conn, unit_id))
+
+
+def _find_org(conn, store: str) -> int:
+    wanted = normalize_name(store)
+    for row in conn.execute("SELECT id, name FROM org ORDER BY id"):
+        if normalize_name(row["name"]) == wanted:
+            return row["id"]
+    return inv_db.write(conn, "org", "insert", {"name": store, "kind": "vendor"})
+
+
+def _find_product(conn, name: str, sku) -> int:
+    wanted = normalize_name(name)
+    for row in conn.execute("SELECT id, name FROM product ORDER BY id"):
+        if normalize_name(row["name"]) == wanted:
+            return row["id"]
+    values = {"kind": "goods", "name": name}
+    if sku:
+        values["sku"] = sku
+    return inv_db.write(conn, "product", "insert", values)
+
+
+def _cents(text):
+    if text is None:
+        return None, False
+    return inv_db.parse_money(text)
+
+
+def _create_order(conn, event: dict, out: _Out) -> int:
+    in_store = event["in_store"] is True
+    source = "receipt" if in_store else event["channel"]
+    store = event["store"]
+    values = {"label": normalize_name(store).replace(" ", "-") + "-" + event["order_number"],
+              "vendor_id": _find_org(conn, store), "order_number": event["order_number"],
+              "ordered_on": event["ordered_on"], "source": source}
+    if in_store:
+        values["received_on"] = event["at"][:10]
+    estimate = False
+    totals = event["totals"] or {}
+    for key, column in (("subtotal", "list_total"), ("tax", "tax"), ("shipping", "shipping"),
+                        ("discount", "discount"), ("total", "paid_total")):
+        cents, tilde = _cents(totals.get(key))
+        if cents is not None:
+            values[column] = cents
+            estimate = estimate or tilde
+    values["is_estimate"] = int(estimate)
+    values = {k: v for k, v in values.items() if v is not None}
+    order_id = inv_db.write(conn, "purchase_order", "insert", values)
+    out.wrote = True
+    if in_store:
+        status = "RECEIVED"
+    elif event["status"] in ("PROCESSING", "CANCELLED"):
+        status = event["status"]
+    else:
+        status = "ORDERED"
+    for line in event["lines"] or []:
+        product_id = _find_product(conn, line["name"], line["sku"])
+        cents, tilde = _cents(line["unit_price"])
+        lvalues = {"order_id": order_id, "product_id": product_id, "qty": line["qty"], "source": source,
+                   "is_estimate": int(tilde)}
+        if cents is not None:
+            lvalues["list_unit"] = cents
+        line_id = inv_db.write(conn, "order_line", "insert", lvalues)
+        for seq in range(1, line["qty"] + 1):
+            unit_id = inv_db.write(conn, "unit", "insert",
+                                   {"order_line_id": line_id, "seq": seq, "product_id": product_id})
+            _unit_event(conn, out, unit_id, event["at"], status, "receipt" if in_store else event["channel"],
+                        event["id"])
+    return order_id
+
+
+def _unshipped(conn, line_id: int) -> list:
+    return conn.execute(
+        "SELECT u.id, u.uid FROM unit u WHERE u.order_line_id=? AND NOT EXISTS "
+        "(SELECT 1 FROM unit_shipment s WHERE s.unit_id = u.id AND s.role='inbound') ORDER BY u.seq",
+        (line_id,)).fetchall()
+
+
+def _linked_lines(conn, order_id: int, shipment_uid: str) -> set:
+    rows = conn.execute(
+        "SELECT DISTINCT u.order_line_id FROM unit u JOIN order_line l ON l.id = u.order_line_id "
+        "JOIN unit_shipment s ON s.unit_id = u.id WHERE l.order_id=? AND s.shipment_uid=?",
+        (order_id, shipment_uid)).fetchall()
+    return {r[0] for r in rows}
+
+
+def _link_units(conn, out: _Out, line_id: int, shipment_uid: str, qty) -> int:
+    units = _unshipped(conn, line_id)
+    chosen = units if qty is None else units[:qty]
+    for unit in chosen:
+        inv_db.write(conn, "unit_shipment", "insert",
+                     {"unit_id": unit["id"], "shipment_uid": shipment_uid, "role": "inbound"})
+        out.wrote = True
+        out.unit(unit["uid"])
+    return len(chosen)
+
+
+def _link_shipment(conn, out: _Out, event_id, order_id: int, shipment_uid: str, items, *,
+                   several_shipments: bool = False) -> None:
+    """Link units of matched lines to a shipment; items name what it carries, none means the whole line."""
+    note = json.dumps({"shipment": shipment_uid})
+    already = _linked_lines(conn, order_id, shipment_uid)
+    if items:
+        for i, item in enumerate(items, 1):
+            line_id, reason = _match_line(conn, order_id, {"name": item["name"]})
+            if line_id is None:
+                _pend(conn, out, event_id, order_id, reason, line_index=i, name=item["name"],
+                      qty=item["qty"], notes=note)
+            elif line_id not in already:
+                _link_units(conn, out, line_id, shipment_uid, item["qty"])
+                already.add(line_id)
+        return
+    if already:
+        return
+    open_lines = [r for r in _order_lines(conn, order_id) if _unshipped(conn, r["id"])]
+    if len(open_lines) > 1 or (open_lines and several_shipments):
+        _pend(conn, out, event_id, order_id, "items not named", notes=note)
+    elif open_lines:
+        _link_units(conn, out, open_lines[0]["id"], shipment_uid, None)
+
+
+def _link_event_shipment(conn, logi, out: _Out, event: dict, order_id: int) -> None:
+    ship = event["shipment"]
+    if ship is None:
+        return
+    row = _find_shipment(logi, event["store"], event["order_number"], ship["tracking_number"],
+                         ship["package_index"])
+    if row is None:
+        note = json.dumps({"package": ship["package_index"] or 1})
+        _pend(conn, out, event["id"], order_id, "shipment not found", notes=note)
+        return
+    _link_shipment(conn, out, event["id"], order_id, row["uid"], ship["items"])
+
+
+def _seen(conn, event_id: str, outcome: str) -> None:
+    inv_db.write(conn, "intake_seen", "insert", {"event_id": event_id, "outcome": outcome})
+
+
+def _result(event_id, outcome, order_uid, out: _Out) -> dict:
+    return {"event": event_id, "outcome": outcome, "order": order_uid, "units": out.units,
+            "pending": out.pending}
+
+
+def apply_event(conn, event: dict, logi) -> dict:
+    """Apply one validated order, receipt or status event. Records `intake_seen` on every path."""
+    event_id = event["id"]
+    if conn.execute("SELECT 1 FROM intake_seen WHERE event_id=?", (event_id,)).fetchone() is not None:
+        return {"event": event_id, "outcome": "skipped", "order": None, "units": [], "pending": []}
+    if event["kind"] not in FILE_KINDS:
+        raise EventError("not_allowed: kind")
+    out = _Out()
+    order_id = match_order(conn, event["store"], event["order_number"])
+    created = False
+    if order_id is None:
+        if event["kind"] == "status":
+            _seen(conn, event_id, "skipped")
+            return _result(event_id, "skipped", None, out)
+        order_id = _create_order(conn, event, out)
+        created = True
+        _link_event_shipment(conn, logi, out, event, order_id)
+        found = _shipments_of_order(logi, event["store"], event["order_number"])
+        for ship in found:
+            _link_shipment(conn, out, event_id, order_id, ship["uid"], None, several_shipments=len(found) > 1)
+    else:
+        _apply_to_existing(conn, logi, out, event, order_id)
+    outcome = "pending" if out.pending else ("recorded" if out.wrote or created else "skipped")
+    _seen(conn, event_id, outcome)
+    return _result(event_id, outcome, _order_uid(conn, order_id), out)
+
+
+def _apply_to_existing(conn, logi, out: _Out, event: dict, order_id: int) -> None:
+    event_id = event["id"]
+    order_lines = _order_lines(conn, order_id)
+    number = {r["id"]: n for n, r in enumerate(order_lines, 1)}
+    targets = []
+    if event["lines"]:
+        for i, line in enumerate(event["lines"], 1):
+            line_id, reason = _match_line(conn, order_id, line)
+            if line_id is None:
+                _pend(conn, out, event_id, order_id, reason, line_index=i, name=line["name"], qty=line["qty"])
+            elif line_id not in targets:
+                targets.append(line_id)
+    else:
+        targets = [r["id"] for r in order_lines]
+    status = "RECEIVED" if event["in_store"] is True else event["status"]
+    if status in HELD:
+        for line_id in targets:
+            qty = next(r["qty"] for r in order_lines if r["id"] == line_id)
+            _pend(conn, out, event_id, order_id, "confirm status", line_index=number[line_id], qty=qty,
+                  held_status=status)
+    elif status in STATUS_ON_EXISTING and event["kind"] != "receipt":
+        source = event["channel"]
+        for line_id in targets:
+            for unit in conn.execute("SELECT id FROM unit WHERE order_line_id=? ORDER BY seq", (line_id,)):
+                _unit_event(conn, out, unit["id"], event["at"], status, source, event_id)
+    _link_event_shipment(conn, logi, out, event, order_id)
+
+
+# ---------------------------------------------------------------- commands
+
+def _logistics_conn():
+    path = inv_db.logistics_db_path()
+    if path is None:
+        return None
+    try:
+        return inv_db.connect(path, readonly=True)
+    except sqlite3.Error:
+        return None
+
+
+def _load_file_event(path) -> dict:
+    event = purchase_event.load_event(path)
+    if event["kind"] not in FILE_KINDS:
+        raise EventError("not_allowed: kind")
+    if event["channel"] != "email":
+        raise EventError("not_allowed: channel")
+    return event
+
+
+def _intake_file(conn, a) -> dict:
+    try:
+        event = _load_file_event(a.file)
+    except EventError as exc:
+        raise InvError(str(exc)) from None
+    logi = _logistics_conn()
+    try:
+        return apply_event(conn, event, logi)
+    except EventError as exc:
+        raise InvError(str(exc)) from None
+    finally:
+        if logi is not None:
+            logi.close()
+
+
+def _intake_pending_dir(conn) -> dict:
+    folder = purchase_event.events_dir()
+    try:
+        files = [p for p in folder.glob("*.json") if p.is_file() and not p.is_symlink()]
+        files.sort(key=lambda p: (p.stat().st_mtime, p.name))
+    except OSError:
+        files = []
+    logi = _logistics_conn()
+    results, errors = [], []
+    try:
+        for index, path in enumerate(files):
+            name = path.name if FILE_NAME.fullmatch(path.name) else f"#{index}"
+            try:
+                event = _load_file_event(path)
+                seen = conn.execute("SELECT 1 FROM intake_seen WHERE event_id=?", (event["id"],)).fetchone()
+                if seen is not None:
+                    continue
+                results.append(apply_event(conn, event, logi))
+                conn.commit()
+            except EventError as exc:
+                conn.rollback()
+                errors.append({"file": name, "error": str(exc)})
+            except (InvError, sqlite3.Error):
+                conn.rollback()
+                errors.append({"file": name, "error": "failed: intake"})
+    finally:
+        if logi is not None:
+            logi.close()
+    return {"processed": len(results), "results": results, "errors": errors}
+
+
+def _order_line_by_number(conn, label: str, n: int):
+    order = conn.execute("SELECT id FROM purchase_order WHERE label=?", (label,)).fetchone()
+    if order is None:
+        raise InvError("no such order")
+    lines = _order_lines(conn, order["id"])
+    if not 1 <= n <= len(lines):
+        raise InvError("no such order line")
+    return order["id"], lines[n - 1]
+
+
+def _pending_row(conn, pending_id: int):
+    row = conn.execute("SELECT * FROM intake_pending WHERE id=?", (pending_id,)).fetchone()
+    if row is None:
+        raise InvError("no such pending row")
+    if row["resolved_at"] is not None:
+        raise InvError("pending row is already resolved")
+    return row
+
+
+def _close(conn, pending_id: int, resolution: str) -> None:
+    inv_db.write(conn, "intake_pending", "update", {"resolved_at": _now(), "resolution": resolution}, pending_id)
+
+
+def _resolve_line(conn, row, spec: str) -> dict:
+    label, sep, number = spec.rpartition(":")
+    if not sep or not label or not number.isdigit():
+        raise InvError("--line needs <order label>:<n>")
+    order_id, line = _order_line_by_number(conn, label, int(number))
+    if row["order_id"] is not None and row["order_id"] != order_id:
+        raise InvError("that line is on a different order")
+    out = _Out()
+    shipment_uid = None
+    try:
+        shipment_uid = (json.loads(row["notes"]) or {}).get("shipment") if row["notes"] else None
+    except (ValueError, AttributeError):
+        shipment_uid = None
+    linked = 0
+    if row["reason"] != "confirm status" and shipment_uid:
+        linked = _link_units(conn, out, line["id"], shipment_uid, row["qty"])
+    _close(conn, row["id"], f"line {label}:{int(number)}")
+    return {"pending": row["id"], "resolved": True, "linked": linked, "units": out.units}
+
+
+def _resolve_apply(conn, row, spool_label) -> dict:
+    if row["reason"] != "confirm status" or row["held_status"] not in HELD:
+        raise InvError("--apply only applies to a pending row with reason 'confirm status'")
+    lines = _order_lines(conn, row["order_id"]) if row["order_id"] is not None else []
+    n = row["line_index"]
+    if n is None or not 1 <= n <= len(lines):
+        raise InvError("pending row names no order line")
+    line = lines[n - 1]
+    status = row["held_status"]
+    units = conn.execute("SELECT id, uid FROM unit WHERE order_line_id=? ORDER BY seq", (line["id"],)).fetchall()
+    needs_spool = []
+    if status == "RECEIVED" and line["kind"] == "filament":
+        needs_spool = [u for u in units if conn.execute("SELECT 1 FROM spool WHERE unit_id=?",
+                                                        (u["id"],)).fetchone() is None]
+        if needs_spool and not spool_label:
+            raise InvError("filament unit needs a spool label")
+        if len(needs_spool) > 1:
+            raise InvError("several filament units need a spool label each; use one pending row per unit")
+    out = _Out()
+    now = _now()
+    for unit in needs_spool:
+        product_id = conn.execute("SELECT product_id FROM order_line WHERE id=?", (line["id"],)).fetchone()[0]
+        inv_db.write(conn, "spool", "insert", {"label": spool_label, "product_id": product_id,
+                                               "order_line_id": line["id"], "unit_id": unit["id"],
+                                               "status": "on_hand", "received_on": now[:10]})
+    for unit in units:
+        _unit_event(conn, out, unit["id"], now, status, "chat", None)
+    _close(conn, row["id"], f"applied {status}")
+    return {"pending": row["id"], "resolved": True, "applied": status, "units": out.units}
+
+
+def cmd_resolve(conn, a) -> dict:
+    chosen = [x for x in (a.line, a.dismiss, a.apply or None) if x]
+    if len(chosen) != 1:
+        raise InvError("resolve needs exactly one of --line, --dismiss, --apply")
+    if a.spool_label and not a.apply:
+        raise InvError("--spool-label goes with --apply")
+    row = _pending_row(conn, a.pending_id)
+    if a.line:
+        return _resolve_line(conn, row, a.line)
+    if a.dismiss:
+        _close(conn, row["id"], "dismissed: " + a.dismiss.strip()[:200])
+        return {"pending": row["id"], "resolved": True, "dismissed": True}
+    return _resolve_apply(conn, row, a.spool_label)
+
+
+def cmd_intake(conn, a) -> dict:
+    if getattr(a, "isub", None) == "resolve":
+        return cmd_resolve(conn, a)
+    if a.file and a.pending_dir:
+        raise InvError("use --file or --pending-dir, not both")
+    if a.file:
+        return _intake_file(conn, a)
+    if a.pending_dir:
+        return _intake_pending_dir(conn)
+    raise InvError("intake needs --file, --pending-dir or resolve")
+
+
+def add_parser(top, parser_class) -> None:
+    p = top.add_parser("intake")
+    p.add_argument("--file", help="one purchase-event JSON file (email events only)")
+    p.add_argument("--pending-dir", action="store_true", help="every unseen file in the purchases events folder")
+    p.set_defaults(fn=cmd_intake, isub=None)
+    sub = p.add_subparsers(dest="isub", required=False, parser_class=parser_class)
+    r = sub.add_parser("resolve")
+    r.add_argument("pending_id", type=int)
+    r.add_argument("--line", help="<order label>:<n>")
+    r.add_argument("--dismiss", help="reason")
+    r.add_argument("--apply", action="store_true", help="write the held status")
+    r.add_argument("--spool-label")
+    r.set_defaults(fn=cmd_intake)

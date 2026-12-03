@@ -29,6 +29,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import inv_db  # noqa: E402
+import inv_intake  # noqa: E402
 from inv_db import InvDbError, InvError  # noqa: E402
 
 SOURCES = ("hand", "rfid", "slicer", "printer_screen", "import")
@@ -1142,6 +1143,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = top.add_parser("import")
     p.add_argument("file", help="a JSON file; all of it is imported or none of it")
     p.set_defaults(fn=cmd_import)
+    inv_intake.add_parser(top, _Parser)
     p = top.add_parser("export")
     p.add_argument("--csv", required=True, help="a folder; one CSV per table and view, never overwritten")
     p.set_defaults(fn=cmd_export)
