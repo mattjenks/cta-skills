@@ -348,3 +348,11 @@ def test_owner_can_reconfirm_after_damaged(db, events_dir, capsys):
     assert db.execute("SELECT count(*) FROM unit_event WHERE status='RECEIVED'").fetchone()[0] == 2
     code, out, _ = run(capsys, "unit", "receive", ref)  # newest is already RECEIVED: still a no-op
     assert len(out["skipped"]) == 1
+
+
+def test_email_ordered_does_not_step_back_from_processing(db, events_dir, capsys):
+    _order(db, qty=1)
+    _email_status(db, "PROCESSING", "2026-11-21T09:00:00", "email:box:2")
+    _email_status(db, "ORDERED", "2026-11-22T09:00:00", "email:box:3")
+    assert _status(db)["status"] == "PROCESSING"
+    assert db.execute("SELECT count(*) FROM unit_event WHERE status='ORDERED'").fetchone()[0] == 1

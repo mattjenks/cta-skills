@@ -181,7 +181,8 @@ def _unit_event(conn, out: _Out, unit_id: int, at: str, status: str, source: str
                 detail=None) -> None:
     newest = conn.execute("SELECT status FROM unit_event WHERE unit_id=? ORDER BY at DESC, id DESC LIMIT 1",
                           (unit_id,)).fetchone()
-    if newest is not None and newest["status"] == status:
+    if newest is not None and (newest["status"] == status or (
+            source == "email" and status == "ORDERED" and newest["status"] == "PROCESSING")):
         out.skipped.append(_unit_uid(conn, unit_id) + ": same status")
         return
     values = {"unit_id": unit_id, "at": at, "status": status, "source": source, "source_ref": source_ref}
