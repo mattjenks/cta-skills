@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.0](https://github.com/mattjenks/cta-skills/compare/logistics-v1.0.1...logistics-v1.1.0) (2026-12-03)
+
+
+### Features
+
+* **logistics:** monitor shows every direction by default ([44d2d71](https://github.com/mattjenks/cta-skills/commit/44d2d712caefb762023f54ed7c04a49a55287109))
+* **logistics:** monitor shows every direction by default ([48c9ad7](https://github.com/mattjenks/cta-skills/commit/48c9ad7c6042c179475f9fba63dedc9150c1ee7e))
+
 ## [1.0.1](https://github.com/mattjenks/cta-skills/compare/logistics-v1.0.0...logistics-v1.0.1) (2026-12-02)
 
 
