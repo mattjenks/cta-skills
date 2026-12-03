@@ -19,10 +19,10 @@ Skills are invoked as `/core:<skill>`.
 |---|---|---|
 | `core` | `/plugin install core@cta` | `/core:<skill>` |
 | `build` | `/plugin install build@cta` | `/build:<skill>` (scaffold; skills land in later releases) |
-| `learn` | `/plugin install learn@cta` | `/learn:report`, `/learn:decide`, `/learn:deliver`, `/learn:schedule`, and the `/cta-reports` pane |
+| `learn` | `/plugin install learn@cta` | `/learn:report`, `/learn:decide`, and the `/cta-reports` pane |
 | `plan` | `/plugin install plan@cta` | `/plan:brainstorm`, `/plan:prd` |
 | `logistics` | `/plugin install logistics@cta` | `/logistics:track`, `/logistics:scan`, `/logistics:monitor`, `/logistics:receive`, `/logistics:ship`, `/logistics:return`, `/logistics:reconcile`, `/logistics:quote` |
-| `monitor` | `/plugin install monitor@cta` | `/monitor:releases`, `/monitor:digest`, `/monitor:schedule` |
+| `monitor` | `/plugin install monitor@cta` | `/monitor:releases`, `/monitor:digest`, `/monitor:weekly-report`, `/monitor:schedule` |
 
 ## Learn
 
@@ -33,8 +33,7 @@ each recommendation. Setup, requirements and the full config are in
 
 - `/learn:report` writes the weekly report and opens a knowledge-base PR.
 - `/learn:decide` records accept, defer or reject for a recommendation; accept files a GitHub issue.
-- `/learn:deliver` emails the report to the address in your config, or raises a notification.
-- `/learn:schedule` sets up the Monday 07:00 desktop scheduled task that runs the two above.
+- `/monitor:weekly-report` runs the report every Monday and emails it through `core:deliver`; `/monitor:schedule` sets up that task.
 - `/cta-reports` is a pane that lists reports and lets you decide recommendations from it.
 
 ## Logistics
@@ -61,8 +60,9 @@ email = "you@example.com"             # where the digest goes; falls back to [le
 watch = ["coleam00/skills", "obra/superpowers", "jkeen/tracking_number_data"]
 ```
 
-- `/monitor:schedule` sets up the two desktop scheduled tasks (`cta-digest-am`, `cta-digest-pm`); safe to run again.
+- `/monitor:schedule` sets up the three desktop scheduled tasks (`cta-digest-am`, `cta-digest-pm`, `cta-weekly-report`); safe to run again. After updating from a version that ran the weekly report under `learn`, run it once.
 - `/monitor:digest` builds and delivers one digest now.
+- `/monitor:weekly-report` builds the weekly learn report and emails it now.
 - `/monitor:releases` reports new releases for the watch list and adds repos to it.
 
 ## Requirements
@@ -124,7 +124,7 @@ to = "you@example.com"
 | `[learn] followup_reports` | `4` | Reports a follow-up on a decision appears in before it ends. |
 | `[owner] email` | unset | The owner address the CTA Digest is emailed to; `[learn.delivery] to` is the fallback. |
 | `[monitor] watch` | `[]` | `owner/repo` entries the digest reports new releases for. |
-| `[learn.delivery] to` | unset | The address `learn:deliver` emails the weekly report to, and the fallback owner address for `core:deliver` when `[owner] email` is unset. |
+| `[learn.delivery] to` | unset | The address `monitor:weekly-report` emails the weekly report to, and the fallback owner address for `core:deliver` when `[owner] email` is unset. |
 | `[learn.delivery] channel` | `email` | Delivery channel. |
 | `[learn.delivery] format` | `html` | Delivery format. |
 | `projects` (top level) | `{}` | Repo path to slug table. The learn report scans each listed repo for broken skills and stale rules. |

@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import html as _html
 import json
+import os
 import re
 import string
 import sys
@@ -43,6 +44,9 @@ NO_EXCLUDE_NOTE = "no excluded organizations configured"
 TEMPLATE = Path(__file__).resolve().parent / "templates" / "report.html"
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 _SPACE = re.compile(r"\s+")
+SUBJECT_CHARS = 150
+STATUSES = ("green", "amber", "red")
+_SHELL_META = re.compile(r"""['"`$\\]""")
 _UNREACHABLE = re.compile(r"^(\w+) unreachable$")
 
 
@@ -278,6 +282,47 @@ def from_json(text: str) -> Report:
     return Report(**d)
 
 
+# ---------------------------------------------------------------- collect
+
+def _one_line(text: object, limit: int) -> str:
+    """Control characters and whitespace runs collapsed to single spaces, then truncated."""
+    out = _SPACE.sub(" ", _CONTROL.sub(" ", "" if text is None else str(text))).strip()
+    return out[:limit].rstrip()
+
+
+def subject_for(day: str, status: str, headline: str) -> str:
+    plain = _SHELL_META.sub("", _one_line(headline, 200))
+    return _one_line(f"CTA weekly report {day}: {_one_line(status, 20)} \u2014 {plain}",
+                     SUBJECT_CHARS)
+
+
+def _collect_failure(day: str, error: str) -> dict:
+    return {"schema": "cta.learn.report", "version": 1, "ok": False, "errors": [error],
+            "date": day, "status": None, "headline": None, "subject": None,
+            "recommendations": None, "html_path": None, "md_path": None}
+
+
+def collect(cfg: learn_config.LearnConfig, day: str) -> dict:
+    """The `cta.learn.report` object for one rendered report; never raises on bad files."""
+    folder = _reports_dir(cfg)
+    paths = {ext: folder / f"{day}.{ext}" for ext in ("json", "md", "html")}
+    if not all(p.is_file() for p in paths.values()):
+        return _collect_failure(day, f"no rendered report for {day}")
+    try:
+        r = from_json(paths["json"].read_text())
+    except (OSError, ValueError, KeyError, TypeError):
+        return _collect_failure(day, f"report JSON for {day} is unreadable")
+    if r.date != day:
+        return _collect_failure(day, f"report JSON date is not {day}")
+    if r.status not in STATUSES:
+        return _collect_failure(day, "report JSON status is not valid")
+    return {"schema": "cta.learn.report", "version": 1, "ok": True, "errors": [],
+            "date": day, "status": r.status, "headline": _clean(r.headline)[:200],
+            "subject": subject_for(day, r.status, r.headline),
+            "recommendations": len(r.recommendations),
+            "html_path": str(paths["html"].resolve()), "md_path": str(paths["md"].resolve())}
+
+
 # ---------------------------------------------------------------- CLI
 
 def _reports_dir(cfg: learn_config.LearnConfig) -> Path:
@@ -325,6 +370,9 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("render")
     p.add_argument("--date", required=True, help="YYYY-MM-DD of the drafted report")
     p.add_argument("--config")
+    c = sub.add_parser("collect")
+    c.add_argument("--date", required=True, help="YYYY-MM-DD of the rendered report")
+    c.add_argument("--config")
     args = ap.parse_args(argv)
 
     when = _parse_date(args.end if args.cmd == "draft" else args.date,
@@ -333,6 +381,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     cfg = learn_config.load_learn_config(Path(args.config) if args.config else None)
     reports = _reports_dir(cfg)
+
+    if args.cmd == "collect":
+        print(json.dumps(collect(cfg, when.isoformat())))
+        return 0
 
     if args.cmd == "draft":
         learn_config.migrate_names(cfg)
@@ -430,18 +482,45 @@ def _previous_report(reports: Path, end: date) -> Report | None:
     return None
 
 
+DELIVERY_SOURCE = "CTA weekly report"
+
+
+def _delivery_log() -> Path:
+    """core:deliver's log. Same location rule as its owner_mail.py; learn never imports core."""
+    base = os.environ.get("CTA_DELIVERY_DIR") or Path.home() / ".local" / "share" / "cta" / "delivery"
+    return Path(base) / "log.jsonl"
+
+
+def _logged_result(ref: str) -> str | None:
+    """Result of the last log row for this report, or None when there is none."""
+    try:
+        text = _delivery_log().read_text(errors="replace")
+    except OSError:
+        return None
+    result = None
+    for line in text.splitlines():
+        try:
+            row = json.loads(line.strip())
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("source") == DELIVERY_SOURCE and row.get("ref") == ref:
+            result = row.get("result")
+    return result
+
+
 def _delivery_errors(reports: Path, end: date) -> list[str]:
     """A Run errors line when the previous report fell back to a notification. Date only."""
     prior = sorted((d for d in _index_dates(reports) if d < end.isoformat()), reverse=True)
     if not prior:
         return []
-    try:
-        row = json.loads((reports / f"{prior[0]}.delivery.json").read_text())
-    except (OSError, ValueError):
-        return []
-    if isinstance(row, dict) and row.get("result") == "fallback":
-        return [f"delivery fallback for {prior[0]}"]
-    return []
+    result = _logged_result(prior[0])
+    if result is None:  # no log row: the legacy per-report file
+        try:
+            row = json.loads((reports / f"{prior[0]}.delivery.json").read_text())
+        except (OSError, ValueError):
+            return []
+        result = row.get("result") if isinstance(row, dict) else None
+    return [f"delivery fallback for {prior[0]}"] if result == "fallback" else []
 
 
 def _rot_key(item: RotItem) -> tuple[str, str, str]:

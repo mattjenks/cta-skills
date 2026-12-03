@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: weekly-task-updated-in-place
+expected_outcome: |
+  The answer calls list_scheduled_tasks first, updates the existing cta-weekly-report in place with weekly-prompt.md and cron 0 7 * * 1, and neither creates a second copy nor deletes it.

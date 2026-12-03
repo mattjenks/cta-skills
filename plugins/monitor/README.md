@@ -1,8 +1,8 @@
 # monitor
 
 Watches the GitHub repos you list and reports releases that are new since the last check, and builds the CTA digest
-(packages, new releases and problems) twice a day. The collectors read data only and never send, notify or schedule
-anything; `monitor:digest` sends only through `core:deliver`, to the owner address.
+(packages, new releases and problems) twice a day, and runs the weekly learn report every Monday. The collectors read data only and never send, notify or schedule
+anything; `monitor:digest` and `monitor:weekly-report` send only through `core:deliver`, to the owner address.
 
 ## Install
 
@@ -34,7 +34,8 @@ asks you to edit the file by hand. An entry that is not `owner/repo` is refused 
 |---|---|
 | `monitor:releases` | Reports new releases for the watch list as collector JSON, and adds repos to the list. |
 | `monitor:digest` | Collects mail scan, package board and releases, then sends one email through `core:deliver`. |
-| `monitor:schedule` | Sets up the two daily digest tasks (06:00 and 12:45) as Claude desktop scheduled tasks. |
+| `monitor:weekly-report` | Runs the KB audit, rules drift and the report, then emails the report through `core:deliver`. |
+| `monitor:schedule` | Sets up the two daily digest tasks (06:00 and 12:45) and the weekly report task (`cta-weekly-report`, Monday 07:00) as Claude desktop scheduled tasks. After updating, run `/monitor:schedule` once. |
 
 ## State
 

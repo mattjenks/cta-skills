@@ -56,3 +56,9 @@ def _rules_drift_isolated(request, monkeypatch):
     from rot import rules_drift
     if request.module.__name__.split(".")[-1] != "test_rot_rules_drift":
         monkeypatch.setattr(rules_drift, "check", lambda week, cfg: [])
+
+
+@pytest.fixture(autouse=True)
+def _delivery_dir_in_tmp(tmp_path_factory, monkeypatch):
+    """CTA_DELIVERY_DIR points at a tmp folder, so no test reads the real delivery log."""
+    monkeypatch.setenv("CTA_DELIVERY_DIR", str(tmp_path_factory.mktemp("delivery")))

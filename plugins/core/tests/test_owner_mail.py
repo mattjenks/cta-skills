@@ -94,6 +94,25 @@ def test_record_appends_row(sandbox):
     assert row["source"] == "CTA Digest" and row["result"] == "sent"
 
 
+def test_record_stores_ref(sandbox):
+    assert owner_mail.main(["record", "--source", "CTA weekly report", "--result", "fallback",
+                            "--detail", "x", "--ref", "2026-12-07"]) == 0
+    row = _log(sandbox)[-1]
+    assert row["ref"] == "2026-12-07" and row["source"] == "CTA weekly report"
+
+
+def test_record_without_ref_has_no_ref_key(sandbox):
+    assert owner_mail.main(["record", "--source", "s", "--result", "sent", "--detail", "x"]) == 0
+    assert "ref" not in _log(sandbox)[-1]
+
+
+@pytest.mark.parametrize("ref", ["a'b", "a;b", "$(x)", "a\nb", "x" * 41, ""])
+def test_bad_ref_exits_2(sandbox, ref):
+    args = ["record", "--source", "s", "--result", "sent", "--detail", "x", "--ref", ref]
+    assert owner_mail.main(args) == 2
+    assert not (sandbox[0] / "delivery" / "log.jsonl").exists()
+
+
 def test_record_skipped_with_address_exits_2(sandbox, monkeypatch):
     cfg = _cfg(sandbox[0], '[owner]\nemail = "owner@example.com"\n')
     args = ["record", "--source", "s", "--result", "skipped", "--detail", "x", "--config", str(cfg)]
@@ -135,6 +154,19 @@ def test_detail_cleaned_and_capped(sandbox):
     detail = _log(sandbox)[0]["detail"]
     assert "\n" not in detail and "\x07" not in detail
     assert detail.startswith("a b c ") and len(detail) <= 200
+
+
+def test_deliver_skill_passes_ref():
+    text = (SKILL / "SKILL.md").read_text()
+    hint = next(line for line in text.splitlines() if line.startswith("argument-hint:"))
+    assert "--ref" in hint
+    record_lines = [line for line in text.splitlines() if "owner_mail.py\" record" in line]
+    assert len(record_lines) == 3
+    assert all("--ref" in line for line in record_lines)
+    assert not re.search(r'"<[^"]*>"', text)
+    assert "--subject '<subject>' --html '<html>' --md '<md>'" in text
+    assert "Pass `--ref` to `record` when you were given one." in text
+    assert "a few plain words with no quotes or apostrophes" in re.sub(r"\s+", " ", text)
 
 
 def test_deliver_skill_send_rules():
