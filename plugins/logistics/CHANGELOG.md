@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.2.0](https://github.com/mattjenks/cta-skills/compare/logistics-v1.1.0...logistics-v1.2.0) (2026-12-03)
+
+
+### Features
+
+* **logistics,inventory:** order-mail capture and receipt skills ([a9ef39e](https://github.com/mattjenks/cta-skills/commit/a9ef39e59f487e6bfacbb47c1e12909a54b6d727))
+* **logistics,inventory:** purchase event schema and validator ([effb34c](https://github.com/mattjenks/cta-skills/commit/effb34cd50eb1a5d693b7235acf8ea6b3228e92f))
+* **logistics:** intake records the shipment part of a purchase event ([355c2d8](https://github.com/mattjenks/cta-skills/commit/355c2d8104cd42168223eb6ccdffb12d0231eff3))
+* **logistics:** shipments without a tracking number ([c467cfe](https://github.com/mattjenks/cta-skills/commit/c467cfeae108fc92741372fc010f7373d4fe42de))
+* purchase lifecycle from order mail to owner receipt ([66c2999](https://github.com/mattjenks/cta-skills/commit/66c299916480b1e25c40008200a768c9491fe011))
+
+
+### Bug Fixes
+
+* **inventory:** cap event money at nine digits and isolate failures per pending file ([838511f](https://github.com/mattjenks/cta-skills/commit/838511f3c83d3cb684368d5c06a747c9fee0f9a8))
+* **inventory:** isolate test data dirs and surface skipped reports ([8998f90](https://github.com/mattjenks/cta-skills/commit/8998f90b5f3cb53171f47c22e14cec78fa8919f9))
+* **inventory:** kindless carrier exceptions show as DELAYED; shipment events clear stale exception kind ([7771345](https://github.com/mattjenks/cta-skills/commit/777134539b23cea7f5cd3dfb7b18a010542e4067))
+* **logistics,inventory:** annotate load_event path ([5a884a9](https://github.com/mattjenks/cta-skills/commit/5a884a93ab478879dd891b4d537910cd880a6bb8))
+* **logistics:** events-dir command tells scan where to write event files ([a88d56a](https://github.com/mattjenks/cta-skills/commit/a88d56a93d280e0a96e6bdc0f727977ae12734a9))
+* **logistics:** intake skips an event id it already applied ([647a9ed](https://github.com/mattjenks/cta-skills/commit/647a9edaf848d06449f7bac0667c4ea04f35390d))
+
 ## [1.1.0](https://github.com/mattjenks/cta-skills/compare/logistics-v1.0.1...logistics-v1.1.0) (2026-12-03)
 
 

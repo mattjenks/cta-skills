@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.2.0...monitor-v0.3.0) (2026-12-03)
+
+
+### Features
+
+* **monitor:** digest purchase sections ([d9c9035](https://github.com/mattjenks/cta-skills/commit/d9c9035218854507994b8c120dc075bd516e19ee))
+* purchase lifecycle from order mail to owner receipt ([66c2999](https://github.com/mattjenks/cta-skills/commit/66c299916480b1e25c40008200a768c9491fe011))
+
+
+### Bug Fixes
+
+* **monitor:** digest keeps arrived outbound rows and defangs bare links ([ccb1eec](https://github.com/mattjenks/cta-skills/commit/ccb1eec52d723226505c42420d4624c0c073bb3b))
+
 ## [0.2.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.1.0...monitor-v0.2.0) (2026-12-02)
 
 
