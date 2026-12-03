@@ -14,6 +14,7 @@ from datetime import datetime
 
 import inv_db
 import inv_intake
+import inv_tags
 import purchase_event
 from inv_db import InvError
 from purchase_event import EventError, LIFECYCLE
@@ -290,6 +291,7 @@ def _line_numbers(conn, order_id: int, cache: dict) -> dict:
 def cmd_list(conn, a) -> dict:
     if a.status is not None and a.status not in LIFECYCLE:
         raise InvError("--status must be a lifecycle status")
+    wanted = inv_tags.filter_tags(a.tag)
     order_id = None
     if a.order:
         order = conn.execute("SELECT id FROM purchase_order WHERE label=?", (a.order,)).fetchone()
@@ -311,7 +313,10 @@ def cmd_list(conn, a) -> dict:
             logi.close()
     cache: dict = {}
     units = []
+    tags = effective_tags(conn, [r["id"] for r in rows])
     for row in rows:
+        if wanted and not set(wanted) & set(tags[row["id"]]):
+            continue
         state = unit_status(conn, row["id"], shipments)
         if a.status and state["status"] != a.status:
             continue
@@ -320,7 +325,8 @@ def cmd_list(conn, a) -> dict:
         n = _line_numbers(conn, row["order_id"], cache)[row["line_id"]]
         units.append({"uid": row["uid"], "ref": f"{row['label']}:{n}:{row['seq']}", "order": row["label"],
                       "product": row["product"], "status": state["status"], "at": state["at"],
-                      "shipment": state["shipment_uid"], "delivered_at": state["delivered_at"]})
+                      "shipment": state["shipment_uid"], "delivered_at": state["delivered_at"],
+                      "tags": tags[row["id"]]})
     return {"units": units, "logistics_available": readable}
 
 
@@ -331,6 +337,7 @@ def add_parser(top, parser_class) -> None:
     c.add_argument("--order", help="an order label")
     c.add_argument("--status", help="one lifecycle status")
     c.add_argument("--open", action="store_true", help="hide RECEIVED, CANCELLED and RETURNED")
+    c.add_argument("--tag", action="append", help="only units with this effective tag; repeatable, any-of")
     c.set_defaults(fn=cmd_list)
     c = sub.add_parser("receive")
     c.add_argument("refs", nargs="*", help="<order label>:<line n>[:<seq>] or a unit uid")
