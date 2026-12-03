@@ -155,6 +155,12 @@ def test_monitor_refresh_records_start_and_blocked():
         assert phrase in body, phrase
 
 
+def test_monitor_default_is_every_direction():
+    body = " ".join((SKILLS / "monitor" / "SKILL.md").read_text().split())
+    assert "defaults are every direction" in body
+    assert "incoming direction" not in body
+
+
 def test_scan_skill_holds_the_security_rules():
     body = text("scan")
     lowered = body.lower()

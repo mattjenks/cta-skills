@@ -795,7 +795,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--number", action="append", default=[])
     p.add_argument("--store", action="append", default=[])
     p.add_argument("--recipient", action="append", default=[])
-    p.add_argument("--direction", choices=(*DIRECTIONS, "all"), default="in")
+    p.add_argument("--direction", choices=(*DIRECTIONS, "all"), default="all")
     p.add_argument("--now", help="ISO 8601 time to treat as now (tests)")
     p.add_argument("--collector", action="store_true", help="wrap the board as a cta.logistics.board object")
     p.add_argument("--refreshed-since", dest="refreshed_since",

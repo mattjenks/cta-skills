@@ -139,9 +139,10 @@ def test_rows_carry_carrier_url(capsys):
     assert rows["ZZ12345"]["url"] is None
 
 
-def test_direction_all_includes_outbound(capsys):
+def test_default_board_covers_every_direction(capsys):
     add(capsys, N1, "--status", "in_transit", "--at", "2026-11-29T08:00")
     add(capsys, N2, "--status", "in_transit", "--at", "2026-11-29T08:00", "--direction", "out")
-    assert nums(mon(capsys)["en_route"]) == [N1]
+    assert sorted(nums(mon(capsys)["en_route"])) == sorted([N1, N2])
+    assert nums(mon(capsys, "--direction", "in")["en_route"]) == [N1]
     assert nums(mon(capsys, "--direction", "out")["en_route"]) == [N2]
     assert sorted(nums(mon(capsys, "--direction", "all")["en_route"])) == sorted([N1, N2])
