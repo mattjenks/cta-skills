@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.8.0](https://github.com/mattjenks/cta-skills/compare/core-v0.7.0...core-v0.8.0) (2026-12-03)
+
+
+### Features
+
+* **core:** deliver records an optional reference ([87006d0](https://github.com/mattjenks/cta-skills/commit/87006d05b843e9f055ea04206312b8b665da070b))
+
+
+### Bug Fixes
+
+* **core:** deliver's fallback reason has no quotes ([8f199a2](https://github.com/mattjenks/cta-skills/commit/8f199a255ac8855866ebbfba5cfa7836ca505ad4))
+
 ## [0.7.0](https://github.com/mattjenks/cta-skills/compare/core-v0.6.0...core-v0.7.0) (2026-12-02)
 
 

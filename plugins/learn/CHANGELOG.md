@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.0.0](https://github.com/mattjenks/cta-skills/compare/learn-v0.9.1...learn-v1.0.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* **learn:** the weekly task moves to monitor; run /monitor:schedule after updating.
+
+### Features
+
+* **learn:** report collect prints a cta.learn.report object ([6a17a1b](https://github.com/mattjenks/cta-skills/commit/6a17a1b35a9a5c3a3d87f4d27475b66c1be85054))
+* **learn:** retire learn:schedule and learn:deliver; report runs as a collector ([5c66724](https://github.com/mattjenks/cta-skills/commit/5c66724e2cd8d1b5665a9e962bcd1fb1846e370c))
+* **learn:** run errors read the shared delivery log ([44b5357](https://github.com/mattjenks/cta-skills/commit/44b5357cbd759355baaa6954fa3e6f89dde0f8fe))
+
+
+### Bug Fixes
+
+* **learn:** report's finish applies outside collector mode only ([85fb9b9](https://github.com/mattjenks/cta-skills/commit/85fb9b9b3fc88b5b855a0f0e88acb3c76234696b))
+
 ## [0.9.1](https://github.com/mattjenks/cta-skills/compare/learn-v0.9.0...learn-v0.9.1) (2026-12-02)
 
 

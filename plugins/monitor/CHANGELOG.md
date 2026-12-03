@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.4.0...monitor-v0.5.0) (2026-12-03)
+
+
+### Features
+
+* **monitor:** schedule the weekly report task ([a26a97b](https://github.com/mattjenks/cta-skills/commit/a26a97b3bb57f3f021a34980160f1025266fd1e6))
+* **monitor:** weekly-report controller ([452ced6](https://github.com/mattjenks/cta-skills/commit/452ced6a7592c9428b359d24b34ba59e255e5fed))
+
+
+### Bug Fixes
+
+* **monitor:** weekly-report skill avoids the send_message token ([0060ce6](https://github.com/mattjenks/cta-skills/commit/0060ce68d7b4ded04368de7b3f942f41364c7e21))
+
 ## [0.4.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.3.0...monitor-v0.4.0) (2026-12-03)
 
 
