@@ -166,6 +166,7 @@ def test_deliver_skill_passes_ref():
     assert not re.search(r'"<[^"]*>"', text)
     assert "--subject '<subject>' --html '<html>' --md '<md>'" in text
     assert "Pass `--ref` to `record` when you were given one." in text
+    assert "a few plain words with no quotes or apostrophes" in re.sub(r"\s+", " ", text)
 
 
 def test_deliver_skill_send_rules():

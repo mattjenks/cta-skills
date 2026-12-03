@@ -55,11 +55,11 @@ Sent:
 uv run --script "${CLAUDE_SKILL_DIR}/scripts/owner_mail.py" record --source '<source>' --result sent --detail "sent by email" [--ref '<ref>']
 ```
 
-No tool that can send email, or the send failed: raise the notification, then record the fallback.
+No tool that can send email, or the send failed: raise the notification, then record the fallback. The reason is a few plain words with no quotes or apostrophes, such as 'no mail tool' or 'send failed'.
 
 ```
 uv run --script "${CLAUDE_SKILL_DIR}/scripts/owner_mail.py" notify --source '<source>' --result fallback
-uv run --script "${CLAUDE_SKILL_DIR}/scripts/owner_mail.py" record --source '<source>' --result fallback --detail '<one short reason>' [--ref '<ref>']
+uv run --script "${CLAUDE_SKILL_DIR}/scripts/owner_mail.py" record --source '<source>' --result fallback --detail '<reason>' [--ref '<ref>']
 ```
 
 ## Finish
