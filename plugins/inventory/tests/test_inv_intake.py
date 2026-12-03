@@ -367,6 +367,14 @@ def test_shipment_not_found_goes_pending(db, tmp_path):
     assert _links(db) == []
 
 
+@pytest.mark.parametrize("status", ["ORDERED", "PROCESSING"])
+def test_order_event_with_unshipped_status_adds_no_pending_row(db, tmp_path, status):
+    event = _event(status=status, shipment={"carrier": "ups", "tracking_number": "1Z999AA10123456784"})
+    result = intake(db, tmp_path, event)
+    assert result["outcome"] != "pending"
+    assert _pending(db) == [] and _links(db) == []
+
+
 def test_unit_events_never_copy_shipment_statuses(db, tmp_path, logi):
     logi(tracking_number="1Z999AA10123456784", carrier="ups")
     intake(db, tmp_path, _event(lines=[{"name": "Widget, blue", "qty": 1}]))

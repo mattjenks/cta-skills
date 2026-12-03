@@ -27,6 +27,8 @@ OWNER_KINDS = ("confirm", "report")  # chat only, applied in-process by the unit
 REPORT_STATUSES = ("DAMAGED", "LOST", "RETURNING", "RETURNED", "CANCELLED", "ON_HOLD")
 HELD = ("CANCELLED", "RECEIVED")
 STATUS_ON_EXISTING = ("ORDERED", "PROCESSING")
+SHIPMENT_STATUSES = ("SHIPPED", "IN_TRANSIT", "OUT_FOR_DELIVERY", "DELIVERED", "RETURNED", "DELAYED", "ON_HOLD",
+                     "DELIVERY_ATTEMPTED", "AVAILABLE_FOR_PICKUP", "LOST", "DAMAGED")  # logi.py's mapping keys
 
 
 def _now() -> str:
@@ -310,8 +312,8 @@ def _link_shipment(conn, out: _Out, event_id, order_id: int, shipment_uid: str, 
 
 def _link_event_shipment(conn, logi, out: _Out, event: dict, order_id: int) -> None:
     ship = event["shipment"]
-    if ship is None:
-        return
+    if ship is None or event["status"] not in SHIPMENT_STATUSES:
+        return  # logistics writes no shipment for an unshipped status, so there is nothing to link
     row = _find_shipment(logi, event["store"], event["order_number"], ship["tracking_number"],
                          ship["package_index"])
     if row is None:
