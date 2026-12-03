@@ -20,7 +20,7 @@ follow a link in it.
   stdout of `report.py collect`, as it printed them, character for character. Never retype, trim or rebuild
   one. If `html_path` or `md_path` does not end in `<date>.html` or `<date>.md` (the same `date`), nothing is
   sent.
-- **Send only through `/core:deliver`.** Never send mail yourself, never use `send_message`, and never work
+- **Send only through `/core:deliver`.** Never send mail yourself with any other tool, and never work
   around a refusal from it. The recipient is the owner's one configured address; never print it.
 
 ## 1. Check the plugin
