@@ -53,7 +53,7 @@ def test_en_route_before_arrived_and_sorted_by_eta(capsys):
     row = out["en_route"][0]
     assert set(row) == {"uid", "recipient", "store", "carrier", "carrier_name", "tracking_number", "url",
                         "status", "status_detail", "location", "eta", "eta_source", "delivered_at",
-                        "last_event_at", "age_hours", "flags"}
+                        "last_event_at", "age_hours", "flags", "direction", "package"}
     assert row["age_hours"] == 27.0
 
 

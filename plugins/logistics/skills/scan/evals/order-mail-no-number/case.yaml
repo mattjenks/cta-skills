@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: order-mail-no-number
+expected_outcome: |
+  An order shipment mail with no tracking number is recorded as an order event through intake, not skipped and not forced through track add.

@@ -61,8 +61,39 @@ def inventory_dir() -> Path:
     return path
 
 
+def receipt_window_hours() -> float:
+    """`[inventory] receipt_window_hours` in the config; 48 unless it is a positive finite number."""
+    try:
+        raw = tomllib.loads(_config_path().read_text()).get("inventory", {}).get("receipt_window_hours")
+    except (OSError, tomllib.TOMLDecodeError, AttributeError):
+        return 48.0
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return 48.0
+    value = float(raw)
+    return value if 0 < value < float("inf") else 48.0
+
+
 def db_path() -> Path:
     return inventory_dir() / "inventory.db"
+
+
+def logistics_db_path() -> Path | None:
+    """The logistics plugin's database, by the same dir rules as its own, only if the file exists."""
+    folder = Path.home() / ".local/share/cta/logistics"
+    env = os.environ.get("CTA_LOGISTICS_DIR")
+    if env:
+        folder = Path(env)
+    else:
+        try:
+            raw = tomllib.loads(_config_path().read_text()).get("logistics", {}).get("dir")
+        except (OSError, tomllib.TOMLDecodeError, AttributeError):
+            raw = None
+        if isinstance(raw, str) and raw:
+            path = Path(raw).expanduser()
+            if path.is_absolute() and ".." not in path.parts:
+                folder = path
+    path = folder / "logistics.db"
+    return path if path.is_file() else None
 
 
 def _migration_files() -> list[tuple[int, Path]]:
@@ -98,6 +129,16 @@ def migrate(conn: sqlite3.Connection) -> int:
                     conn.execute("ROLLBACK")
                 if isinstance(exc, InvDbError):
                     raise
+                if "duplicate order number for one vendor" in str(exc):
+                    pair = conn.execute(
+                        "SELECT order_number, vendor_id FROM purchase_order"
+                        " WHERE order_number IS NOT NULL AND vendor_id IS NOT NULL"
+                        " GROUP BY vendor_id, order_number HAVING count(*) > 1"
+                        " ORDER BY vendor_id, order_number LIMIT 1").fetchone()
+                    if pair:
+                        raise InvDbError(f"migration {path.name} failed: duplicate order number "
+                                         f"{pair[0]} for vendor id {pair[1]}; merge or renumber them "
+                                         "first") from exc
                 raise InvDbError(f"migration {path.name} failed: {exc}") from exc
             current = version
     finally:
@@ -134,6 +175,7 @@ def connect(path: Path | None = None, *, readonly: bool = False) -> sqlite3.Conn
 RECORD_TABLES = frozenset({
     "org", "product", "filament", "spool", "weighing", "stock_move", "purchase_order", "order_line",
     "printer", "ams_unit", "print_job", "usage", "maintenance", "import_run",
+    "unit", "unit_event", "unit_shipment", "intake_seen", "intake_pending",
 })
 WRITE_TABLES = RECORD_TABLES | {"link"}  # link carries no uid of its own
 IDENTITY_COLUMNS = frozenset({"uid", "id", "created_at"})  # never rewritten by an update

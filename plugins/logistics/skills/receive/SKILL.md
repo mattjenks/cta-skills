@@ -1,6 +1,6 @@
 ---
 name: receive
-description: Marks a package as received and records its condition. Use when asked "the Example Store box arrived", "mark 1Z999AA10123456784 received", "it came damaged", "got the lamp but one item is missing". Records only; reconciling against inventory orders is a separate skill.
+description: Marks a package as received and records its condition. Use when asked "the Example Store box arrived", "mark 1Z999AA10123456784 received", "it came damaged", "got the lamp but one item is missing". Records the package only; confirming which items arrived is `inventory:receive`.
 argument-hint: "<which package> [condition]"
 ---
 
@@ -41,7 +41,7 @@ quotes). `--at` only when the owner gave a time other than now.
 
 Echo one line. For anything other than `ok`, add one line: photograph it and keep the packaging, then
 `logistics:return` records a return or the store's replacement. Stock counts move through `inventory:add`, not
-here.
+here. To confirm which items in the package arrived, the owner uses `inventory:receive`.
 
 ## Exit codes
 

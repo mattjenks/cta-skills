@@ -348,3 +348,65 @@ def test_delete_referenced_row_exits_2(cli):
     _spool(cli, "1")
     assert cli("delete", "product:Basic Jade")[0] == 2
     assert cli("show", "product:Basic Jade")[0] == 0
+
+
+def _unit_rows(line_id):
+    conn = inv_db.connect()
+    try:
+        return [dict(r) for r in conn.execute(
+            "SELECT u.seq, e.status, e.source, e.at FROM unit u JOIN unit_event e ON e.unit_id = u.id "
+            "WHERE u.order_line_id=? ORDER BY u.seq", (line_id,))]
+    finally:
+        conn.close()
+
+
+def test_hand_order_line_creates_one_unit_per_piece(cli):
+    assert cli("product", "add", "--kind", "goods", "--name", "Widget")[0] == 0
+    assert cli("order", "add", "--label", "H1")[0] == 0
+    code, out, err = cli("order", "line", "H1", "--product", "Widget", "--qty", "3")
+    assert code == 0, err
+    rows = _unit_rows(out["line"]["id"])
+    assert [r["seq"] for r in rows] == [1, 2, 3]
+    assert {(r["status"], r["source"]) for r in rows} == {("ORDERED", "hand")}
+
+
+def test_hand_order_line_on_received_order_is_received(cli):
+    assert cli("product", "add", "--kind", "goods", "--name", "Widget")[0] == 0
+    assert cli("order", "add", "--label", "H2", "--received-on", "2026-11-20")[0] == 0
+    code, out, err = cli("order", "line", "H2", "--product", "Widget", "--qty", "2")
+    assert code == 0, err
+    rows = _unit_rows(out["line"]["id"])
+    assert [(r["status"], r["source"], r["at"][:10]) for r in rows] == [("RECEIVED", "hand", "2026-11-20")] * 2
+
+
+def _receive_both(cli, label):
+    return cli("unit", "receive", f"{label}:1:1", f"{label}:1:2")
+
+
+def test_order_line_spools_link_to_units_and_receive_needs_no_label(cli):
+    _filament(cli)
+    assert cli("order", "add", "--label", "H3")[0] == 0
+    code, out, err = cli("order", "line", "H3", "--product", "Basic Jade", "--qty", "2",
+                         "--spool-labels", "A,B")
+    assert code == 0, err
+    conn = inv_db.connect()
+    pairs = conn.execute("SELECT s.label, u.seq FROM spool s JOIN unit u ON u.id = s.unit_id "
+                         "ORDER BY u.seq").fetchall()
+    conn.close()
+    assert [tuple(r) for r in pairs] == [("A", 1), ("B", 2)]
+    code, _, err = _receive_both(cli, "H3")
+    assert code == 0, err
+    assert _count("spool") == 2
+
+
+def test_receive_treats_unlinked_line_spools_as_covering_units(cli):
+    _filament(cli)
+    assert cli("order", "add", "--label", "H4")[0] == 0
+    cli("order", "line", "H4", "--product", "Basic Jade", "--qty", "2", "--spool-labels", "A,B")
+    conn = inv_db.connect()
+    conn.execute("UPDATE spool SET unit_id = NULL")  # data made before spools were linked
+    conn.commit()
+    conn.close()
+    code, _, err = _receive_both(cli, "H4")
+    assert code == 0, err
+    assert _count("spool") == 2

@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import carriers  # noqa: E402
 import logi_config  # noqa: E402
 import logi_db  # noqa: E402
+import purchase_event  # noqa: E402
 from logi_db import LogiDbError, LogiError  # noqa: E402
 
 STATUSES = ("pre_transit", "in_transit", "out_for_delivery", "delivered", "exception", "returned", "unknown")
@@ -104,6 +105,8 @@ def _shipment(conn, ref: str) -> sqlite3.Row:
 
 
 def _url(row) -> str | None:
+    if row["tracking_number"] is None:
+        return None
     return carriers.tracking_url(row["carrier"], row["tracking_number"])
 
 
@@ -146,6 +149,7 @@ def _apply_event(conn, shipment_id: int, values: dict) -> bool:
     if status:
         change["status"] = status
         change["status_detail"] = values.get("detail")
+        change["exception_kind"] = None  # a kind belongs to one exception; the caller sets a new one
         if status == "delivered":
             change["delivered_at"] = at
     if values.get("location"):
@@ -219,6 +223,103 @@ def cmd_track_add(conn, a) -> dict:
         out.append({"uid": final["uid"], "tracking_number": number, "carrier": carrier,
                     "created": created, "url": _url(final)})
     return {"shipments": out}
+
+
+LIFECYCLE_TO_SHIPMENT = {
+    "SHIPPED": "pre_transit", "IN_TRANSIT": "in_transit", "OUT_FOR_DELIVERY": "out_for_delivery",
+    "DELIVERED": "delivered", "RETURNED": "returned", "DELAYED": "exception", "ON_HOLD": "exception",
+    "DELIVERY_ATTEMPTED": "exception", "AVAILABLE_FOR_PICKUP": "exception", "LOST": "exception",
+    "DAMAGED": "exception"}
+STATUS_EXCEPTION_KIND = {"DELAYED": "delayed", "ON_HOLD": "on_hold", "DELIVERY_ATTEMPTED": "attempted",
+                         "AVAILABLE_FOR_PICKUP": "pickup", "LOST": "lost", "DAMAGED": "damaged"}
+
+
+def find_shipment(conn, store, order_number, carrier, tracking_number, package_index):
+    """The shipment an event refers to: by (carrier, number), else by (store, order, package) with no number."""
+    if tracking_number:
+        row = conn.execute("SELECT * FROM shipment WHERE carrier=? AND tracking_number=?",
+                           (carrier, tracking_number)).fetchone()
+        if row is not None:
+            return row
+    if store is None or order_number is None:
+        return None
+    return conn.execute("SELECT * FROM shipment WHERE store=? AND order_number=? AND package_index=? "
+                        "AND tracking_number IS NULL", (store, order_number, package_index or 1)).fetchone()
+
+
+def cmd_intake(conn, a) -> dict:
+    try:
+        event = purchase_event.load_event(a.file)
+    except purchase_event.EventError as exc:
+        raise LogiError(str(exc)) from None
+    if event["channel"] != "email":
+        raise LogiError("bad_value: channel (logistics takes email events only)")
+    ship = event["shipment"]
+    status = LIFECYCLE_TO_SHIPMENT.get(event["status"])
+    if ship is None or status is None:
+        return {"event": event["id"], "shipment": None}
+    seen = conn.execute("SELECT s.* FROM shipment_event e JOIN shipment s ON s.id = e.shipment_id "
+                        "WHERE e.source_ref=? LIMIT 1", (event["id"],)).fetchone()
+    if seen is not None:
+        return {"event": event["id"], "shipment": {
+            "uid": seen["uid"], "carrier": seen["carrier"], "tracking_number": seen["tracking_number"],
+            "package_index": seen["package_index"], "created": False, "applied": False, "seen": True}}
+    number = carriers.normalize(ship["tracking_number"]) if ship["tracking_number"] else None
+    number = number or None
+    if number and len(number) > carriers.MAX_NUMBER_LEN:
+        raise LogiError("bad_value: shipment.tracking_number")
+    carrier = (ship["carrier"] or "").strip().lower() or None
+    if carrier not in carriers.CARRIERS:
+        carrier = None
+    if carrier is None and number:
+        try:
+            carrier = _resolve_carrier(number, None)
+        except LogiError:
+            carrier = None
+    carrier = carrier or "other"
+    index = ship["package_index"] or 1
+    row = find_shipment(conn, event["store"], event["order_number"], carrier, number, index)
+    created = row is None
+    if a.dry_run:
+        return {"event": event["id"], "dry_run": True, "shipment": {
+            "uid": None if created else row["uid"], "carrier": carrier, "tracking_number": number,
+            "package_index": index, "created": created, "applied": False}}
+    if created:
+        recipient = logi_config.guess_recipient(logi_config.load(), None, event["mailbox"])
+        values = {"direction": "in", "carrier": carrier, "tracking_number": number, "recipient": recipient,
+                  "store": event["store"], "order_number": event["order_number"], "package_index": index,
+                  "package_count": ship["package_count"], "source_mailbox": event["mailbox"]}
+        row_id = logi_db.write(conn, "shipment", "insert", {k: v for k, v in values.items() if v is not None})
+    else:
+        row_id = row["id"]
+        change = {}
+        if number and row["tracking_number"] is None:
+            change.update({"tracking_number": number, "carrier": carrier})
+        if ship["package_count"] and row["package_count"] != ship["package_count"]:
+            change["package_count"] = ship["package_count"]
+        if change:
+            logi_db.write(conn, "shipment", "update", change, row_id)
+    applied = _apply_event(conn, row_id, {
+        "at": event["at"], "status": status, "detail": event["detail"], "eta": ship["eta"],
+        "source": "email", "source_ref": event["id"]})
+    if applied:
+        kind = event["exception"] or STATUS_EXCEPTION_KIND.get(event["status"])
+        logi_db.write(conn, "shipment", "update", {"exception_kind": kind}, row_id)
+    final = conn.execute("SELECT * FROM shipment WHERE id=?", (row_id,)).fetchone()
+    return {"event": event["id"], "shipment": {
+        "uid": final["uid"], "carrier": final["carrier"], "tracking_number": final["tracking_number"],
+        "package_index": final["package_index"], "created": created, "applied": applied}}
+
+
+def cmd_events_dir(conn, a) -> dict:
+    """Print the folder where event files are written for `inv.py intake --pending-dir`. Creates it (0700) when
+    missing, so unlike the other lookups this is not read-only."""
+    folder = purchase_event.events_dir()
+    try:
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    except OSError:
+        raise LogiError("cannot create the events folder") from None
+    return {"events_dir": str(folder)}
 
 
 def cmd_event_add(conn, a) -> dict:
@@ -385,7 +486,10 @@ def _flags(row, now: datetime, stale_after: timedelta) -> list[str]:
 
 def _monitor_row(row, now: datetime, stale_after: timedelta) -> dict:
     last = row["last_event_at"]
+    package = (f"{row['package_index']} of {row['package_count']}"
+               if row["package_index"] is not None and row["package_count"] is not None else None)
     return {"uid": row["uid"], "recipient": row["recipient"], "store": row["store"],
+            "direction": row["direction"], "package": package,
             "carrier": row["carrier"], "carrier_name": carriers.CARRIERS.get(row["carrier"]),
             "tracking_number": row["tracking_number"], "url": _url(row), "status": row["status"],
             "status_detail": row["status_detail"], "location": row["location"], "eta": row["eta"],
@@ -749,6 +853,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--source", choices=SOURCES, default="hand")
     p.add_argument("--source-ref", dest="source_ref")
     p.set_defaults(fn=cmd_track_add)
+
+    p = top.add_parser("intake")
+    p.add_argument("--file", required=True, help="path to a cta.purchase.event JSON file")
+    p.add_argument("--dry-run", dest="dry_run", action="store_true", help="validate and print, write nothing")
+    p.set_defaults(fn=cmd_intake)
+
+    p = top.add_parser("events-dir")
+    p.set_defaults(fn=cmd_events_dir, no_db=True)
 
     event = group("event")
     p = event.add_parser("add")
