@@ -95,14 +95,14 @@ def _find_shipment(logi, store, order_number, tracking_number, package_index) ->
     try:
         if tracking_number:
             number = re.sub(r"[\s\-.]+", "", tracking_number).upper()
-            row = logi.execute("SELECT uid, store, order_number, carrier, tracking_number, package_index, direction FROM shipment WHERE tracking_number=? ORDER BY id",
+            row = logi.execute("SELECT uid, store, order_number, carrier, tracking_number, package_index, direction FROM shipment WHERE tracking_number=? AND direction='in' ORDER BY id",
                                (number,)).fetchone()
             if row is not None:
                 return _ship_dict(row)
         if not store or not order_number:
             return None
         rows = logi.execute("SELECT uid, store, order_number, carrier, tracking_number, package_index, direction FROM shipment WHERE order_number=? "
-                            "AND package_index=? AND tracking_number IS NULL ORDER BY id", (order_number, package_index or 1)).fetchall()
+                            "AND package_index=? AND tracking_number IS NULL AND direction='in' ORDER BY id", (order_number, package_index or 1)).fetchall()
     except sqlite3.Error:
         return None
     wanted = normalize_name(store)
@@ -474,9 +474,11 @@ def _resolve_line(conn, row, spec: str) -> dict:
         shipment_uid = (json.loads(row["notes"]) or {}).get("shipment") if row["notes"] else None
     except (ValueError, AttributeError):
         shipment_uid = None
-    linked = 0
-    if row["reason"] != "confirm status" and shipment_uid:
-        linked = _link_units(conn, out, line["id"], shipment_uid, row["qty"])
+    if row["reason"] == "confirm status":
+        raise InvError("a held status is resolved with --apply or --dismiss, not --line")
+    if not shipment_uid:
+        raise InvError("this row names no shipment to link; use --dismiss")
+    linked = _link_units(conn, out, line["id"], shipment_uid, row["qty"])
     _close(conn, row["id"], f"line {label}:{int(number)}")
     return {"pending": row["id"], "resolved": True, "linked": linked, "units": out.units}
 

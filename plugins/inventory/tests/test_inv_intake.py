@@ -254,8 +254,7 @@ def test_pending_dir_errors_echo_no_input(db, events_dir, capsys):
     assert code == 0 and out["processed"] == 0
     text = json.dumps(out)
     assert evil not in text and "ignore" not in text
-    assert sorted(e["file"] for e in out["errors"]) == ["one.json", "two file.json"] or \
-        {e["file"] for e in out["errors"]} == {"one.json", "#1"}
+    assert {e["file"] for e in out["errors"]} == {"one.json", "#1"}
     assert {e["error"] for e in out["errors"]} == {"unknown_key: event", "bad_value: order_number"}
 
 
@@ -375,3 +374,41 @@ def test_unit_events_never_copy_shipment_statuses(db, tmp_path, logi):
                    shipment={"carrier": "ups", "tracking_number": "1Z999AA10123456784"})
     intake(db, tmp_path, event)
     assert [r[0] for r in db.execute("SELECT status FROM unit_event")] == ["ORDERED"]
+
+
+def test_return_shipment_never_links_inbound(db, tmp_path, logi):
+    intake(db, tmp_path, _event(lines=[{"name": "Widget, blue", "qty": 1}]))
+    logi(tracking_number="1Z999AA10123456784", carrier="ups", direction="return")
+    logi(direction="return", package_index=1)
+    event = _event(kind="status", id="email:box:2", status="SHIPPED", lines=None, totals=None,
+                   shipment={"carrier": "ups", "tracking_number": "1Z999AA10123456784"})
+    assert intake(db, tmp_path, event)["outcome"] == "pending"
+    assert _links(db) == []
+    assert [p["reason"] for p in _pending(db)] == ["shipment not found"]
+    by_order = _event(kind="status", id="email:box:3", status="SHIPPED", lines=None, totals=None,
+                      shipment={"package_index": 1})
+    intake(db, tmp_path, by_order)
+    assert _links(db) == []
+
+
+def test_resolve_line_refuses_confirm_status_row(db, tmp_path, capsys):
+    _existing_with_held(db, tmp_path, status="CANCELLED")
+    db.commit()
+    pid = _pending(db)[0]["id"]
+    code, _, err = run(capsys, "intake", "resolve", str(pid), "--line", "example-store-EX-1001:1")
+    assert code == 2 and "--apply" in err
+    assert inv_db.connect().execute("SELECT resolved_at FROM intake_pending WHERE id=?",
+                                    (pid,)).fetchone()[0] is None
+
+
+def test_resolve_line_refuses_row_without_shipment(db, tmp_path, capsys):
+    intake(db, tmp_path, _event(lines=[{"name": "Widget, blue", "qty": 1}]))
+    event = _event(kind="status", id="email:box:2", status="SHIPPED", lines=None, totals=None,
+                   shipment={"carrier": "ups", "tracking_number": "1Z999AA10123456784"})
+    intake(db, tmp_path, event)
+    db.commit()
+    pid = _pending(db)[0]["id"]
+    code, _, err = run(capsys, "intake", "resolve", str(pid), "--line", "example-store-EX-1001:1")
+    assert code == 2 and "--dismiss" in err
+    assert inv_db.connect().execute("SELECT resolved_at FROM intake_pending WHERE id=?",
+                                    (pid,)).fetchone()[0] is None
