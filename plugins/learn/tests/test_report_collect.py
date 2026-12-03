@@ -1,4 +1,5 @@
 import json
+from datetime import date
 from pathlib import Path
 
 import learn_config
@@ -118,3 +119,90 @@ def test_schema_doc_names_every_key():
     assert "cta.learn.report" in text
     for key in KEYS:
         assert f"`{key}`" in text
+
+
+# --- run errors read core:deliver's shared log ---
+
+PRIOR = "2026-11-30"
+SRC = "CTA weekly report"
+
+
+def _prior_reports(tmp_path):
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    (reports / "index.json").write_text(json.dumps([{"date": PRIOR}]))
+    return reports
+
+
+def _log(monkeypatch, tmp_path, lines):
+    d = tmp_path / "d"
+    d.mkdir(exist_ok=True)
+    monkeypatch.setenv("CTA_DELIVERY_DIR", str(d))
+    (d / "log.jsonl").write_text("\n".join(
+        x if isinstance(x, str) else json.dumps(x) for x in lines) + "\n")
+
+
+def _row(result, source=SRC, ref=PRIOR):
+    return {"source": source, "result": result, "ref": ref}
+
+
+FALLBACK = [f"delivery fallback for {PRIOR}"]
+END = date(2026, 12, 7)
+
+
+def test_log_fallback_marks_next_report(tmp_path, monkeypatch):
+    reports = _prior_reports(tmp_path)
+    _log(monkeypatch, tmp_path, [_row("fallback")])
+    assert report._delivery_errors(reports, END) == FALLBACK
+
+
+def test_log_last_matching_row_wins(tmp_path, monkeypatch):
+    reports = _prior_reports(tmp_path)
+    _log(monkeypatch, tmp_path, [_row("fallback"), _row("sent")])
+    assert report._delivery_errors(reports, END) == []
+
+
+def test_log_ignores_other_source_and_ref(tmp_path, monkeypatch):
+    reports = _prior_reports(tmp_path)
+    _log(monkeypatch, tmp_path, [_row("fallback", source="CTA Digest"),
+                                 _row("fallback", ref="2026-11-23")])
+    assert report._delivery_errors(reports, END) == []
+
+
+def test_log_bad_lines_skipped(tmp_path, monkeypatch):
+    reports = _prior_reports(tmp_path)
+    _log(monkeypatch, tmp_path, ["", "not json", "[1,2]", _row("fallback")])
+    assert report._delivery_errors(reports, END) == FALLBACK
+
+
+def test_legacy_delivery_file_still_read(tmp_path, monkeypatch):
+    reports = _prior_reports(tmp_path)
+    (reports / f"{PRIOR}.delivery.json").write_text(json.dumps({"result": "fallback"}))
+    assert report._delivery_errors(reports, END) == FALLBACK
+
+
+def test_log_row_beats_legacy_file(tmp_path, monkeypatch):
+    reports = _prior_reports(tmp_path)
+    (reports / f"{PRIOR}.delivery.json").write_text(json.dumps({"result": "fallback"}))
+    _log(monkeypatch, tmp_path, [_row("sent")])
+    assert report._delivery_errors(reports, END) == []
+
+
+def test_delivery_dir_env_honored(tmp_path, monkeypatch):
+    reports = _prior_reports(tmp_path)
+    home = tmp_path / "home"
+    fake = home / ".local" / "share" / "cta" / "delivery"
+    fake.mkdir(parents=True)
+    (fake / "log.jsonl").write_text(json.dumps(_row("fallback")) + "\n")
+    monkeypatch.setenv("HOME", str(home))
+    _log(monkeypatch, tmp_path, [_row("sent")])
+    assert report._delivery_log() == tmp_path / "d" / "log.jsonl"
+    assert report._delivery_errors(reports, END) == []
+    monkeypatch.delenv("CTA_DELIVERY_DIR")
+    assert report._delivery_log() == fake / "log.jsonl"
+
+
+def test_skipped_does_not_mark_next_report(tmp_path, monkeypatch):
+    reports = _prior_reports(tmp_path)
+    _log(monkeypatch, tmp_path, [_row("skipped")])
+    assert report._delivery_errors(reports, END) == []

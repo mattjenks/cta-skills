@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import html as _html
 import json
+import os
 import re
 import string
 import sys
@@ -481,18 +482,45 @@ def _previous_report(reports: Path, end: date) -> Report | None:
     return None
 
 
+DELIVERY_SOURCE = "CTA weekly report"
+
+
+def _delivery_log() -> Path:
+    """core:deliver's log. Same location rule as its owner_mail.py; learn never imports core."""
+    base = os.environ.get("CTA_DELIVERY_DIR") or Path.home() / ".local" / "share" / "cta" / "delivery"
+    return Path(base) / "log.jsonl"
+
+
+def _logged_result(ref: str) -> str | None:
+    """Result of the last log row for this report, or None when there is none."""
+    try:
+        text = _delivery_log().read_text(errors="replace")
+    except OSError:
+        return None
+    result = None
+    for line in text.splitlines():
+        try:
+            row = json.loads(line.strip())
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("source") == DELIVERY_SOURCE and row.get("ref") == ref:
+            result = row.get("result")
+    return result
+
+
 def _delivery_errors(reports: Path, end: date) -> list[str]:
     """A Run errors line when the previous report fell back to a notification. Date only."""
     prior = sorted((d for d in _index_dates(reports) if d < end.isoformat()), reverse=True)
     if not prior:
         return []
-    try:
-        row = json.loads((reports / f"{prior[0]}.delivery.json").read_text())
-    except (OSError, ValueError):
-        return []
-    if isinstance(row, dict) and row.get("result") == "fallback":
-        return [f"delivery fallback for {prior[0]}"]
-    return []
+    result = _logged_result(prior[0])
+    if result is None:  # no log row: the legacy per-report file
+        try:
+            row = json.loads((reports / f"{prior[0]}.delivery.json").read_text())
+        except (OSError, ValueError):
+            return []
+        result = row.get("result") if isinstance(row, dict) else None
+    return [f"delivery fallback for {prior[0]}"] if result == "fallback" else []
 
 
 def _rot_key(item: RotItem) -> tuple[str, str, str]:
