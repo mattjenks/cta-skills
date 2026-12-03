@@ -333,20 +333,24 @@ def cmd_order_line(conn, a) -> dict:
     status, at = ("RECEIVED", _when(received_on, "received_on")) if received_on else ("ORDERED", _now())
     if len(at) == 10:
         at += "T00:00:00"
+    unit_ids = []
     for seq in range(1, values["qty"] + 1):  # one unit per piece bought
         unit_id = inv_db.write(conn, "unit", "insert", {"order_line_id": line_id, "seq": seq,
                                                         "product_id": product_id})
         inv_db.write(conn, "unit_event", "insert", {"unit_id": unit_id, "at": at, "status": status,
                                                     "source": "hand"})
+        unit_ids.append(unit_id)
     spools = []
     labels = [x.strip() for x in a.spool_labels.split(",")] if a.spool_labels else []
     if any(not x for x in labels):
         raise InvError("--spool-labels needs labels separated by commas, none empty")
     if len(set(labels)) != len(labels):
         raise InvError("--spool-labels repeats a label")
-    for label in labels:
+    for i, label in enumerate(labels):
         spool = {"label": label, "product_id": product_id, "order_line_id": line_id,
                  "status": "on_order", "source": a.source}
+        if i < len(unit_ids):
+            spool["unit_id"] = unit_ids[i]  # the spool is the piece in the same position
         spools.append(_row(conn, "spool", inv_db.write(conn, "spool", "insert", spool)))
     return {"line": _row(conn, "order_line", line_id), "spools": spools}
 

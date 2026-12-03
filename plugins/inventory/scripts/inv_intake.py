@@ -395,9 +395,20 @@ def _spool_needed(conn, unit_ids: list) -> list:
             "JOIN order_line l ON l.id = u.order_line_id JOIN product p ON p.id = l.product_id WHERE u.id=?",
             (unit_id,)).fetchone()
         if row is not None and row["kind"] == "filament" and conn.execute(
-                "SELECT 1 FROM spool WHERE unit_id=?", (unit_id,)).fetchone() is None:
+                "SELECT 1 FROM spool WHERE unit_id=?", (unit_id,)).fetchone() is None \
+                and not _covered_by_loose_spool(conn, unit_id, row["line_id"]):
             needed.append((unit_id, row["line_id"], row["product_id"]))
     return needed
+
+
+def _covered_by_loose_spool(conn, unit_id: int, line_id: int) -> bool:
+    """Older data: spools on the line with no unit pair with the line's spoolless units, by seq and spool id."""
+    bare = [r["id"] for r in conn.execute(
+        "SELECT u.id FROM unit u WHERE u.order_line_id=? AND NOT EXISTS (SELECT 1 FROM spool s WHERE "
+        "s.unit_id = u.id) ORDER BY u.seq", (line_id,))]
+    loose = conn.execute("SELECT count(*) FROM spool WHERE order_line_id=? AND unit_id IS NULL",
+                         (line_id,)).fetchone()[0]
+    return unit_id in bare and bare.index(unit_id) < loose
 
 
 def _require_spool_label(needed: list, spool_label) -> None:

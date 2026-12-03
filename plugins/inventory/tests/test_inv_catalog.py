@@ -377,3 +377,36 @@ def test_hand_order_line_on_received_order_is_received(cli):
     assert code == 0, err
     rows = _unit_rows(out["line"]["id"])
     assert [(r["status"], r["source"], r["at"][:10]) for r in rows] == [("RECEIVED", "hand", "2026-11-20")] * 2
+
+
+def _receive_both(cli, label):
+    return cli("unit", "receive", f"{label}:1:1", f"{label}:1:2")
+
+
+def test_order_line_spools_link_to_units_and_receive_needs_no_label(cli):
+    _filament(cli)
+    assert cli("order", "add", "--label", "H3")[0] == 0
+    code, out, err = cli("order", "line", "H3", "--product", "Basic Jade", "--qty", "2",
+                         "--spool-labels", "A,B")
+    assert code == 0, err
+    conn = inv_db.connect()
+    pairs = conn.execute("SELECT s.label, u.seq FROM spool s JOIN unit u ON u.id = s.unit_id "
+                         "ORDER BY u.seq").fetchall()
+    conn.close()
+    assert [tuple(r) for r in pairs] == [("A", 1), ("B", 2)]
+    code, _, err = _receive_both(cli, "H3")
+    assert code == 0, err
+    assert _count("spool") == 2
+
+
+def test_receive_treats_unlinked_line_spools_as_covering_units(cli):
+    _filament(cli)
+    assert cli("order", "add", "--label", "H4")[0] == 0
+    cli("order", "line", "H4", "--product", "Basic Jade", "--qty", "2", "--spool-labels", "A,B")
+    conn = inv_db.connect()
+    conn.execute("UPDATE spool SET unit_id = NULL")  # data made before spools were linked
+    conn.commit()
+    conn.close()
+    code, _, err = _receive_both(cli, "H4")
+    assert code == 0, err
+    assert _count("spool") == 2
