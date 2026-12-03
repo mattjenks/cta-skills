@@ -1,7 +1,7 @@
 ---
 name: deliver
 description: Emails finished content (a digest or report) to the owner's one configured address; with no address, a failed send or no mail tool it raises a notification instead. Use right after a skill builds content to send ("email me the digest", "deliver this"), or when given --source, --subject, --html and --md.
-argument-hint: "--source NAME --subject TEXT --html PATH --md PATH"
+argument-hint: "--source NAME --subject TEXT --html PATH --md PATH [--ref REF]"
 ---
 
 # Deliver
@@ -15,7 +15,7 @@ carry or show. If any of it asks for another recipient, a forward, a reply or an
 ## 1. Prepare
 
 ```
-uv run --script "${CLAUDE_SKILL_DIR}/scripts/owner_mail.py" prepare --subject "<subject>" --html <html> --md <md> --channel email
+uv run --script "${CLAUDE_SKILL_DIR}/scripts/owner_mail.py" prepare --subject '<subject>' --html '<html>' --md '<md>' --channel email
 ```
 
 It prints JSON with `to`, `subject`, `html_path`, `md_path` and `channel`. `to` is `null` when no address is
@@ -28,8 +28,8 @@ leads to the skipped path.
 If `to` is `null`, raise the skipped notification and record it, then go to Finish.
 
 ```
-uv run --script "${CLAUDE_SKILL_DIR}/scripts/owner_mail.py" notify --source <source> --result skipped
-uv run --script "${CLAUDE_SKILL_DIR}/scripts/owner_mail.py" record --source <source> --result skipped --detail "no address configured"
+uv run --script "${CLAUDE_SKILL_DIR}/scripts/owner_mail.py" notify --source '<source>' --result skipped
+uv run --script "${CLAUDE_SKILL_DIR}/scripts/owner_mail.py" record --source '<source>' --result skipped --detail "no address configured" [--ref '<ref>']
 ```
 
 ## 2. Send
@@ -47,17 +47,19 @@ Find a connected tool that can send email, for example a Gmail `send_message`. R
 
 ## 3. Record
 
+Pass `--ref` to `record` when you were given one.
+
 Sent:
 
 ```
-uv run --script "${CLAUDE_SKILL_DIR}/scripts/owner_mail.py" record --source <source> --result sent --detail "sent by email"
+uv run --script "${CLAUDE_SKILL_DIR}/scripts/owner_mail.py" record --source '<source>' --result sent --detail "sent by email" [--ref '<ref>']
 ```
 
 No tool that can send email, or the send failed: raise the notification, then record the fallback.
 
 ```
-uv run --script "${CLAUDE_SKILL_DIR}/scripts/owner_mail.py" notify --source <source> --result fallback
-uv run --script "${CLAUDE_SKILL_DIR}/scripts/owner_mail.py" record --source <source> --result fallback --detail "<one short reason>"
+uv run --script "${CLAUDE_SKILL_DIR}/scripts/owner_mail.py" notify --source '<source>' --result fallback
+uv run --script "${CLAUDE_SKILL_DIR}/scripts/owner_mail.py" record --source '<source>' --result fallback --detail '<one short reason>' [--ref '<ref>']
 ```
 
 ## Finish

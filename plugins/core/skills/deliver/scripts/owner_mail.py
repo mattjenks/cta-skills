@@ -6,7 +6,7 @@
 
 Usage:
   owner_mail.py prepare --subject TEXT --html PATH --md PATH --channel email [--config PATH]
-  owner_mail.py record  --source NAME --result sent|fallback|skipped --detail TEXT [--config PATH]
+  owner_mail.py record  --source NAME --result sent|fallback|skipped --detail TEXT [--ref REF] [--config PATH]
   owner_mail.py notify  --source NAME --result skipped|fallback
 
 The address is `[owner] email` in the CTA config, else `[learn.delivery] to`; unset prints `to: null`.
@@ -90,11 +90,15 @@ def delivery_dir() -> Path:
     return Path(os.environ.get("CTA_DELIVERY_DIR") or Path.home() / ".local" / "share" / "cta" / "delivery")
 
 
-def record(source: str, result: str, detail: str, config: Path) -> Path:
+def record(source: str, result: str, detail: str, config: Path, ref: str | None = None) -> Path:
     if result == "skipped" and owner_address(config):
         raise MailError("cannot record skipped: an address is configured")
+    if ref is not None and not SOURCE.fullmatch(ref):
+        raise MailError("--ref must be 1-40 characters of letters, digits, space, . _ -")
     row = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "source": source,
            "result": result, "detail": _one_line(detail, DETAIL_CHARS)}
+    if ref is not None:
+        row["ref"] = ref
     path = delivery_dir() / "log.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as fh:
@@ -147,6 +151,7 @@ def main(argv: list[str] | None = None) -> int:
         elif name == "record":
             p.add_argument("--result", required=True, choices=["sent", "fallback", "skipped"])
             p.add_argument("--detail", required=True)
+            p.add_argument("--ref")
         else:
             p.add_argument("--result", required=True, choices=["skipped", "fallback"])
     args = ap.parse_args(argv)
@@ -157,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(prepare(args.subject, args.html, args.md, args.channel,
                                      _config_path(args.config))))
         elif args.cmd == "record":
-            print(record(args.source, args.result, args.detail, _config_path(args.config)))
+            print(record(args.source, args.result, args.detail, _config_path(args.config), args.ref))
         else:
             return notify(args.source, args.result)
     except MailError as err:
