@@ -5,10 +5,11 @@
 """Digest renderer: turns the three collector replies into one email body. Standard library only.
 
 Usage:
-  digest.py render --scan PATH --board PATH --releases PATH --out DIR [--now ISO]
+  digest.py render --scan PATH --board PATH --releases PATH [--status PATH] --out DIR [--now ISO]
 
 Each PATH holds a collector's raw reply, which may not be JSON. A missing or empty file is no reply, and a file
-over 1 MB is not read; each becomes a Problems line. Writes DIR/digest.html and DIR/digest.md and prints
+over 1 MB is not read; each becomes a Problems line. `--status` is the inventory status collector's reply; without
+it the old Packages section renders and Problems gets `status: no reply`. Writes DIR/digest.html and DIR/digest.md and prints
 `{"subject", "html_path", "md_path", "problems"}`. It reads and writes files only; it never sends anything.
 
 Exit 0 done; 2 bad input. An error is `{"error": "<message>"}` on stderr.
@@ -35,6 +36,7 @@ SCHEMAS = {
     "scan": "cta.logistics.scan",
     "board": "cta.logistics.board",
     "releases": "cta.monitor.releases",
+    "status": "cta.inventory.status",
 }
 STYLE = {
     "body": "font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:15px;color:#1f2933;max-width:760px;",
@@ -42,6 +44,8 @@ STYLE = {
     "cell": "border:1px solid #d5dae0;padding:6px 8px;text-align:left;vertical-align:top;",
     "head": "background:#f0f2f5;",
 }
+UNIT_COLUMNS = ("Item", "Qty", "Store", "Order", "Status", "Shipment", "When", "Age")
+RESOLVE_COLUMNS = ("Store", "Order", "Item", "Qty", "Reason", "Held status", "Created")
 COLUMNS = ("For", "Arrives", "Where", "Carrier", "Tracking")
 
 
@@ -124,6 +128,7 @@ def as_dict(value, what: str) -> dict:
 
 def package_row(item, arrived: bool) -> dict:
     item = as_dict(item, "a package row")
+    direction = clean(item.get("direction"), 20) or "in"
     flags = item.get("flags", [])
     flags = [clean(f, 40) for f in flags if isinstance(f, str)] if isinstance(flags, list) else []
     arrives = clean(item.get("delivered_at") if arrived else item.get("eta"))
@@ -140,6 +145,10 @@ def package_row(item, arrived: bool) -> dict:
         "Carrier": clean(item.get("carrier_name") or item.get("carrier")),
         "Tracking": clean(item.get("tracking_number")),
         "url": item.get("url"),
+        "uid": clean(item.get("uid"), 80),
+        "direction": direction,
+        "Store": clean(item.get("store")),
+        "Status": clean(item.get("status"), 40),
     }
 
 
@@ -176,7 +185,41 @@ def read_releases(doc) -> dict:
     return {"new": new, "problems": problems}
 
 
-READERS = {"scan": read_scan, "board": read_board, "releases": read_releases}
+def unit_row(item) -> dict:
+    item = as_dict(item, "a status row")
+    ship = " ".join(p for p in (clean(item.get("carrier"), 40), clean(item.get("tracking_number"), 60)) if p)
+    package = clean(item.get("package"), 40)
+    if package:
+        ship = f"{ship} (package {package})".strip()
+    age = item.get("age_hours")
+    return {
+        "Item": clean(item.get("item")), "Qty": clean(item.get("qty"), 20), "Store": clean(item.get("store")),
+        "Order": clean(item.get("order_number") or item.get("order")), "Status": clean(item.get("status"), 40),
+        "Shipment": ship, "When": clean(item.get("delivered_at") or item.get("eta")),
+        "Age": f"{int(age)}h" if isinstance(age, (int, float)) and not isinstance(age, bool) else "",
+        "url": None,
+    }
+
+
+def resolve_row(item) -> dict:
+    item = as_dict(item, "a to_resolve row")
+    return {
+        "Store": clean(item.get("store")), "Order": clean(item.get("order_number") or item.get("order")),
+        "Item": clean(item.get("item")), "Qty": clean(item.get("qty"), 20), "Reason": clean(item.get("reason")),
+        "Held status": clean(item.get("held_status"), 40), "Created": clean(item.get("created_at")), "url": None,
+    }
+
+
+def read_status(doc) -> dict:
+    data = {k: [unit_row(r) for r in as_list(doc.get(k), k)]
+            for k in ("ordered", "to_me", "delivered", "not_received", "exceptions")}
+    data["to_resolve"] = [resolve_row(r) for r in as_list(doc.get("to_resolve"), "to_resolve")]
+    uids = as_list(doc.get("shipment_uids"), "shipment_uids")
+    data["shipment_uids"] = {clean(u, 80) for u in uids if isinstance(u, str)}
+    return data
+
+
+READERS = {"scan": read_scan, "board": read_board, "releases": read_releases, "status": read_status}
 
 
 def collect(kind: str, path: str, problems: list[str]) -> dict | None:
@@ -216,21 +259,21 @@ def md_link(text: str, url) -> str:
     return md_text(text)
 
 
-def html_table(rows: list[dict]) -> str:
-    cells = "".join(f'<th style="{STYLE["cell"]}{STYLE["head"]}">{c}</th>' for c in COLUMNS)
+def html_table(rows: list[dict], columns=COLUMNS, link_col="Tracking") -> str:
+    cells = "".join(f'<th style="{STYLE["cell"]}{STYLE["head"]}">{c}</th>' for c in columns)
     body = ""
     for r in rows:
         tds = "".join(
-            f'<td style="{STYLE["cell"]}">{html_link(r[c], r["url"]) if c == "Tracking" else esc(r[c])}</td>'
-            for c in COLUMNS)
+            f'<td style="{STYLE["cell"]}">{html_link(r[c], r["url"]) if c == link_col else esc(r[c])}</td>'
+            for c in columns)
         body += f"<tr>{tds}</tr>"
     return f'<table style="{STYLE["table"]}"><tr>{cells}</tr>{body}</table>'
 
 
-def md_table(rows: list[dict]) -> str:
-    lines = ["| " + " | ".join(COLUMNS) + " |", "|" + "---|" * len(COLUMNS)]
+def md_table(rows: list[dict], columns=COLUMNS, link_col="Tracking") -> str:
+    lines = ["| " + " | ".join(columns) + " |", "|" + "---|" * len(columns)]
     for r in rows:
-        cells = [md_link(r[c], r["url"]) if c == "Tracking" else md_text(r[c]) for c in COLUMNS]
+        cells = [md_link(r[c], r["url"]) if c == link_col else md_text(r[c]) for c in columns]
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
@@ -245,14 +288,48 @@ def scan_line(scan: dict | None) -> str:
     return f"Mail scan: {read} read, {captured} new tracking numbers."
 
 
-def render_html(subject: str, scan, board, rel, problems: list[str]) -> str:
-    out = [f"<h1>{esc(subject)}</h1>", "<h2>Packages</h2>"]
-    if scan_line(scan):
-        out.append(f"<p>{esc(scan_line(scan))}</p>")
-    for title, key, empty in (("En route", "en_route", "Nothing en route."), ("Arrived", "arrived", "Nothing arrived.")):
-        out.append(f"<h3>{title}</h3>")
-        rows = board[key] if board else []
-        out.append(html_table(rows) if rows else f"<p>{empty}</p>")
+def board_unit_row(r: dict) -> dict:
+    """An unlinked board package shown in a unit-style table; its tracking number keeps the carrier link."""
+    ship = " ".join(p for p in (r["Carrier"], r["Tracking"]) if p)
+    return {"Item": f"Package for {r['For']}" if r["For"] else "Package", "Qty": "", "Store": r["Store"], "Order": "",
+            "Status": r["Status"], "Shipment": ship, "When": r["Arrives"], "Age": "", "url": r["url"]}
+
+
+def status_sections(status: dict, board) -> list[tuple]:
+    """(title, columns, rows, empty text) for the seven sections, in order."""
+    linked = status["shipment_uids"]
+    inbound = [r for r in (board["en_route"] if board else []) if r["direction"] == "in" and r["uid"] not in linked]
+    outbound = [r for r in (board["en_route"] if board else []) if r["direction"] in ("out", "return")]
+    arrived = [r for r in (board["arrived"] if board else []) if r["direction"] == "in" and r["uid"] not in linked]
+    return [
+        ("Ordered", UNIT_COLUMNS, status["ordered"], "Nothing ordered.", "Shipment"),
+        ("In transit to me", UNIT_COLUMNS, status["to_me"] + [board_unit_row(r) for r in inbound],
+         "Nothing on its way to you.", "Shipment"),
+        ("In transit from me", COLUMNS, outbound, "Nothing on its way from you.", "Tracking"),
+        ("Delivered", UNIT_COLUMNS, status["delivered"] + [board_unit_row(r) for r in arrived],
+         "Nothing delivered.", "Shipment"),
+        ("Not yet received", UNIT_COLUMNS, status["not_received"], "Nothing awaiting receipt.", "Shipment"),
+        ("Delivery exceptions", UNIT_COLUMNS, status["exceptions"], "No exceptions.", "Shipment"),
+        ("To resolve", RESOLVE_COLUMNS, status["to_resolve"], "Nothing to resolve.", ""),
+    ]
+
+
+def render_html(subject: str, scan, board, rel, problems: list[str], status=None) -> str:
+    out = [f"<h1>{esc(subject)}</h1>"]
+    if status:
+        if scan_line(scan):
+            out.append(f"<p>{esc(scan_line(scan))}</p>")
+        for title, cols, rows, empty, link in status_sections(status, board):
+            out.append(f"<h2>{title}</h2>")
+            out.append(html_table(rows, cols, link) if rows else f"<p>{empty}</p>")
+    else:
+        out.append("<h2>Packages</h2>")
+        if scan_line(scan):
+            out.append(f"<p>{esc(scan_line(scan))}</p>")
+        for title, key, empty in (("En route", "en_route", "Nothing en route."), ("Arrived", "arrived", "Nothing arrived.")):
+            out.append(f"<h3>{title}</h3>")
+            rows = board[key] if board else []
+            out.append(html_table(rows) if rows else f"<p>{empty}</p>")
     out.append("<h2>Reference skills</h2>")
     if rel and rel["new"]:
         items = "".join(
@@ -270,14 +347,21 @@ def render_html(subject: str, scan, board, rel, problems: list[str]) -> str:
             f'<body style="{STYLE["body"]}">' + "\n".join(out) + "</body></html>\n")
 
 
-def render_md(subject: str, scan, board, rel, problems: list[str]) -> str:
-    out = [f"# {md_text(subject)}", "", "## Packages", ""]
-    if scan_line(scan):
-        out += [md_text(scan_line(scan)), ""]
-    for title, key, empty in (("En route", "en_route", "Nothing en route."), ("Arrived", "arrived", "Nothing arrived.")):
-        out += [f"### {title}", ""]
-        rows = board[key] if board else []
-        out += [md_table(rows) if rows else empty, ""]
+def render_md(subject: str, scan, board, rel, problems: list[str], status=None) -> str:
+    out = [f"# {md_text(subject)}", ""]
+    if status:
+        if scan_line(scan):
+            out += [md_text(scan_line(scan)), ""]
+        for title, cols, rows, empty, link in status_sections(status, board):
+            out += [f"## {title}", "", md_table(rows, cols, link) if rows else empty, ""]
+    else:
+        out += ["## Packages", ""]
+        if scan_line(scan):
+            out += [md_text(scan_line(scan)), ""]
+        for title, key, empty in (("En route", "en_route", "Nothing en route."), ("Arrived", "arrived", "Nothing arrived.")):
+            out += [f"### {title}", ""]
+            rows = board[key] if board else []
+            out += [md_table(rows) if rows else empty, ""]
     out += ["## Reference skills", ""]
     if rel and rel["new"]:
         out += [f"- {md_text(r['repo'])} {md_link(r['tag'], r['url'])}: {md_text(r['name'])} "
@@ -304,18 +388,29 @@ def cmd_render(args) -> int:
     scan = collect("scan", args.scan, problems)
     board = collect("board", args.board, problems)
     rel = collect("releases", args.releases, problems)
-    n_route = len(board["en_route"]) if board else 0
-    n_arrived = len(board["arrived"]) if board else 0
+    if args.status:
+        status = collect("status", args.status, problems)
+    else:
+        status = None
+        problems.append("status: no reply")
     n_new = len(rel["new"]) if rel else 0
-    subject = (f"CTA Digest {now:%Y-%m-%d} {'AM' if now.hour < 12 else 'PM'}: "
-               f"{n_route} en route, {n_arrived} arrived, {n_new} new releases")
+    when = f"CTA Digest {now:%Y-%m-%d} {'AM' if now.hour < 12 else 'PM'}"
+    if status:
+        sections = status_sections(status, board)
+        n_route = len(sections[1][2]) + len(sections[2][2])
+        n_await = len(sections[3][2]) + len(sections[4][2])
+        subject = f"{when}: {n_route} en route, {n_await} awaiting receipt, {n_new} new releases"
+    else:
+        n_route = len(board["en_route"]) if board else 0
+        n_arrived = len(board["arrived"]) if board else 0
+        subject = f"{when}: {n_route} en route, {n_arrived} arrived, {n_new} new releases"
     if problems:
         subject += f", {len(problems)} problem{'' if len(problems) == 1 else 's'}"
     out = Path(args.out).expanduser()
     out.mkdir(parents=True, exist_ok=True)
     html_path, md_path = out / "digest.html", out / "digest.md"
-    html_path.write_text(render_html(subject, scan, board, rel, problems))
-    md_path.write_text(render_md(subject, scan, board, rel, problems))
+    html_path.write_text(render_html(subject, scan, board, rel, problems, status))
+    md_path.write_text(render_md(subject, scan, board, rel, problems, status))
     print(json.dumps({"subject": subject, "html_path": str(html_path), "md_path": str(md_path),
                       "problems": len(problems)}))
     return 0
@@ -327,6 +422,7 @@ def build_parser() -> argparse.ArgumentParser:
     render = sub.add_parser("render", help="render digest.html and digest.md from the three replies")
     for name in ("scan", "board", "releases", "out"):
         render.add_argument(f"--{name}", required=True)
+    render.add_argument("--status")
     render.add_argument("--now")
     render.set_defaults(func=cmd_render)
     return parser

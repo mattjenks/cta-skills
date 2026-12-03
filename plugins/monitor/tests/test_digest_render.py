@@ -55,7 +55,7 @@ def write(tmp_path, name, content):
 DEFAULT = object()
 
 
-def render(tmp_path, capsys, scan_doc=DEFAULT, board_doc=DEFAULT, releases_doc=DEFAULT):
+def render(tmp_path, capsys, scan_doc=DEFAULT, board_doc=DEFAULT, releases_doc=DEFAULT, status_doc=None):
     scan_doc = scan() if scan_doc is DEFAULT else scan_doc
     board_doc = board() if board_doc is DEFAULT else board_doc
     releases_doc = releases() if releases_doc is DEFAULT else releases_doc
@@ -63,7 +63,8 @@ def render(tmp_path, capsys, scan_doc=DEFAULT, board_doc=DEFAULT, releases_doc=D
     code = digest.main(["render", "--scan", str(write(tmp_path, "scan.json", scan_doc)),
                         "--board", str(write(tmp_path, "board.json", board_doc)),
                         "--releases", str(write(tmp_path, "releases.json", releases_doc)),
-                        "--out", str(out), "--now", NOW])
+                        "--out", str(out), "--now", NOW]
+                       + (["--status", str(write(tmp_path, "status.json", status_doc))] if status_doc is not None else []))
     result = json.loads(capsys.readouterr().out)
     assert code == 0
     return result, Path(result["html_path"]).read_text(), Path(result["md_path"]).read_text()
@@ -72,8 +73,8 @@ def render(tmp_path, capsys, scan_doc=DEFAULT, board_doc=DEFAULT, releases_doc=D
 def test_sections_and_subject(tmp_path, capsys):
     result, html, md = render(tmp_path, capsys, board_doc=board(
         arrived=[row(uid="u2", status="delivered", delivered_at="2026-12-02T04:00:00", eta=None)]))
-    assert result["subject"] == "CTA Digest 2026-12-02 AM: 1 en route, 1 arrived, 1 new releases"
-    assert result["problems"] == 0
+    assert result["subject"] == "CTA Digest 2026-12-02 AM: 1 en route, 1 arrived, 1 new releases, 1 problem"
+    assert result["problems"] == 1  # status: no reply
     assert Path(result["html_path"]).name == "digest.html" and Path(result["md_path"]).name == "digest.md"
     for text in (html, md):
         order = [text.index(h) for h in ("Packages", "En route", "Arrived", "Reference skills", "Problems")]
@@ -91,8 +92,8 @@ def test_pm_and_problem_count_in_subject(tmp_path, capsys):
                         "--releases", str(tmp_path / "c"), "--out", str(out), "--now", "2026-12-02T12:45:00"])
     result = json.loads(capsys.readouterr().out)
     assert code == 0
-    assert result["subject"] == "CTA Digest 2026-12-02 PM: 0 en route, 0 arrived, 0 new releases, 3 problems"
-    assert result["problems"] == 3
+    assert result["subject"] == "CTA Digest 2026-12-02 PM: 0 en route, 0 arrived, 0 new releases, 4 problems"
+    assert result["problems"] == 4
 
 
 def test_html_escapes_untrusted_text(tmp_path, capsys):
@@ -190,8 +191,8 @@ def test_empty_board_and_no_releases_lines(tmp_path, capsys):
             assert heading in text
         assert "Nothing en route." in text
         assert "No new releases." in text
-    assert result["problems"] == 0
-    assert result["subject"] == "CTA Digest 2026-12-02 AM: 0 en route, 0 arrived, 0 new releases"
+    assert result["problems"] == 1  # status: no reply
+    assert result["subject"] == "CTA Digest 2026-12-02 AM: 0 en route, 0 arrived, 0 new releases, 1 problem"
 
 
 def test_seeded_repo_not_listed_as_new(tmp_path, capsys):
@@ -205,7 +206,7 @@ def test_seeded_repo_not_listed_as_new(tmp_path, capsys):
 def test_repo_error_is_a_problem(tmp_path, capsys):
     result, _, md = render(tmp_path, capsys, releases_doc=releases(
         [{"repo": "acme/widget", "seeded": False, "new": [], "error": "fetch failed"}]))
-    assert result["problems"] == 1
+    assert result["problems"] == 2
     assert "acme/widget" in md.split("Problems", 1)[1] and "fetch failed" in md
 
 
@@ -215,7 +216,7 @@ def test_collector_errors_survive_a_malformed_body(tmp_path, capsys):
     problems = md.split("Problems", 1)[1]
     assert "scan: mailbox x unreachable" in problems
     assert "scan: unusable reply" in problems
-    assert result["problems"] == 2
+    assert result["problems"] == 3
 
 
 def test_failed_repo_is_one_problem_line(tmp_path, capsys):
@@ -224,13 +225,13 @@ def test_failed_repo_is_one_problem_line(tmp_path, capsys):
                    ok=False, errors=["acme/widget: fetch failed"])
     result, _, md = render(tmp_path, capsys, releases_doc=doc)
     assert md.count("fetch failed") == 1
-    assert result["problems"] == 1
-    assert result["subject"].endswith(", 1 problem")
+    assert result["problems"] == 2
+    assert result["subject"].endswith(", 2 problems")
 
 
 def test_one_bad_collector_does_not_hide_the_others(tmp_path, capsys):
     result, _, md = render(tmp_path, capsys, board_doc={"schema": "nope"})
-    assert result["problems"] == 1
+    assert result["problems"] == 2
     assert "v2.0.0" in md and "1 new releases" in result["subject"]
 
 
@@ -238,3 +239,103 @@ def test_script_header():
     first = Path(digest.__file__).read_text().splitlines()[:4]
     assert first[0] == "#!/usr/bin/env -S uv run --script"
     assert "# /// script" in first
+
+
+# --- purchase lifecycle sections -------------------------------------------------------------------------------
+
+SECTIONS = ("Ordered", "In transit to me", "In transit from me", "Delivered", "Not yet received",
+            "Delivery exceptions", "To resolve")
+
+
+def unit(**extra):
+    base = {"store": "Example Store", "order": "EX-1001", "order_number": "EX-1001", "item": "Widget, blue",
+            "qty": 2, "status": "IN_TRANSIT", "schema_org": False, "shipment_uid": "u1", "carrier": "ups",
+            "tracking_number": "1Z999AA10123456784", "package": "1 of 2", "eta": "2026-12-03",
+            "delivered_at": None, "age_hours": 5.0, "units": [1, 2]}
+    return {**base, **extra}
+
+
+def status(**extra):
+    base = {"schema": "cta.inventory.status", "version": 1, "ok": True, "errors": [], "now": NOW,
+            "window_hours": 48, "logistics": True, "shipment_uids": [], "ordered": [], "to_me": [],
+            "delivered": [], "not_received": [], "exceptions": [], "to_resolve": []}
+    return {**base, **extra}
+
+
+def test_sections_order(tmp_path, capsys):
+    _, html, md = render(tmp_path, capsys, status_doc=status())
+    for text in (html, md):
+        order = [text.index(h) for h in (*SECTIONS, "Reference skills", "Problems")]
+        assert order == sorted(order)
+        assert "Packages" not in text
+
+
+def test_linked_board_rows_dropped(tmp_path, capsys):
+    linked = row(uid="linked", tracking_number="1ZLINKED0000000001", direction="in")
+    loose = row(uid="loose", tracking_number="1ZLOOSE00000000002", direction="in")
+    gone = row(uid="gone2", tracking_number="1ZLINKEDARR00000003", direction="in", status="delivered",
+               delivered_at="2026-12-02T04:00:00")
+    free = row(uid="free", tracking_number="1ZFREEARR000000004", direction="in", status="delivered",
+               delivered_at="2026-12-02T04:00:00")
+    _, html, md = render(tmp_path, capsys, board_doc=board(en_route=[linked, loose], arrived=[gone, free]),
+                         status_doc=status(shipment_uids=["linked", "gone2"], to_me=[unit()]))
+    for text in (html, md):
+        assert "1ZLINKED0000000001" not in text and "1ZLINKEDARR00000003" not in text
+        assert "1ZLOOSE00000000002" in text and "1ZFREEARR000000004" in text
+        assert "1Z999AA10123456784" in text  # the unit's own shipment
+
+
+def test_outbound_in_from_me(tmp_path, capsys):
+    out_row = row(uid="o1", tracking_number="1ZOUT000000000001", direction="out")
+    ret_row = row(uid="r1", tracking_number="1ZRET000000000002", direction="return")
+    _, html, md = render(tmp_path, capsys, board_doc=board(en_route=[out_row, ret_row]), status_doc=status())
+    for text, start in ((html, "In transit from me"), (md, "In transit from me")):
+        mine = text.split(start, 1)[1].split("Delivered", 1)[0]
+        assert "1ZOUT000000000001" in mine and "1ZRET000000000002" in mine
+        assert "1ZOUT000000000001" not in text.split(start, 1)[0]
+
+
+def test_render_without_inventory_reply(tmp_path, capsys):
+    result, html, md = render(tmp_path, capsys)
+    for text in (html, md):
+        assert "Packages" in text and "En route" in text
+        assert "status: no reply" in text.split("Problems", 1)[1]
+        assert "To resolve" not in text
+    assert result["problems"] == 1
+
+
+def test_status_reply_bad_schema_is_problem(tmp_path, capsys):
+    result, _, md = render(tmp_path, capsys, status_doc={"schema": "nope", "version": 1})
+    assert "status: unusable reply" in md.split("Problems", 1)[1]
+    assert "Packages" in md
+    assert result["problems"] == 1
+
+
+def test_subject_counts_awaiting(tmp_path, capsys):
+    result, _, _ = render(tmp_path, capsys, board_doc=board(en_route=[row(direction="out")]),
+                          status_doc=status(to_me=[unit()], delivered=[unit(status="DELIVERED")],
+                                            not_received=[unit(item="Gadget")]))
+    assert result["subject"] == "CTA Digest 2026-12-02 AM: 2 en route, 2 awaiting receipt, 1 new releases"
+    assert result["problems"] == 0
+
+
+def quiet(tmp_path, capsys, doc):
+    """Render with no board packages and no releases, so only status rows can produce markup."""
+    return render(tmp_path, capsys, board_doc=board(en_route=[]), releases_doc=releases([]), status_doc=doc)
+
+
+def test_status_row_html_escaped(tmp_path, capsys):
+    evil = '<a href="//evil.example">Confirm delivery</a>'
+    doc = status(to_me=[unit(item=evil, store=evil, order_number=evil)],
+                 to_resolve=[{"uid": "p1", "store": evil, "order": "EX-1", "order_number": "EX-1", "item": evil,
+                              "qty": 1, "reason": evil, "held_status": "CANCELLED", "created_at": NOW}])
+    _, html, md = quiet(tmp_path, capsys, doc)
+    assert "<a " not in html and "&lt;a href=&quot;//evil.example&quot;&gt;" in html
+    assert "<a " not in md and "&lt;a href" in md
+    assert "](" not in md and "evil.example" in md
+
+
+def test_status_row_fields_never_link(tmp_path, capsys):
+    _, html, md = quiet(tmp_path, capsys, status(to_me=[unit()]))
+    assert "1Z999AA10123456784" in html and "<a " not in html
+    assert "1Z999AA10123456784" in md and "](" not in md
