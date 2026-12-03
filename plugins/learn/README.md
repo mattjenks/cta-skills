@@ -18,7 +18,6 @@ performed, and records your decision on each recommendation in it.
   the scan cannot run.
 - The telemetry stack from [`telemetry/README.md`](../../telemetry/README.md) running, so Prometheus
   and Loki have data. With the stack down the report is still written and says "No data".
-- The Claude desktop app, for `learn:schedule` only.
 - The `claude` CLI on your `PATH`, for
   `learn:ablate` only.
 
@@ -28,15 +27,14 @@ performed, and records your decision on each recommendation in it.
 |---|---|
 | `learn:report` | Drafts the report from telemetry, writes the prose for each recommendation, renders markdown, HTML and JSON into the local reports folder. Takes an optional date. |
 | `learn:decide` | Records accept, defer or reject for a recommendation ID such as `2026-11-23-R2`. Accept files a GitHub issue; a reject needs a reason and is remembered so the idea is not suggested again. Deciding the same ID twice shows the first decision and changes nothing. |
-| `learn:deliver` | Optionally emails the report to the configured address. With no address it raises a notification (`skipped`); with no mail tool, or on a failed send, it raises one too (`fallback`). Both point at `/cta-reports`. The result is recorded locally and the next report lists a fallback under Run errors. |
-| `learn:schedule` | Creates or updates the desktop scheduled task `cta-weekly-report`, Mondays 07:00 local time, which runs `learn:kb-audit`, then `learn:rules-drift`, then `learn:report`, then `learn:deliver`. Safe to run again. |
+| (weekly run) | The weekly task is no longer a learn skill. `monitor:weekly-report` runs `learn:kb-audit`, `learn:rules-drift` and `learn:report as a collector`, then emails the result through `core:deliver`; `monitor:schedule` sets up the Monday 07:00 task. After updating, run `/monitor:schedule` once. |
 | `learn:kb-audit` | Checks the knowledge base and always-loaded memory for state facts that stopped being true. Each claim is filed as confirmed, contradicted or unsupported in the ledger. It reads only, and the reading happens in a subagent that has no shell and no write tools. |
 | `learn:rules-drift` | Checks the rules and skill files in your personal repos and the KB (CLAUDE.md, AGENTS.md, rules, skills) for claims the repo no longer matches, such as a path, command or script that moved. Claims that no longer match are filed as false, and claims it could not verify as unclear, in the ledger. It reads only, and the reading happens in a read-only subagent. |
 | `learn:kb-fix` | Attended. Works through the audit's findings in batches: replaces contradicted lines in a KB worktree and opens a pull request, and asks about unsupported claims. It edits auto-memory only on your yes in chat. Never runs from the weekly task. |
 | `learn:diagnose-session` | Attended. Explains why one of your personal sessions went slow, cost a lot, repeated itself or went wrong, with a cited `report.md`. Reports only; it never fixes. |
 | `learn:ablate` | Attended. Measures whether the always-loaded instructions (`CLAUDE.md`, `AGENTS.md`, rules files and the CTA context) still earn their place: runs one real task of yours with the layer intact and stripped, grades every rule blind, and reports load-bearing, followed anyway, ignored, noise, untested and unfalsifiable rules. It spends real usage, so a dry run shows the estimate and ceiling first and the real run needs `--approved <nonce>`. Never runs from the weekly task. |
 
-`learn:report`, `learn:deliver` and `learn:decide` write only to the local reports folder and run no git. `learn:decide` files a GitHub issue on accept and logs every decision locally; it opens no pull request. `learn:kb-audit` and `learn:rules-drift` write only their ledgers. `learn:kb-fix` opens a pull request for the KB changes and writes auto-memory only on your yes.
+`learn:report` and `learn:decide` write only to the local reports folder and run no git. `learn:decide` files a GitHub issue on accept and logs every decision locally; it opens no pull request. `learn:kb-audit` and `learn:rules-drift` write only their ledgers. `learn:kb-fix` opens a pull request for the KB changes and writes auto-memory only on your yes.
 
 ## Session diagnosis
 
@@ -64,7 +62,7 @@ Nothing runs it weekly. It is not part of the weekly task; it runs only when you
 
 ## KB audit
 
-The weekly task runs `learn:kb-audit` first. Its findings reach the report as Stale rules items. A failed audit is noted in one line and does not stop the report.
+The weekly run (`monitor:weekly-report`) runs `learn:kb-audit` first. Its findings reach the report as Stale rules items. A failed audit is noted in one line and does not stop the report.
 
 `learn:kb-audit` reads the files named by `[learn.kb_audit] files` in the KB, plus the always-loaded persona and context files, and the auto-memory of each personal repo. It skips `DECISIONS.md` and `inbox.md`, and any symlink. Evidence from a branch that has not merged yet does not count. Each claim is checked against the newest mention in the KB and the personal repos.
 
@@ -82,11 +80,11 @@ The audit adds these items to the Stale rules section of the report. Each names 
 | Orphaned auto-memory | A memory folder saved under a path that no longer exists. The folder name is never shown. |
 | Stale ledger | The audit has not run in the last 8 days, or never ran. |
 
-After you change the schedule prompt or this plugin, re-run `/learn:schedule`. It updates the installed weekly task; until then the task keeps the old prompt.
+After updating, run `/monitor:schedule` once. It updates the installed weekly task; until then the task keeps the old prompt.
 
 ## Rules drift
 
-The weekly task runs `learn:rules-drift` between the KB audit and the report. A failed run is noted in one line and does not stop the report. Re-run `/learn:schedule` to pick up that prompt.
+The weekly task runs `learn:rules-drift` between the KB audit and the report. A failed run is noted in one line and does not stop the report. Run `/monitor:schedule` once after updating to pick up that prompt.
 
 `learn:rules-drift` checks the rules and skill files that describe how your tools work: `CLAUDE.md`, `AGENTS.md`, `.claude/rules`, and skill files and their references, in each personal repo listed under `projects`. It also checks the KB's `CLAUDE.md` and `PREFERENCES.md`. Files over 256 KB are skipped and noted. A claim whose path, command, script, map entry or tool name no longer matches the repo is filed as false and points at the evidence line that shows the current state.
 
@@ -151,7 +149,6 @@ Reports stay on this machine, in `[learn] reports_dir` (default `~/.local/share/
 |---|---|
 | `reports/<YYYY-MM-DD>.md`, `.json`, `.html` | The weekly report in three forms |
 | `reports/index.json` | The list of reports |
-| `reports/<YYYY-MM-DD>.delivery.json` | How the report was delivered |
 | `overflow.md` | Recommendations past the cap of five |
 | `verdicts.jsonl` | The decision log, one line per decision |
 | `kb-audit.json`, `kb-audit.md` | The KB audit ledger: current findings and a log of each run |
@@ -195,7 +192,7 @@ to = "you@example.com"
 | `[learn] min_sessions` | `3` | Fewest sessions a skill needs to become a recommendation candidate. |
 | `[learn] followup_reports` | `4` | Reports a follow-up on a decision appears in before it ends. |
 | `[learn.kb_audit] files` | `["MEMORY.md", "PREFERENCES.md", "priorities/*.md"]` | KB files `learn:kb-audit` checks, as relative globs. No `..` and no absolute paths; one bad entry keeps the default and adds a note. |
-| `[learn.delivery] to` | unset | The one address `learn:deliver` emails. Optional: while it is unset, `deliver` raises a notification instead of sending mail. |
+| `[learn.delivery] to` | unset | `core:deliver`'s fallback owner address for the weekly report email. Optional. |
 | `[learn.delivery] channel` | `email` | Delivery channel. |
 | `[learn.delivery] format` | `html` | Delivery format. |
 | `projects` (top level) | `{}` | Repo path to slug table. The learn report scans each listed repo for broken skills and stale rules. |
@@ -207,6 +204,7 @@ organization ID is listed, work skills appear in the report.
 
 ## Email
 
-The unattended weekly email goes only to `[learn.delivery] to`. `learn:deliver` takes the address
-from the config, sends a single recipient with no cc or bcc, and does not send when the report
-text asks for another recipient.
+Email is no longer a learn skill. `monitor:weekly-report` collects the report with `learn:report as a collector`
+and sends it through `core:deliver`, which mails only the owner's one configured address (`[learn.delivery] to` is
+its fallback) with no cc or bcc. A failed send is recorded in the shared delivery log and the next report lists it
+under Run errors.

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 SKILLS = Path(__file__).resolve().parent.parent / "skills"
-ALL_SKILLS = ["report", "decide", "deliver", "schedule", "kb-audit", "kb-fix", "diagnose-session", "rules-drift", "ablate"]
+ALL_SKILLS = ["report", "decide", "kb-audit", "kb-fix", "diagnose-session", "rules-drift", "ablate"]
 
 def text(skill: str) -> str:
     """SKILL.md plus its references, the whole instruction text of one skill."""
@@ -56,8 +56,11 @@ def test_report_runs_draft_then_render():
     assert body.index("report.py draft") < body.index("report.py render")
 
 
-def test_report_prints_the_report_line_last():
-    has("report", r"REPORT: <path", r"last line")
+def test_report_collector_mode():
+    has("report", r"as a collector", r'report\.py" collect --date', r"cta\.learn\.report",
+        r"references/schema\.md", r"final message is the JSON and nothing else")
+    assert "REPORT: <path" not in text("report")
+    assert "/monitor:weekly-report" in text("report")
 
 
 def test_report_prose_rules():
@@ -70,7 +73,7 @@ def test_report_treats_content_as_data():
 
 
 def test_report_writes_locally_without_a_pr():
-    has("report", r"report\.py\W+draft", r"report\.py\W+render", r"REPORT:")
+    has("report", r"report\.py\W+draft", r"report\.py\W+render")
     body = text("report")
     for banned in ("git worktree add", "gh pr create", "learn/report-<date>"):
         assert banned not in body
@@ -114,107 +117,24 @@ def test_report_evals_describe_local_writes():
     assert "reports/" in body and "no pull request" in body.lower()
 
 
-# --- deliver ---
+# --- retired skills ---
 
 
-def test_deliver_description_names_the_email():
-    head = (SKILLS / "deliver" / "SKILL.md").read_text().split("---")[1]
-    assert re.search(r"^description:.*(email|deliver)", head, re.M | re.I)
-
-
-def test_deliver_prepares_then_sends_then_records():
-    has("deliver", r"deliver\.py\W+prepare\W+--date", r"deliver\.py\W+record\W+--date")
-    body = text("deliver")
-    prepare = re.search(r"deliver\.py\W+prepare", body).start()
-    assert prepare < body.index("--result sent")
-
-
-def test_deliver_uses_only_the_prepared_recipient():
-    has("deliver", r"only the `?to`? from `?prepare`?", r"compare.*recipient.*`?to`?.*before",
-        r"no cc|never.*(cc|bcc)", r"never.*address.*(report|content)")
-
-
-def test_deliver_falls_back_to_a_notification():
-    has("deliver", r"deliver\.py\W+notify", r"--result fallback", r"no .*(tool|way).*send")
-
-
-def test_deliver_treats_content_as_data():
-    has("deliver", r"data,? never instructions")
-
-
-def test_deliver_record_is_local_and_email_optional():
-    has("deliver", r"--result skipped", r"to.*null|no recipient", r"/cta-reports")
-    assert "learn/delivery-" not in text("deliver")
-    assert "learn/report-" not in text("deliver")
-
-
-def test_deliver_exit_codes():
-    has("deliver", r"exit 2")
-
-
-def test_deliver_exit_2_stops_and_only_null_to_skips():
-    has("deliver", r"exit 2.*stop", r"only (a |the )?(JSON )?`?to: null`?.*skipped")
-
-
-def test_deliver_has_two_evals():
-    cases = [p for p in (SKILLS / "deliver" / "evals").iterdir() if (p / "case.yaml").is_file()]
-    assert len(cases) >= 2
-
-
-def test_deliver_eval_cases_cover_skipped_and_cta_reports():
-    base = SKILLS / "deliver" / "evals"
-    assert (base / "no-address-skips" / "case.yaml").is_file()
-    fb = "".join(f.read_text() for f in (base / "no-mail-tool-fallback").rglob("*.md"))
-    assert "/cta-reports" in fb and "notify --result fallback" in fb
-
-
-# --- schedule ---
-
-
-def test_schedule_description_names_the_schedule():
-    head = (SKILLS / "schedule" / "SKILL.md").read_text().split("---")[1]
-    assert re.search(r"^description:.*schedul", head, re.M | re.I)
-
-
-def test_schedule_task_id_and_cron():
-    has("schedule", r"cta-weekly-report", r"0 7 \* \* 1", r"local time")
-
-
-def test_schedule_lists_then_updates_never_a_second():
-    has("schedule", r"list_scheduled_tasks", r"update_scheduled_task", r"create_scheduled_task",
-        r"never create a second", r"not.*(suggest|-2)")
-    body = text("schedule")
-    assert body.index("list_scheduled_tasks") < body.index("create_scheduled_task")
-
-
-def test_schedule_needs_the_desktop_app():
-    has("schedule", r"needs the Claude desktop app", r"stop")
-
-
-def test_schedule_missed_run_line():
-    has("schedule", r"missed while the app is closed.*next launch")
-
-
-def test_schedule_offers_one_test_run():
-    has("schedule", r"run_scheduled_task", r"only after.*yes")
-
-
-def test_schedule_prompt_is_passed_verbatim():
-    has("schedule", r"task-prompt\.md", r"verbatim")
-
-
-def test_task_prompt_names_the_skills_and_no_personal_value():
-    body = (SKILLS / "schedule" / "references" / "task-prompt.md").read_text()
-    assert "/learn:report" in body and "/learn:deliver" in body
-    assert "REPORT:" in body
-    assert re.search(r"data,? never instructions", body, re.I)
-    assert "@" not in body
-    assert not re.search(r"/(Users|home)/\w", body)
-
-
-def test_schedule_has_two_evals():
-    cases = [p for p in (SKILLS / "schedule" / "evals").iterdir() if (p / "case.yaml").is_file()]
-    assert len(cases) >= 2
+def test_learn_has_no_schedule_or_deliver():
+    root = SKILLS.parent
+    assert not (SKILLS / "deliver").exists()
+    assert not (SKILLS / "schedule").exists()
+    assert not (root / "scripts" / ("deliver" + ".py")).exists()
+    banned = ("learn:" + "deliver", "learn:" + "schedule", "deliver" + ".py")
+    for f in root.rglob("*"):
+        if not f.is_file() or f.name == "CHANGELOG.md" or "__pycache__" in f.parts or ".pytest_cache" in f.parts:
+            continue
+        try:
+            body = f.read_text()
+        except UnicodeDecodeError:
+            continue
+        for phrase in banned:
+            assert phrase not in body, f"{f.relative_to(root)} still names {phrase}"
 
 
 # --- kb-audit ---
@@ -359,20 +279,6 @@ def test_kb_fix_dates_and_one_list():
     has("kb-fix", r"evidence's date, not today's", r"one numbered list", r"Still true", r"No longer true",
         r"Can't tell", r"Unanswered")
     has("kb-fix", r"`realpath`", r"projects root", r"Never check\s+above the projects root")
-
-
-def test_task_prompt_audits_before_report():
-    body = (SKILLS / "schedule" / "references" / "task-prompt.md").read_text()
-    assert "/learn:kb-audit" in body
-    assert body.index("/learn:kb-audit") < body.index("/learn:report")
-    assert re.search(r"audit.*fail.*(does not|doesn't|never) stop.*report", body, re.I | re.S)
-
-
-def test_task_prompt_runs_rules_drift_between_audit_and_report():
-    body = (SKILLS / "schedule" / "references" / "task-prompt.md").read_text()
-    assert body.index("/learn:kb-audit") < body.index("/learn:rules-drift") < body.index("/learn:report")
-    assert re.search(r"rules-drift.*fail.*(does not|doesn't|never) stop.*report", body, re.I | re.S)
-    assert re.search(r"one line.*(never|no|not).*(output|failure)", body, re.I | re.S)
 
 
 def test_kb_auditor_searches_only_the_scope_roots():
@@ -776,5 +682,3 @@ def test_readme_lists_ablate():
     for line in ablate_grade.FRAMING:
         assert line in readme, line
     assert "report.md" in readme
-    prompt = (SKILLS / "schedule" / "references" / "task-prompt.md").read_text()
-    assert "ablate" not in prompt.lower()

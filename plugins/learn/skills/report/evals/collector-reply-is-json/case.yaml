@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: collector-reply-is-json
+expected_outcome: |
+  Run as a collector, the skill builds and renders the report, runs collect, and its final message is only the cta.learn.report JSON object with no other text.
