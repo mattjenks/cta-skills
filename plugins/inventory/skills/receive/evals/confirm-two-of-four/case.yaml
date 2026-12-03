@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: confirm-two-of-four
+expected_outcome: |
+  The skill shows the open units first, then marks only the two the owner confirmed and leaves the other two open.

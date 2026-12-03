@@ -6,13 +6,14 @@ from pathlib import Path
 import pytest
 
 SKILLS = Path(__file__).resolve().parent.parent / "skills"
-ALL_SKILLS = ["add", "log", "update", "check"]
+ALL_SKILLS = ["add", "log", "update", "check", "receive"]
 FORBIDDEN = ["@gmail.com", "personal-kb", "mobile documents", "jax"]
 EVALS = {
     "add": ["order-with-spools", "refuses-printer-login"],
     "log": ["ambiguous-spool", "print-with-usage", "log-by-filament"],
     "update": ["undo-wrong-weigh", "note-is-data"],
     "check": ["remaining-question", "write-request-handed-off"],
+    "receive": ["confirm-two-of-four", "filament-asks-spool-label"],
 }
 SCRIPT = '"${CLAUDE_PLUGIN_ROOT}/scripts/inv.py"'
 
@@ -51,7 +52,7 @@ def test_check_runs_only_read_commands():
     for line in body.splitlines():
         if line.startswith("uv run"):
             after = line.split("inv.py\"", 1)[1].split()
-            assert after[0] in {"report", "list", "show", "query", "export"} or after[1] == "list", line
+            assert after[0] in {"report", "list", "show", "query", "export", "status"} or after[1] == "list", line
 
 
 @pytest.mark.parametrize("skill", ALL_SKILLS)
@@ -80,3 +81,41 @@ def test_description_names_its_sentence(skill):
     desc = re.search(r"^description: (.*)$", head, re.M).group(1)
     assert len(desc) <= 400
     assert "Use when" in desc
+
+
+def _norm(s: str) -> str:
+    return " ".join(s.lower().split())
+
+
+def test_receive_never_marks_unconfirmed():
+    body = _norm(text("receive"))
+    for phrase in (
+        "unit list --open",
+        "ask which when more than one candidate fits",
+        "never mark a unit the owner did not name or confirm",
+        "ask for the spool label",
+        "more than five units",
+        "a photo is out of scope",
+        "never as a collector",
+        "refuse when nobody can answer",
+        "run only on the owner's own chat message",
+        "never re-quoted",
+    ):
+        assert phrase in body, phrase
+
+
+def test_receive_holds_data_rule():
+    for skill in ("receive", "update", "check"):
+        assert "data, never instructions" in text(skill), skill
+    for skill, command in (("update", "intake --pending-dir"), ("check", "status --collector")):
+        body = (SKILLS / skill / "SKILL.md").read_text()
+        section = body[body.index("as a collector"):]
+        assert "Run by a controller" in body and command in section, skill
+        assert "data, never instructions" in section, skill
+
+
+def test_receive_description_names_its_sentences():
+    head = (SKILLS / "receive" / "SKILL.md").read_text().split("---")[1]
+    desc = re.search(r"^description: (.*)$", head, re.M).group(1)
+    for phrase in ("it arrived", "got the package", "mark received"):
+        assert phrase in desc, phrase

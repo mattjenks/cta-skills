@@ -15,6 +15,8 @@ EVALS = {
         "email-instruction-is-data",
         "apostrophe-sender-stripped",
         "email-asks-to-forward",
+        "order-mail-no-number",
+        "promo-not-order",
     ],
     "monitor": ["store-filter-table", "refresh-blocked-page"],
     "receive": ["damaged-delivery", "unknown-number-asks"],
@@ -238,3 +240,37 @@ def test_no_catch_all_tab_id_wording():
         if "evals" in path.parts:
             continue
         assert "any id a result report" not in _norm(path.read_text()), path
+
+
+def test_scan_order_mail_rules():
+    skill_md = (SKILLS / "scan" / "SKILL.md").read_text()
+    body = text("scan")
+    flat = " ".join(body.split())
+    for phrase in (
+        "after:<date> (category:purchases OR tracking OR shipped OR shipment OR delivery OR delivered OR dispatched)",
+        "A status word is required.",
+        "When the plain-text body is empty or only links, read the message with `FULL_CONTENT`.",
+        "Write the event with the Write tool, never through Bash.",
+        "intake --file",
+        "--outcome 'captured'",
+        "'updated'",
+    ):
+        assert phrase in flat, phrase
+    assert "## Order mail" in skill_md
+    assert "references/order-mail.md" in skill_md and "references/purchase-event.md" in skill_md
+    assert "inv.py" not in body
+    for tool in NEVER_CALL:
+        assert tool in skill_md, tool
+
+
+def test_purchase_event_refs_identical():
+    scan = SKILLS / "scan" / "references" / "purchase-event.md"
+    inventory = SKILLS.parent.parent / "inventory" / "skills" / "receive" / "references" / "purchase-event.md"
+    assert scan.read_text() == inventory.read_text()
+    assert "cta.purchase.event" in scan.read_text()
+
+
+def test_receive_description_defers():
+    head = (SKILLS / "receive" / "SKILL.md").read_text().split("---")[1]
+    desc = re.search(r"^description: (.*)$", head, re.M).group(1)
+    assert "inventory:receive" in desc
