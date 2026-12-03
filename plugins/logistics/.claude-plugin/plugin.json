@@ -1,7 +1,7 @@
 {
   "name": "logistics",
   "displayName": "CTA Logistics",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Chief Technology Assistant logistics: a local database for shipments, tracking events and shipping quotes, kept outside git.",
   "author": {
     "name": "Matt Jenks",

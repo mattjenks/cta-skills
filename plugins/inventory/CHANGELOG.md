@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.3.0](https://github.com/mattjenks/cta-skills/compare/inventory-v0.2.0...inventory-v0.3.0) (2026-12-03)
+
+
+### Features
+
+* **inventory:** intake adds and matches orders from purchase events ([8d3a140](https://github.com/mattjenks/cta-skills/commit/8d3a1406b723fffcb5a31188f35867c88f80f72b))
+* **inventory:** status report and digest collector ([b6b5935](https://github.com/mattjenks/cta-skills/commit/b6b593577269db223f7ea9a2b6f4d1d7ff8c0428))
+* **inventory:** unit lifecycle and owner receipt commands ([49aaf6c](https://github.com/mattjenks/cta-skills/commit/49aaf6ce27a0bf96f6e6e84bdb744fa76b232ed9))
+* **inventory:** units, unit events and backfill ([a53d69f](https://github.com/mattjenks/cta-skills/commit/a53d69ff9f765a8dc0ec1023f2bea173e3f6e419))
+* **logistics,inventory:** order-mail capture and receipt skills ([a9ef39e](https://github.com/mattjenks/cta-skills/commit/a9ef39e59f487e6bfacbb47c1e12909a54b6d727))
+* **logistics,inventory:** purchase event schema and validator ([effb34c](https://github.com/mattjenks/cta-skills/commit/effb34cd50eb1a5d693b7235acf8ea6b3228e92f))
+* purchase lifecycle from order mail to owner receipt ([66c2999](https://github.com/mattjenks/cta-skills/commit/66c299916480b1e25c40008200a768c9491fe011))
+
+
+### Bug Fixes
+
+* **inventory:** 004 duplicate guard parses on SQLite before 3.47 ([ab9042a](https://github.com/mattjenks/cta-skills/commit/ab9042a477ee2b13b568b45812c0b6c0aeecac19))
+* **inventory:** cap event money at nine digits and isolate failures per pending file ([838511f](https://github.com/mattjenks/cta-skills/commit/838511f3c83d3cb684368d5c06a747c9fee0f9a8))
+* **inventory:** email ORDERED never follows PROCESSING ([c7325f4](https://github.com/mattjenks/cta-skills/commit/c7325f4ec8307633c64f04aa13578ed69929e155))
+* **inventory:** email status never reverts a received unit; owner can re-confirm after DAMAGED ([9befcfd](https://github.com/mattjenks/cta-skills/commit/9befcfd8be93b805e360eb8d146f7661ab0c7510))
+* **inventory:** hand-added order lines create one unit per piece ([7eec9b0](https://github.com/mattjenks/cta-skills/commit/7eec9b0fa025a5dec748e90e9da622cac19ab85b))
+* **inventory:** intake links inbound only and refuses lossy resolve ([f3005d1](https://github.com/mattjenks/cta-skills/commit/f3005d1b2e843673788eff39517f37a187beb8e6))
+* **inventory:** intake resolve accepts the pending row uid ([aa69a33](https://github.com/mattjenks/cta-skills/commit/aa69a3324e2bafc6ea00b9d4e9624fdc59551271))
+* **inventory:** isolate test data dirs and surface skipped reports ([8998f90](https://github.com/mattjenks/cta-skills/commit/8998f90b5f3cb53171f47c22e14cec78fa8919f9))
+* **inventory:** kindless carrier exceptions show as DELAYED; shipment events clear stale exception kind ([7771345](https://github.com/mattjenks/cta-skills/commit/777134539b23cea7f5cd3dfb7b18a010542e4067))
+* **inventory:** no shipment link or pending row for an unshipped order status ([c54d6fb](https://github.com/mattjenks/cta-skills/commit/c54d6fb316224242886e29dcca3f9432bbb5e357))
+* **inventory:** order-line spools link to their units; receive no longer doubles a spool ([a8e0cf9](https://github.com/mattjenks/cta-skills/commit/a8e0cf9bc1efe1b5e01d2e87c7cb835823b65b0c))
+* **inventory:** status flags an unreadable logistics db ([3a59919](https://github.com/mattjenks/cta-skills/commit/3a59919df4a3c57ff4034ce5379e992d2fd113ac))
+* **logistics,inventory:** annotate load_event path ([5a884a9](https://github.com/mattjenks/cta-skills/commit/5a884a93ab478879dd891b4d537910cd880a6bb8))
+* **logistics:** events-dir command tells scan where to write event files ([a88d56a](https://github.com/mattjenks/cta-skills/commit/a88d56a93d280e0a96e6bdc0f727977ae12734a9))
+
 ## [0.2.0](https://github.com/mattjenks/cta-skills/compare/inventory-v0.1.0...inventory-v0.2.0) (2026-12-01)
 
 
