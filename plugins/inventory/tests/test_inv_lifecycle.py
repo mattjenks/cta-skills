@@ -113,6 +113,15 @@ def test_received_sticky_over_later_delivered(db, logi):
     assert (got["status"], got["delivered_at"]) == ("RECEIVED", "2026-11-23T08:00:00")
 
 
+def test_sticky_tie_ignores_inbound_at_same_time(db, logi):
+    _order(db)
+    uid = logi.add(status="delivered", delivered_at="2026-11-22T08:00:00", last_event_at="2026-11-22T08:00:00")
+    _link(db, _units(db)[0]["id"], uid)
+    _event(db, _units(db)[0]["id"], "RECEIVED", "2026-11-22T08:00:00")
+    got = _status(db)
+    assert (got["status"], got["source"]) == ("RECEIVED", "event")
+
+
 def test_return_shipment_makes_returning_then_returned(db, logi):
     _order(db)
     unit = _units(db)[0]
@@ -260,6 +269,9 @@ def test_unit_report_damaged(db, events_dir, capsys):
     event = purchase_event.load_event(next(events_dir.glob("*.json")))
     assert event["kind"] == "report" and event["status"] == "DAMAGED"
     assert run(capsys, "unit", "report", f"{label}:1:2", "--status", "RECEIVED")[0] == 2
+    code, out, _ = run(capsys, "unit", "report", f"{label}:1:2", "--status", "DAMAGED", "--detail", "again")
+    assert code == 0 and out["skipped"] == [out["skipped"][0].split(":")[0] + ": same status"]
+    assert db.execute("SELECT count(*) FROM unit_event WHERE status='DAMAGED'").fetchone()[0] == 1
 
 
 def test_unit_link_return_then_returning(db, events_dir, capsys, logi):

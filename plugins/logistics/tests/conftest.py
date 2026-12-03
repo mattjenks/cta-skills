@@ -13,4 +13,5 @@ def _isolated_logistics(tmp_path, monkeypatch):
     """Every test gets its own logistics and inventory folders and no config file."""
     monkeypatch.setenv("CTA_LOGISTICS_DIR", str(tmp_path / "logistics"))
     monkeypatch.setenv("CTA_INVENTORY_DIR", str(tmp_path / "inventory"))
+    monkeypatch.setenv("CTA_PURCHASES_DIR", str(tmp_path / "purchases-events"))
     monkeypatch.setenv("CTA_CONFIG", str(tmp_path / "missing-config.toml"))

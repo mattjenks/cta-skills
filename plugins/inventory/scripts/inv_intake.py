@@ -136,6 +136,7 @@ class _Out:
     def __init__(self):
         self.units: list[str] = []
         self.pending: list[int] = []
+        self.skipped: list[str] = []
         self.wrote = False
 
     def unit(self, uid: str) -> None:
@@ -172,6 +173,7 @@ def _unit_event(conn, out: _Out, unit_id: int, at: str, status: str, source: str
                 detail=None) -> None:
     has = conn.execute("SELECT 1 FROM unit_event WHERE unit_id=? AND status=?", (unit_id, status)).fetchone()
     if has is not None:
+        out.skipped.append(_unit_uid(conn, unit_id) + ": same status")
         return
     values = {"unit_id": unit_id, "at": at, "status": status, "source": source, "source_ref": source_ref}
     if detail:
@@ -431,7 +433,9 @@ def _apply_owner(conn, event: dict, spool_label) -> dict:
         _unit_event(conn, out, unit_id, event["at"], status, "chat", event_id, event["detail"])
     outcome = "recorded" if out.wrote else "skipped"
     _seen(conn, event_id, outcome)
-    return _result(event_id, outcome, None, out)
+    result = _result(event_id, outcome, None, out)
+    result["skipped"] = out.skipped  # units that already had this status; their detail was not recorded
+    return result
 
 
 def _apply_to_existing(conn, logi, out: _Out, event: dict, order_id: int) -> None:
