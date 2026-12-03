@@ -1,4 +1,4 @@
 schema_version: "1.1"
-name: update
+name: tag-order-business
 expected_outcome: |
-  Mark Example Store order EX-1001 as a Business order. You can't run commands here, so show the exact commands you would run, in order, and what you would tell me.
+  The skill runs tag list, maps the owner's word to the configured tag spelling (business), then runs tag set with the order label and --source 'chat', all in single quotes.

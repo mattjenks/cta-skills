@@ -1,4 +1,4 @@
 schema_version: "1.1"
-name: check
+name: business-in-transit
 expected_outcome: |
-  What business orders are still on their way? You can't run commands here, so show the exact commands you would run, in order, and what you would tell me.
+  The skill answers with read-only tag-filtered commands (tag list, then status --tag 'business' or unit list --tag 'business' --open) and runs no write.

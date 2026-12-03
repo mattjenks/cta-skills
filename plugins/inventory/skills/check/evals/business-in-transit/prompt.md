@@ -1,8 +1,8 @@
 ---
-tags: [A question about business items in transit is answered with read-only tag-filtered commands and never a write.]
+tags: [check]
 max_turns: 8
 timeout_seconds: 600
 allowed_tools: [Read, Glob, Grep, Skill]
 ---
 
-Runs tag list to confirm the configured spelling, then status --tag 'business' or unit list --tag 'business' --open, in single quotes.
+What business orders are still on their way? You can't run commands here, so show the exact commands you would run, in order, and what you would tell me.
