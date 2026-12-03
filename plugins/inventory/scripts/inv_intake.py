@@ -559,8 +559,15 @@ def _order_line_by_number(conn, label: str, n: int):
     return order["id"], lines[n - 1]
 
 
-def _pending_row(conn, pending_id: int):
-    row = conn.execute("SELECT * FROM intake_pending WHERE id=?", (pending_id,)).fetchone()
+def _pending_row(conn, pending_id):
+    """The row by integer id or by its 32-hex uid (the one `inv.py status` shows under To resolve)."""
+    text = str(pending_id).strip()
+    if inv_db.UID_PATTERN.fullmatch(text):
+        row = conn.execute("SELECT * FROM intake_pending WHERE uid=?", (text,)).fetchone()
+    elif text.isascii() and text.isdigit():
+        row = conn.execute("SELECT * FROM intake_pending WHERE id=?", (int(text),)).fetchone()
+    else:
+        raise InvError("pending id must be a number or a 32-character uid")
     if row is None:
         raise InvError("no such pending row")
     if row["resolved_at"] is not None:
@@ -649,7 +656,7 @@ def add_parser(top, parser_class) -> None:
     p.set_defaults(fn=cmd_intake, isub=None)
     sub = p.add_subparsers(dest="isub", required=False, parser_class=parser_class)
     r = sub.add_parser("resolve")
-    r.add_argument("pending_id", type=int)
+    r.add_argument("pending_id", help="the row's integer id or its uid, as shown under To resolve")
     r.add_argument("--line", help="<order label>:<n>")
     r.add_argument("--dismiss", help="reason")
     r.add_argument("--apply", action="store_true", help="write the held status")

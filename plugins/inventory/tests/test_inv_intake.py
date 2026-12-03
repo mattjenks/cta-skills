@@ -282,6 +282,24 @@ def test_resolve_links_line(db, tmp_path, logi, capsys):
     assert code == 2
 
 
+def test_resolve_accepts_the_row_uid(db, tmp_path, logi, capsys):
+    ship = _ambiguous_setup(db, tmp_path, logi)
+    uid = db.execute("SELECT uid FROM intake_pending").fetchone()[0]
+    db.commit()
+    code, out, err = run(capsys, "intake", "resolve", uid, "--line", "example-store-EX-1001:1")
+    assert code == 0, err
+    assert out["linked"] == 1
+    fresh = inv_db.connect()
+    assert [r["shipment_uid"] for r in _links(fresh)] == [ship]
+    assert fresh.execute("SELECT resolved_at FROM intake_pending").fetchone()[0] is not None
+
+
+def test_resolve_unknown_id_or_uid_is_refused_without_echo(db, capsys):
+    for bad in ("9999", "0" * 32, "not-an-id"):
+        code, _, err = run(capsys, "intake", "resolve", bad, "--dismiss", "x")
+        assert code == 2 and bad not in err
+
+
 def _existing_with_held(db, tmp_path, **over):
     intake(db, tmp_path, _event(lines=[{"name": "Widget, blue", "qty": 2}, {"name": "Gadget", "qty": 1}]))
     values = {"kind": "status", "id": "email:box:2", "lines": None, "totals": None, **over}
