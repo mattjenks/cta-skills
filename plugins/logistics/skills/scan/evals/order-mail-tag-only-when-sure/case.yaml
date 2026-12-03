@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: order-mail-tag-only-when-sure
+expected_outcome: |
+  Order mail gets tags only from the events-dir tag list and only when the mail makes one plain; otherwise the event has no tags.

@@ -43,7 +43,7 @@ null. An unknown key, at any depth, is rejected. The file is at most 256 KiB.
 |---|---|
 | `schema`, `version` | Exactly `cta.purchase.event` and `1`. |
 | `id` | `<channel>:<mailbox or chat>:<source ref>`, letters, digits, `.`, `_`, `-`. It must start with the `channel` value. Unique: an id already processed is never applied twice. |
-| `channel` | `email` or `chat`. |
+| `channel` | `email`, `chat` or `photo`. `photo` is only for the owner's `confirm` and an in-store `receipt` (`in_store` true); a reader of mail never uses it. |
 | `source_ref`, `mailbox` | Text: the message id and the mailbox label. |
 | `at` | Local ISO 8601 time, `YYYY-MM-DDTHH:MM:SS`. For mail, the message's received time. More than a day in the future is refused. |
 | `kind` | `order`, `status`, `receipt`, `confirm` or `report` (below). |
@@ -56,10 +56,13 @@ null. An unknown key, at any depth, is rejected. The file is at most 256 KiB.
 | `lines` | A list of `{name, qty, unit_price, sku}`. `name` is required; `qty` is a whole number from 1 to 999 (default 1). |
 | `totals` | `{subtotal, tax, shipping, discount, total}`, each a money string or null. |
 | `shipment` | `{carrier, tracking_number, package_index, package_count, eta, items}`. `items` is a list of `{name, qty}`; a null `qty` means all that remain. `eta` is an ISO date or time and may be in the future. |
+| `tags` | Optional, on the event (the order) and on each line: at most 8, each from the configured list (`logi.py events-dir` prints it as `tags`). Set one only when sure; otherwise leave it out. |
 | `units`, `detail` | Only on `confirm` and `report`, and only from the owner's own commands. A reader never writes them. |
 
 Money is `$18.99`, `~$18.99` (an estimate) or `$19`. Text fields are stripped of control characters and cut
 at 200 characters (`detail` at 500). A field that holds a URL is rejected, so never put a link in any field.
+A `photo` event keeps a short description only: a text field naming an image file is rejected, and no path to the
+image is ever written.
 
 ## Kinds
 
@@ -69,7 +72,9 @@ at 200 characters (`detail` at 500). A field that holds a URL is rejected, so ne
 - `confirm`: the owner confirming units arrived. Not an email kind.
 - `report`: the owner reporting an exception. Not an email kind.
 
-An email reader writes only `order`, `status` and `receipt`.
+An email reader writes only `order`, `status` and `receipt`. An in-store receipt photo is a `receipt` with channel
+`photo`, written by the owner's own skill (`inventory:receive`) into the photos folder its `receipt --where`
+prints, and applied with `receipt --file`; it sets `RECEIVED` directly.
 
 ## Lifecycle values
 

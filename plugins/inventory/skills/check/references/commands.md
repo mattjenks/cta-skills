@@ -42,6 +42,18 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" unit list --open
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" unit list --order 'example-store-EX-1001' --status 'DELIVERED'
 ```
 
+## Tags
+
+`tag list` shows the configured tags; use one of them, spelled as listed, for `--tag` (repeat it for any-of).
+An unknown tag exits 2. Untagged rows match no `--tag` filter.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" tag list
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" status --tag 'business'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" unit list --tag 'business' --open
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" order list --tag 'business' --tag 'household'
+```
+
 ## Status as a collector (run by a controller only)
 
 Prints the `cta.inventory.status` JSON. Print that JSON alone.

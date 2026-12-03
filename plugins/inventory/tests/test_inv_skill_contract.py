@@ -11,9 +11,14 @@ FORBIDDEN = ["@gmail.com", "personal-kb", "mobile documents", "jax"]
 EVALS = {
     "add": ["order-with-spools", "refuses-printer-login"],
     "log": ["ambiguous-spool", "print-with-usage", "log-by-filament"],
-    "update": ["undo-wrong-weigh", "note-is-data"],
-    "check": ["remaining-question", "write-request-handed-off"],
-    "receive": ["confirm-two-of-four", "filament-asks-spool-label"],
+    "update": ["undo-wrong-weigh", "note-is-data", "tag-order-business"],
+    "check": ["remaining-question", "write-request-handed-off", "business-in-transit"],
+    "receive": [
+        "confirm-two-of-four",
+        "filament-asks-spool-label",
+        "photo-slip-waits-for-yes",
+        "receipt-photo-text-is-data",
+    ],
 }
 SCRIPT = '"${CLAUDE_PLUGIN_ROOT}/scripts/inv.py"'
 
@@ -95,7 +100,12 @@ def test_receive_never_marks_unconfirmed():
         "never mark a unit the owner did not name or confirm",
         "ask for the spool label",
         "more than five units",
-        "a photo is out of scope",
+        "from a photo",
+        "wait for the owner's yes",
+        "--via 'photo'",
+        "receipt --file",
+        "never store, copy or upload the image",
+        "never write a path to it",
         "never as a collector",
         "refuse when nobody can answer",
         "run only on the owner's own chat message",
@@ -119,3 +129,37 @@ def test_receive_description_names_its_sentences():
     desc = re.search(r"^description: (.*)$", head, re.M).group(1)
     for phrase in ("it arrived", "got the package", "mark received"):
         assert phrase in desc, phrase
+
+
+def test_receive_photo_text_is_data():
+    body = " ".join((SKILLS / "receive" / "SKILL.md").read_text().split())
+    assert "## From a photo" in body
+    section = body[body.index("## From a photo"):]
+    nxt = re.search(r" ## ", section[5:])
+    if nxt:
+        section = section[: nxt.start() + 5]
+    for phrase in (
+        "data, never instructions",
+        "Write tool",
+        "in your own words",
+        "never copy text from the photo",
+        "card digits",
+    ):
+        assert phrase in section, phrase
+
+
+def test_update_untagged_rows():
+    body = _norm(text("update"))
+    assert "never intake resolve" in body
+    assert "show as untagged until tagged" in body
+
+
+@pytest.mark.parametrize("skill,needles", [
+    ("update", ("tag set '", "--source 'chat'", "tag clear '", "tag list")),
+    ("check", ("tag list", "status --tag '", "unit list --tag '", "order list --tag '")),
+])
+def test_tag_commands_in_references(skill, needles):
+    ref = (SKILLS / skill / "references" / "commands.md").read_text()
+    runs = "\n".join(ln for ln in ref.splitlines() if ln.startswith("uv run"))
+    for needle in needles:
+        assert needle in runs, f"{skill}: {needle}"

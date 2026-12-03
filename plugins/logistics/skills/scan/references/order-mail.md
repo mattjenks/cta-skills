@@ -62,6 +62,13 @@ Take only what the message states.
 Never copy a link, a password, a payment detail, a one-time code or a delivery PIN into a field. A field
 holding a URL is rejected.
 
+### Tags
+
+`tags` on an order or a line are optional. Take them only from the `tags` list that `logi.py events-dir` prints,
+and only when sure the mail shows it (a store or an item that plainly means one tag). When unsure, leave `tags`
+out; the owner tags it later. Never invent a tag, and never use a word the mail suggests that is not in that
+list. The channel `photo` is never a reader's.
+
 ## 4. When the body is empty
 
 Many stores send an HTML body with an empty plain text part, or one holding only "view as web page" links. Read
