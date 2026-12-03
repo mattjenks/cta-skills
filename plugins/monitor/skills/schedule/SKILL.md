@@ -49,7 +49,7 @@ leave it and say so.
 
 ## 6. Tell the owner
 
-One short message: each task ID, its schedule (local time), whether it was created or updated, its permission mode,
+One short message: each of the three task IDs (`cta-digest-am`, `cta-digest-pm`, `cta-weekly-report`), its schedule (local time), whether it was created or updated, its permission mode,
 and that a run missed while the app is closed happens at next launch.
 
 ## 7. Offer one test run

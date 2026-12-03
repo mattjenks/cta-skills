@@ -2,7 +2,7 @@
 
 Watches the GitHub repos you list and reports releases that are new since the last check, and builds the CTA digest
 (packages, new releases and problems) twice a day, and runs the weekly learn report every Monday. The collectors read data only and never send, notify or schedule
-anything; `monitor:digest` sends only through `core:deliver`, to the owner address.
+anything; `monitor:digest` and `monitor:weekly-report` send only through `core:deliver`, to the owner address.
 
 ## Install
 
