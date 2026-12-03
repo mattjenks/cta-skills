@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.3.0...monitor-v0.4.0) (2026-12-03)
+
+
+### Features
+
+* **inventory:** tag new orders at intake and list untagged lines ([6a71236](https://github.com/mattjenks/cta-skills/commit/6a712368b8d91c6c23c87d8bbb94d35796f25862))
+
 ## [0.3.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.2.0...monitor-v0.3.0) (2026-12-03)
 
 

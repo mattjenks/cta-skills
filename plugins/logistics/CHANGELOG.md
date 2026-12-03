@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/mattjenks/cta-skills/compare/logistics-v1.2.0...logistics-v1.3.0) (2026-12-03)
+
+
+### Features
+
+* **logistics,inventory:** tags and photo channel in the purchase event ([2534592](https://github.com/mattjenks/cta-skills/commit/253459299a912eba1cdd66680067e44243a30788))
+
 ## [1.2.0](https://github.com/mattjenks/cta-skills/compare/logistics-v1.1.0...logistics-v1.2.0) (2026-12-03)
 
 
