@@ -229,3 +229,18 @@ def test_collector_unreadable_logistics_db(db, tmp_path, monkeypatch, capsys):
     assert out["logistics"] is False and out["ok"] is True
     assert out["errors"] and "unreadable" in out["errors"][0]
     assert len(out["ordered"]) == 1
+
+
+def test_kindless_exception_maps_to_delayed():
+    from inv_lifecycle import mapped_status
+    for kind in (None, "mystery"):
+        assert mapped_status({"status": "exception", "exception_kind": kind}) == "DELAYED"
+    assert mapped_status({"status": "exception", "exception_kind": "lost"}) == "LOST"
+
+
+def test_kindless_exception_lands_in_exceptions(db, logi, capsys):
+    _order(db)
+    _link(db, _units(db)[0]["id"], logi.add(status="exception", exception_kind=None))
+    out = _status(capsys)
+    assert [r["status"] for r in out["exceptions"]] == ["DELAYED"]
+    assert out["ordered"] == []

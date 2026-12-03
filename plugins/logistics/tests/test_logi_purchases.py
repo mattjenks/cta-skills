@@ -250,3 +250,32 @@ def test_events_dir_command_follows_configured_dir(capsys, tmp_path, monkeypatch
     monkeypatch.setenv("CTA_CONFIG", str(cfg))
     assert logi.main(["events-dir"]) == 0
     assert json.loads(capsys.readouterr().out) == {"events_dir": str(tmp_path / "chosen")}
+
+
+def test_event_add_clears_stale_exception_kind(capsys):
+    logi.main(["track", "add", "1Z999AA10123456784", "--carrier", "ups"])
+    capsys.readouterr()
+    conn = logi_db.connect()
+    logi_db.write(conn, "shipment", "update", {"status": "exception", "exception_kind": "delayed"}, 1)
+    conn.commit()
+    conn.close()
+    assert logi.main(["event", "add", "1Z999AA10123456784", "--status", "in_transit", "--source", "hand",
+                      "--at", "2026-12-02T08:00:00"]) == 0
+    capsys.readouterr()
+    row, = _shipments()
+    assert (row["status"], row["exception_kind"]) == ("in_transit", None)
+
+
+def test_event_add_exception_without_kind_drops_old_kind(capsys):
+    logi.main(["track", "add", "1Z999AA10123456784", "--carrier", "ups"])
+    capsys.readouterr()
+    conn = logi_db.connect()
+    logi_db.write(conn, "shipment", "update", {"status": "exception", "exception_kind": "lost",
+                                               "last_event_at": "2026-12-01T08:00:00"}, 1)
+    conn.commit()
+    conn.close()
+    assert logi.main(["event", "add", "1Z999AA10123456784", "--status", "exception", "--source", "hand",
+                      "--at", "2026-12-02T08:00:00"]) == 0
+    capsys.readouterr()
+    row, = _shipments()
+    assert (row["status"], row["exception_kind"]) == ("exception", None)

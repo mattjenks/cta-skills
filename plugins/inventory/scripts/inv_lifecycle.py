@@ -64,7 +64,7 @@ def _key(at: str | None) -> str:
 
 def mapped_status(ship: dict) -> str | None:
     if ship.get("status") == "exception":
-        return EXCEPTION_TO_LIFECYCLE.get(ship.get("exception_kind"))
+        return EXCEPTION_TO_LIFECYCLE.get(ship.get("exception_kind"), "DELAYED")  # no kind: still shown
     return SHIPMENT_TO_LIFECYCLE.get(ship.get("status"))
 
 

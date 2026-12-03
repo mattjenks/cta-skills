@@ -149,6 +149,7 @@ def _apply_event(conn, shipment_id: int, values: dict) -> bool:
     if status:
         change["status"] = status
         change["status_detail"] = values.get("detail")
+        change["exception_kind"] = None  # a kind belongs to one exception; the caller sets a new one
         if status == "delivered":
             change["delivered_at"] = at
     if values.get("location"):
