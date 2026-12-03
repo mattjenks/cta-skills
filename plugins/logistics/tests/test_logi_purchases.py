@@ -218,3 +218,15 @@ def test_intake_refuses_chat_channel(capsys, tmp_path):
 def test_intake_dry_run_writes_nothing(capsys, tmp_path):
     code, out = _intake(capsys, _event_file(tmp_path), "--dry-run")
     assert code == 0 and out["shipment"]["created"] is True and _shipments() == []
+
+
+def test_intake_same_event_twice_skipped(capsys, tmp_path):
+    path = _event_file(tmp_path)
+    _, first = _intake(capsys, path)
+    code, second = _intake(capsys, path)
+    assert code == 0 and second["shipment"]["uid"] == first["shipment"]["uid"]
+    assert second["shipment"]["applied"] is False and second["shipment"]["seen"] is True
+    assert second["shipment"]["created"] is False
+    assert len(_shipments()) == 1
+    conn = logi_db.connect()
+    assert conn.execute("SELECT COUNT(*) FROM shipment_event WHERE source_ref='email:alex:m1'").fetchone()[0] == 1

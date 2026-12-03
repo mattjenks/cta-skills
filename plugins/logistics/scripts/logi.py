@@ -257,6 +257,12 @@ def cmd_intake(conn, a) -> dict:
     status = LIFECYCLE_TO_SHIPMENT.get(event["status"])
     if ship is None or status is None:
         return {"event": event["id"], "shipment": None}
+    seen = conn.execute("SELECT s.* FROM shipment_event e JOIN shipment s ON s.id = e.shipment_id "
+                        "WHERE e.source_ref=? LIMIT 1", (event["id"],)).fetchone()
+    if seen is not None:
+        return {"event": event["id"], "shipment": {
+            "uid": seen["uid"], "carrier": seen["carrier"], "tracking_number": seen["tracking_number"],
+            "package_index": seen["package_index"], "created": False, "applied": False, "seen": True}}
     number = carriers.normalize(ship["tracking_number"]) if ship["tracking_number"] else None
     number = number or None
     if number and len(number) > carriers.MAX_NUMBER_LEN:
