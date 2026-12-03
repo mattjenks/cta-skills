@@ -1,12 +1,13 @@
 ---
 name: schedule
-description: Sets up the two daily CTA digest tasks (06:00 and 12:45) as Claude desktop scheduled tasks, and offers to remove the old cta-logistics-scan task. Use to schedule or reschedule the digest ("schedule the digest", "set up the daily digest"); safe to run again, it updates the existing tasks.
+description: Sets up the CTA digest tasks (06:00 and 12:45 daily) and the weekly report task (Monday 07:00) as Claude desktop scheduled tasks, and offers to remove the old cta-logistics-scan task. Use to schedule or reschedule them ("schedule the digest", "schedule the weekly report"); safe to run again, it updates the existing tasks.
 ---
 
 # Schedule
 
-Create or update two desktop scheduled tasks, `cta-digest-am` and `cta-digest-pm`. Each run builds the digest with
-`/monitor:digest` and sends it through `/core:deliver`. The IDs, titles and crons are in
+Create or update three desktop scheduled tasks: `cta-digest-am` and `cta-digest-pm` build the digest with
+`/monitor:digest`; `cta-weekly-report` builds the weekly report with `/monitor:weekly-report`. Each sends through
+`/core:deliver`. The IDs, titles and crons are in
 `${CLAUDE_PLUGIN_ROOT}/skills/schedule/references/tasks.md`; use them exactly.
 
 ## 1. Check the tools
@@ -18,8 +19,10 @@ needs the Claude desktop app and stop. Do not try another scheduler.
 
 ## 2. Read the prompt
 
-Read `${CLAUDE_PLUGIN_ROOT}/skills/schedule/references/digest-prompt.md`. Pass its content as each task's `prompt`
-verbatim: do not paraphrase, shorten or add to it. Each run starts fresh, so the file is the whole instruction.
+Read the prompt file each row of `tasks.md` names: `references/digest-prompt.md` for the two digest tasks and
+`references/weekly-prompt.md` for `cta-weekly-report`, both under `${CLAUDE_PLUGIN_ROOT}/skills/schedule/`. Pass each row's prompt
+file content as that task's `prompt` verbatim: do not paraphrase, shorten or add to it. Each run starts fresh, so the
+file is the whole instruction.
 
 ## 3. List, then update or create
 
@@ -35,7 +38,7 @@ take the suggestion: list again and update the existing task.
 
 ## 4. Check the permission mode
 
-Report, for each task, **the permission mode the result names**. The digest should run in default mode. If a result
+Report, for each task, **the permission mode the result names**. Each task should run in default mode. If a result
 shows a bypass mode, say so and ask the owner to change it; never keep it quietly.
 
 ## 5. The old scan task
@@ -51,6 +54,6 @@ and that a run missed while the app is closed happens at next launch.
 
 ## 7. Offer one test run
 
-Ask whether to run one digest now to test delivery. Call `run_scheduled_task` with `taskId: cta-digest-am` only
-after the owner says yes, and only once. It starts a new session; say so and that the result will be in that
+Ask which task to run now to test delivery: `cta-digest-am` (the default) or `cta-weekly-report`. Call
+`run_scheduled_task` with that `taskId` only after the owner says yes, run only the one the owner picks, once. It starts a new session; say so and that the result will be in that
 session. If the answer is no, finish.
