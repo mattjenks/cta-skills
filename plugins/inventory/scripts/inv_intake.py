@@ -529,7 +529,7 @@ def _intake_pending_dir(conn) -> dict:
             except EventError as exc:
                 conn.rollback()
                 errors.append({"file": name, "error": str(exc)})
-            except (InvError, sqlite3.Error):
+            except Exception:  # one bad file never blocks the rest; the error text may hold input, so drop it
                 conn.rollback()
                 errors.append({"file": name, "error": "failed: intake"})
     finally:

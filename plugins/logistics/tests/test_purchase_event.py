@@ -82,6 +82,22 @@ def test_rejects_bad_money():
         pe.validate(doc)
 
 
+def test_rejects_oversized_money_without_echo():
+    big = "$99999999999999999999999"
+    for where in ("unit_price", "total"):
+        doc = ev()
+        if where == "unit_price":
+            doc["lines"][0]["unit_price"] = big
+        else:
+            doc["totals"] = {"total": big}
+        with pytest.raises(pe.EventError) as e:
+            pe.validate(doc)
+        assert "9999" not in str(e.value) and code(e).startswith("bad_value: ")
+    doc = ev()
+    doc["lines"][0]["unit_price"] = "$999999999.99"
+    pe.validate(doc)  # nine integer digits is the largest accepted
+
+
 def test_rejects_qty_zero():
     doc = ev()
     doc["lines"][0]["qty"] = 0

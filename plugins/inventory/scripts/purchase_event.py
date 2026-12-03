@@ -38,7 +38,7 @@ REQUIRED = ("schema", "version", "id", "channel", "at", "kind")
 
 ID = re.compile(r"[a-z]+:[A-Za-z0-9._-]{1,64}:[A-Za-z0-9._-]{1,128}")
 ORDER_NUMBER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._#-]{0,63}")
-MONEY = re.compile(r"(~?)\$(\d+)(?:\.(\d{2}))?")  # same rule as logi.py and inv_db.parse_money
+MONEY = re.compile(r"(~?)\$(\d{1,9})(?:\.(\d{2}))?")  # same rule as logi.py and inv_db.parse_money
 UNIT_REF = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9._#-]{0,63}:\d{1,4}(?::\d{1,4})?|[0-9a-f]{32})")
 
 

@@ -412,3 +412,42 @@ def test_resolve_line_refuses_row_without_shipment(db, tmp_path, capsys):
     assert code == 2 and "--dismiss" in err
     assert inv_db.connect().execute("SELECT resolved_at FROM intake_pending WHERE id=?",
                                     (pid,)).fetchone()[0] is None
+
+
+def test_oversized_money_refused_by_inventory_copy():
+    big = "$99999999999999999999999"
+    event = _event()
+    event["lines"][0]["unit_price"] = big
+    with pytest.raises(inv_intake.EventError) as err:
+        inv_intake.purchase_event.validate(event)
+    assert "9999" not in str(err.value)
+
+
+def test_pending_dir_oversized_money_does_not_block_good_file(db, events_dir, capsys):
+    bad = _event(id="email:box:7")
+    bad["lines"][0]["unit_price"] = "$99999999999999999999999"
+    _write(events_dir, bad, "a-bad.json")
+    _write(events_dir, _event(id="email:box:8", order_number="EX-2002"), "b-good.json")
+    code, out, _ = run(capsys, "intake", "--pending-dir")
+    assert code == 0 and out["processed"] == 1
+    assert [e["file"] for e in out["errors"]] == ["a-bad.json"]
+    assert "9999" not in json.dumps(out)
+
+
+def test_pending_dir_unexpected_exception_is_listed_and_rolled_back(db, events_dir, capsys, monkeypatch):
+    _write(events_dir, _event(id="email:box:7"), "a-bad.json")
+    _write(events_dir, _event(id="email:box:8", order_number="EX-2002"), "b-good.json")
+    real = inv_intake.apply_event
+
+    def flaky(conn, event, logi, **kw):
+        if event["id"] == "email:box:7":
+            inv_db.write(conn, "org", "insert", {"name": "Half Written", "kind": "vendor"})
+            raise OverflowError("secret value 123")
+        return real(conn, event, logi, **kw)
+
+    monkeypatch.setattr(inv_intake, "apply_event", flaky)
+    code, out, _ = run(capsys, "intake", "--pending-dir")
+    assert code == 0 and out["processed"] == 1
+    assert out["errors"] == [{"file": "a-bad.json", "error": "failed: intake"}]
+    assert "secret" not in json.dumps(out)
+    assert db.execute("SELECT count(*) FROM org WHERE name='Half Written'").fetchone()[0] == 0
