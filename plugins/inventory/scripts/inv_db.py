@@ -23,6 +23,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
+import purchase_event
+
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 BUSY_TIMEOUT_MS = 5000  # keep in step with the literal PRAGMA busy_timeout=5000 below
 
@@ -71,6 +73,37 @@ def receipt_window_hours() -> float:
         return 48.0
     value = float(raw)
     return value if 0 < value < float("inf") else 48.0
+
+
+def tag_config() -> dict:
+    """`{"tags", "store_tags", "warnings"}` from `[purchases]` in the config. `store_tags` maps a normalized store
+    name to at most 8 configured tags; bad entries are dropped with a fixed warning, never a value."""
+    tags, warnings = purchase_event.configured_tags()
+    store_tags: dict[str, list[str]] = {}
+    try:
+        raw = tomllib.loads(_config_path().read_text()).get("purchases", {}).get("store_tags")
+    except (OSError, tomllib.TOMLDecodeError, AttributeError, UnicodeDecodeError):
+        raw = None
+    if raw is not None:
+        dropped = 0
+        if not isinstance(raw, dict):
+            dropped = 1
+        else:
+            for name, value in raw.items():
+                key = purchase_event.normalize_name(name) if isinstance(name, str) else ""
+                if isinstance(value, dict) or not isinstance(value, list) or not key:
+                    dropped += 1
+                    continue
+                keep = []
+                for tag in value:
+                    if isinstance(tag, str) and tag in tags and tag not in keep:
+                        keep.append(tag)
+                store_tags[key] = keep[:purchase_event.TAGS_MAX]
+                if len(keep) != len(value):
+                    dropped += 1
+        if dropped:
+            warnings = warnings + [f"purchases.store_tags: {dropped} " + ("entry dropped" if dropped == 1 else "entries dropped")]
+    return {"tags": tags, "store_tags": store_tags, "warnings": warnings}
 
 
 def db_path() -> Path:
@@ -175,7 +208,7 @@ def connect(path: Path | None = None, *, readonly: bool = False) -> sqlite3.Conn
 RECORD_TABLES = frozenset({
     "org", "product", "filament", "spool", "weighing", "stock_move", "purchase_order", "order_line",
     "printer", "ams_unit", "print_job", "usage", "maintenance", "import_run",
-    "unit", "unit_event", "unit_shipment", "intake_seen", "intake_pending",
+    "unit", "unit_event", "unit_shipment", "intake_seen", "intake_pending", "tag_link",
 })
 WRITE_TABLES = RECORD_TABLES | {"link"}  # link carries no uid of its own
 IDENTITY_COLUMNS = frozenset({"uid", "id", "created_at"})  # never rewritten by an update

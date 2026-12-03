@@ -145,6 +145,34 @@ def unit_status(conn, unit_id: int, shipments: dict[str, dict]) -> dict:
     return result(best[3], best[4], best[5], best[6])
 
 
+def effective_tags(conn, unit_ids: list[int]) -> dict[int, list[str]]:
+    """Each unit's tags: its own `unit` rows if any, else its line's, else its order's (replace, never add).
+    Every requested id is a key; an unknown id maps to `[]`."""
+    ids = sorted(set(unit_ids))
+    result: dict[int, list[str]] = {i: [] for i in unit_ids}
+    if not ids:
+        return result
+    def tags_of(target: str, wanted: list[int]) -> dict[int, list[str]]:
+        found: dict[int, list[str]] = {}
+        if wanted:
+            for r in conn.execute("SELECT target_id, tag FROM tag_link WHERE target=? AND target_id IN "
+                                  "(SELECT value FROM json_each(?))", (target, json.dumps(wanted))):
+                found.setdefault(r[0], []).append(r[1])
+        return found
+
+    parents = {r[0]: (r[1], r[2]) for r in conn.execute(
+        "SELECT u.id, u.order_line_id, ol.order_id FROM unit u JOIN order_line ol ON ol.id = u.order_line_id "
+        "WHERE u.id IN (SELECT value FROM json_each(?))", (json.dumps(ids),))}
+    unit_tags = tags_of("unit", ids)
+    line_tags = tags_of("line", sorted({p[0] for p in parents.values()}))
+    order_tags = tags_of("order", sorted({p[1] for p in parents.values()}))
+    for uid in ids:
+        line_id, order_id = parents.get(uid, (None, None))
+        found = unit_tags.get(uid) or line_tags.get(line_id) or order_tags.get(order_id) or []
+        result[uid] = sorted(found)
+    return result
+
+
 # ---------------------------------------------------------------- owner commands
 
 def _stamp() -> str:
