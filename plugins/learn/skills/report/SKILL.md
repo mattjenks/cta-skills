@@ -47,6 +47,9 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/report.py" render --date <date>
 It refuses (exit 2) while any prose field is empty and names the field, such as `R2.why`. Fill it and run
 render again. On success it prints the `.md` path and writes the `.html`, updates `index.json`.
 
+Run `report.py collect --date <date>` to print the `cta.learn.report` object; its keys are in
+[schema.md](references/schema.md).
+
 ## Finish
 
 Reply with the status and the recommendation count. The last line you print is
