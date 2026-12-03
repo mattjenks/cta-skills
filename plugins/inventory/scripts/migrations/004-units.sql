@@ -10,12 +10,12 @@ DROP VIEW v_spool_cost;
 DROP VIEW v_spool_remaining;
 DROP VIEW v_stock_on_hand;
 
--- Guard: two orders with one vendor and number cannot take the unique index. Fail naming the pair.
+-- Guard: two orders with one vendor and number cannot take the unique index. RAISE takes only a string
+-- literal before SQLite 3.47, so the message is fixed here and inv_db.migrate names the pair after rollback.
 CREATE TEMP TABLE _dup_guard (vendor_id INTEGER, order_number TEXT);
 CREATE TEMP TRIGGER _dup_guard_abort BEFORE INSERT ON _dup_guard
 BEGIN
-  SELECT RAISE(ABORT, 'duplicate order number ' || NEW.order_number || ' for vendor id ' || NEW.vendor_id
-                      || '; merge or renumber them first');
+  SELECT RAISE(ABORT, 'duplicate order number for one vendor; merge or renumber them first');
 END;
 INSERT INTO _dup_guard
   SELECT vendor_id, order_number FROM purchase_order

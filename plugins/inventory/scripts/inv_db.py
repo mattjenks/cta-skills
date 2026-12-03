@@ -129,6 +129,16 @@ def migrate(conn: sqlite3.Connection) -> int:
                     conn.execute("ROLLBACK")
                 if isinstance(exc, InvDbError):
                     raise
+                if "duplicate order number for one vendor" in str(exc):
+                    pair = conn.execute(
+                        "SELECT order_number, vendor_id FROM purchase_order"
+                        " WHERE order_number IS NOT NULL AND vendor_id IS NOT NULL"
+                        " GROUP BY vendor_id, order_number HAVING count(*) > 1"
+                        " ORDER BY vendor_id, order_number LIMIT 1").fetchone()
+                    if pair:
+                        raise InvDbError(f"migration {path.name} failed: duplicate order number "
+                                         f"{pair[0]} for vendor id {pair[1]}; merge or renumber them "
+                                         "first") from exc
                 raise InvDbError(f"migration {path.name} failed: {exc}") from exc
             current = version
     finally:

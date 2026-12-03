@@ -221,3 +221,11 @@ def test_backfill_keeps_a_t_date_received_on(tmp_path):
     inv_db.migrate(conn)
     event = _events(conn, _units(conn, line)[0]["id"])[0]
     assert (event["status"], event["at"]) == ("RECEIVED", "2026-11-03T10:00:00")
+
+
+def test_migration_raise_messages_are_literals():
+    # SQLite before 3.47 (CI's) accepts only a string literal as a RAISE message.
+    import re
+    for path in sorted(inv_db.MIGRATIONS_DIR.glob("*.sql")):
+        for call in re.findall(r"RAISE\s*\(([^;]*?)\)\s*;", path.read_text(), flags=re.S):
+            assert re.fullmatch(r"\s*\w+\s*,\s*'[^']*'\s*", call), f"{path.name}: RAISE({call})"
