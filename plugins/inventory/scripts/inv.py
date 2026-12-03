@@ -329,6 +329,15 @@ def cmd_order_line(conn, a) -> dict:
     values["is_estimate"] = int(estimate or a.estimate)
     values = {k: v for k, v in values.items() if v is not None}
     line_id = inv_db.write(conn, "order_line", "insert", values)
+    received_on = conn.execute("SELECT received_on FROM purchase_order WHERE id=?", (order_id,)).fetchone()[0]
+    status, at = ("RECEIVED", _when(received_on, "received_on")) if received_on else ("ORDERED", _now())
+    if len(at) == 10:
+        at += "T00:00:00"
+    for seq in range(1, values["qty"] + 1):  # one unit per piece bought
+        unit_id = inv_db.write(conn, "unit", "insert", {"order_line_id": line_id, "seq": seq,
+                                                        "product_id": product_id})
+        inv_db.write(conn, "unit_event", "insert", {"unit_id": unit_id, "at": at, "status": status,
+                                                    "source": "hand"})
     spools = []
     labels = [x.strip() for x in a.spool_labels.split(",")] if a.spool_labels else []
     if any(not x for x in labels):

@@ -348,3 +348,32 @@ def test_delete_referenced_row_exits_2(cli):
     _spool(cli, "1")
     assert cli("delete", "product:Basic Jade")[0] == 2
     assert cli("show", "product:Basic Jade")[0] == 0
+
+
+def _unit_rows(line_id):
+    conn = inv_db.connect()
+    try:
+        return [dict(r) for r in conn.execute(
+            "SELECT u.seq, e.status, e.source, e.at FROM unit u JOIN unit_event e ON e.unit_id = u.id "
+            "WHERE u.order_line_id=? ORDER BY u.seq", (line_id,))]
+    finally:
+        conn.close()
+
+
+def test_hand_order_line_creates_one_unit_per_piece(cli):
+    assert cli("product", "add", "--kind", "goods", "--name", "Widget")[0] == 0
+    assert cli("order", "add", "--label", "H1")[0] == 0
+    code, out, err = cli("order", "line", "H1", "--product", "Widget", "--qty", "3")
+    assert code == 0, err
+    rows = _unit_rows(out["line"]["id"])
+    assert [r["seq"] for r in rows] == [1, 2, 3]
+    assert {(r["status"], r["source"]) for r in rows} == {("ORDERED", "hand")}
+
+
+def test_hand_order_line_on_received_order_is_received(cli):
+    assert cli("product", "add", "--kind", "goods", "--name", "Widget")[0] == 0
+    assert cli("order", "add", "--label", "H2", "--received-on", "2026-11-20")[0] == 0
+    code, out, err = cli("order", "line", "H2", "--product", "Widget", "--qty", "2")
+    assert code == 0, err
+    rows = _unit_rows(out["line"]["id"])
+    assert [(r["status"], r["source"], r["at"][:10]) for r in rows] == [("RECEIVED", "hand", "2026-11-20")] * 2
