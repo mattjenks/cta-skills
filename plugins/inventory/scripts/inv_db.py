@@ -65,6 +65,25 @@ def db_path() -> Path:
     return inventory_dir() / "inventory.db"
 
 
+def logistics_db_path() -> Path | None:
+    """The logistics plugin's database, by the same dir rules as its own, only if the file exists."""
+    folder = Path.home() / ".local/share/cta/logistics"
+    env = os.environ.get("CTA_LOGISTICS_DIR")
+    if env:
+        folder = Path(env)
+    else:
+        try:
+            raw = tomllib.loads(_config_path().read_text()).get("logistics", {}).get("dir")
+        except (OSError, tomllib.TOMLDecodeError, AttributeError):
+            raw = None
+        if isinstance(raw, str) and raw:
+            path = Path(raw).expanduser()
+            if path.is_absolute() and ".." not in path.parts:
+                folder = path
+    path = folder / "logistics.db"
+    return path if path.is_file() else None
+
+
 def _migration_files() -> list[tuple[int, Path]]:
     found = []
     for path in MIGRATIONS_DIR.glob("*.sql"):
@@ -134,6 +153,7 @@ def connect(path: Path | None = None, *, readonly: bool = False) -> sqlite3.Conn
 RECORD_TABLES = frozenset({
     "org", "product", "filament", "spool", "weighing", "stock_move", "purchase_order", "order_line",
     "printer", "ams_unit", "print_job", "usage", "maintenance", "import_run",
+    "unit", "unit_event", "unit_shipment", "intake_seen", "intake_pending",
 })
 WRITE_TABLES = RECORD_TABLES | {"link"}  # link carries no uid of its own
 IDENTITY_COLUMNS = frozenset({"uid", "id", "created_at"})  # never rewritten by an update
