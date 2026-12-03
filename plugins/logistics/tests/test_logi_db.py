@@ -38,9 +38,9 @@ def test_dir_from_config_rejects_relative_and_dotdot(tmp_path, monkeypatch):
     assert logi_db.logistics_dir() == default
 
 
-def test_connect_migrates_to_version_1():
+def test_connect_migrates_to_version_2():
     conn = logi_db.connect()
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
     assert TABLES <= _tables(conn)
 
 

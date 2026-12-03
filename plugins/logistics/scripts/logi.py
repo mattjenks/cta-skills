@@ -104,6 +104,8 @@ def _shipment(conn, ref: str) -> sqlite3.Row:
 
 
 def _url(row) -> str | None:
+    if row["tracking_number"] is None:
+        return None
     return carriers.tracking_url(row["carrier"], row["tracking_number"])
 
 
@@ -385,7 +387,10 @@ def _flags(row, now: datetime, stale_after: timedelta) -> list[str]:
 
 def _monitor_row(row, now: datetime, stale_after: timedelta) -> dict:
     last = row["last_event_at"]
+    package = (f"{row['package_index']} of {row['package_count']}"
+               if row["package_index"] is not None and row["package_count"] is not None else None)
     return {"uid": row["uid"], "recipient": row["recipient"], "store": row["store"],
+            "direction": row["direction"], "package": package,
             "carrier": row["carrier"], "carrier_name": carriers.CARRIERS.get(row["carrier"]),
             "tracking_number": row["tracking_number"], "url": _url(row), "status": row["status"],
             "status_detail": row["status_detail"], "location": row["location"], "eta": row["eta"],

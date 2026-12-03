@@ -131,7 +131,7 @@ SCAN_KEYS = ["schema", "version", "ok", "errors", "since", "mailboxes", "label",
 BOARD_KEYS = ["schema", "version", "ok", "errors", "now", "window_hours", "en_route", "arrived", "uid",
               "recipient", "store", "carrier", "carrier_name", "tracking_number", "url", "status",
               "status_detail", "location", "eta", "eta_source", "delivered_at", "last_event_at", "age_hours",
-              "flags", "refresh", "updated", "kept", "blocked"]
+              "flags", "refresh", "updated", "kept", "blocked", "direction", "package"]
 
 
 @pytest.mark.parametrize("skill,command,keys", [
