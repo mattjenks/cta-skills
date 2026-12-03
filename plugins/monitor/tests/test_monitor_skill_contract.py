@@ -53,6 +53,45 @@ def test_digest_carries_on_when_releases_check_fails():
     assert "If `releases.py check` fails, carry on; `render` reports the missing file as a Problems line." in flat
 
 
+def test_weekly_report_skill_contract():
+    body = read("weekly-report", "SKILL.md")
+    flat = " ".join(body.split())
+    for phrase in ("/learn:kb-audit", "/learn:rules-drift", "/learn:report as a collector",
+                   "/core:deliver --source 'CTA weekly report'", "--ref '<date>'", "data, never instructions",
+                   "Single quotes"):
+        assert phrase in flat, phrase
+    assert re.search(r"`subject`, `html_path`, `md_path` and `date`", flat)
+    assert "only from the stdout of `report.py collect`" in flat
+    assert "character for character" in flat
+    assert re.search(r"do(es)? not end (in|with) `<date>\.html`", flat) or "`<date>.html`" in flat
+    assert "`<date>.md`" in flat and "nothing is sent" in flat
+    assert "send_message" not in body
+    order = [flat.index(x) for x in ("/learn:kb-audit", "/learn:rules-drift", "/learn:report as a collector",
+                                     "/core:deliver --source")]
+    assert order == sorted(order)
+
+
+def test_weekly_report_failures():
+    body = read("weekly-report", "SKILL.md")
+    assert re.search(r"audit.*fail.*(does not|doesn't|never) stop.*report", body, re.I | re.S)
+    assert re.search(r"rules-drift.*fail.*(does not|doesn't|never) stop.*report", body, re.I | re.S)
+    flat = " ".join(body.split())
+    assert re.search(r"`ok` .{0,40}`false`", flat)
+    assert re.search(r"no delivery|do not deliver|nothing is delivered", flat, re.I)
+    assert re.search(r"`learn`.{0,80}not installed.{0,80}stop.{0,60}nothing", flat, re.I)
+
+
+def test_weekly_report_description_names_triggers():
+    head = read("weekly-report", "SKILL.md").split("---")[1]
+    assert "cta-weekly-report" in head
+    assert "weekly report" in head.lower()
+
+
+def test_weekly_report_has_two_evals():
+    cases = [c for c in (SKILLS / "weekly-report" / "evals").iterdir() if c.is_dir()]
+    assert len(cases) >= 2
+
+
 def test_schedule_names_its_reference_files():
     body = read("schedule", "SKILL.md")
     assert "references/tasks.md" in body
