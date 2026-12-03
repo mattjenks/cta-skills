@@ -312,7 +312,8 @@ def cmd_intake(conn, a) -> dict:
 
 
 def cmd_events_dir(conn, a) -> dict:
-    """Print the folder where event files are written for `inv.py intake --pending-dir`; make it 0700."""
+    """Print the folder where event files are written for `inv.py intake --pending-dir`. Creates it (0700) when
+    missing, so unlike the other lookups this is not read-only."""
     folder = purchase_event.events_dir()
     try:
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)

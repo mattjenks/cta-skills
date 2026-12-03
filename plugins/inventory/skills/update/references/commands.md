@@ -94,7 +94,8 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" intake --pending-dir
 
 ## Undo
 
-Reverses the most recent write. Takes no argument.
+Reverses the most recent write. Takes no argument. Undoing an order line takes one undo per unit event, unit
+and spool it created, then one for the line.
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" undo
