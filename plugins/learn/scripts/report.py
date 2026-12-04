@@ -44,7 +44,6 @@ NO_EXCLUDE_NOTE = "no excluded organizations configured"
 TEMPLATE = Path(__file__).resolve().parent / "templates" / "report.html"
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 _SPACE = re.compile(r"\s+")
-SUBJECT_CHARS = 150
 STATUSES = ("green", "amber", "red")
 _UNREACHABLE = re.compile(r"^(\w+) unreachable$")
 
@@ -282,12 +281,6 @@ def from_json(text: str) -> Report:
 
 
 # ---------------------------------------------------------------- collect
-
-def _one_line(text: object, limit: int) -> str:
-    """Control characters and whitespace runs collapsed to single spaces, then truncated."""
-    out = _SPACE.sub(" ", _CONTROL.sub(" ", "" if text is None else str(text))).strip()
-    return out[:limit].rstrip()
-
 
 def subject_for(day: str) -> str:
     return f"CTA weekly report {day}"
