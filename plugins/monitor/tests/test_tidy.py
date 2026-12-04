@@ -1,0 +1,176 @@
+"""tidy.py: the search query and the pick of older CTA mail to trash."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "tidy.py"
+OWNER = "owner@example.com"
+DIGEST = "CTA Digest"
+WEEKLY = "CTA weekly report"
+
+
+@pytest.fixture
+def config(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text(f'[owner]\nemail = "{OWNER}"\n')
+    return path
+
+
+def run(*args):
+    return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True)
+
+
+def thread(tid, subject, **over):
+    msg = {"sender": OWNER, "subject": subject, "toRecipients": [OWNER], "ccRecipients": [],
+           "labelIds": ["INBOX"]}
+    msg.update(over.pop("msg", {}))
+    out = {"id": tid, "messageCount": 1, "messages": [msg]}
+    out.update(over)
+    return out
+
+
+def pick(tmp_path, config, source, threads):
+    path = tmp_path / "threads.json"
+    path.write_text(json.dumps({"threads": threads}))
+    res = run("pick", "--source", source, "--threads", str(path), "--config", str(config))
+    assert res.returncode == 0, res.stderr
+    return json.loads(res.stdout)
+
+
+def d(tid, date, half="AM", **kw):
+    return thread(tid, f"CTA Digest {date} {half}: 2 en route", **kw)
+
+
+def test_query_format(config):
+    res = run("query", "--source", DIGEST, "--config", str(config))
+    assert json.loads(res.stdout) == {
+        "tidy": True, "query": f'from:{OWNER} to:{OWNER} subject:"CTA Digest"'}
+    res = run("query", "--source", WEEKLY, "--config", str(config))
+    assert json.loads(res.stdout)["query"] == f'from:{OWNER} to:{OWNER} subject:"CTA weekly report"'
+
+
+def test_query_unknown_source_and_no_address(config, tmp_path):
+    assert json.loads(run("query", "--source", "Other", "--config", str(config)).stdout) == {"tidy": False}
+    missing = tmp_path / "none.toml"
+    assert json.loads(run("query", "--source", DIGEST, "--config", str(missing)).stdout) == {"tidy": False}
+
+
+def test_pick_unknown_source_and_no_address(config, tmp_path):
+    assert pick(tmp_path, config, "Other", [d("a1", "2026-12-01")]) == {"tidy": False}
+    path = tmp_path / "t.json"
+    path.write_text(json.dumps({"threads": [d("a1", "2026-12-01")]}))
+    res = run("pick", "--source", DIGEST, "--threads", str(path), "--config", str(tmp_path / "none.toml"))
+    assert json.loads(res.stdout) == {"tidy": False}
+
+
+def test_older_trashed_newest_kept(tmp_path, config):
+    out = pick(tmp_path, config, DIGEST, [d("old1", "2026-12-02"), d("new1", "2026-12-04"), d("mid1", "2026-12-03")])
+    assert out == {"tidy": True, "trash": ["old1", "mid1"], "keep": ["new1"]}
+
+
+def test_pm_beats_am_same_date(tmp_path, config):
+    out = pick(tmp_path, config, DIGEST, [d("am1", "2026-12-04", "AM"), d("pm1", "2026-12-04", "PM")])
+    assert out["trash"] == ["am1"] and out["keep"] == ["pm1"]
+
+
+def test_two_threads_with_newest_key_both_kept(tmp_path, config):
+    out = pick(tmp_path, config, DIGEST, [d("a1", "2026-12-04", "PM"), d("b1", "2026-12-04", "PM"), d("c1", "2026-12-03")])
+    assert out["trash"] == ["c1"] and sorted(out["keep"]) == ["a1", "b1"]
+
+
+def test_one_candidate_or_one_key_trashes_nothing(tmp_path, config):
+    assert pick(tmp_path, config, DIGEST, [d("a1", "2026-12-04")])["trash"] == []
+    assert pick(tmp_path, config, DIGEST, [d("a1", "2026-12-04"), d("b1", "2026-12-04")])["trash"] == []
+    assert pick(tmp_path, config, DIGEST, [])["trash"] == []
+
+
+def test_empty_object_trashes_nothing(tmp_path, config):
+    path = tmp_path / "t.json"
+    path.write_text("{}")
+    res = run("pick", "--source", DIGEST, "--threads", str(path), "--config", str(config))
+    assert res.returncode == 0 and json.loads(res.stdout)["trash"] == []
+
+
+def test_starred_kept(tmp_path, config):
+    old = d("old1", "2026-12-01", msg={"labelIds": ["INBOX", "STARRED"]})
+    out = pick(tmp_path, config, DIGEST, [old, d("new1", "2026-12-04")])
+    assert out["trash"] == [] and "old1" in out["keep"]
+
+
+def test_label_ids_non_list_kept_missing_ok(tmp_path, config):
+    bad = d("bad1", "2026-12-01", msg={"labelIds": "STARRED"})
+    none = d("none1", "2026-12-02")
+    del none["messages"][0]["labelIds"]
+    out = pick(tmp_path, config, DIGEST, [bad, none, d("new1", "2026-12-04")])
+    assert out["trash"] == ["none1"]
+
+
+def test_two_message_thread_kept(tmp_path, config):
+    old = d("old1", "2026-12-01")
+    old["messageCount"] = 2
+    old["messages"].append(dict(old["messages"][0]))
+    assert pick(tmp_path, config, DIGEST, [old, d("new1", "2026-12-04")])["trash"] == []
+
+
+def test_cc_and_other_sender_kept(tmp_path, config):
+    cc = d("cc1", "2026-12-01", msg={"ccRecipients": ["someone@example.com"]})
+    other = d("ot1", "2026-12-01", msg={"sender": "someone@example.com"})
+    to2 = d("to1", "2026-12-01", msg={"toRecipients": [OWNER, "someone@example.com"]})
+    assert pick(tmp_path, config, DIGEST, [cc, other, to2, d("new1", "2026-12-04")])["trash"] == []
+
+
+@pytest.mark.parametrize("subject", ["Re: CTA Digest 2026-12-01 AM: x", "CTA Digestive 2026-12-01 AM: x",
+                                     "CTA Digest: no date", "CTA Digest 2026-12-01: no half",
+                                     "CTA Digest 2026-12-01 AM x"])
+def test_non_candidates_never_trashed(tmp_path, config, subject):
+    out = pick(tmp_path, config, DIGEST, [thread("odd1", subject), d("new1", "2026-12-04")])
+    assert out["trash"] == []
+
+
+def test_non_candidate_does_not_set_newest(tmp_path, config):
+    future = thread("fut1", "Re: CTA Digest 2030-01-01 AM: x")
+    out = pick(tmp_path, config, DIGEST, [future, d("old1", "2026-12-01"), d("new1", "2026-12-04")])
+    assert out["trash"] == ["old1"]
+
+
+def test_sources_do_not_cross(tmp_path, config):
+    w = lambda tid, date: thread(tid, f"CTA weekly report {date}: ok")
+    mixed = [d("dg1", "2026-12-01"), d("dg2", "2026-12-04"), w("wk1", "2026-11-20"), w("wk2", "2026-12-03")]
+    assert pick(tmp_path, config, WEEKLY, mixed) == {"tidy": True, "trash": ["wk1"], "keep": ["wk2"]}
+    out = pick(tmp_path, config, DIGEST, mixed)
+    assert out["trash"] == ["dg1"]
+
+
+def test_cap_50(tmp_path, config):
+    old = [d(f"o{i:03d}", f"2026-10-{(i % 28) + 1:02d}", "AM") for i in range(60)]
+    out = pick(tmp_path, config, DIGEST, old + [d("new1", "2026-12-04")])
+    assert len(out["trash"]) == 50 and "new1" not in out["trash"]
+
+
+@pytest.mark.parametrize("tid", ["bad id", "a/b", "", "x" * 41, 12])
+def test_bad_thread_id_exits_2(tmp_path, config, tid):
+    path = tmp_path / "t.json"
+    path.write_text(json.dumps({"threads": [{"id": tid}]}))
+    res = run("pick", "--source", DIGEST, "--threads", str(path), "--config", str(config))
+    assert res.returncode == 2 and res.stdout == ""
+
+
+@pytest.mark.parametrize("body", [None, "not json", "[1]", '{"threads": 3}'])
+def test_bad_file_exits_2(tmp_path, config, body):
+    path = tmp_path / "t.json"
+    if body is not None:
+        path.write_text(body)
+    res = run("pick", "--source", DIGEST, "--threads", str(path), "--config", str(config))
+    assert res.returncode == 2
+
+
+def test_config_env_and_fallback_key(tmp_path, monkeypatch):
+    cfg = tmp_path / "c.toml"
+    cfg.write_text('[learn.delivery]\nto = "owner@example.com"\n')
+    monkeypatch.setenv("CTA_CONFIG", str(cfg))
+    res = subprocess.run([sys.executable, str(SCRIPT), "query", "--source", DIGEST], capture_output=True, text=True)
+    assert json.loads(res.stdout)["tidy"] is True
