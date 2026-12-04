@@ -33,4 +33,5 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" shipment update '1Z999AA
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" refresh report --since '2026-12-01T06:00:00' --browser 'builtin' --blocked '1Z999AA10123456784'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" refresh report --since '2026-12-01T06:00:00' --browser 'none'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" refresh report --since '2026-12-01T06:00:00' --browser 'builtin' --store 'Example Store'
 ```

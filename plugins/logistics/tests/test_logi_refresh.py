@@ -112,3 +112,13 @@ def test_row_without_carrier_url_is_left_out(capsys):
     out = report(capsys)
     assert [r["tracking_number"] for r in out["rows"]] == [N1]
     assert sum(out["counts"].values()) == 1
+
+
+def test_filters_limit_rows_and_counts(capsys):
+    add_board(capsys)
+    ok(capsys, "shipment", "update", N2, "--store", "Example Store")
+    out = report(capsys, "--number", "1z-999aa1 0123456795")
+    assert [r["tracking_number"] for r in out["rows"]] == [N2]
+    assert out["counts"] == {"refreshed": 0, "unchanged": 1, "blocked": 0}
+    out = report(capsys, "--store", "example store")
+    assert [r["tracking_number"] for r in out["rows"]] == [N2]

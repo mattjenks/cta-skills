@@ -603,6 +603,9 @@ def cmd_refresh_report(conn, a) -> dict:
     if len(since) <= 10:
         raise LogiError("--since needs a time, not a date")
     blocked = {carriers.normalize(n) for n in a.blocked}
+    numbers = {carriers.normalize(n) for n in a.number}
+    stores = {x.casefold() for x in a.store}
+    recipients = {x.casefold() for x in a.recipient}
     refreshed = {r["shipment_id"] for r in conn.execute(
         "SELECT DISTINCT shipment_id FROM shipment_event WHERE source='carrier_page' AND created_at >= ?", (since,))}
     found = conn.execute("SELECT * FROM shipment WHERE archived=0 AND tracking_number IS NOT NULL "
@@ -610,6 +613,10 @@ def cmd_refresh_report(conn, a) -> dict:
     rows, counts = [], {"refreshed": 0, "unchanged": 0, "blocked": 0}
     for r in found:
         if _url(r) is None:
+            continue
+        if ((numbers and r["tracking_number"] not in numbers)
+                or (stores and (r["store"] or "").casefold() not in stores)
+                or (recipients and (r["recipient"] or "").casefold() not in recipients)):
             continue
         state = ("blocked" if a.browser == "none" or r["tracking_number"] in blocked
                  else "refreshed" if r["id"] in refreshed else "unchanged")
@@ -1043,6 +1050,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--since", required=True, help="ISO 8601 time the refresh started (the board's now)")
     p.add_argument("--browser", required=True, choices=("builtin", "chrome", "none"))
     p.add_argument("--blocked", action="append", default=[], help="tracking number a carrier page refused (repeatable)")
+    p.add_argument("--number", action="append", default=[], help="only this number, as in monitor (repeatable)")
+    p.add_argument("--store", action="append", default=[], help="only this store, as in monitor (repeatable)")
+    p.add_argument("--recipient", action="append", default=[], help="only this recipient (repeatable)")
     p.set_defaults(fn=cmd_refresh_report)
 
     # -- mailbox, mail

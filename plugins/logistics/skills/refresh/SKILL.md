@@ -72,11 +72,12 @@ in chat; as a collector print nothing but the JSON.
 **Run by a controller** (the prompt says `as a collector`): do sections 1 to 3 unattended, close the tabs
 (section 4) first, then print only the JSON from
 `refresh report --since '<the now value from section 2>' --browser '<builtin|chrome|none>'`, adding
-`--blocked '<number>'` for each blocked row, as the final message with nothing before or after it.
+`--blocked '<number>'` for each blocked row and the same `--number` or `--store` given to `monitor`, as the final
+message with nothing before or after it.
 `references/schema.md` lists the keys.
 
-From chat: after section 4 run the same command and say the refreshed, unchanged and blocked counts in one line,
-then the changed rows.
+From chat: after section 4 run the same command, with the same `--number` or `--store` so rows you did not read are
+not counted, and say the refreshed, unchanged and blocked counts in one line, then the changed rows.
 
 ## Exit codes
 
