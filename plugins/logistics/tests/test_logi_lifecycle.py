@@ -1,6 +1,8 @@
 import json
 import sqlite3
 
+import pytest
+
 import logi
 import logi_db
 
@@ -175,3 +177,27 @@ def test_reconcile_opens_inventory_readonly(capsys, tmp_path):
     conn = logi_db.connect()
     assert conn.execute("SELECT COUNT(*) FROM change_log WHERE table_name='purchase_order'").fetchone()[0] == 0
     conn.close()
+
+
+def sqlite_count():
+    conn = logi_db.connect()
+    try:
+        return conn.execute("SELECT count(*) FROM shipment").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def test_ship_add_sets_recipient_and_destination(capsys):
+    out = ok(capsys, "ship", "add", N1, "--carrier", "ups", "--to-label", "Sam Rivera",
+             "--destination-city", "Springfield", "--destination-state", "il")
+    s = show(capsys, out["uid"])
+    assert (s["recipient"], s["destination_city"], s["destination_state"]) == ("Sam Rivera", "Springfield", "IL")
+    assert s["description"].startswith("To Sam Rivera")
+
+
+@pytest.mark.parametrize("flag,value", [("--destination-city", "12 Main Street"),
+                                        ("--destination-state", "Illinois1"), ("--destination-state", "T")])
+def test_ship_add_rejects_address_like_destination(capsys, flag, value):
+    code, _, err = run(capsys, "ship", "add", N1, "--carrier", "ups", flag, value)
+    assert code == 2 and err["error"]
+    assert sqlite_count() == 0

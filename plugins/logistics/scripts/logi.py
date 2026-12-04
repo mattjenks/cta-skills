@@ -124,6 +124,22 @@ def _eta_values(row, eta: str | None, source: str | None, older: bool = False) -
     return {"eta": eta, "eta_source": source}
 
 
+def _place(city: str | None, state: str | None) -> tuple[str | None, str | None]:
+    """Validate a destination: a city name and a 2 to 3 letter state, never an address."""
+    city = city.strip() if city else None
+    state = state.strip().upper() if state else None
+    if city and (len(city) > 60 or re.search(r"\d", city)):
+        raise LogiError("destination city must be a city name, never an address")
+    if state and not re.fullmatch(r"[A-Z]{2,3}", state):
+        raise LogiError("destination state must be 2 or 3 letters")
+    return city or None, state or None
+
+
+def _check_page_location(source: str | None, location: str | None) -> None:
+    if source == "carrier_page" and location and re.search(r"\d{3,}", location):
+        raise LogiError("a carrier page location is City, ST only, never a street or ZIP")
+
+
 def _apply_event(conn, shipment_id: int, values: dict) -> bool:
     """Insert the event; apply it to the shipment only if it is not older than the last applied event.
 
@@ -133,6 +149,7 @@ def _apply_event(conn, shipment_id: int, values: dict) -> bool:
     if row is None:
         raise LogiError(f"shipment {shipment_id} not found")
     at = values.get("at") or _now()
+    _check_page_location(values.get("source"), values.get("location"))
     status = values.get("status")
     if status is not None and status not in STATUSES:
         raise LogiError(f"status must be one of: {', '.join(STATUSES)}")
@@ -183,10 +200,12 @@ def cmd_track_add(conn, a) -> dict:
     eta = _when(a.eta, "eta")
     if a.status and a.status not in STATUSES:
         raise LogiError(f"status must be one of: {', '.join(STATUSES)}")
+    _check_page_location(a.source, a.location)
+    city, state = _place(a.destination_city, a.destination_state)
     settings = logi_config.load()
     recipient = a.recipient or logi_config.guess_recipient(settings, a.ship_to, a.mailbox)
     given = {"store": a.store, "order_number": a.order, "description": a.description,
-             "source_mailbox": a.mailbox}
+             "source_mailbox": a.mailbox, "destination_city": city, "destination_state": state}
     if a.direction:
         given["direction"] = a.direction
     given = {k: v for k, v in given.items() if v is not None}
@@ -401,9 +420,11 @@ def cmd_shipment_show(conn, a) -> dict:
 
 def cmd_shipment_update(conn, a) -> dict:
     row = _shipment(conn, a.ref)
+    city, state = _place(a.destination_city, a.destination_state)
     change = {"recipient": a.recipient, "store": a.store, "order_number": a.order,
               "order_ref": a.order_ref, "description": a.description, "notes": a.notes,
-              "eta": _when(a.eta, "eta"), "carrier": a.carrier}
+              "eta": _when(a.eta, "eta"), "carrier": a.carrier,
+              "destination_city": city, "destination_state": state}
     change = {k: v for k, v in change.items() if v is not None}
     if "eta" in change:
         change["eta_source"] = "hand"
@@ -542,7 +563,8 @@ def _monitor_row(row, now: datetime, stale_after: timedelta) -> dict:
             "status_detail": row["status_detail"], "location": row["location"], "eta": row["eta"],
             "eta_source": row["eta_source"], "delivered_at": row["delivered_at"], "last_event_at": last,
             "age_hours": round(_hours(now - _dt(last)), 1) if last else None,
-            "flags": _flags(row, now, stale_after)}
+            "flags": _flags(row, now, stale_after),
+            "destination_city": row["destination_city"], "destination_state": row["destination_state"]}
 
 
 def cmd_monitor(conn, a) -> dict:
@@ -777,8 +799,10 @@ def cmd_ship_add(conn, a) -> dict:
     if conn.execute("SELECT 1 FROM shipment WHERE carrier=? AND tracking_number=?", (carrier, number)).fetchone():
         raise LogiError(f"shipment already exists: {number}")
     description = "; ".join(p for p in (f"To {a.to_label}" if a.to_label else None, a.description) if p) or None
+    city, state = _place(a.destination_city, a.destination_state)
     values = {"direction": "out", "carrier": carrier, "tracking_number": number, "service": a.service,
-              "description": description, "order_number": a.order,
+              "description": description, "order_number": a.order, "recipient": a.to_label,
+              "destination_city": city, "destination_state": state,
               "cost_cents": _money(a.cost)[0] if a.cost is not None else None}
     row_id = logi_db.write(conn, "shipment", "insert", {k: v for k, v in values.items() if v is not None})
     row = conn.execute("SELECT * FROM shipment WHERE id=?", (row_id,)).fetchone()
@@ -936,6 +960,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--at")
     p.add_argument("--source", choices=SOURCES, default="hand")
     p.add_argument("--source-ref", dest="source_ref")
+    p.add_argument("--destination-city", dest="destination_city", help="city only, never an address")
+    p.add_argument("--destination-state", dest="destination_state", help="2 or 3 letters, never an address")
     p.set_defaults(fn=cmd_track_add)
 
     p = top.add_parser("intake")
@@ -976,6 +1002,8 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument(f"--{flag}")
     p.add_argument("--order-ref", dest="order_ref")
     p.add_argument("--carrier", choices=CARRIER_CHOICES)
+    p.add_argument("--destination-city", dest="destination_city", help="city only, never an address")
+    p.add_argument("--destination-state", dest="destination_state", help="2 or 3 letters, never an address")
     p.set_defaults(fn=cmd_shipment_update)
     p = ship.add_parser("archive")
     p.add_argument("ref")
@@ -1056,6 +1084,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--cost", help="$12.40 or ~$12.40")
     p.add_argument("--description")
     p.add_argument("--order")
+    p.add_argument("--destination-city", dest="destination_city", help="city only, never an address")
+    p.add_argument("--destination-state", dest="destination_state", help="2 or 3 letters, never an address")
     p.set_defaults(fn=cmd_ship_add)
 
     ret = group("return")

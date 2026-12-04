@@ -206,3 +206,59 @@ def test_track_add_future_at_without_status_rejected(capsys):
     code, _, err = run(capsys, "track", "add", UPS, "--at", future)
     assert code == 2 and "future" in err["error"]
     assert rows("SELECT * FROM shipment") == []
+
+
+def test_track_add_destination_kept_on_rerun(capsys):
+    ok(capsys, "track", "add", UPS, "--direction", "out", "--destination-city", "Springfield",
+       "--destination-state", "IL")
+    ok(capsys, "track", "add", UPS, "--description", "widgets")
+    assert rows("SELECT destination_city, destination_state FROM shipment") == [
+        {"destination_city": "Springfield", "destination_state": "IL"}]
+
+
+def test_shipment_update_sets_recipient_and_destination(capsys):
+    uid = ok(capsys, "track", "add", UPS)["shipments"][0]["uid"]
+    ok(capsys, "shipment", "update", uid, "--recipient", "Alex Chen", "--destination-city", "Springfield",
+       "--destination-state", "IL")
+    s = ok(capsys, "shipment", "show", uid)["shipment"]
+    assert (s["recipient"], s["destination_city"], s["destination_state"]) == ("Alex Chen", "Springfield", "IL")
+
+
+def test_shipment_update_destination_city_alone_ok_street_rejected(capsys):
+    uid = ok(capsys, "track", "add", UPS)["shipments"][0]["uid"]
+    ok(capsys, "shipment", "update", uid, "--destination-city", "Springfield")
+    assert rows("SELECT destination_city, destination_state FROM shipment") == [
+        {"destination_city": "Springfield", "destination_state": None}]
+    code, _, err = run(capsys, "shipment", "update", uid, "--destination-city", "12 Main Street")
+    assert code == 2 and err["error"]
+    assert rows("SELECT destination_city FROM shipment") == [{"destination_city": "Springfield"}]
+
+
+@pytest.mark.parametrize("argv", [
+    ["event", "add", UPS, "--status", "in_transit", "--location", "12 Main St", "--source", "carrier_page"],
+    ["event", "add", UPS, "--status", "in_transit", "--location", "Springfield, IL 62704", "--source",
+     "carrier_page"],
+    ["track", "add", UPS, "--status", "in_transit", "--location", "500 Oak Ave", "--source", "carrier_page"],
+])
+def test_carrier_page_location_with_digits_rejected(capsys, argv):
+    if argv[0] == "event":
+        ok(capsys, "track", "add", UPS)
+    code, _, err = run(capsys, *argv)
+    assert code == 2 and err["error"]
+    assert rows("SELECT * FROM shipment_event") == []
+
+
+def test_carrier_page_location_city_state_ok_and_email_unaffected(capsys):
+    ok(capsys, "track", "add", UPS)
+    ok(capsys, "event", "add", UPS, "--status", "in_transit", "--location", "Springfield, IL",
+       "--source", "carrier_page")
+    ok(capsys, "event", "add", UPS, "--status", "in_transit", "--location", "Dock 4", "--source", "email",
+       "--at", "2030-01-01T00:00")
+    assert len(rows("SELECT * FROM shipment_event")) == 2
+
+
+def test_track_add_no_status_carrier_page_street_location_rejected(capsys):
+    ok(capsys, "track", "add", UPS)
+    code, _, err = run(capsys, "track", "add", UPS, "--location", "500 Oak Ave", "--source", "carrier_page")
+    assert code == 2 and err["error"]
+    assert rows("SELECT location FROM shipment") == [{"location": None}]

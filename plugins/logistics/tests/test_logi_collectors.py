@@ -127,3 +127,13 @@ def test_monitor_plain_output_unchanged(capsys):
     out = ok(capsys, "monitor", "--now", NOW)
     assert set(out) == {"now", "window_hours", "en_route", "arrived"}
     assert all("refresh" not in r for r in out["en_route"])
+
+
+def test_monitor_rows_carry_destination(capsys):
+    ok(capsys, "track", "add", N1, "--carrier", "ups", "--direction", "out", "--destination-city", "Portland",
+       "--destination-state", "OR", "--status", "in_transit", "--at", "2026-11-29T08:00")
+    ok(capsys, "track", "add", N2, "--carrier", "ups", "--status", "in_transit", "--at", "2026-11-29T09:00")
+    out = ok(capsys, "monitor", "--now", NOW, "--direction", "all")
+    by = {r["tracking_number"]: r for r in out["en_route"]}
+    assert (by[N1]["destination_city"], by[N1]["destination_state"]) == ("Portland", "OR")
+    assert (by[N2]["destination_city"], by[N2]["destination_state"]) == (None, None)
