@@ -607,6 +607,28 @@ def cmd_monitor(conn, a) -> dict:
     return {"schema": "cta.logistics.board", "version": 1, "ok": True, "errors": [], **board}
 
 
+def cmd_refresh_report(conn, a) -> dict:
+    since = _when(a.since, "since")
+    if len(since) <= 10:
+        raise LogiError("--since needs a time, not a date")
+    blocked = {carriers.normalize(n) for n in a.blocked}
+    refreshed = {r["shipment_id"] for r in conn.execute(
+        "SELECT DISTINCT shipment_id FROM shipment_event WHERE source='carrier_page' AND created_at >= ?", (since,))}
+    found = conn.execute("SELECT * FROM shipment WHERE archived=0 AND tracking_number IS NOT NULL "
+                         "AND status NOT IN ('delivered', 'returned') ORDER BY id").fetchall()
+    rows, counts = [], {"refreshed": 0, "unchanged": 0, "blocked": 0}
+    for r in found:
+        if _url(r) is None:
+            continue
+        state = ("blocked" if a.browser == "none" or r["tracking_number"] in blocked
+                 else "refreshed" if r["id"] in refreshed else "unchanged")
+        counts[state] += 1
+        rows.append({"uid": r["uid"], "tracking_number": r["tracking_number"], "carrier": r["carrier"],
+                     "direction": r["direction"], "refresh": state})
+    return {"schema": "cta.logistics.refresh", "version": 1, "ok": True, "errors": [], "browser": a.browser,
+            "since": since, "rows": rows, "counts": counts}
+
+
 # ------------------------------------------------------------------ parser
 
 # -- mail bookkeeping. A delegated mailbox never gets any action but keep: `mail done` is the gate.
@@ -1026,6 +1048,14 @@ def build_parser() -> argparse.ArgumentParser:
                    help="a carrier_page event at or after this ISO time marks a row updated")
     p.add_argument("--blocked", action="append", default=[], help="tracking number a carrier page refused (repeatable)")
     p.set_defaults(fn=cmd_monitor)
+
+    # -- refresh
+    refresh = group("refresh")
+    p = refresh.add_parser("report")
+    p.add_argument("--since", required=True, help="ISO 8601 time the refresh started (the board's now)")
+    p.add_argument("--browser", required=True, choices=("builtin", "chrome", "none"))
+    p.add_argument("--blocked", action="append", default=[], help="tracking number a carrier page refused (repeatable)")
+    p.set_defaults(fn=cmd_refresh_report)
 
     # -- mailbox, mail
     mbx = group("mailbox")
