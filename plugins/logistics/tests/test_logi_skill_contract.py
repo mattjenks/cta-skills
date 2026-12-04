@@ -177,6 +177,11 @@ def test_scan_routes_and_marks_honestly():
         assert phrase in flat, phrase
     skill_md = " ".join((SKILLS / "scan" / "SKILL.md").read_text().split())
     assert "Mail from a store that names an order number is order mail" in skill_md
+    for key in ("`shipment.created`", "`shipment.applied`", "`shipment.seen`", "`shipment` may be null"):
+        assert key in skill_md, key
+    assert "`written` true otherwise is `updated`" not in skill_md
+    assert "`written` and `created` decide" not in skill_md
+    assert "then `mail seen --outcome 'captured'` (new shipment or order)" not in skill_md
     ref = " ".join((SKILLS / "scan" / "references" / "order-mail.md").read_text().split())
     assert "When the body names no item, use the item name from the subject as one line" in ref
 
