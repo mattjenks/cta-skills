@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.6.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.5.0...monitor-v0.6.0) (2026-12-04)
+
+
+### Features
+
+* **logistics,monitor:** unattended carrier-page refresh and parcel destinations ([aa2193e](https://github.com/mattjenks/cta-skills/commit/aa2193ee5d618a11627540aae3abdd238e5d9800))
+* **monitor:** digest refreshes carrier pages before the board ([ce63ee3](https://github.com/mattjenks/cta-skills/commit/ce63ee3045822bfbf3d49f9691ef9f7806b7da03))
+* **monitor:** Problems line when the carrier refresh failed ([4aabdbd](https://github.com/mattjenks/cta-skills/commit/4aabdbd657b0d4604e23957f13471af9a1b11687))
+* **monitor:** To column for packages sent ([c2c5a44](https://github.com/mattjenks/cta-skills/commit/c2c5a44b18bc338ca162626a58b340440f4a2219))
+
 ## [0.5.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.4.0...monitor-v0.5.0) (2026-12-03)
 
 
