@@ -631,9 +631,25 @@ def cmd_mail_seen(conn, a) -> dict:
     return {"recorded": True}
 
 
+def _iso_date(text: str, what: str) -> date:
+    """A plain YYYY-MM-DD date, nothing else."""
+    raw = text.strip() if isinstance(text, str) else ""
+    try:
+        if len(raw) != 10:
+            raise ValueError
+        return date.fromisoformat(raw)
+    except ValueError:
+        raise LogiError(f"{what} must be a date as YYYY-MM-DD: {text!r}") from None
+
+
 def cmd_mail_since(conn, a) -> dict:
     _mailbox(a.mailbox)
     today = date.fromisoformat(_when(a.today, "today")) if a.today else date.today()
+    if a.from_date is not None:
+        start = _iso_date(a.from_date, "from")
+        if start > today:
+            raise LogiError(f"from is after today: {start.isoformat()}")
+        return {"since": start.isoformat()}
     floor = today - timedelta(days=SINCE_FLOOR_DAYS)
     latest = conn.execute("SELECT MAX(substr(seen_at, 1, 10)) AS d FROM mail_seen WHERE mailbox=?",
                           (a.mailbox,)).fetchone()["d"]
@@ -697,6 +713,27 @@ def cmd_mail_done(conn, a) -> dict:
         raise LogiError(f"policy for this message is {allowed}; refusing {a.action}")
     logi_db.write(conn, "mail_seen", "update", {"action": a.action}, row["id"])
     return {"mailbox": a.mailbox, "message_id": a.message_id, "action": a.action}
+
+
+RELEASE_OUTCOMES = ("no_tracking", "skipped")
+
+
+def cmd_mail_release(conn, a) -> dict:
+    """Forget mail that gave no tracking so the next scan reads it again. Captured mail is never released."""
+    _mailbox(a.mailbox)
+    since = _iso_date(a.since, "since") if a.since is not None else None
+    if since is None:
+        raise LogiError("since is required (YYYY-MM-DD)")
+    if since > date.today():
+        raise LogiError(f"since is in the future: {since.isoformat()}")
+    found = conn.execute("SELECT id, message_id FROM mail_seen WHERE mailbox=? AND outcome=? AND seen_at >= ? "
+                         "ORDER BY id", (a.mailbox, a.outcome, since.isoformat())).fetchall()
+    if not a.dry_run:
+        for r in found:
+            logi_db.write(conn, "mail_seen", "delete", {}, r["id"])
+    return {"mailbox": a.mailbox, "since": since.isoformat(), "outcome": a.outcome,
+            "released": len(found), "message_ids": [r["message_id"] for r in found],
+            "search_from": since.isoformat()}
 
 
 # ------------------------------------------------------------------ receive, ship, return, quote, reconcile
@@ -973,6 +1010,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = mail.add_parser("since")
     p.add_argument("mailbox")
     p.add_argument("--today", help="ISO 8601 date to treat as today (tests)")
+    p.add_argument("--from", dest="from_date", help="search back to this YYYY-MM-DD date (after a release)")
     p.set_defaults(fn=cmd_mail_since)
     p = mail.add_parser("policy")
     p.add_argument("mailbox")
@@ -990,6 +1028,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("message_id")
     p.add_argument("--action", required=True, choices=tuple(DONE_ACTIONS))
     p.set_defaults(fn=cmd_mail_done)
+    p = mail.add_parser("release")
+    p.add_argument("mailbox")
+    p.add_argument("--since", help="YYYY-MM-DD; releases rows seen on or after this date")
+    p.add_argument("--outcome", choices=RELEASE_OUTCOMES, default="no_tracking")
+    p.add_argument("--dry-run", dest="dry_run", action="store_true", help="list what would be released, delete nothing")
+    p.set_defaults(fn=cmd_mail_release)
 
     # -- receive, ship, return, quote, reconcile
     p = top.add_parser("receive")

@@ -54,6 +54,7 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" mail policy 'alex-home' 
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" mail done 'alex-home' 'msg-0001' --action 'archived'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" mail done 'alex-home' 'msg-0002' --action 'trashed'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" mail done 'sam-shared' 'msg-0009' --action 'kept'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" mail release 'alex-home' --since '2026-11-20'
 ```
 
 ## Summary (run by a controller)

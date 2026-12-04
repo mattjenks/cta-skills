@@ -177,3 +177,71 @@ def test_actions_lists_only_captured_without_action(capsys):
                                                   {"message_id": "u1", "action": "archive"}]}
     seen(capsys, "sam", "s1")
     assert ok(capsys, "mail", "actions", "sam")["actions"] == [{"message_id": "s1", "action": "keep"}]
+
+
+def _release_rows():
+    put("alex", "old", "2026-11-20T09:00:00", "no_tracking")
+    put("alex", "mid", "2026-12-02T09:00:00", "no_tracking")
+    put("alex", "cap", "2026-12-02T10:00:00", "captured")
+
+
+def test_release_clears_no_tracking_since(capsys):
+    _release_rows()
+    out = ok(capsys, "mail", "release", "alex", "--since", "2026-12-01")
+    assert out == {"mailbox": "alex", "since": "2026-12-01", "outcome": "no_tracking", "released": 1,
+                   "message_ids": ["mid"], "search_from": "2026-12-01"}
+    assert sorted(r["message_id"] for r in rows("SELECT message_id FROM mail_seen")) == ["cap", "old"]
+    assert ok(capsys, "mail", "check", "alex", "old", "mid", "cap") == {"new": ["mid"], "seen": ["old", "cap"]}
+    assert rows("SELECT op FROM change_log WHERE table_name='mail_seen' AND op='delete'") == [{"op": "delete"}]
+
+
+def test_release_dry_run_deletes_nothing(capsys):
+    _release_rows()
+    out = ok(capsys, "mail", "release", "alex", "--since", "2026-11-01", "--dry-run")
+    assert out["released"] == 2 and sorted(out["message_ids"]) == ["mid", "old"]
+    assert len(rows("SELECT * FROM mail_seen")) == 3
+    assert rows("SELECT * FROM change_log WHERE op='delete'") == []
+
+
+def test_release_skipped_only_when_named(capsys):
+    put("alex", "s1", "2026-12-02T09:00:00", "skipped")
+    put("alex", "n1", "2026-12-02T09:00:00", "no_tracking")
+    assert ok(capsys, "mail", "release", "alex", "--since", "2026-12-01")["message_ids"] == ["n1"]
+    out = ok(capsys, "mail", "release", "alex", "--since", "2026-12-01", "--outcome", "skipped")
+    assert out["message_ids"] == ["s1"] and out["outcome"] == "skipped"
+    assert rows("SELECT * FROM mail_seen") == []
+
+
+def test_release_other_mailbox_untouched(capsys):
+    put("alex", "a1", "2026-12-02T09:00:00", "no_tracking")
+    put("trashy", "t1", "2026-12-02T09:00:00", "no_tracking")
+    ok(capsys, "mail", "release", "alex", "--since", "2026-12-01")
+    assert rows("SELECT message_id FROM mail_seen") == [{"message_id": "t1"}]
+
+
+def test_mail_since_from_overrides(capsys):
+    base = ("mail", "since", "alex", "--today", "2026-12-03")
+    assert ok(capsys, *base, "--from", "2026-11-20") == {"since": "2026-11-20"}
+    code, _, err = run(capsys, *base, "--from", "2026-12-09")
+    assert code == 2 and err["error"]
+    code, _, err = run(capsys, *base, "--from", "11/20/2026")
+    assert code == 2 and err["error"]
+
+
+@pytest.mark.parametrize("argv", [
+    ("mail", "release", "alex"),
+    ("mail", "release", "alex", "--since", "2999-01-01"),
+    ("mail", "release", "alex", "--since", "12/01/2026"),
+    ("mail", "release", "alex", "--since", "2026-12-01", "--outcome", "captured"),
+    ("mail", "release", "alex", "--since", "2026-12-01", "--outcome", "updated"),
+])
+def test_release_rejects_bad_input(capsys, argv):
+    _release_rows()
+    code, _, err = run(capsys, *argv)
+    assert code == 2 and err["error"]
+    assert len(rows("SELECT * FROM mail_seen")) == 3
+
+
+def test_release_unknown_mailbox_exits_2(capsys):
+    code, _, err = run(capsys, "mail", "release", "zed", "--since", "2026-12-01")
+    assert code == 2 and "zed" in err["error"]
