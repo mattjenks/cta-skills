@@ -98,7 +98,7 @@ def test_empty_object_trashes_nothing(tmp_path, config):
 def test_starred_kept(tmp_path, config):
     old = d("old1", "2026-12-01", msg={"labelIds": ["INBOX", "STARRED"]})
     out = pick(tmp_path, config, DIGEST, [old, d("new1", "2026-12-04")])
-    assert out["trash"] == [] and "old1" in out["keep"]
+    assert out["trash"] == [] and out["keep"] == ["new1"]
 
 
 def test_label_ids_non_list_kept_missing_ok(tmp_path, config):
