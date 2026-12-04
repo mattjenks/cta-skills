@@ -58,10 +58,24 @@ def test_digest_dispatches_inventory_after_logistics():
     update = "/inventory:update process purchase events as a collector"
     check = "/inventory:check status as a collector"
     assert update in flat and check in flat
-    assert flat.index("/logistics:monitor refresh as a collector") < flat.index(update) < flat.index(check)
+    assert (flat.index("/logistics:refresh as a collector") < flat.index("/logistics:monitor as a collector")
+            < flat.index(update) < flat.index(check))
     assert "--status '<dir>/status.json'" in flat
     assert "status.json" in flat and "Inventory not installed" in flat
     assert "inv.py" not in flat
+
+
+def test_digest_passes_refresh_reply():
+    flat = " ".join(read("digest", "SKILL.md").split())
+    assert "--refresh '<dir>/refresh.json'" in flat and "refresh.json" in flat
+    assert "Logistics not installed" in flat and "`refresh.json`" in flat
+    assert "/logistics:monitor refresh as a collector" not in flat
+
+
+def test_digest_refresh_eval_exists():
+    case = SKILLS / "digest" / "evals" / "refresh-before-board"
+    assert (case / "case.yaml").is_file() and (case / "prompt.md").is_file()
+    assert list((case / "graders").glob("01-*.md"))
 
 
 def test_digest_carries_on_when_releases_check_fails():
