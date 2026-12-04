@@ -161,7 +161,7 @@ def test_deliver_skill_passes_ref():
     hint = next(line for line in text.splitlines() if line.startswith("argument-hint:"))
     assert "--ref" in hint
     record_lines = [line for line in text.splitlines() if "owner_mail.py\" record" in line]
-    assert len(record_lines) == 3
+    assert len(record_lines) == 4
     assert all("--ref" in line for line in record_lines)
     assert not re.search(r'"<[^"]*>"', text)
     assert "--subject '<subject>' --html '<html>' --md '<md>'" in text
