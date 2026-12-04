@@ -26,7 +26,7 @@ no accounts to link.
 |---|---|
 | `logistics:track` | Records tracking numbers you give in a sentence, with package, store, recipient and ETA, and shows the carrier link. |
 | `logistics:scan` | Reads shipping emails from your mailboxes, records new packages and status changes, then files the captured mail away. |
-| `logistics:monitor` | Shows en route (soonest first) and arrived as two tables. Filters by number, store or recipient; on request refreshes rows from the carrier pages. |
+| `logistics:monitor` | Shows en route (soonest first) and arrived as two tables. Filters by number, store or recipient; on request hands the refresh to `logistics:refresh`. |
 | `logistics:refresh` | Reads the carrier pages for en-route rows with the built-in browser, then Claude in Chrome, and records changes; the digest runs it before the board. |
 | `logistics:receive` | Marks a package received and records its condition. |
 | `logistics:ship` | Records an outbound parcel and drafts the steps to send it. |
