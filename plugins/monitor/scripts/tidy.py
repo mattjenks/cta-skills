@@ -9,8 +9,9 @@ Usage:
   tidy.py pick  --source NAME --threads PATH [--config PATH]
 
 `query` prints the mail search for one kind of CTA email. `pick` reads the saved search reply and prints the
-thread ids to trash: only single-message, unstarred mail from the owner to the owner whose subject is the fixed
-prefix and a date (and AM or PM for the digest), and only those older than the newest key. At most 50 ids.
+thread ids to trash: only single-message, unstarred mail from the owner to the owner whose subject is the
+kind's name and a date (`CTA daily digest DATE`, `CTA weekly report DATE`, or the older formats with a
+suffix after the date), and only those with a date older than the newest. At most 50 ids.
 Kinds: `CTA Digest`, `CTA weekly report`; any other source prints `{"tidy": false}`, as does no owner address.
 The address is `[owner] email` in the CTA config (`CTA_CONFIG` or ~/.config/cta/config.toml), else
 `[learn.delivery] to`. Exit 2: bad input.
@@ -29,9 +30,12 @@ from pathlib import Path
 RECIPIENT = re.compile(r"[^\s,;<>\"'()\[\]\\]+@[^\s,;<>\"'()\[\]\\]+")
 THREAD_ID = re.compile(r"[A-Za-z0-9]{1,40}")
 TRASH_MAX = 50
+# Each kind: its search words and the subject patterns (current, then legacy) that make a thread a candidate.
 KINDS = {
-    "CTA Digest": ("CTA Digest ", re.compile(r"^CTA Digest (\d{4}-\d{2}-\d{2}) (AM|PM):")),
-    "CTA weekly report": ("CTA weekly report ", re.compile(r"^CTA weekly report (\d{4}-\d{2}-\d{2}):")),
+    "CTA Digest": ("CTA daily digest", (re.compile(r"^CTA daily digest (\d{4}-\d{2}-\d{2})$"),
+                                        re.compile(r"^CTA Digest (\d{4}-\d{2}-\d{2}) (?:AM|PM):"))),
+    "CTA weekly report": ("CTA weekly report", (re.compile(r"^CTA weekly report (\d{4}-\d{2}-\d{2})$"),
+                                                re.compile(r"^CTA weekly report (\d{4}-\d{2}-\d{2}):"))),
 }
 
 
@@ -68,11 +72,11 @@ def query(source: str, config: Path) -> dict:
     to, kind = owner_address(config), KINDS.get(source)
     if to is None or kind is None:
         return {"tidy": False}
-    return {"tidy": True, "query": f'from:{to} to:{to} subject:"{kind[0].strip()}"'}
+    return {"tidy": True, "query": f'from:{to} to:{to} subject:({kind[0]})'}
 
 
-def _key(thread: object, owner: str, pattern: re.Pattern) -> tuple[str, int] | None:
-    """The (date, half) key when the thread is a safe candidate, else None."""
+def _key(thread: object, owner: str, patterns: tuple) -> str | None:
+    """The date key when the thread is a safe candidate, else None."""
     if not isinstance(thread, dict) or thread.get("messageCount") != 1:
         return None
     msgs = thread.get("messages")
@@ -89,10 +93,12 @@ def _key(thread: object, owner: str, pattern: re.Pattern) -> tuple[str, int] | N
         return None
     if "labelIds" in msg and (not isinstance(msg["labelIds"], list) or "STARRED" in msg["labelIds"]):
         return None
-    match = pattern.match(subject) if isinstance(subject, str) else None
-    if not match:
+    if not isinstance(subject, str):
         return None
-    return match.group(1), 1 if match.lastindex == 2 and match.group(2) == "PM" else 0
+    for pattern in patterns:
+        if match := pattern.match(subject):
+            return match.group(1)
+    return None
 
 
 def pick(source: str, threads_path: str, config: Path) -> dict:

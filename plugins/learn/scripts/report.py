@@ -46,7 +46,6 @@ _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 _SPACE = re.compile(r"\s+")
 SUBJECT_CHARS = 150
 STATUSES = ("green", "amber", "red")
-_SHELL_META = re.compile(r"""['"`$\\]""")
 _UNREACHABLE = re.compile(r"^(\w+) unreachable$")
 
 
@@ -290,10 +289,8 @@ def _one_line(text: object, limit: int) -> str:
     return out[:limit].rstrip()
 
 
-def subject_for(day: str, status: str, headline: str) -> str:
-    plain = _SHELL_META.sub("", _one_line(headline, 200))
-    return _one_line(f"CTA weekly report {day}: {_one_line(status, 20)} \u2014 {plain}",
-                     SUBJECT_CHARS)
+def subject_for(day: str) -> str:
+    return f"CTA weekly report {day}"
 
 
 def _collect_failure(day: str, error: str) -> dict:
@@ -318,7 +315,7 @@ def collect(cfg: learn_config.LearnConfig, day: str) -> dict:
         return _collect_failure(day, "report JSON status is not valid")
     return {"schema": "cta.learn.report", "version": 1, "ok": True, "errors": [],
             "date": day, "status": r.status, "headline": _clean(r.headline)[:200],
-            "subject": subject_for(day, r.status, r.headline),
+            "subject": subject_for(day),
             "recommendations": len(r.recommendations),
             "html_path": str(paths["html"].resolve()), "md_path": str(paths["md"].resolve())}
 
