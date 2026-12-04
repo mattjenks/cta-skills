@@ -28,7 +28,8 @@ with one line saying nothing was tidied.
 
 ## 2. Search
 
-Search with the connector's thread search, using `query` exactly as printed, page size 50. Write the reply
+Search with the connector's thread search, view `THREAD_VIEW_SUMMARY` (it returns `messageCount`), using
+`query` exactly as printed, page size 50. Write the reply
 verbatim to `<CTA_MONITOR_DIR, else ~/.local/share/cta/monitor>/tidy-threads.json` with the Write tool.
 
 ## 3. Pick and trash
@@ -38,4 +39,5 @@ Run `tidy.py pick --source '<source>' --threads '<that file>'`. Exit 2: report t
 
 ## 4. Finish
 
-One closing line: how many threads were trashed.
+One closing line: how many threads were trashed. If the reply had threads but `trash` and `keep` are both
+empty, say "no candidates" there.
