@@ -55,7 +55,18 @@ def write(tmp_path, name, content):
 DEFAULT = object()
 
 
-def render(tmp_path, capsys, scan_doc=DEFAULT, board_doc=DEFAULT, releases_doc=DEFAULT, status_doc=None):
+MISSING = object()
+
+
+def refresh_doc(browser="builtin", states=()):
+    return {"schema": "cta.logistics.refresh", "version": 1, "ok": True, "errors": [], "browser": browser,
+            "since": "2026-12-02T05:00:00",
+            "rows": [{"uid": f"u{i}", "tracking_number": f"N{i}", "carrier": "ups", "direction": "in", "refresh": s}
+                     for i, s in enumerate(states)], "counts": {}}
+
+
+def render(tmp_path, capsys, scan_doc=DEFAULT, board_doc=DEFAULT, releases_doc=DEFAULT, status_doc=None,
+           refresh_doc=None):
     scan_doc = scan() if scan_doc is DEFAULT else scan_doc
     board_doc = board() if board_doc is DEFAULT else board_doc
     releases_doc = releases() if releases_doc is DEFAULT else releases_doc
@@ -64,7 +75,10 @@ def render(tmp_path, capsys, scan_doc=DEFAULT, board_doc=DEFAULT, releases_doc=D
                         "--board", str(write(tmp_path, "board.json", board_doc)),
                         "--releases", str(write(tmp_path, "releases.json", releases_doc)),
                         "--out", str(out), "--now", NOW]
-                       + (["--status", str(write(tmp_path, "status.json", status_doc))] if status_doc is not None else []))
+                       + (["--status", str(write(tmp_path, "status.json", status_doc))] if status_doc is not None else [])
+                       + (["--refresh", str(write(tmp_path, "refresh.json",
+                                                  None if refresh_doc is MISSING else refresh_doc))]
+                          if refresh_doc is not None else []))
     result = json.loads(capsys.readouterr().out)
     assert code == 0
     return result, Path(result["html_path"]).read_text(), Path(result["md_path"]).read_text()
@@ -408,3 +422,58 @@ def test_to_text_is_escaped(tmp_path, capsys):
     out_row = row(uid="o1", direction="out", recipient="<b>x</b>")
     _, html, _ = render(tmp_path, capsys, board_doc=board(en_route=[out_row]), status_doc=status())
     assert "&lt;b&gt;x&lt;/b&gt;" in html and "<b>x</b>" not in html
+
+
+def problems_of(md):
+    return md.split("## Problems", 1)[1]
+
+
+def test_refresh_none_is_a_problem(tmp_path, capsys):
+    result, _, md = render(tmp_path, capsys, refresh_doc=refresh_doc("none", ("blocked",) * 3))
+    assert "Carrier refresh: no browser, 3 of 3 rows kept their last status" in problems_of(md)
+    assert result["problems"] == 2 and result["subject"].endswith("2 problems")
+
+
+def test_refresh_none_with_no_rows_still_says_so(tmp_path, capsys):
+    _, _, md = render(tmp_path, capsys, refresh_doc=refresh_doc("none", ()))
+    assert "no browser, 0 of 0 rows kept their last status" in problems_of(md)
+
+
+def test_refresh_half_blocked_is_quiet_more_than_half_is_not(tmp_path, capsys):
+    _, _, md = render(tmp_path, capsys, refresh_doc=refresh_doc("builtin", ("blocked",) * 5 + ("refreshed",) * 5))
+    assert "Carrier refresh" not in md
+    _, _, md = render(tmp_path, capsys, refresh_doc=refresh_doc("builtin", ("blocked",) * 6 + ("refreshed",) * 4))
+    assert "Carrier refresh: 6 of 10 rows blocked, kept their last status" in problems_of(md)
+
+
+def test_refresh_all_good_adds_nothing(tmp_path, capsys):
+    _, _, md = render(tmp_path, capsys, refresh_doc=refresh_doc("builtin", ("refreshed", "refreshed", "unchanged")))
+    assert "Carrier refresh" not in md
+
+
+def bad_row(value):
+    doc = refresh_doc("builtin", ("refreshed",))
+    doc["rows"] = value
+    return doc
+
+
+def bad_state():
+    return refresh_doc("builtin", ("kept",))
+
+
+@pytest.mark.parametrize("doc", [
+    refresh_doc("firefox", ("refreshed",)),
+    bad_row("nope"),
+    bad_row([1]),
+    bad_state(),
+    "not json at all",
+    MISSING,
+])
+def test_refresh_bad_replies_become_problems(doc, tmp_path, capsys):
+    result, _, md = render(tmp_path, capsys, refresh_doc=doc)
+    assert result["problems"] >= 1 and "refresh:" in problems_of(md)
+
+
+def test_render_without_refresh_flag_adds_no_problem(tmp_path, capsys):
+    result, _, md = render(tmp_path, capsys)
+    assert result["problems"] == 1 and "Carrier refresh" not in md
