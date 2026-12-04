@@ -11,6 +11,7 @@ SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "tidy.py"
 OWNER = "owner@example.com"
 DIGEST = "CTA Digest"
 WEEKLY = "CTA weekly report"
+TODAY = "2026-12-04"
 
 
 @pytest.fixture
@@ -36,7 +37,8 @@ def thread(tid, subject, **over):
 def pick(tmp_path, config, source, threads):
     path = tmp_path / "threads.json"
     path.write_text(json.dumps({"threads": threads}))
-    res = run("pick", "--source", source, "--threads", str(path), "--config", str(config))
+    res = run("pick", "--source", source, "--threads", str(path), "--config", str(config),
+              "--today", TODAY)
     assert res.returncode == 0, res.stderr
     return json.loads(res.stdout)
 
@@ -118,12 +120,23 @@ def test_starred_kept(tmp_path, config):
     assert out["trash"] == [] and out["keep"] == ["new1"]
 
 
-def test_label_ids_non_list_kept_missing_ok(tmp_path, config):
+def test_label_ids_non_list_or_missing_kept(tmp_path, config):
     bad = d("bad1", "2026-12-01", msg={"labelIds": "STARRED"})
     none = d("none1", "2026-12-02")
     del none["messages"][0]["labelIds"]
-    out = pick(tmp_path, config, DIGEST, [bad, none, d("new1", "2026-12-04")])
-    assert out["trash"] == ["none1"]
+    out = pick(tmp_path, config, DIGEST, [bad, none, d("old1", "2026-12-03"), d("new1", "2026-12-04")])
+    assert out["trash"] == ["old1"]
+
+
+def test_future_dated_thread_neither_kept_nor_trashed(tmp_path, config):
+    future = d("fut1", "2099-01-01")
+    out = pick(tmp_path, config, DIGEST, [future, d("old1", "2026-12-01"), d("new1", "2026-12-04")])
+    assert out == {"tidy": True, "trash": ["old1"], "keep": ["new1"]}
+
+
+def test_tomorrow_still_a_candidate(tmp_path, config):
+    out = pick(tmp_path, config, DIGEST, [d("old1", "2026-12-04"), d("new1", "2026-12-05")])
+    assert out["trash"] == ["old1"] and out["keep"] == ["new1"]
 
 
 def test_two_message_thread_kept(tmp_path, config):

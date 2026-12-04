@@ -6,12 +6,13 @@
 
 Usage:
   tidy.py query --source NAME [--config PATH]
-  tidy.py pick  --source NAME --threads PATH [--config PATH]
+  tidy.py pick  --source NAME --threads PATH [--config PATH] [--today YYYY-MM-DD]
 
 `query` prints the mail search for one kind of CTA email. `pick` reads the saved search reply and prints the
 thread ids to trash: only single-message, unstarred mail from the owner to the owner whose subject is the
 kind's name and a date (`CTA daily digest DATE`, `CTA weekly report DATE`, or the older formats with a
-suffix after the date), and only those with a date older than the newest. At most 50 ids.
+suffix after the date), and only those with a date older than the newest. A date after tomorrow (local date, or `--today`) is
+never a candidate. At most 50 ids.
 Kinds: `CTA Digest`, `CTA weekly report`; any other source prints `{"tidy": false}`, as does no owner address.
 The address is `[owner] email` in the CTA config (`CTA_CONFIG` or ~/.config/cta/config.toml), else
 `[learn.delivery] to`. Exit 2: bad input.
@@ -20,6 +21,7 @@ The address is `[owner] email` in the CTA config (`CTA_CONFIG` or ~/.config/cta/
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import re
@@ -75,8 +77,8 @@ def query(source: str, config: Path) -> dict:
     return {"tidy": True, "query": f'from:{to} to:{to} subject:({kind[0]})'}
 
 
-def _key(thread: object, owner: str, patterns: tuple) -> str | None:
-    """The date key when the thread is a safe candidate, else None."""
+def _key(thread: object, owner: str, patterns: tuple, latest: str) -> str | None:
+    """The date key when the thread is a safe candidate (date no later than `latest`), else None."""
     if not isinstance(thread, dict) or thread.get("messageCount") != 1:
         return None
     msgs = thread.get("messages")
@@ -91,17 +93,18 @@ def _key(thread: object, owner: str, patterns: tuple) -> str | None:
         return None
     if msg.get("ccRecipients") or msg.get("bccRecipients"):
         return None
-    if "labelIds" in msg and (not isinstance(msg["labelIds"], list) or "STARRED" in msg["labelIds"]):
+    labels = msg.get("labelIds")
+    if not isinstance(labels, list) or "STARRED" in labels:
         return None
     if not isinstance(subject, str):
         return None
     for pattern in patterns:
         if match := pattern.match(subject):
-            return match.group(1)
+            return match.group(1) if match.group(1) <= latest else None
     return None
 
 
-def pick(source: str, threads_path: str, config: Path) -> dict:
+def pick(source: str, threads_path: str, config: Path, today: str | None = None) -> dict:
     try:
         data = json.loads(Path(threads_path).read_text())
     except (OSError, ValueError):
@@ -116,7 +119,12 @@ def pick(source: str, threads_path: str, config: Path) -> dict:
     owner, kind = owner_address(config), KINDS.get(source)
     if owner is None or kind is None:
         return {"tidy": False}
-    keyed = [(k, t["id"]) for t in items if (k := _key(t, owner, kind[1])) is not None]
+    try:
+        day = datetime.date.fromisoformat(today) if today else datetime.date.today()
+    except ValueError:
+        raise TidyError("--today must be YYYY-MM-DD") from None
+    latest = (day + datetime.timedelta(days=1)).isoformat()
+    keyed = [(k, t["id"]) for t in items if (k := _key(t, owner, kind[1], latest)) is not None]
     if not keyed:
         return {"tidy": True, "trash": [], "keep": []}
     newest = max(k for k, _ in keyed)
@@ -133,10 +141,11 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--config")
         if name == "pick":
             p.add_argument("--threads", required=True)
+            p.add_argument("--today")
     args = ap.parse_args(argv)
     try:
         config = config_path(args.config)
-        out = query(args.source, config) if args.cmd == "query" else pick(args.source, args.threads, config)
+        out = query(args.source, config) if args.cmd == "query" else pick(args.source, args.threads, config, args.today)
     except TidyError as err:
         print(f"tidy.py: {err}", file=sys.stderr)
         return 2
