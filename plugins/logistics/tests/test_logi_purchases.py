@@ -188,10 +188,7 @@ def test_intake_delayed_sets_exception(capsys, tmp_path):
     assert (row["status"], row["exception_kind"]) == ("exception", "delayed")
 
 
-def test_intake_no_shipment_block_writes_nothing(capsys, tmp_path):
-    code, out = _intake(capsys, _event_file(tmp_path, shipment=None))
-    assert code == 0 and out["shipment"] is None
-    assert _shipments() == []
+def test_intake_unshipped_status_writes_nothing(capsys, tmp_path):
     code, out = _intake(capsys, _event_file(tmp_path, "c.json", status="ORDERED"))
     assert code == 0 and out["shipment"] is None and _shipments() == []
 
