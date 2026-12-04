@@ -87,7 +87,7 @@ def render(tmp_path, capsys, scan_doc=DEFAULT, board_doc=DEFAULT, releases_doc=D
 def test_sections_and_subject(tmp_path, capsys):
     result, html, md = render(tmp_path, capsys, board_doc=board(
         arrived=[row(uid="u2", status="delivered", delivered_at="2026-12-02T04:00:00", eta=None)]))
-    assert result["subject"] == "CTA Digest 2026-12-02 AM: 1 en route, 1 arrived, 1 new releases, 1 problem"
+    assert result["subject"] == "CTA daily digest 2026-12-02"
     assert result["problems"] == 1  # status: no reply
     assert Path(result["html_path"]).name == "digest.html" and Path(result["md_path"]).name == "digest.md"
     for text in (html, md):
@@ -100,13 +100,13 @@ def test_sections_and_subject(tmp_path, capsys):
     assert "<script" not in html and "<img" not in html
 
 
-def test_pm_and_problem_count_in_subject(tmp_path, capsys):
+def test_subject_is_name_and_date_only(tmp_path, capsys):
     out = tmp_path / "out"
     code = digest.main(["render", "--scan", str(tmp_path / "a"), "--board", str(tmp_path / "b"),
                         "--releases", str(tmp_path / "c"), "--out", str(out), "--now", "2026-12-02T12:45:00"])
     result = json.loads(capsys.readouterr().out)
     assert code == 0
-    assert result["subject"] == "CTA Digest 2026-12-02 PM: 0 en route, 0 arrived, 0 new releases, 4 problems"
+    assert result["subject"] == "CTA daily digest 2026-12-02"
     assert result["problems"] == 4
 
 
@@ -189,7 +189,7 @@ def test_bad_inputs_become_problems(kind, case, tmp_path, capsys):
     assert result["problems"] >= 1
     assert kind in md.split("Problems", 1)[1]
     assert "Problems" in html and "Packages" in html and "Reference skills" in html
-    assert result["subject"].endswith("problems") or result["subject"].endswith("problem")
+    assert result["subject"] == "CTA daily digest 2026-12-02"
 
 
 def test_ok_false_lists_errors(tmp_path, capsys):
@@ -206,7 +206,7 @@ def test_empty_board_and_no_releases_lines(tmp_path, capsys):
         assert "Nothing en route." in text
         assert "No new releases." in text
     assert result["problems"] == 1  # status: no reply
-    assert result["subject"] == "CTA Digest 2026-12-02 AM: 0 en route, 0 arrived, 0 new releases, 1 problem"
+    assert result["subject"] == "CTA daily digest 2026-12-02"
 
 
 def test_seeded_repo_not_listed_as_new(tmp_path, capsys):
@@ -214,7 +214,7 @@ def test_seeded_repo_not_listed_as_new(tmp_path, capsys):
         [{"repo": "acme/seeded", "seeded": True, "new": [], "error": None}]))
     assert "acme/seeded" not in html and "acme/seeded" not in md
     assert "No new releases." in md
-    assert "0 new releases" in result["subject"]
+    assert result["subject"] == "CTA daily digest 2026-12-02"
 
 
 def test_repo_error_is_a_problem(tmp_path, capsys):
@@ -240,13 +240,13 @@ def test_failed_repo_is_one_problem_line(tmp_path, capsys):
     result, _, md = render(tmp_path, capsys, releases_doc=doc)
     assert md.count("fetch failed") == 1
     assert result["problems"] == 2
-    assert result["subject"].endswith(", 2 problems")
+    assert result["subject"] == "CTA daily digest 2026-12-02"
 
 
 def test_one_bad_collector_does_not_hide_the_others(tmp_path, capsys):
     result, _, md = render(tmp_path, capsys, board_doc={"schema": "nope"})
     assert result["problems"] == 2
-    assert "v2.0.0" in md and "1 new releases" in result["subject"]
+    assert "v2.0.0" in md and result["subject"] == "CTA daily digest 2026-12-02"
 
 
 def test_script_header():
@@ -329,7 +329,7 @@ def test_subject_counts_awaiting(tmp_path, capsys):
     result, _, _ = render(tmp_path, capsys, board_doc=board(en_route=[row(direction="out")]),
                           status_doc=status(to_me=[unit()], delivered=[unit(status="DELIVERED")],
                                             not_received=[unit(item="Gadget")]))
-    assert result["subject"] == "CTA Digest 2026-12-02 AM: 2 en route, 2 awaiting receipt, 1 new releases"
+    assert result["subject"] == "CTA daily digest 2026-12-02"
     assert result["problems"] == 0
 
 
@@ -365,7 +365,7 @@ def test_arrived_outbound_rows_under_delivered_tagged(tmp_path, capsys):
         delivered = text.split("Delivered", 1)[1].split("Not yet received", 1)[0]
         assert "1ZOUTARR000000001" in delivered and f"{lp}out{rp}" in delivered
         assert "1ZRETARR000000002" in delivered and f"{lp}return{rp}" in delivered
-    assert "0 awaiting receipt" in result["subject"]
+    assert result["subject"] == "CTA daily digest 2026-12-02"
 
 
 def test_unknown_direction_is_inbound(tmp_path, capsys):
@@ -431,7 +431,7 @@ def problems_of(md):
 def test_refresh_none_is_a_problem(tmp_path, capsys):
     result, _, md = render(tmp_path, capsys, refresh_doc=refresh_doc("none", ("blocked",) * 3))
     assert "Carrier refresh: no browser, 3 of 3 rows kept their last status" in problems_of(md)
-    assert result["problems"] == 2 and result["subject"].endswith("2 problems")
+    assert result["problems"] == 2 and result["subject"] == "CTA daily digest 2026-12-02"
 
 
 def test_refresh_none_with_no_rows_still_says_so(tmp_path, capsys):

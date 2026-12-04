@@ -41,16 +41,20 @@ def pick(tmp_path, config, source, threads):
     return json.loads(res.stdout)
 
 
-def d(tid, date, half="AM", **kw):
+def d(tid, date, **kw):
+    return thread(tid, f"CTA daily digest {date}", **kw)
+
+
+def legacy(tid, date, half="AM", **kw):
     return thread(tid, f"CTA Digest {date} {half}: 2 en route", **kw)
 
 
 def test_query_format(config):
     res = run("query", "--source", DIGEST, "--config", str(config))
     assert json.loads(res.stdout) == {
-        "tidy": True, "query": f'from:{OWNER} to:{OWNER} subject:"CTA Digest"'}
+        "tidy": True, "query": f'from:{OWNER} to:{OWNER} subject:(CTA daily digest)'}
     res = run("query", "--source", WEEKLY, "--config", str(config))
-    assert json.loads(res.stdout)["query"] == f'from:{OWNER} to:{OWNER} subject:"CTA weekly report"'
+    assert json.loads(res.stdout)["query"] == f'from:{OWNER} to:{OWNER} subject:(CTA weekly report)'
 
 
 def test_query_unknown_source_and_no_address(config, tmp_path):
@@ -72,13 +76,26 @@ def test_older_trashed_newest_kept(tmp_path, config):
     assert out == {"tidy": True, "trash": ["old1", "mid1"], "keep": ["new1"]}
 
 
-def test_pm_beats_am_same_date(tmp_path, config):
-    out = pick(tmp_path, config, DIGEST, [d("am1", "2026-12-04", "AM"), d("pm1", "2026-12-04", "PM")])
-    assert out["trash"] == ["am1"] and out["keep"] == ["pm1"]
+def test_same_date_am_and_pm_legacy_both_kept(tmp_path, config):
+    out = pick(tmp_path, config, DIGEST, [legacy("am1", "2026-12-04", "AM"), legacy("pm1", "2026-12-04", "PM"),
+                                          legacy("o1", "2026-12-03", "PM")])
+    assert out["trash"] == ["o1"] and sorted(out["keep"]) == ["am1", "pm1"]
+
+
+def test_legacy_and_new_digest_formats_share_a_kind(tmp_path, config):
+    out = pick(tmp_path, config, DIGEST, [legacy("old1", "2026-12-02"), d("new1", "2026-12-04"),
+                                          legacy("mid1", "2026-12-03", "PM"), d("old2", "2026-12-01")])
+    assert out["trash"] == ["old1", "mid1", "old2"] and out["keep"] == ["new1"]
+
+
+def test_legacy_weekly_format(tmp_path, config):
+    old = thread("wk1", "CTA weekly report 2026-11-20: amber \u2014 2 to decide")
+    new = thread("wk2", "CTA weekly report 2026-12-03")
+    assert pick(tmp_path, config, WEEKLY, [old, new]) == {"tidy": True, "trash": ["wk1"], "keep": ["wk2"]}
 
 
 def test_two_threads_with_newest_key_both_kept(tmp_path, config):
-    out = pick(tmp_path, config, DIGEST, [d("a1", "2026-12-04", "PM"), d("b1", "2026-12-04", "PM"), d("c1", "2026-12-03")])
+    out = pick(tmp_path, config, DIGEST, [d("a1", "2026-12-04"), d("b1", "2026-12-04"), d("c1", "2026-12-03")])
     assert out["trash"] == ["c1"] and sorted(out["keep"]) == ["a1", "b1"]
 
 
@@ -125,20 +142,22 @@ def test_cc_and_other_sender_kept(tmp_path, config):
 
 @pytest.mark.parametrize("subject", ["Re: CTA Digest 2026-12-01 AM: x", "CTA Digestive 2026-12-01 AM: x",
                                      "CTA Digest: no date", "CTA Digest 2026-12-01: no half",
-                                     "CTA Digest 2026-12-01 AM x"])
+                                     "CTA Digest 2026-12-01 AM x", "CTA daily digest 2026-12-01 extra",
+                                     "CTA daily digest 2026-12-01: x", "Re: CTA daily digest 2026-12-01",
+                                     "CTA daily digestive 2026-12-01", "CTA daily digest"])
 def test_non_candidates_never_trashed(tmp_path, config, subject):
     out = pick(tmp_path, config, DIGEST, [thread("odd1", subject), d("new1", "2026-12-04")])
     assert out["trash"] == []
 
 
 def test_non_candidate_does_not_set_newest(tmp_path, config):
-    future = thread("fut1", "Re: CTA Digest 2030-01-01 AM: x")
+    future = thread("fut1", "Re: CTA daily digest 2030-01-01")
     out = pick(tmp_path, config, DIGEST, [future, d("old1", "2026-12-01"), d("new1", "2026-12-04")])
     assert out["trash"] == ["old1"]
 
 
 def test_sources_do_not_cross(tmp_path, config):
-    w = lambda tid, date: thread(tid, f"CTA weekly report {date}: ok")
+    w = lambda tid, date: thread(tid, f"CTA weekly report {date}")
     mixed = [d("dg1", "2026-12-01"), d("dg2", "2026-12-04"), w("wk1", "2026-11-20"), w("wk2", "2026-12-03")]
     assert pick(tmp_path, config, WEEKLY, mixed) == {"tidy": True, "trash": ["wk1"], "keep": ["wk2"]}
     out = pick(tmp_path, config, DIGEST, mixed)
@@ -146,7 +165,7 @@ def test_sources_do_not_cross(tmp_path, config):
 
 
 def test_cap_50(tmp_path, config):
-    old = [d(f"o{i:03d}", f"2026-10-{(i % 28) + 1:02d}", "AM") for i in range(60)]
+    old = [d(f"o{i:03d}", f"2026-09-{(i % 28) + 1:02d}" if i < 28 else f"2026-10-{(i % 28) + 1:02d}") for i in range(60)]
     out = pick(tmp_path, config, DIGEST, old + [d("new1", "2026-12-04")])
     assert len(out["trash"]) == 50 and "new1" not in out["trash"]
 

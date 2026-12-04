@@ -56,7 +56,7 @@ def test_collect_ok_shape(tmp_path):
     assert out["schema"] == "cta.learn.report" and out["version"] == 1
     assert out["ok"] is True and out["errors"] == []
     assert out["date"] == DAY
-    assert out["subject"].startswith("CTA weekly report 2026-12-07: ")
+    assert out["subject"] == "CTA weekly report 2026-12-07"
     assert out["html_path"].endswith("2026-12-07.html") and out["md_path"].endswith("2026-12-07.md")
     assert out["html_path"] == str(folder / f"{DAY}.html")
 
@@ -87,18 +87,6 @@ def test_collect_unreadable_json_not_ok(tmp_path):
 def test_collect_bad_status_not_ok(tmp_path):
     cfg, _ = _render(tmp_path, status="purple")
     _not_ok(report.collect(cfg, DAY), "report JSON status is not valid")
-
-
-def test_subject_has_no_shell_metacharacters():
-    subject = report.subject_for(DAY, "green", "a'b\"c$(d) `e` f\\g")
-    for ch in "'\"`$\\":
-        assert ch not in subject
-
-
-def test_subject_one_line_capped():
-    subject = report.subject_for(DAY, "green", "a\nb\t" + "x" * 300)
-    assert "\n" not in subject and "\t" not in subject
-    assert len(subject) <= 150
 
 
 def test_collect_cli_bad_date_exits_2(tmp_path, capsys):
@@ -208,12 +196,7 @@ def test_skipped_does_not_mark_next_report(tmp_path, monkeypatch):
     assert report._delivery_errors(reports, END) == []
 
 
-def test_subject_has_status_and_headline():
-    assert report.subject_for(DAY, "amber", "2 recommendation(s) to decide") == \
-        f"CTA weekly report {DAY}: amber — 2 recommendation(s) to decide"
+def test_subject_is_name_and_date_only():
+    assert report.subject_for(DAY) == f"CTA weekly report {DAY}"
 
 
-def test_subject_is_one_clean_line():
-    subject = report.subject_for(DAY, "amber", "A\r\nBcc: x@example.com\x00\x1b[0m  B")
-    for bad in ("\r", "\n", "\x00", "\x1b", "  "):
-        assert bad not in subject
