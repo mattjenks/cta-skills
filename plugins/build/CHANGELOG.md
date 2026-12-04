@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.5.1](https://github.com/mattjenks/cta-skills/compare/build-v1.5.0...build-v1.5.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **build:** keep URLs out of the Base CI unknown reason ([d0ac70f](https://github.com/mattjenks/cta-skills/commit/d0ac70f5842cfe08f20ed7e7f95de0aa55c4bc75))
+* **build:** write the Base CI run URL in angle brackets ([5db5f61](https://github.com/mattjenks/cta-skills/commit/5db5f6185f747fcd9217b0aa98b1197169f032eb))
+
 ## [1.5.0](https://github.com/mattjenks/cta-skills/compare/build-v1.4.1...build-v1.5.0) (2026-12-04)
 
 
