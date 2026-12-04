@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.0](https://github.com/mattjenks/cta-skills/compare/learn-v1.0.0...learn-v1.1.0) (2026-12-04)
+
+
+### Features
+
+* digest and weekly report subjects are a name and a date; tidy matches both formats ([38d2e37](https://github.com/mattjenks/cta-skills/commit/38d2e37b6912f02a18624a5367215de56865695e))
+* **monitor:** tidy step trashes older digests and weekly reports; plain subjects ([0206115](https://github.com/mattjenks/cta-skills/commit/02061158853788557b038e5ab69084b4587aebe7))
+
 ## [1.0.0](https://github.com/mattjenks/cta-skills/compare/learn-v0.9.1...learn-v1.0.0) (2026-12-03)
 
 

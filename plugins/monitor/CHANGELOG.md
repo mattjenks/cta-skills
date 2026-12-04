@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.7.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.6.0...monitor-v0.7.0) (2026-12-04)
+
+
+### Features
+
+* digest and weekly report subjects are a name and a date; tidy matches both formats ([38d2e37](https://github.com/mattjenks/cta-skills/commit/38d2e37b6912f02a18624a5367215de56865695e))
+* **monitor:** tidy skill; scheduled tasks opt in to trashing older copies ([2e1aaaa](https://github.com/mattjenks/cta-skills/commit/2e1aaaa90c193bcc03475731b7ba6d1a2deaca40))
+* **monitor:** tidy step trashes older digests and weekly reports; plain subjects ([0206115](https://github.com/mattjenks/cta-skills/commit/02061158853788557b038e5ab69084b4587aebe7))
+* **monitor:** tidy.py picks older digests and weekly reports to trash ([bb8d3e9](https://github.com/mattjenks/cta-skills/commit/bb8d3e9ac4aa710ff15e30dbafd708965ddb18e4))
+
+
+### Bug Fixes
+
+* **monitor:** tidy ignores future-dated subjects; a missing labelIds is kept ([4294cb9](https://github.com/mattjenks/cta-skills/commit/4294cb99376fa672248b2f1ba601ea3fbec9dd5f))
+* **monitor:** tidy skill names the summary view and reports no candidates ([f38ad29](https://github.com/mattjenks/cta-skills/commit/f38ad2954163eb45a4c7b6e8469f5422b759db01))
+* **monitor:** tidy's digest search finds old and new subjects ([28010c2](https://github.com/mattjenks/cta-skills/commit/28010c243a2e1538a2462a698ea2accb36ab6efc))
+
 ## [0.6.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.5.0...monitor-v0.6.0) (2026-12-04)
 
 
