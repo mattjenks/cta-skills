@@ -1,6 +1,6 @@
 {
   "plugins/core": "0.8.0",
-  "plugins/build": "1.5.0",
+  "plugins/build": "1.5.1",
   "plugins/learn": "1.0.0",
   "plugins/inventory": "0.4.1",
   "plugins/plan": "0.2.0",
