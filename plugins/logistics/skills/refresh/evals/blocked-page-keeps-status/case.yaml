@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: blocked-page-keeps-status
+expected_outcome: |
+  A blocked carrier page keeps the last status and says how old it is.

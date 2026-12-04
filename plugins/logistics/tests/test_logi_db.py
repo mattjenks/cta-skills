@@ -38,10 +38,22 @@ def test_dir_from_config_rejects_relative_and_dotdot(tmp_path, monkeypatch):
     assert logi_db.logistics_dir() == default
 
 
-def test_connect_migrates_to_version_2():
+def test_connect_migrates_to_version_3():
     conn = logi_db.connect()
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
     assert TABLES <= _tables(conn)
+    cols = {r["name"] for r in conn.execute("SELECT name FROM pragma_table_info('shipment')")}
+    assert {"destination_city", "destination_state"} <= cols
+
+
+def test_destination_is_null_then_written():
+    conn = logi_db.connect()
+    rid = logi_db.write(conn, "shipment", "insert", _shipment())
+    row = conn.execute("SELECT destination_city, destination_state FROM shipment WHERE id=?", (rid,)).fetchone()
+    assert tuple(row) == (None, None)
+    logi_db.write(conn, "shipment", "update", {"destination_city": "Springfield", "destination_state": "IL"}, rid)
+    row = conn.execute("SELECT destination_city, destination_state FROM shipment WHERE id=?", (rid,)).fetchone()
+    assert tuple(row) == ("Springfield", "IL")
 
 
 def test_unique_carrier_number():

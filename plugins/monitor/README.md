@@ -33,7 +33,7 @@ asks you to edit the file by hand. An entry that is not `owner/repo` is refused 
 | Skill | What it does |
 |---|---|
 | `monitor:releases` | Reports new releases for the watch list as collector JSON, and adds repos to the list. |
-| `monitor:digest` | Collects mail scan, package board and releases, then sends one email through `core:deliver`. |
+| `monitor:digest` | Collects mail scan, carrier refresh, package board and releases, then sends one email through `core:deliver`. |
 | `monitor:weekly-report` | Runs the KB audit, rules drift and the report, then emails the report through `core:deliver`. |
 | `monitor:schedule` | Sets up the two daily digest tasks (06:00 and 12:45) and the weekly report task (`cta-weekly-report`, Monday 07:00) as Claude desktop scheduled tasks. After updating, run `/monitor:schedule` once. |
 

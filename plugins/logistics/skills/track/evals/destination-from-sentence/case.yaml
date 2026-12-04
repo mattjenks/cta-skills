@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: destination-from-sentence
+expected_outcome: |
+  The destination named in the sentence is recorded as separate city and state flags.

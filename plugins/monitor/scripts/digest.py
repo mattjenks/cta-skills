@@ -5,11 +5,12 @@
 """Digest renderer: turns the four collector replies into one email body. Standard library only.
 
 Usage:
-  digest.py render --scan PATH --board PATH --releases PATH [--status PATH] --out DIR [--now ISO]
+  digest.py render --scan PATH --board PATH --releases PATH [--status PATH] [--refresh PATH] --out DIR [--now ISO]
 
 Each PATH holds a collector's raw reply, which may not be JSON. A missing or empty file is no reply, and a file
 over 1 MB is not read; each becomes a Problems line. `--status` is the inventory status collector's reply; without
-it the old Packages section renders and Problems gets `status: no reply`. Writes DIR/digest.html and DIR/digest.md and prints
+it the old Packages section renders and Problems gets `status: no reply`. `--refresh` is the carrier refresh reply;
+without it nothing is added, with it Problems gets a line when the browser was missing or most rows were blocked. Writes DIR/digest.html and DIR/digest.md and prints
 `{"subject", "html_path", "md_path", "problems"}`. It reads and writes files only; it never sends anything.
 
 Exit 0 done; 2 bad input. An error is `{"error": "<message>"}` on stderr.
@@ -37,6 +38,7 @@ SCHEMAS = {
     "board": "cta.logistics.board",
     "releases": "cta.monitor.releases",
     "status": "cta.inventory.status",
+    "refresh": "cta.logistics.refresh",
 }
 STYLE = {
     "body": "font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:15px;color:#1f2933;max-width:760px;",
@@ -47,6 +49,7 @@ STYLE = {
 UNIT_COLUMNS = ("Item", "Qty", "Store", "Order", "Status", "Shipment", "When", "Age")
 RESOLVE_COLUMNS = ("Store", "Order", "Item", "Qty", "Reason", "Held status", "Created")
 COLUMNS = ("For", "Arrives", "Where", "Carrier", "Tracking")
+OUT_COLUMNS = ("To", "Arrives", "Where", "Carrier", "Tracking")
 
 
 class DigestError(Exception):
@@ -129,6 +132,12 @@ def as_dict(value, what: str) -> dict:
     return value
 
 
+def to_text(item: dict) -> str:
+    """Recipient and destination joined at render time: "Sam Rivera, Springfield IL"."""
+    place = " ".join(p for p in (clean(item.get("destination_city"), 60), clean(item.get("destination_state"), 10)) if p)
+    return ", ".join(p for p in (clean(item.get("recipient")), place) if p)
+
+
 def package_row(item, arrived: bool) -> dict:
     item = as_dict(item, "a package row")
     direction = clean(item.get("direction"), 20) or "in"
@@ -143,6 +152,7 @@ def package_row(item, arrived: bool) -> dict:
         arrives = f"{arrives} ({', '.join(flags)})".strip()
     return {
         "For": clean(item.get("recipient")),
+        "To": to_text(item),
         "Arrives": arrives,
         "Where": clean(item.get("location")),
         "Carrier": clean(item.get("carrier_name") or item.get("carrier")),
@@ -222,7 +232,28 @@ def read_status(doc) -> dict:
     return data
 
 
-READERS = {"scan": read_scan, "board": read_board, "releases": read_releases, "status": read_status}
+def read_refresh(doc) -> dict:
+    browser = doc.get("browser")
+    if browser not in ("builtin", "chrome", "none"):
+        raise ValueError("browser is not builtin, chrome or none")
+    rows = [as_dict(r, "a refresh row") for r in as_list(doc.get("rows"), "rows")]
+    states = [r.get("refresh") for r in rows]
+    if any(s not in ("refreshed", "unchanged", "blocked") for s in states):
+        raise ValueError("a row refresh is not refreshed, unchanged or blocked")
+    return {"browser": browser, "total": len(rows), "blocked": states.count("blocked")}
+
+
+def refresh_problem(data: dict) -> str | None:
+    total, blocked = data["total"], data["blocked"]
+    if data["browser"] == "none":
+        return f"Carrier refresh: no browser, {total} of {total} rows kept their last status"
+    if blocked * 2 > total:
+        return f"Carrier refresh: {blocked} of {total} rows blocked, kept their last status"
+    return None
+
+
+READERS = {"scan": read_scan, "board": read_board, "releases": read_releases, "status": read_status,
+           "refresh": read_refresh}
 
 
 def collect(kind: str, path: str, problems: list[str]) -> dict | None:
@@ -310,7 +341,7 @@ def status_sections(status: dict, board) -> list[tuple]:
         ("Ordered", UNIT_COLUMNS, status["ordered"], "Nothing ordered.", "Shipment"),
         ("In transit to me", UNIT_COLUMNS, status["to_me"] + [board_unit_row(r) for r in inbound],
          "Nothing on its way to you.", "Shipment"),
-        ("In transit from me", COLUMNS, outbound, "Nothing on its way from you.", "Tracking"),
+        ("In transit from me", OUT_COLUMNS, outbound, "Nothing on its way from you.", "Tracking"),
         ("Delivered", UNIT_COLUMNS, status["delivered"] + [board_unit_row(r) for r in arrived],
          "Nothing delivered.", "Shipment"),
         ("Not yet received", UNIT_COLUMNS, status["not_received"], "Nothing awaiting receipt.", "Shipment"),
@@ -398,6 +429,9 @@ def cmd_render(args) -> int:
     else:
         status = None
         problems.append("status: no reply")
+    refresh = collect("refresh", args.refresh, problems) if args.refresh else None
+    if refresh and (line := refresh_problem(refresh)):
+        problems.append(line)
     n_new = len(rel["new"]) if rel else 0
     when = f"CTA Digest {now:%Y-%m-%d} {'AM' if now.hour < 12 else 'PM'}"
     if status:
@@ -428,6 +462,7 @@ def build_parser() -> argparse.ArgumentParser:
     for name in ("scan", "board", "releases", "out"):
         render.add_argument(f"--{name}", required=True)
     render.add_argument("--status")
+    render.add_argument("--refresh")
     render.add_argument("--now")
     render.set_defaults(func=cmd_render)
     return parser

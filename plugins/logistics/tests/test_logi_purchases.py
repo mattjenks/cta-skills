@@ -35,9 +35,12 @@ def test_migration_keeps_rows(tmp_path):
     conn.commit()
     before = [tuple(r) for r in conn.execute("SELECT id, uid, tracking_number FROM shipment ORDER BY id")]
     events = [tuple(r) for r in conn.execute("SELECT id, uid, shipment_id FROM shipment_event ORDER BY id")]
-    assert logi_db.migrate(conn) == 2
+    assert logi_db.migrate(conn) == 3
     after = [tuple(r) for r in conn.execute("SELECT id, uid, tracking_number FROM shipment ORDER BY id")]
     assert after == before
+    dest = {r["uid"]: (r["destination_city"], r["destination_state"])
+            for r in conn.execute("SELECT uid, destination_city, destination_state FROM shipment")}
+    assert dest == {"u1": (None, None), "u2": (None, None)}
     assert [tuple(r) for r in conn.execute("SELECT id, uid, shipment_id FROM shipment_event ORDER BY id")] == events
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     assert conn.execute("SELECT name FROM sqlite_master WHERE name='idx_shipment_event_shipment_at'").fetchone()

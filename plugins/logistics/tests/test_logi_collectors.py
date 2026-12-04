@@ -97,29 +97,17 @@ def test_monitor_collector_wraps_board(capsys):
     assert len(out["en_route"]) == 3
 
 
-def set_event_created(carrier_at, created_at):
-    conn = logi_db.connect()
-    try:
-        conn.execute("UPDATE shipment_event SET created_at=? WHERE at=? AND source='carrier_page'",
-                     (created_at, carrier_at))
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def test_monitor_collector_refresh_states(capsys):
+def test_monitor_collector_has_no_refresh_state(capsys):
     add_board(capsys)
-    # written during the refresh (after SINCE) but carrying an older carrier time: updated
-    ok(capsys, "event", "add", N1, "--status", "in_transit", "--at", "2026-11-29T20:00:00",
-       "--source", "carrier_page")
-    set_event_created("2026-11-29T20:00:00", "2026-11-30T09:00:00")
-    # carrier time after SINCE but written before the refresh started: kept
-    ok(capsys, "event", "add", N2, "--status", "in_transit", "--at", "2026-11-30T09:00:00",
-       "--source", "carrier_page")
-    set_event_created("2026-11-30T09:00:00", "2026-11-30T05:00:00")
-    out = ok(capsys, "monitor", "--now", NOW, "--collector", "--refreshed-since", SINCE, "--blocked", N3)
-    state = {r["tracking_number"]: r["refresh"] for r in out["en_route"]}
-    assert state == {N1: "updated", N2: "kept", N3: "blocked"}
+    out = ok(capsys, "monitor", "--now", NOW, "--collector")
+    assert all("refresh" not in r for r in out["en_route"])
+
+
+def test_monitor_refresh_flags_are_gone(capsys):
+    add_board(capsys)
+    for flags in (["--blocked", N1], ["--refreshed-since", SINCE]):
+        code, _, _ = run(capsys, "monitor", "--collector", *flags)
+        assert code == 2
 
 
 def test_monitor_plain_output_unchanged(capsys):
@@ -127,3 +115,13 @@ def test_monitor_plain_output_unchanged(capsys):
     out = ok(capsys, "monitor", "--now", NOW)
     assert set(out) == {"now", "window_hours", "en_route", "arrived"}
     assert all("refresh" not in r for r in out["en_route"])
+
+
+def test_monitor_rows_carry_destination(capsys):
+    ok(capsys, "track", "add", N1, "--carrier", "ups", "--direction", "out", "--destination-city", "Portland",
+       "--destination-state", "OR", "--status", "in_transit", "--at", "2026-11-29T08:00")
+    ok(capsys, "track", "add", N2, "--carrier", "ups", "--status", "in_transit", "--at", "2026-11-29T09:00")
+    out = ok(capsys, "monitor", "--now", NOW, "--direction", "all")
+    by = {r["tracking_number"]: r for r in out["en_route"]}
+    assert (by[N1]["destination_city"], by[N1]["destination_state"]) == ("Portland", "OR")
+    assert (by[N2]["destination_city"], by[N2]["destination_state"]) == (None, None)
