@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.5.0](https://github.com/mattjenks/cta-skills/compare/build-v1.4.1...build-v1.5.0) (2026-12-04)
+
+
+### Features
+
+* **build:** loop enters a worktree from the main checkout; implement records Base CI ([e6814e5](https://github.com/mattjenks/cta-skills/commit/e6814e553a7ab3b563dff03efe0b0d96d769691c))
+
+
+### Bug Fixes
+
+* **build:** loop detects the main checkout by absolute paths, resumes an active worktree ([3932b26](https://github.com/mattjenks/cta-skills/commit/3932b26d65ab30ce6f3de69353b9af3081a6d77e))
+
 ## [1.4.1](https://github.com/mattjenks/cta-skills/compare/build-v1.4.0...build-v1.4.1) (2026-12-02)
 
 
