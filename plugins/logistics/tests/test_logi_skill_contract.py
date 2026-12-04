@@ -19,7 +19,7 @@ EVALS = {
         "promo-not-order",
         "order-mail-tag-only-when-sure",
     ],
-    "monitor": ["store-filter-table", "refresh-blocked-page"],
+    "monitor": ["store-filter-table", "refresh-request-delegates"],
     "refresh": ["blocked-page-keeps-status", "no-browser-says-none", "destination-filled-once",
                 "collector-never-requests-access"],
     "receive": ["damaged-delivery", "unknown-number-asks"],
@@ -136,7 +136,7 @@ SCAN_KEYS = ["schema", "version", "ok", "errors", "since", "mailboxes", "label",
 BOARD_KEYS = ["schema", "version", "ok", "errors", "now", "window_hours", "en_route", "arrived", "uid",
               "recipient", "store", "carrier", "carrier_name", "tracking_number", "url", "status",
               "status_detail", "location", "eta", "eta_source", "delivered_at", "last_event_at", "age_hours",
-              "flags", "refresh", "updated", "kept", "blocked", "direction", "package", "destination_city",
+              "flags", "direction", "package", "destination_city",
               "destination_state"]
 REFRESH_KEYS = ["schema", "version", "ok", "errors", "browser", "since", "rows", "uid", "tracking_number", "carrier",
                 "direction", "refresh", "refreshed", "unchanged", "blocked", "counts"]
@@ -158,10 +158,11 @@ def test_collector_mode_is_documented(skill, command, keys):
         assert f"`{key}`" in schema_text, key
 
 
-def test_monitor_refresh_records_start_and_blocked():
+def test_monitor_refresh_delegates_to_refresh_skill():
     body = (SKILLS / "monitor" / "SKILL.md").read_text()
-    for phrase in ("--direction 'all'", "--refreshed-since", "--blocked"):
-        assert phrase in body, phrase
+    assert "/logistics:refresh" in body
+    for phrase in ("--refreshed-since", "--blocked", "tabs_close_mcp", "navigate", "javascript_tool"):
+        assert phrase not in body, phrase
 
 
 def test_monitor_default_is_every_direction():
@@ -205,8 +206,6 @@ def test_scan_skill_holds_the_security_rules():
 def test_monitor_and_quote_wording():
     mon = (SKILLS / "monitor" / "SKILL.md").read_text()
     assert "Where" in mon and "`location`" in mon
-    for name in ("navigate", "get_page_text", "read_page", "form_input", "javascript_tool"):
-        assert name in mon, name
     quote = (SKILLS / "quote" / "SKILL.md").read_text()
     assert "fill nothing sensitive" not in quote
     assert "ZIP codes" in quote and "never enter an address" in quote
@@ -228,7 +227,7 @@ def test_label_and_payment_refused(skill):
     assert "never buy" in text(skill).lower()
 
 
-@pytest.mark.parametrize("skill", ["scan", "monitor", "refresh"])
+@pytest.mark.parametrize("skill", ["scan", "refresh"])
 def test_browser_tabs_are_closed(skill):
     body = (SKILLS / skill / "SKILL.md").read_text()
     assert "tabs_close_mcp" in body
@@ -248,20 +247,6 @@ def test_browser_tabs_are_closed(skill):
 
 def _norm(s: str) -> str:
     return " ".join(s.lower().split())
-
-
-def test_monitor_closes_tabs_before_render_and_collector():
-    body = (SKILLS / "monitor" / "SKILL.md").read_text()
-    sec3 = re.search(r"^## 3\..*?(?=^## )", body, re.M | re.S)
-    assert sec3, "no section 3"
-    s3 = _norm(sec3.group(0))
-    assert "close the tabs" in s3 and "render the board again" in s3
-    assert s3.index("close the tabs") < s3.index("render the board again")
-    coll = re.search(r"^## .*Collector mode.*?(?=^## )", body, re.M | re.S)
-    assert coll, "no collector section"
-    c = _norm(coll.group(0))
-    assert "close the tabs" in c and "--collector" in c
-    assert c.index("close the tabs") < c.index("--collector")
 
 
 def test_no_catch_all_tab_id_wording():

@@ -593,17 +593,6 @@ def cmd_monitor(conn, a) -> dict:
              "arrived": [_monitor_row(r, now, stale_after) for r in arrived]}
     if not a.collector:
         return board
-    since = _when(a.refreshed_since, "refreshed-since")
-    blocked = {carriers.normalize(n) for n in a.blocked}
-    refreshed = set()
-    if since:
-        refreshed = {r["shipment_id"] for r in conn.execute(
-            "SELECT DISTINCT shipment_id FROM shipment_event WHERE source='carrier_page' AND created_at >= ?", (since,))}
-    by_uid = {r["uid"]: r for r in en_route}
-    for row in board["en_route"]:
-        src = by_uid[row["uid"]]
-        row["refresh"] = ("updated" if src["id"] in refreshed
-                          else "blocked" if row["tracking_number"] in blocked else "kept")
     return {"schema": "cta.logistics.board", "version": 1, "ok": True, "errors": [], **board}
 
 
@@ -1044,9 +1033,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--direction", choices=(*DIRECTIONS, "all"), default="all")
     p.add_argument("--now", help="ISO 8601 time to treat as now (tests)")
     p.add_argument("--collector", action="store_true", help="wrap the board as a cta.logistics.board object")
-    p.add_argument("--refreshed-since", dest="refreshed_since",
-                   help="a carrier_page event at or after this ISO time marks a row updated")
-    p.add_argument("--blocked", action="append", default=[], help="tracking number a carrier page refused (repeatable)")
     p.set_defaults(fn=cmd_monitor)
 
     # -- refresh

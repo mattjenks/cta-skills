@@ -13,5 +13,3 @@ Printed by `monitor --collector`. One object, nothing else.
   `last_event_at`, `age_hours`, `flags`, `direction` (`in`, `out` or `return`), `package`, and `destination_city` and `destination_state` (strings or null).
   `package` is `"<index> of <count>"` for a shipment with no tracking number yet, else null; then `tracking_number`
   and `url` are null.
-- Each `en_route` row also has `refresh`: `updated` (a carrier page event written at or after `--refreshed-since`, by `created_at`, not the carrier's event time),
-  `blocked` (the number passed with `--blocked`) or `kept` (neither).
