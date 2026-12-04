@@ -202,3 +202,18 @@ def test_find_shipment_open_tier_keeps_number_guard(db, logi):
     logi.add(package_index=2, status="pre_transit", tracking_number="TRK100200300", carrier="other")
     assert inv_intake._find_shipment(inv_intake._logistics_conn(), "Example Store", "EX-2001",
                                      "TRK999888777", None) is None
+
+
+TWO_PLA = [{"name": "Example PLA Basic Black", "qty": 1}, {"name": "Example PLA Basic White", "qty": 1}]
+
+
+def test_tie_with_one_tied_line_linked_stays_ambiguous(db, logi):
+    intake(db, _event(lines=TWO_PLA))
+    black, white = _line_ids(db)
+    ship = logi.add()
+    unit = db.execute("SELECT id FROM unit WHERE order_line_id=?", (white,)).fetchone()[0]
+    inv_db.write(db, "unit_shipment", "insert", {"unit_id": unit, "shipment_uid": ship["uid"], "role": "inbound"})
+    result = intake(db, _status(2, "DELIVERED", lines=[{"name": "Example PLA Basic...", "qty": 1}]))
+    assert result["outcome"] == "pending"
+    assert [p["reason"] for p in _pending(db)] == ["ambiguous"]
+    assert [r["line_id"] for r in _links(db)] == [white]

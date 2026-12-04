@@ -102,19 +102,21 @@ def _match_line(conn, order_id: int, line: dict) -> tuple[int | None, str | None
         return None, "no match"
     sku = (line.get("sku") or "").strip().lower()
     name = normalize_name(line.get("name") or "")
-    tiers = []
+    tiers = []  # (tier, is a name tier)
     if sku:
-        tiers.append([r for r in lines if (r["sku"] or "").strip().lower() == sku])
+        tiers.append(([r for r in lines if (r["sku"] or "").strip().lower() == sku], False))
     if name:
-        tiers.append([r for r in lines if normalize_name(r["name"]) == name])
-        tiers.append([r for r in lines if normalize_name(r["name"]) and
-                      (name in normalize_name(r["name"]) or normalize_name(r["name"]) in name)])
-        tiers.append(_overlap_tier(conn, order_id, lines, line.get("name") or ""))
-    tiers.append([r for r in lines if _unshipped(conn, r["id"])])
+        tiers.append(([r for r in lines if normalize_name(r["name"]) == name], True))
+        tiers.append(([r for r in lines if normalize_name(r["name"]) and
+                       (name in normalize_name(r["name"]) or normalize_name(r["name"]) in name)], True))
+        tiers.append((_overlap_tier(conn, order_id, lines, line.get("name") or ""), True))
+    tiers.append(([r for r in lines if _unshipped(conn, r["id"])], False))
     ambiguous = False
-    for found in tiers:
+    for found, by_name in tiers:
         if len(found) == 1:
             return found[0]["id"], None
+        if len(found) > 1 and by_name:
+            return None, "ambiguous"  # a name tie is final: the open-line tier must not break it
         ambiguous = ambiguous or len(found) > 1
     return None, "ambiguous" if ambiguous else "no match"
 
