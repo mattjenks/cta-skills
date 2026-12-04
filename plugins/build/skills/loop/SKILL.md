@@ -15,12 +15,16 @@ step is `/build:<skill>`, and each skill's own preconditions apply. Execution al
 
 ## 0. Start
 
-1. The code repo is a git work tree. Isolate first: it is a linked worktree when `git rev-parse --git-dir` and
-   `--git-common-dir` differ and `--show-superproject-working-tree` prints nothing (a submodule counts as a
-   main checkout). In a linked worktree, carry on. In the main checkout, enter a worktree with `EnterWorktree`
-   before cutting or switching any branch; never switch, stash in or commit in the main checkout, and never ask
-   whether to use a worktree. With no such tool, run `git worktree add -b <branch> .claude/worktrees/<name>
-   <base>` (`git check-ignore` must show the folder ignored) and say so. Uncommitted changes in the main
+1. The code repo is a git work tree. Isolate first. Compare `git rev-parse --path-format=absolute --git-dir`
+   with `--path-format=absolute --git-common-dir` (raw output differs in a main checkout's subdirectory): it is
+   a linked worktree when they differ and `--show-superproject-working-tree` prints nothing (a submodule counts
+   as a main checkout). In a linked worktree, carry on. In the main checkout, never switch, stash in or commit
+   in it, and never ask whether to use a worktree. If a worktree in `git worktree list` holds
+   `.cta/active-build`, enter it with `EnterWorktree` (its path) and resume from its ledger (step 2).
+   Otherwise enter a new one with `EnterWorktree` before cutting any branch. With no such tool, run
+   `git worktree add -b <branch> .claude/worktrees/<name> <base>` (`git check-ignore` must show the folder
+   ignored), `cd` into it so every later `--repo "$PWD"` means it, and say so. `<base>` is the default branch,
+   `<name>` a short slug of the request, `<branch>` is `build/<name>`. Uncommitted changes in the main
    checkout stay there; say so. Then the branch is not the default branch (a build branch is cut if it is).
    The knowledge base must be a git repo: if `kb` is unset or it is not a git repo, **stop** and
    point to `/core:init-kb`, which runs `git init` and optionally `gh repo create --private`. A knowledge base
