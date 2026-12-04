@@ -19,7 +19,7 @@ def row(**extra):
             "url": "https://www.ups.com/track?tracknum=1Z999AA10123456784", "status": "in_transit",
             "status_detail": "On the way", "location": "Chicago", "eta": "2026-12-03",
             "eta_source": "carrier", "delivered_at": None, "last_event_at": "2026-12-02T01:00:00",
-            "age_hours": 5, "flags": [], "refresh": "kept"}
+            "age_hours": 5, "flags": []}
     return {**base, **extra}
 
 
