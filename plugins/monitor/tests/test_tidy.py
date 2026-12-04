@@ -52,7 +52,7 @@ def legacy(tid, date, half="AM", **kw):
 def test_query_format(config):
     res = run("query", "--source", DIGEST, "--config", str(config))
     assert json.loads(res.stdout) == {
-        "tidy": True, "query": f'from:{OWNER} to:{OWNER} subject:(CTA daily digest)'}
+        "tidy": True, "query": f'from:{OWNER} to:{OWNER} subject:(CTA digest)'}
     res = run("query", "--source", WEEKLY, "--config", str(config))
     assert json.loads(res.stdout)["query"] == f'from:{OWNER} to:{OWNER} subject:(CTA weekly report)'
 

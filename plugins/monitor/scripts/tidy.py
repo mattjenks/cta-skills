@@ -32,7 +32,7 @@ THREAD_ID = re.compile(r"[A-Za-z0-9]{1,40}")
 TRASH_MAX = 50
 # Each kind: its search words and the subject patterns (current, then legacy) that make a thread a candidate.
 KINDS = {
-    "CTA Digest": ("CTA daily digest", (re.compile(r"^CTA daily digest (\d{4}-\d{2}-\d{2})$"),
+    "CTA Digest": ("CTA digest", (re.compile(r"^CTA daily digest (\d{4}-\d{2}-\d{2})$"),
                                         re.compile(r"^CTA Digest (\d{4}-\d{2}-\d{2}) (?:AM|PM):"))),
     "CTA weekly report": ("CTA weekly report", (re.compile(r"^CTA weekly report (\d{4}-\d{2}-\d{2})$"),
                                                 re.compile(r"^CTA weekly report (\d{4}-\d{2}-\d{2}):"))),
