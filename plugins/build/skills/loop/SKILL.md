@@ -5,6 +5,7 @@ argument-hint: "<what to build> [--unattended]"
 ---
 
 <!-- Adapted from coleam00/skills .claude/skills/piv-loop/SKILL.md (MIT) -->
+<!-- Adapted from obra/superpowers skills/using-git-worktrees/SKILL.md (MIT) -->
 
 # Loop
 
@@ -14,8 +15,14 @@ step is `/build:<skill>`, and each skill's own preconditions apply. Execution al
 
 ## 0. Start
 
-1. The code repo is a git work tree and not on its default branch work will be built on (a build branch is
-   cut if it is). The knowledge base must be a git repo: if `kb` is unset or it is not a git repo, **stop** and
+1. The code repo is a git work tree. Isolate first: it is a linked worktree when `git rev-parse --git-dir` and
+   `--git-common-dir` differ and `--show-superproject-working-tree` prints nothing (a submodule counts as a
+   main checkout). In a linked worktree, carry on. In the main checkout, enter a worktree with `EnterWorktree`
+   before cutting or switching any branch; never switch, stash in or commit in the main checkout, and never ask
+   whether to use a worktree. With no such tool, run `git worktree add -b <branch> .claude/worktrees/<name>
+   <base>` (`git check-ignore` must show the folder ignored) and say so. Uncommitted changes in the main
+   checkout stay there; say so. Then the branch is not the default branch (a build branch is cut if it is).
+   The knowledge base must be a git repo: if `kb` is unset or it is not a git repo, **stop** and
    point to `/core:init-kb`, which runs `git init` and optionally `gh repo create --private`. A knowledge base
    with no remote is allowed; pushes and its PR are skipped with a note.
 2. If a build is already active (`kbwork.py pointer --repo "$PWD"` is not `null`), resume it from the
