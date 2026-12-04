@@ -139,8 +139,10 @@ def _safe_thread(thread: object, owner: str, prefix: str) -> bool:
         return False
     if not isinstance(subject, str) or not subject.startswith(prefix):
         return False
-    labels = msg.get("labelIds") or []
-    return not (isinstance(labels, list) and "STARRED" in labels)
+    if "labelIds" not in msg:
+        return True
+    labels = msg["labelIds"]
+    return isinstance(labels, list) and "STARRED" not in labels
 
 
 def sweep_pick(source: str, keep: str, threads_path: str, config: Path) -> dict:

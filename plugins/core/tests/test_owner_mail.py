@@ -314,3 +314,14 @@ def test_deliver_skill_keep_is_thread_id():
 def test_sweep_keep_absent_trashes_nothing(tmp_path, capsys):
     code, out = _pick(tmp_path, capsys, [_thread("old1"), _thread("old2")], keep="newnew1")
     assert code == 0 and json.loads(out) == {"trash": [], "kept": 2}
+
+
+@pytest.mark.parametrize("labels", ["STARRED", None, {"0": "STARRED"}])
+def test_sweep_keeps_non_list_labels(tmp_path, capsys, labels):
+    t = _thread("old1")
+    t["messages"][0]["labelIds"] = labels
+    assert _trash(tmp_path, capsys, [_thread("newnew1"), t]) == []
+
+
+def test_sweep_picks_thread_without_labels_key(tmp_path, capsys):
+    assert _trash(tmp_path, capsys, [_thread("newnew1"), _thread("old1")]) == ["old1"]
