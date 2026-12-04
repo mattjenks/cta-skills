@@ -39,7 +39,8 @@ with the carrier candidates and the link, and writes nothing.
 
 `--store`, `--recipient`, `--order`, `--description`, `--eta` and `--direction` come from what the owner said.
 Leave a field out when the sentence does not say it. `--recipient` is a household label from the config; if
-the name is not one, ask once. Use `--source 'hand'`.
+the name is not one, ask once. `--destination-city` and `--destination-state` (a city and a two-letter state,
+never a street address) only when the owner names them. Use `--source 'hand'`.
 
 ## 3. Write, then echo
 

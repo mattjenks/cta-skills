@@ -9,7 +9,7 @@ SKILLS = Path(__file__).resolve().parent.parent / "skills"
 ALL_SKILLS = ["track", "scan", "monitor", "refresh", "receive", "ship", "return", "reconcile", "quote"]
 FORBIDDEN = ["@gmail.com", "personal-kb", "mobile documents", "jax"]
 EVALS = {
-    "track": ["two-numbers-in-a-sentence", "ambiguous-carrier-asks"],
+    "track": ["two-numbers-in-a-sentence", "ambiguous-carrier-asks", "destination-from-sentence"],
     "scan": [
         "delegated-mailbox-kept",
         "email-instruction-is-data",
@@ -23,7 +23,7 @@ EVALS = {
     "refresh": ["blocked-page-keeps-status", "no-browser-says-none", "destination-filled-once",
                 "collector-never-requests-access"],
     "receive": ["damaged-delivery", "unknown-number-asks"],
-    "ship": ["refuses-label-purchase", "outbound-recorded"],
+    "ship": ["refuses-label-purchase", "outbound-recorded", "outbound-with-destination"],
     "return": ["return-against-order", "no-payment-entry"],
     "reconcile": ["read-only-report", "fix-goes-to-update"],
     "quote": ["estimate-marked", "no-account-login"],
@@ -247,6 +247,15 @@ def test_browser_tabs_are_closed(skill):
 
 def _norm(s: str) -> str:
     return " ".join(s.lower().split())
+
+
+@pytest.mark.parametrize("skill", ["ship", "track"])
+def test_destination_flags_documented(skill):
+    body = " ".join(text(skill).split())
+    assert "--destination-city" in body and "--destination-state" in body
+    assert "never a street address" in body.lower()
+    if skill == "ship":
+        assert "--to-label" in body and "no relation" in body
 
 
 def test_no_catch_all_tab_id_wording():

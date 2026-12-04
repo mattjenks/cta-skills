@@ -9,6 +9,7 @@ quotes. `logi.py <command> --help` lists every option.
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" detect '9400100000000000000000'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" ship add '9400100000000000000000' --carrier 'usps' --to-label 'sam' --service 'Priority Mail' --cost '$9.35' --description 'returned jacket'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" ship add '1Z999AA10123456784' --to-label 'Example Store' --cost '~$14.20' --order 'EX-1001'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" ship add '1Z999AA10123456784' --carrier 'ups' --to-label 'Sam Rivera' --destination-city 'Springfield' --destination-state 'IL'
 ```
 
 ## Read
