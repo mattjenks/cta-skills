@@ -101,10 +101,13 @@ def _four_lines_three_received(db):
 
 def test_delivered_line_name_links_shipment(db, logi):
     lines = _four_lines_three_received(db)
-    ship = logi.add()
+    ship = logi.add(status="delivered", delivered_at="2026-11-23T10:00:00", last_event_at="2026-11-23T10:00:00")
     event = _status(2, "DELIVERED", lines=[{"name": "Example - Air Purifier with HEP...", "qty": 1}])
     result = intake(db, event)
     assert [(r["line_id"], r["shipment_uid"]) for r in _links(db)] == [(lines[3], ship["uid"])]
+    unit_id = db.execute("SELECT id FROM unit WHERE order_line_id=?", (lines[3],)).fetchone()[0]
+    shipments = inv_intake.inv_lifecycle.load_shipments(inv_intake._logistics_conn())
+    assert inv_intake.inv_lifecycle.unit_status(db, unit_id, shipments)["status"] == "DELIVERED"
     assert result["outcome"] == "recorded"
     assert _pending(db) == []
 
@@ -124,7 +127,9 @@ def test_shared_words_tie_stays_pending(db, logi):
     logi.add()
     result = intake(db, _status(2, "DELIVERED", lines=[{"name": "Example PLA Basic...", "qty": 1}]))
     assert result["outcome"] == "pending"
-    assert {p["reason"] for p in _pending(db)} == {"ambiguous"}
+    pending = _pending(db)
+    assert [p["reason"] for p in pending] == ["ambiguous"]
+    assert json.loads(pending[0]["notes"])["shipment"]
     assert _links(db) == []
 
 

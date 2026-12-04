@@ -243,10 +243,20 @@ def _pend(conn, out: _Out, event_id, order_id, reason, *, line_index=None, name=
         out.pending.append(pid)
 
 
+def _adopt_pending(conn, out: _Out, event_id, order_id, reason, line_index, name, notes) -> bool:
+    """Give the shipment note to this event's own unresolved row for the line, so one line holds one row."""
+    row = conn.execute(
+        "SELECT id FROM intake_pending WHERE resolved_at IS NULL AND event_id=? AND order_id IS ? AND reason=? "
+        "AND line_index IS ? AND name IS ? AND notes IS NULL", (event_id, order_id, reason, line_index, name)).fetchone()
+    if row is None:
+        return False
+    inv_db.write(conn, "intake_pending", "update", {"notes": notes}, row["id"])
+    return True
+
+
 def _has_terminal(conn, unit_id: int) -> bool:
-    return conn.execute("SELECT 1 FROM unit_event WHERE unit_id=? "
-                        "AND status IN ('RECEIVED', 'LOST', 'CANCELLED', 'RETURNED')",
-                        (unit_id,)).fetchone() is not None
+    return conn.execute("SELECT 1 FROM unit_event WHERE unit_id=? AND status IN (SELECT value FROM json_each(?))",
+                        (unit_id, json.dumps(list(inv_lifecycle.TERMINAL)))).fetchone() is not None
 
 
 def _all_received(conn, line_id: int) -> bool:
@@ -417,8 +427,8 @@ def _unshipped(conn, line_id: int) -> list:
         "SELECT u.id, u.uid FROM unit u WHERE u.order_line_id=? AND NOT EXISTS "
         "(SELECT 1 FROM unit_shipment s WHERE s.unit_id = u.id AND s.role='inbound') AND NOT EXISTS "
         "(SELECT 1 FROM unit_event e WHERE e.unit_id = u.id AND e.status IN "
-        "('RECEIVED', 'LOST', 'CANCELLED', 'RETURNED')) ORDER BY u.seq",
-        (line_id,)).fetchall()
+        "(SELECT value FROM json_each(?))) ORDER BY u.seq",
+        (line_id, json.dumps(list(inv_lifecycle.TERMINAL)))).fetchall()
 
 
 def _linked_lines(conn, order_id: int, shipment_uid: str) -> set:
@@ -449,8 +459,9 @@ def _link_shipment(conn, out: _Out, event_id, order_id: int, shipment_uid: str, 
         for i, item in enumerate(items, 1):
             line_id, reason = _match_line(conn, order_id, {"name": item["name"]})
             if line_id is None:
-                _pend(conn, out, event_id, order_id, reason, line_index=i, name=item["name"],
-                      qty=item["qty"], notes=note)
+                if not _adopt_pending(conn, out, event_id, order_id, reason, i, item["name"], note):
+                    _pend(conn, out, event_id, order_id, reason, line_index=i, name=item["name"],
+                          qty=item["qty"], notes=note)
             elif line_id not in already:
                 _link_units(conn, out, line_id, shipment_uid, item["qty"])
                 already.add(line_id)
