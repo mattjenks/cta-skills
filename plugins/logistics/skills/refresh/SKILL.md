@@ -33,7 +33,8 @@ ToolSearch if deferred, and `tabs_context` is the probe), then Claude in Chrome 
 `tabs_context_mcp`). With neither, `browser` is `none`: write nothing, go to section 5 and say so in one line.
 
 The built-in browser may ask for site access. As a collector never pass `attestation` and never call
-`request_access`: a refusal on the first page means try Chrome, on a later page it marks that row `--blocked`. From
+`request_access`: a refusal on the first page means try Chrome, on a later page it marks that row `--blocked`. If Chrome is also
+missing or refuses, `browser` is `none`. From
 chat, `request_access` is allowed because the owner is present.
 
 ## 2. Read the board

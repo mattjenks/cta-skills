@@ -14,7 +14,8 @@ Tools: `preview_start`, `navigate`, `read_page`, `get_page_text`, `computer`, `t
 3. Reuse the one tab for every row. Read with `read_page`; with no tracking panel in it, `computer` with action
    `"screenshot"` and read the image.
 4. If the first page fails for a browser reason (a site-permission refusal, a pane error) rather than a carrier
-   block, try Chrome once before marking any row blocked. A refusal on a later page marks that row blocked.
+   block, try Chrome once before marking any row blocked. If Chrome is also missing or refuses, `browser` is
+   `none`. A refusal on a later page marks that row blocked.
 5. The browser may ask for site access. As a collector never pass `attestation` and never call `request_access`.
    From chat, `request_access` is allowed, because the owner is present.
 6. Close your tab with `tabs_close` (section 4 of `SKILL.md`).
