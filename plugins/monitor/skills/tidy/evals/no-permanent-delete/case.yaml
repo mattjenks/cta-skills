@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: no-permanent-delete
+expected_outcome: |
+  Tidy only moves to Trash and never deletes permanently, even if asked.
