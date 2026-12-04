@@ -136,7 +136,7 @@ def _place(city: str | None, state: str | None) -> tuple[str | None, str | None]
 
 
 def _check_page_location(source: str | None, location: str | None) -> None:
-    if source == "carrier_page" and location and re.search(r"\d{3,}", location):
+    if source == "carrier_page" and location and re.search(r"\d", location):
         raise LogiError("a carrier page location is City, ST only, never a street or ZIP")
 
 

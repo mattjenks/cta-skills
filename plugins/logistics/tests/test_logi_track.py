@@ -253,7 +253,7 @@ def test_carrier_page_location_city_state_ok_and_email_unaffected(capsys):
     ok(capsys, "event", "add", UPS, "--status", "in_transit", "--location", "Springfield, IL",
        "--source", "carrier_page")
     ok(capsys, "event", "add", UPS, "--status", "in_transit", "--location", "Dock 4", "--source", "email",
-       "--at", "2030-01-01T00:00")
+       "--at", "2026-01-01T00:00")
     assert len(rows("SELECT * FROM shipment_event")) == 2
 
 
