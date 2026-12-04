@@ -38,10 +38,11 @@ prompts pass file paths, never pasted content. Model map: `references/models.md`
   The header carries a line `Mode: unattended` or `Mode: attended` (default attended), written with the
   ledger. A resumed session reads the mode from the ledger. A `--unattended` flag given on resume
   overrides the ledger and updates the line.
-  The header also carries `Base CI: <conclusion> <sha> <url>`, written once when the ledger is created, from
-  `gh run list --branch <base> -L1 --json conclusion,headSha,url`. If that fails (no `gh`, no runs, no remote)
-  write `Base CI: unknown (<reason>)`. Tell the owner once if the base is red; do not stop. A resumed ledger
-  keeps its line. Never run the tests locally to fill it.
+  The header also carries `Base CI: <conclusion> <sha> <url>`, with the URL in angle brackets so markdownlint
+  passes (e.g. `Base CI: success 1e96de9 <https://github.com/o/r/actions/runs/1>`). It is written once when
+  the ledger is created, from `gh run list --branch <base> -L1 --json conclusion,headSha,url`. If that fails
+  (no `gh`, no runs, no remote) write `Base CI: unknown (<reason>)`. Tell the owner once if the base is red;
+  do not stop. A resumed ledger keeps its line. Never run the tests locally to fill it.
 
 ## 2. Per task
 
