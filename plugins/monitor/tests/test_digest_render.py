@@ -380,3 +380,31 @@ def test_untagged_reason_renders(tmp_path, capsys):
     _, html, md = quiet(tmp_path, capsys, doc)
     for text in (html, md):
         assert "To resolve" in text and "untagged" in text and "Widget, blue" in text
+
+
+@pytest.mark.parametrize("recipient,city,state,want", [
+    ("Sam Rivera", "Springfield", "IL", "Sam Rivera, Springfield IL"),
+    ("Sam Rivera", None, None, "Sam Rivera"),
+    (None, "Springfield", "IL", "Springfield IL"),
+    ("Sam Rivera", "Springfield", None, "Sam Rivera, Springfield"),
+    (None, None, None, ""),
+])
+def test_to_text(recipient, city, state, want):
+    r = row(recipient=recipient, destination_city=city, destination_state=state)
+    assert digest.package_row(r, False)["To"] == want
+
+
+def test_from_me_table_has_to_column(tmp_path, capsys):
+    out_row = row(uid="o1", tracking_number="1ZOUT000000000001", direction="out", recipient="Sam Rivera",
+                  destination_city="Springfield", destination_state="IL")
+    _, html, md = render(tmp_path, capsys, board_doc=board(en_route=[out_row]), status_doc=status())
+    mine_html = html.split("In transit from me", 1)[1].split("Delivered", 1)[0]
+    mine_md = md.split("In transit from me", 1)[1].split("Delivered", 1)[0]
+    assert "To</th>" in mine_html and "For</th>" not in mine_html
+    assert "Sam Rivera, Springfield IL" in mine_html and "| To | Arrives |" in mine_md
+
+
+def test_to_text_is_escaped(tmp_path, capsys):
+    out_row = row(uid="o1", direction="out", recipient="<b>x</b>")
+    _, html, _ = render(tmp_path, capsys, board_doc=board(en_route=[out_row]), status_doc=status())
+    assert "&lt;b&gt;x&lt;/b&gt;" in html and "<b>x</b>" not in html

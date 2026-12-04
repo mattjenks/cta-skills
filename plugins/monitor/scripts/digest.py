@@ -47,6 +47,7 @@ STYLE = {
 UNIT_COLUMNS = ("Item", "Qty", "Store", "Order", "Status", "Shipment", "When", "Age")
 RESOLVE_COLUMNS = ("Store", "Order", "Item", "Qty", "Reason", "Held status", "Created")
 COLUMNS = ("For", "Arrives", "Where", "Carrier", "Tracking")
+OUT_COLUMNS = ("To", "Arrives", "Where", "Carrier", "Tracking")
 
 
 class DigestError(Exception):
@@ -129,6 +130,12 @@ def as_dict(value, what: str) -> dict:
     return value
 
 
+def to_text(item: dict) -> str:
+    """Recipient and destination joined at render time: "Sam Rivera, Springfield IL"."""
+    place = " ".join(p for p in (clean(item.get("destination_city"), 60), clean(item.get("destination_state"), 10)) if p)
+    return ", ".join(p for p in (clean(item.get("recipient")), place) if p)
+
+
 def package_row(item, arrived: bool) -> dict:
     item = as_dict(item, "a package row")
     direction = clean(item.get("direction"), 20) or "in"
@@ -143,6 +150,7 @@ def package_row(item, arrived: bool) -> dict:
         arrives = f"{arrives} ({', '.join(flags)})".strip()
     return {
         "For": clean(item.get("recipient")),
+        "To": to_text(item),
         "Arrives": arrives,
         "Where": clean(item.get("location")),
         "Carrier": clean(item.get("carrier_name") or item.get("carrier")),
@@ -310,7 +318,7 @@ def status_sections(status: dict, board) -> list[tuple]:
         ("Ordered", UNIT_COLUMNS, status["ordered"], "Nothing ordered.", "Shipment"),
         ("In transit to me", UNIT_COLUMNS, status["to_me"] + [board_unit_row(r) for r in inbound],
          "Nothing on its way to you.", "Shipment"),
-        ("In transit from me", COLUMNS, outbound, "Nothing on its way from you.", "Tracking"),
+        ("In transit from me", OUT_COLUMNS, outbound, "Nothing on its way from you.", "Tracking"),
         ("Delivered", UNIT_COLUMNS, status["delivered"] + [board_unit_row(r) for r in arrived],
          "Nothing delivered.", "Shipment"),
         ("Not yet received", UNIT_COLUMNS, status["not_received"], "Nothing awaiting receipt.", "Shipment"),
