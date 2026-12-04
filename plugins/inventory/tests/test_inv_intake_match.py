@@ -229,3 +229,16 @@ def test_second_mail_on_ambiguous_line_keeps_one_row(db, logi):
     assert len(pending) == 1 and pending[0]["reason"] == "ambiguous" and pending[0]["resolved_at"] is None
     assert json.loads(pending[0]["notes"])["shipment"]
     assert _links(db) == []
+
+
+def test_receipt_unmatched_line_does_not_use_open_line(db, logi):
+    intake(db, _event(lines=[{"name": "Example Desk Lamp", "qty": 1}, {"name": "Example Wall Hook Rail", "qty": 1}]))
+    lamp, rail = _line_ids(db)
+    _receive(db, [lamp])
+    intake(db, {"schema": "cta.purchase.event", "version": 1, "id": "photo:owner:20261202T9", "channel": "photo",
+                "at": "2026-11-24T10:00:00", "kind": "receipt", "store": "Example Store",
+                "order_number": "EX-2001", "in_store": True, "detail": "receipt photo",
+                "lines": [{"name": "Unrelated Gadget", "qty": 1}]})
+    statuses = db.execute("SELECT e.status FROM unit_event e JOIN unit u ON u.id = e.unit_id "
+                          "WHERE u.order_line_id=?", (rail,)).fetchall()
+    assert "RECEIVED" not in [r[0] for r in statuses]

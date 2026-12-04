@@ -93,10 +93,11 @@ def _overlap_tier(conn, order_id: int, lines: list, name: str) -> list:
     return [r for n, r in shared if n == best]
 
 
-def _match_line(conn, order_id: int, line: dict) -> tuple[int | None, str | None]:
+def _match_line(conn, order_id: int, line: dict, *, open_tier: bool = False) -> tuple[int | None, str | None]:
     """(order line id, None) when exactly one line fits, else (None, 'ambiguous' | 'no match').
 
-    Tiers: sku; exact name; one name inside the other; shared words; the order's only open line."""
+    Tiers: sku; exact name; one name inside the other; shared words; then the order's only open line when
+    `open_tier` (shipment linking only), else the order's only line."""
     lines = _order_lines(conn, order_id)
     if not lines:
         return None, "no match"
@@ -110,7 +111,10 @@ def _match_line(conn, order_id: int, line: dict) -> tuple[int | None, str | None
         tiers.append(([r for r in lines if normalize_name(r["name"]) and
                        (name in normalize_name(r["name"]) or normalize_name(r["name"]) in name)], True))
         tiers.append((_overlap_tier(conn, order_id, lines, line.get("name") or ""), True))
-    tiers.append(([r for r in lines if _unshipped(conn, r["id"])], False))
+    if open_tier:
+        tiers.append(([r for r in lines if _unshipped(conn, r["id"])], False))
+    else:
+        tiers.append((lines if len(lines) == 1 else [], False))
     ambiguous = False
     for found, by_name in tiers:
         if len(found) == 1:
@@ -468,7 +472,7 @@ def _link_shipment(conn, out: _Out, event_id, order_id: int, shipment_uid: str, 
     already = _linked_lines(conn, order_id, shipment_uid)
     if items:
         for i, item in enumerate(items, 1):
-            line_id, reason = _match_line(conn, order_id, {"name": item["name"]})
+            line_id, reason = _match_line(conn, order_id, {"name": item["name"]}, open_tier=True)
             if line_id is None:
                 if not _adopt_pending(conn, out, event_id, order_id, reason, i, item["name"], note):
                     _pend(conn, out, event_id, order_id, reason, line_index=i, name=item["name"],
