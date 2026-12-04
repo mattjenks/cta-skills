@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.4.0](https://github.com/mattjenks/cta-skills/compare/logistics-v1.3.0...logistics-v1.4.0) (2026-12-04)
+
+
+### Features
+
+* **logistics:** mail release re-opens no_tracking mail for one re-read ([8e8dc98](https://github.com/mattjenks/cta-skills/commit/8e8dc9878b41a1fd42de1285cc78a3cbd07b549c))
+
+
+### Bug Fixes
+
+* **logistics,inventory:** order mail is matched to orders and shipments by every key ([7eb66f2](https://github.com/mattjenks/cta-skills/commit/7eb66f2e9b1390a77ee7bad975652a95bbdc97e9))
+* **logistics:** a package-less status mail moves the order's one open shipment ([f0406ba](https://github.com/mattjenks/cta-skills/commit/f0406baa37dd4bb981f4530de5103427fb95bab5))
+* **logistics:** intake moves a shipment by order when mail has no carrier block ([41807bd](https://github.com/mattjenks/cta-skills/commit/41807bda6fb4aaa951f4bf33f572b707984409b7))
+* **logistics:** scan maps the intake result to the mail outcome ([6fefc32](https://github.com/mattjenks/cta-skills/commit/6fefc325e32d1449c4d57083b0c80a36c4c5e329))
+* **logistics:** scan treats store mail with an order number as order mail ([74e9467](https://github.com/mattjenks/cta-skills/commit/74e9467491135ffc382bb7a49958fdb47080f96f))
+
 ## [1.3.0](https://github.com/mattjenks/cta-skills/compare/logistics-v1.2.0...logistics-v1.3.0) (2026-12-03)
 
 
