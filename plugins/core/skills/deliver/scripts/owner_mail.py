@@ -162,7 +162,10 @@ def sweep_pick(source: str, keep: str, threads_path: str, config: Path) -> dict:
     owner, prefix = owner_address(config), SWEEP_PREFIX.get(source)
     if owner is None or prefix is None:
         return {"sweep": False}
-    trash = [t["id"] for t in items if t["id"] != keep and _safe_thread(t, owner, prefix)][:SWEEP_MAX]
+    if keep not in ids:
+        # The search runs after the send, so the new thread must be in the reply; without it, pick nothing.
+        return {"trash": [], "kept": len(items)}
+    trash =[t["id"] for t in items if t["id"] != keep and _safe_thread(t, owner, prefix)][:SWEEP_MAX]
     return {"trash": trash, "kept": len(items) - len(trash)}
 
 

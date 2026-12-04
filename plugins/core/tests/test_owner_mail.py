@@ -205,7 +205,7 @@ def _trash(tmp_path, capsys, threads, **kw):
 
 
 def test_sweep_picks_older_digest(tmp_path, capsys):
-    assert _trash(tmp_path, capsys, [_thread("old1")]) == ["old1"]
+    assert _trash(tmp_path, capsys, [_thread("newnew1"), _thread("old1")]) == ["old1"]
 
 
 def test_sweep_keeps_the_kept_id(tmp_path, capsys):
@@ -214,42 +214,42 @@ def test_sweep_keeps_the_kept_id(tmp_path, capsys):
 
 def test_sweep_keeps_starred(tmp_path, capsys):
     t = _thread("old1", labelIds=["INBOX", "STARRED"])
-    assert _trash(tmp_path, capsys, [t]) == []
+    assert _trash(tmp_path, capsys, [_thread("newnew1"), t]) == []
 
 
 def test_sweep_keeps_two_message_thread(tmp_path, capsys):
-    assert _trash(tmp_path, capsys, [_thread("old1", count=2)]) == []
+    assert _trash(tmp_path, capsys, [_thread("newnew1"), _thread("old1", count=2)]) == []
     m = _thread("old2")["messages"][0]
-    assert _trash(tmp_path, capsys, [_thread("old2", messages=[m, dict(m, id="x")])]) == []
+    assert _trash(tmp_path, capsys, [_thread("newnew1"), _thread("old2", messages=[m, dict(m, id="x")])]) == []
 
 
 def test_sweep_keeps_cc_and_bcc(tmp_path, capsys):
-    assert _trash(tmp_path, capsys, [_thread("old1", ccRecipients=["someone@example.com"])]) == []
-    assert _trash(tmp_path, capsys, [_thread("old2", bccRecipients=["someone@example.com"])]) == []
+    assert _trash(tmp_path, capsys, [_thread("newnew1"), _thread("old1", ccRecipients=["someone@example.com"])]) == []
+    assert _trash(tmp_path, capsys, [_thread("newnew1"), _thread("old2", bccRecipients=["someone@example.com"])]) == []
 
 
 def test_sweep_keeps_extra_to_recipient(tmp_path, capsys):
-    assert _trash(tmp_path, capsys, [_thread("old1", to=("owner@example.com", "someone@example.com"))]) == []
+    assert _trash(tmp_path, capsys, [_thread("newnew1"), _thread("old1", to=("owner@example.com", "someone@example.com"))]) == []
 
 
 def test_sweep_keeps_other_sender(tmp_path, capsys):
-    assert _trash(tmp_path, capsys, [_thread("old1", sender="someone@example.com")]) == []
+    assert _trash(tmp_path, capsys, [_thread("newnew1"), _thread("old1", sender="someone@example.com")]) == []
 
 
 def test_sweep_sender_case_insensitive(tmp_path, capsys):
-    assert _trash(tmp_path, capsys, [_thread("old1", sender="Owner@Example.com")]) == ["old1"]
+    assert _trash(tmp_path, capsys, [_thread("newnew1"), _thread("old1", sender="Owner@Example.com")]) == ["old1"]
 
 
 @pytest.mark.parametrize("subject", ["Re: CTA Digest 2026-12-03", "CTA Digestive", "Fwd: CTA Digest x", "Hello"])
 def test_sweep_keeps_wrong_subject(tmp_path, capsys, subject):
-    assert _trash(tmp_path, capsys, [_thread("old1", subject=subject)]) == []
+    assert _trash(tmp_path, capsys, [_thread("newnew1"), _thread("old1", subject=subject)]) == []
 
 
 def test_sweep_weekly_prefix_does_not_pick_digest(tmp_path, capsys):
-    assert _trash(tmp_path, capsys, [_thread("old1")], source="CTA weekly report") == []
+    assert _trash(tmp_path, capsys, [_thread("newnew1"), _thread("old1")], source="CTA weekly report") == []
     t = _thread("old2", subject="CTA weekly report 2026-11-30")
-    assert _trash(tmp_path, capsys, [t], source="CTA weekly report") == ["old2"]
-    assert _trash(tmp_path, capsys, [t], source="CTA Digest") == []
+    assert _trash(tmp_path, capsys, [_thread("newnew1"), t], source="CTA weekly report") == ["old2"]
+    assert _trash(tmp_path, capsys, [_thread("newnew1"), t], source="CTA Digest") == []
 
 
 def test_sweep_other_source_is_false(tmp_path, capsys):
@@ -284,10 +284,10 @@ def test_sweep_empty_object_file(tmp_path, capsys):
 
 
 def test_sweep_caps_at_50(tmp_path, capsys):
-    threads = [_thread(f"old{i}") for i in range(60)]
+    threads = [_thread("newnew1")] + [_thread(f"old{i}") for i in range(60)]
     code, out = _pick(tmp_path, capsys, threads)
     data = json.loads(out)
-    assert code == 0 and len(data["trash"]) == 50 and data["kept"] == 10
+    assert code == 0 and len(data["trash"]) == 50 and data["kept"] == 11
 
 
 def test_sweep_query_format(tmp_path, capsys):
@@ -309,3 +309,8 @@ def test_deliver_skill_keep_is_thread_id():
     flat = re.sub(r"\s+", " ", (SKILL / "SKILL.md").read_text())
     assert "`--keep` is the `threadId` field of the send tool's result" in flat
     assert "If there is no `threadId`, skip the sweep and record `sweep failed`" in flat
+
+
+def test_sweep_keep_absent_trashes_nothing(tmp_path, capsys):
+    code, out = _pick(tmp_path, capsys, [_thread("old1"), _thread("old2")], keep="newnew1")
+    assert code == 0 and json.loads(out) == {"trash": [], "kept": 2}
