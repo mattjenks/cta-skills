@@ -38,9 +38,9 @@ the label purchase is theirs.
 
 When the owner has a tracking number, run `ship add` with the number. Take `--carrier`, `--to-label`,
 `--service`, `--cost` and `--description` from what they said; leave out what they did not. A cost the owner
-quoted from a label is exact; take the destination city and state from what the owner said, and ask once when
-they name a person but no city and state (an answer of "unknown" leaves them out); a cost taken from a quote is `~` marked. If the number could belong to two
-carriers, ask. The echo line adds the destination.
+quoted from a label is exact; a cost taken from a quote is `~` marked. Take the destination city and state from
+what the owner said, and ask once when they name a person but no city and state (an answer of "unknown" leaves
+them out). If the number could belong to two carriers, ask. The echo line adds the destination.
 
 ## 3. Echo
 
