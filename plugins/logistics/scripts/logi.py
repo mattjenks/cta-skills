@@ -135,9 +135,11 @@ def _place(city: str | None, state: str | None) -> tuple[str | None, str | None]
     return city or None, state or None
 
 
-def _check_page_location(source: str | None, location: str | None) -> None:
+def _check_page_location(source: str | None, location: str | None, detail: str | None = None) -> None:
     if source == "carrier_page" and location and re.search(r"\d", location):
         raise LogiError("a carrier page location is City, ST only, never a street or ZIP")
+    if source == "carrier_page" and detail and re.search(r"\d", detail):
+        raise LogiError("a carrier page detail holds no street, house number, ZIP or PIN")
 
 
 def _apply_event(conn, shipment_id: int, values: dict) -> bool:
@@ -149,7 +151,7 @@ def _apply_event(conn, shipment_id: int, values: dict) -> bool:
     if row is None:
         raise LogiError(f"shipment {shipment_id} not found")
     at = values.get("at") or _now()
-    _check_page_location(values.get("source"), values.get("location"))
+    _check_page_location(values.get("source"), values.get("location"), values.get("detail"))
     status = values.get("status")
     if status is not None and status not in STATUSES:
         raise LogiError(f"status must be one of: {', '.join(STATUSES)}")

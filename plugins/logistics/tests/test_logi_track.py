@@ -257,6 +257,19 @@ def test_carrier_page_location_city_state_ok_and_email_unaffected(capsys):
     assert len(rows("SELECT * FROM shipment_event")) == 2
 
 
+def test_carrier_page_detail_with_digits_rejected_email_unaffected(capsys):
+    ok(capsys, "track", "add", UPS)
+    code, _, err = run(capsys, "event", "add", UPS, "--status", "in_transit", "--detail",
+                       "Left at 500 Oak Ave", "--source", "carrier_page")
+    assert code == 2 and err["error"]
+    assert rows("SELECT * FROM shipment_event") == []
+    ok(capsys, "event", "add", UPS, "--status", "in_transit", "--detail", "Arrived at facility",
+       "--source", "carrier_page")
+    ok(capsys, "event", "add", UPS, "--status", "in_transit", "--detail", "Box 12", "--source", "email",
+       "--at", "2026-01-01T00:00")
+    assert len(rows("SELECT * FROM shipment_event")) == 2
+
+
 def test_track_add_no_status_carrier_page_street_location_rejected(capsys):
     ok(capsys, "track", "add", UPS)
     code, _, err = run(capsys, "track", "add", UPS, "--location", "500 Oak Ave", "--source", "carrier_page")

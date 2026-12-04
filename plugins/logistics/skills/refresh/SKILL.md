@@ -50,8 +50,8 @@ screenshot (`computer`, action `"screenshot"`) and read the image. In Chrome use
 
 - Write `event add '<number>' --status ... --location '<City, ST>' --at ... --eta ... --source 'carrier_page'`
   only when the page shows a status, location or ETA different from the row. `--location` is the city and
-  two-letter state only, never a street address, house number or ZIP; the script rejects any digit. No change, no
-  write.
+  two-letter state only, never a street address, house number or ZIP; the script rejects any digit. `--detail` holds no
+  street, house number, ZIP or PIN, and the script rejects any digit there too. No change, no write.
 - When the page shows a destination city and state and the row's `destination_city` and `destination_state` are
   both null, run `shipment update '<number>' --destination-city '<city>' --destination-state '<ST>'`. Never
   overwrite a stored one, and never a street address.
