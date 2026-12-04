@@ -13,7 +13,7 @@ an exception.
 | `date` | string | The requested day, `YYYY-MM-DD`. |
 | `status` | string or null | `green`, `amber` or `red`. Null when `ok` is false. |
 | `headline` | string or null | The report headline on one line, at most 200 characters. Null when `ok` is false. |
-| `subject` | string or null | Email subject: one line, at most 150 characters, with quotes, backticks, `$` and backslashes removed from the headline. Null when `ok` is false. |
+| `subject` | string or null | Email subject: `CTA weekly report YYYY-MM-DD`, name and date only. Null when `ok` is false. |
 | `recommendations` | integer or null | How many recommendations the report holds. Null when `ok` is false. |
 | `html_path` | string or null | Absolute path of the rendered HTML. Null when `ok` is false. |
 | `md_path` | string or null | Absolute path of the rendered markdown. Null when `ok` is false. |

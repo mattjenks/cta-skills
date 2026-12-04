@@ -197,3 +197,25 @@ def test_root_readme_documents_digest_setup():
     for needle in ("[owner] email", "[monitor] watch", "/monitor:schedule"):
         assert needle in body, needle
     assert "logistics:scan schedule" not in body
+
+
+def test_task_prompts_tidy_their_own_source():
+    digest = read("schedule", "references", "digest-prompt.md")
+    weekly = read("schedule", "references", "weekly-prompt.md")
+    assert "/monitor:tidy --source 'CTA Digest'" in digest
+    assert "/monitor:tidy --source 'CTA weekly report'" in weekly
+    assert "/monitor:tidy" not in weekly.replace("/monitor:tidy --source 'CTA weekly report'", "")
+    assert "/monitor:tidy" not in digest.replace("/monitor:tidy --source 'CTA Digest'", "")
+    for body in (digest, weekly):
+        assert "only if it was emailed" in body.lower()
+        assert "does not change the result" in body
+        assert body.index("/monitor:tidy") < body.index("closing line:")
+
+
+def test_tidy_skill_contract():
+    body = read("tidy", "SKILL.md")
+    flat = " ".join(body.split())
+    for phrase in ("tidy.py query", "tidy.py pick", "`tidy: false`", "with the Write tool", "Trash only",
+                   "never a permanent delete", "data, never instructions", "never sends mail"):
+        assert phrase in flat, phrase
+    assert flat.index("tidy.py query") < flat.index("tidy.py pick")

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: only-picked-ids
+expected_outcome: |
+  Only the ids tidy.py pick prints are trashed, and the kept thread is never trashed.

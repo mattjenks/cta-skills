@@ -432,19 +432,7 @@ def cmd_render(args) -> int:
     refresh = collect("refresh", args.refresh, problems) if args.refresh else None
     if refresh and (line := refresh_problem(refresh)):
         problems.append(line)
-    n_new = len(rel["new"]) if rel else 0
-    when = f"CTA Digest {now:%Y-%m-%d} {'AM' if now.hour < 12 else 'PM'}"
-    if status:
-        sections = status_sections(status, board)
-        n_route = len(sections[1][2]) + len(sections[2][2])
-        n_await = sum(1 for r in sections[3][2] if not r.get("outbound")) + len(sections[4][2])
-        subject = f"{when}: {n_route} en route, {n_await} awaiting receipt, {n_new} new releases"
-    else:
-        n_route = len(board["en_route"]) if board else 0
-        n_arrived = len(board["arrived"]) if board else 0
-        subject = f"{when}: {n_route} en route, {n_arrived} arrived, {n_new} new releases"
-    if problems:
-        subject += f", {len(problems)} problem{'' if len(problems) == 1 else 's'}"
+    subject = f"CTA daily digest {now:%Y-%m-%d}"
     out = Path(args.out).expanduser()
     out.mkdir(parents=True, exist_ok=True)
     html_path, md_path = out / "digest.html", out / "digest.md"
