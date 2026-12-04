@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: store-mail-with-tracking-is-order-mail
+expected_outcome: |
+  A store mail that names an order number and carries a tracking number is recorded as an order event through intake, not through track add.

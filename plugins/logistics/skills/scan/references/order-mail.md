@@ -53,6 +53,7 @@ Take only what the message states.
   copy it as written. No order number: it is not order mail, skip it.
 - `ordered_on`: the order date.
 - `lines`: item name, quantity and unit price. "+2 items" in a subject is not a list; read the body.
+  When the body names no item, use the item name from the subject as one line (quantity 1, no price).
 - `totals`: subtotal, tax, shipping, discount and total, when shown.
 - `shipment`: carrier, the tracking number if the message has one (many do not; leave it null, never invent
   one), the ETA with relative dates resolved against the message's own date, and "package 1 of 2" as
