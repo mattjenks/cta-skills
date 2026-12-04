@@ -303,3 +303,9 @@ def test_record_swept(sandbox):
                      "--config", str(cfg)])
     row = _log(sandbox)[-1]
     assert row["result"] == "swept" and row["detail"] == "trashed 3"
+
+
+def test_deliver_skill_keep_is_thread_id():
+    flat = re.sub(r"\s+", " ", (SKILL / "SKILL.md").read_text())
+    assert "`--keep` is the `threadId` field of the send tool's result" in flat
+    assert "If there is no `threadId`, skip the sweep and record `sweep failed`" in flat

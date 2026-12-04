@@ -68,7 +68,7 @@ Only when the result was `sent`. Older copies of the same digest or report go to
 
 1. `uv run --script "${CLAUDE_SKILL_DIR}/scripts/owner_mail.py" sweep query --source '<source>'`. `"sweep": false` ends it.
 2. Search with the connector's thread search, that `query` exactly, page size 50, summary view. Write the reply verbatim to a temp file.
-3. `--keep` is the thread id of the message just sent (the send tool's result). Run `sweep pick --source '<source>' --keep '<id>' --threads '<temp file>'`.
+3. `--keep` is the `threadId` field of the send tool's result (not `id`). If there is no `threadId`, skip the sweep and record `sweep failed`. Otherwise run `sweep pick --source '<source>' --keep '<threadId>' --threads '<temp file>'`.
 4. Trash each id in `trash` with the connector's thread-trash tool. Trash only, never a permanent delete, and never an id that is not in `trash`.
 5. Record `uv run --script "${CLAUDE_SKILL_DIR}/scripts/owner_mail.py" record --source '<source>' --result swept --detail 'trashed N' [--ref '<ref>']`. On any failure record `--detail 'sweep failed'`, tell the owner in one line; the delivery still counts as sent.
 
