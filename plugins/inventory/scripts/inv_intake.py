@@ -127,10 +127,10 @@ def match_line(conn, order_id: int, line: dict) -> int | None:
 
 def _ship_dict(row) -> dict:
     return dict(zip(("uid", "store", "order_number", "carrier", "tracking_number", "package_index",
-                     "direction"), tuple(row)))
+                     "direction", "status"), tuple(row)))
 
 
-SHIP_COLUMNS = "uid, store, order_number, carrier, tracking_number, package_index, direction"
+SHIP_COLUMNS = "uid, store, order_number, carrier, tracking_number, package_index, direction, status"
 
 
 def _find_shipment(logi, store, order_number, tracking_number, package_index) -> dict | None:
@@ -159,6 +159,9 @@ def _find_shipment(logi, store, order_number, tracking_number, package_index) ->
         for ship in ships:
             if ship["package_index"] == package_index and ship["tracking_number"] in (None, number):
                 return ship
+    if len(ships) > 1 and package_index is None and not number:
+        open_ships = [s for s in ships if s["status"] not in ("delivered", "returned")]
+        return open_ships[0] if len(open_ships) == 1 else None
     if len(ships) != 1:
         return None
     ship = ships[0]

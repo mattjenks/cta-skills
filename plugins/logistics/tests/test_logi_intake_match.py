@@ -111,3 +111,38 @@ def test_no_package_index_does_not_default_to_one(capsys, tmp_path):
     out = _intake(capsys, _event(tmp_path, 1, shipment={"carrier": "fedex", "package_index": None}))
     assert out["written"] is False
     assert all(r["status"] != "delivered" for r in _shipments())
+
+
+def test_two_shipments_one_open_moves_the_open_one(capsys, tmp_path):
+    _seed("EX-1001", package_index=1, status="delivered")
+    _seed("EX-1001", package_index=2, status="pre_transit")
+    out = _intake(capsys, _event(tmp_path, 1))
+    one, two = _shipments()
+    assert (one["status"], two["status"]) == ("delivered", "delivered")
+    assert out["written"] is True
+    assert len(_shipments()) == 2
+    events = logi_db.connect().execute("SELECT shipment_id FROM shipment_event").fetchall()
+    assert [r[0] for r in events] == [two["id"]]
+
+
+def test_two_open_shipments_write_nothing(capsys, tmp_path):
+    _seed("EX-1001", package_index=1, status="pre_transit")
+    _seed("EX-1001", package_index=2, status="in_transit")
+    out = _intake(capsys, _event(tmp_path, 1))
+    assert out["written"] is False
+    assert [s["status"] for s in _shipments()] == ["pre_transit", "in_transit"]
+
+
+def test_two_closed_shipments_write_nothing_and_create_nothing(capsys, tmp_path):
+    _seed("EX-1001", package_index=1, status="delivered")
+    _seed("EX-1001", package_index=2, status="delivered")
+    out = _intake(capsys, _event(tmp_path, 1))
+    assert out["written"] is False
+    assert len(_shipments()) == 2
+
+
+def test_open_tier_keeps_the_number_guard(capsys, tmp_path):
+    _seed("EX-1001", package_index=1, status="delivered")
+    _seed("EX-1001", package_index=2, status="pre_transit", carrier="ups", tracking_number=NUM_A)
+    row = logi.find_shipment(logi_db.connect(), STORE, "EX-1001", "ups", NUM_B, None)
+    assert row is None

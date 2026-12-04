@@ -55,6 +55,14 @@ def logi_rows(env, tmp_path, sql):
         conn.close()
 
 
+def unit_statuses(env):
+    """Every unit's derived status, from the status report's buckets (the lifecycle's own derivation)."""
+    report = run(INV, env, "status", "--now", "2026-12-03T18:00:00")
+    return sorted((name, row["item"], row["status"], row.get("shipment_uid"))
+                  for name in ("ordered", "to_me", "delivered", "not_received", "exceptions", "received_recent")
+                  for row in report.get(name, []))
+
+
 def counts(env, tmp_path):
     return {
         "shipment": logi_rows(env, tmp_path, "SELECT COUNT(*) FROM shipment")[0][0],
@@ -62,6 +70,8 @@ def counts(env, tmp_path):
         "unit_shipment": query(env, "SELECT COUNT(*) FROM unit_shipment")[0][0],
         "intake_pending": query(env, "SELECT COUNT(*) FROM intake_pending")[0][0],
         "orders": query(env, "SELECT COUNT(*) FROM purchase_order")[0][0],
+        "shipment_status": logi_rows(env, tmp_path, "SELECT uid, status FROM shipment ORDER BY uid"),
+        "unit_status": unit_statuses(env),
     }
 
 

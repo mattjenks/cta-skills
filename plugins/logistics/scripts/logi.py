@@ -31,6 +31,7 @@ import logi_db  # noqa: E402
 import purchase_event  # noqa: E402
 from logi_db import LogiDbError, LogiError  # noqa: E402
 
+CLOSED_STATUSES = ("delivered", "returned")  # a shipment in one of these is not moved by a package-less mail
 STATUSES = ("pre_transit", "in_transit", "out_for_delivery", "delivered", "exception", "returned", "unknown")
 DIRECTIONS = ("in", "out", "return")
 SOURCES = ("email", "carrier_page", "hand")
@@ -239,7 +240,8 @@ def find_shipment(conn, store, order_number, carrier, tracking_number, package_i
 
     Order tiers: the event's package index when it gave one; else the order's one inbound shipment, when the
     event gave no index or that shipment's index is the same or NULL. When the event carries a number, an order
-    tier only takes a shipment with no number or the same number.
+    tier only takes a shipment with no number or the same number. With several shipments, no index and no
+    number, the order's single shipment still open (not delivered or returned) is taken; otherwise none.
     """
     if tracking_number:
         row = conn.execute("SELECT * FROM shipment WHERE carrier=? AND tracking_number=?",
@@ -256,6 +258,9 @@ def find_shipment(conn, store, order_number, carrier, tracking_number, package_i
             return row
     rows = conn.execute("SELECT * FROM shipment WHERE store=? AND order_number=? AND direction='in'",
                         (store, order_number)).fetchall()
+    if len(rows) > 1 and package_index is None and not tracking_number:
+        open_rows = [r for r in rows if r["status"] not in CLOSED_STATUSES]
+        return open_rows[0] if len(open_rows) == 1 else None
     if len(rows) != 1:
         return None
     row = rows[0]

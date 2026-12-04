@@ -174,3 +174,31 @@ def test_conflicting_number_not_linked(db, logi):
 def test_package_two_not_linked_to_package_one(db, logi):
     logi.add(package_index=1)
     assert inv_intake._find_shipment(inv_intake._logistics_conn(), "Example Store", "EX-2001", None, 2) is None
+
+
+def test_find_shipment_two_shipments_one_open(db, logi):
+    logi.add(package_index=1, status="delivered")
+    open_one = logi.add(package_index=2, status="pre_transit")
+    found = inv_intake._find_shipment(inv_intake._logistics_conn(), "Example Store", "EX-2001", None, None)
+    assert found["uid"] == open_one["uid"]
+
+
+def test_find_shipment_two_open_or_two_closed_is_none(db, logi):
+    first = logi.add(package_index=1, status="pre_transit")
+    logi.add(package_index=2, status="in_transit")
+    assert inv_intake._find_shipment(inv_intake._logistics_conn(), "Example Store", "EX-2001", None, None) is None
+    logi.event(first, "email:box:77")
+    assert inv_intake._find_shipment(inv_intake._logistics_conn(), "Example Store", "EX-2001", None, 3) is None
+
+
+def test_find_shipment_all_closed_is_none(db, logi):
+    logi.add(package_index=1, status="delivered")
+    logi.add(package_index=2, status="returned")
+    assert inv_intake._find_shipment(inv_intake._logistics_conn(), "Example Store", "EX-2001", None, None) is None
+
+
+def test_find_shipment_open_tier_keeps_number_guard(db, logi):
+    logi.add(package_index=1, status="delivered")
+    logi.add(package_index=2, status="pre_transit", tracking_number="TRK100200300", carrier="other")
+    assert inv_intake._find_shipment(inv_intake._logistics_conn(), "Example Store", "EX-2001",
+                                     "TRK999888777", None) is None

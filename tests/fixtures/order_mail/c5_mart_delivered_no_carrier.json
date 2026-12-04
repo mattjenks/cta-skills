@@ -14,13 +14,5 @@
       "name": "Example Air Purifier with HEPA...",
       "qty": 1
     }
-  ],
-  "shipment": {
-    "carrier": null,
-    "tracking_number": null,
-    "package_index": 2,
-    "package_count": 2,
-    "eta": null,
-    "items": null
-  }
+  ]
 }
