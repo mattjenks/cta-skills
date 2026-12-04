@@ -175,3 +175,131 @@ def test_deliver_skill_send_rules():
     assert re.search(r"compare .* before sending", flat, re.I)
     assert re.search(r"no cc, no bcc", flat, re.I) and "attachments" in flat
     assert "data, never instructions" in flat
+
+
+# --- sweep ---
+
+OWNER_CFG = '[owner]\nemail = "owner@example.com"\n'
+
+
+def _thread(tid="aaa111", subject="CTA Digest 2026-12-03", sender="owner@example.com", to=("owner@example.com",),
+            count=1, messages=None, **extra):
+    msg = {"id": "m" + tid, "sender": sender, "subject": subject, "toRecipients": list(to)}
+    msg.update(extra)
+    return {"id": tid, "messageCount": count, "messages": messages if messages is not None else [msg]}
+
+
+def _pick(tmp_path, capsys, threads, keep="newnew1", source="CTA Digest", cfg=OWNER_CFG, raw=None):
+    cfgp = _cfg(tmp_path, cfg)
+    tf = tmp_path / "threads.json"
+    tf.write_text(raw if raw is not None else json.dumps({"threads": threads}))
+    code = owner_mail.main(["sweep", "pick", "--source", source, "--keep", keep, "--threads", str(tf),
+                            "--config", str(cfgp)])
+    return code, capsys.readouterr().out
+
+
+def _trash(tmp_path, capsys, threads, **kw):
+    code, out = _pick(tmp_path, capsys, threads, **kw)
+    assert code == 0
+    return json.loads(out)["trash"]
+
+
+def test_sweep_picks_older_digest(tmp_path, capsys):
+    assert _trash(tmp_path, capsys, [_thread("old1")]) == ["old1"]
+
+
+def test_sweep_keeps_the_kept_id(tmp_path, capsys):
+    assert _trash(tmp_path, capsys, [_thread("newnew1"), _thread("old1")]) == ["old1"]
+
+
+def test_sweep_keeps_starred(tmp_path, capsys):
+    t = _thread("old1", labelIds=["INBOX", "STARRED"])
+    assert _trash(tmp_path, capsys, [t]) == []
+
+
+def test_sweep_keeps_two_message_thread(tmp_path, capsys):
+    assert _trash(tmp_path, capsys, [_thread("old1", count=2)]) == []
+    m = _thread("old2")["messages"][0]
+    assert _trash(tmp_path, capsys, [_thread("old2", messages=[m, dict(m, id="x")])]) == []
+
+
+def test_sweep_keeps_cc_and_bcc(tmp_path, capsys):
+    assert _trash(tmp_path, capsys, [_thread("old1", ccRecipients=["someone@example.com"])]) == []
+    assert _trash(tmp_path, capsys, [_thread("old2", bccRecipients=["someone@example.com"])]) == []
+
+
+def test_sweep_keeps_extra_to_recipient(tmp_path, capsys):
+    assert _trash(tmp_path, capsys, [_thread("old1", to=("owner@example.com", "someone@example.com"))]) == []
+
+
+def test_sweep_keeps_other_sender(tmp_path, capsys):
+    assert _trash(tmp_path, capsys, [_thread("old1", sender="someone@example.com")]) == []
+
+
+def test_sweep_sender_case_insensitive(tmp_path, capsys):
+    assert _trash(tmp_path, capsys, [_thread("old1", sender="Owner@Example.com")]) == ["old1"]
+
+
+@pytest.mark.parametrize("subject", ["Re: CTA Digest 2026-12-03", "CTA Digestive", "Fwd: CTA Digest x", "Hello"])
+def test_sweep_keeps_wrong_subject(tmp_path, capsys, subject):
+    assert _trash(tmp_path, capsys, [_thread("old1", subject=subject)]) == []
+
+
+def test_sweep_weekly_prefix_does_not_pick_digest(tmp_path, capsys):
+    assert _trash(tmp_path, capsys, [_thread("old1")], source="CTA weekly report") == []
+    t = _thread("old2", subject="CTA weekly report 2026-11-30")
+    assert _trash(tmp_path, capsys, [t], source="CTA weekly report") == ["old2"]
+    assert _trash(tmp_path, capsys, [t], source="CTA Digest") == []
+
+
+def test_sweep_other_source_is_false(tmp_path, capsys):
+    cfgp = _cfg(tmp_path, OWNER_CFG)
+    assert owner_mail.main(["sweep", "query", "--source", "Other", "--config", str(cfgp)]) == 0
+    assert _out(capsys) == {"sweep": False}
+    code, out = _pick(tmp_path, capsys, [_thread("old1")], source="Other")
+    assert code == 0 and json.loads(out) == {"sweep": False}
+
+
+def test_sweep_no_address_is_false(tmp_path, capsys):
+    cfgp = _cfg(tmp_path, "")
+    assert owner_mail.main(["sweep", "query", "--source", "CTA Digest", "--config", str(cfgp)]) == 0
+    assert _out(capsys) == {"sweep": False}
+
+
+def test_sweep_bad_ids_exit_2(tmp_path, capsys):
+    assert _pick(tmp_path, capsys, [], keep="bad id!")[0] == 2
+    assert _pick(tmp_path, capsys, [_thread("bad/id")])[0] == 2
+
+
+def test_sweep_bad_file_exit_2(tmp_path, capsys):
+    assert _pick(tmp_path, capsys, [], raw="not json")[0] == 2
+    cfgp = _cfg(tmp_path, OWNER_CFG)
+    assert owner_mail.main(["sweep", "pick", "--source", "CTA Digest", "--keep", "abc",
+                            "--threads", str(tmp_path / "missing.json"), "--config", str(cfgp)]) == 2
+
+
+def test_sweep_empty_object_file(tmp_path, capsys):
+    code, out = _pick(tmp_path, capsys, [], raw="{}")
+    assert code == 0 and json.loads(out) == {"trash": [], "kept": 0}
+
+
+def test_sweep_caps_at_50(tmp_path, capsys):
+    threads = [_thread(f"old{i}") for i in range(60)]
+    code, out = _pick(tmp_path, capsys, threads)
+    data = json.loads(out)
+    assert code == 0 and len(data["trash"]) == 50 and data["kept"] == 10
+
+
+def test_sweep_query_format(tmp_path, capsys):
+    cfgp = _cfg(tmp_path, OWNER_CFG)
+    owner_mail.main(["sweep", "query", "--source", "CTA weekly report", "--config", str(cfgp)])
+    assert _out(capsys) == {"sweep": True,
+                            "query": 'from:owner@example.com to:owner@example.com subject:"CTA weekly report"'}
+
+
+def test_record_swept(sandbox):
+    cfg = _cfg(sandbox[0], OWNER_CFG)
+    owner_mail.main(["record", "--source", "CTA Digest", "--result", "swept", "--detail", "trashed 3",
+                     "--config", str(cfg)])
+    row = _log(sandbox)[-1]
+    assert row["result"] == "swept" and row["detail"] == "trashed 3"

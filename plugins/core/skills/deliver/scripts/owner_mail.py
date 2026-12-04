@@ -6,9 +6,13 @@
 
 Usage:
   owner_mail.py prepare --subject TEXT --html PATH --md PATH --channel email [--config PATH]
-  owner_mail.py record  --source NAME --result sent|fallback|skipped --detail TEXT [--ref REF] [--config PATH]
+  owner_mail.py record  --source NAME --result sent|fallback|skipped|swept --detail TEXT [--ref REF] [--config PATH]
   owner_mail.py notify  --source NAME --result skipped|fallback
+  owner_mail.py sweep query --source NAME [--config PATH]
+  owner_mail.py sweep pick  --source NAME --keep THREAD_ID --threads PATH [--config PATH]
 
+`sweep` prints the mail search for older copies of a digest or weekly report, then picks from the search
+reply which threads are safe to trash (at most 50). Other sources print `{"sweep": false}`.
 The address is `[owner] email` in the CTA config, else `[learn.delivery] to`; unset prints `to: null`.
 Exit 2: bad input, a malformed address, a missing file, or `skipped` recorded while an address is set.
 Records go to `<CTA_DELIVERY_DIR or ~/.local/share/cta/delivery>/log.jsonl`. The script never sends mail.
@@ -33,6 +37,9 @@ RECIPIENT = re.compile(r"[^\s,;<>\"'()\[\]\\]+@[^\s,;<>\"'()\[\]\\]+")
 SOURCE = re.compile(r"[A-Za-z0-9 ._-]{1,40}")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _SPACE = re.compile(r"\s+")
+SWEEP_PREFIX = {"CTA Digest": "CTA Digest ", "CTA weekly report": "CTA weekly report "}
+SWEEP_MAX = 50
+THREAD_ID = re.compile(r"[A-Za-z0-9]{1,40}")
 
 
 class MailError(Exception):
@@ -106,6 +113,59 @@ def record(source: str, result: str, detail: str, config: Path, ref: str | None 
     return path
 
 
+def sweep_query(source: str, config: Path) -> dict:
+    to = owner_address(config)
+    prefix = SWEEP_PREFIX.get(source)
+    if to is None or prefix is None:
+        return {"sweep": False}
+    return {"sweep": True, "query": f'from:{to} to:{to} subject:"{prefix.strip()}"'}
+
+
+def _safe_thread(thread: object, owner: str, prefix: str) -> bool:
+    if not isinstance(thread, dict) or thread.get("messageCount") != 1:
+        return False
+    msgs = thread.get("messages")
+    if not isinstance(msgs, list) or len(msgs) != 1 or not isinstance(msgs[0], dict):
+        return False
+    msg = msgs[0]
+    sender, subject = msg.get("sender"), msg.get("subject")
+    if not isinstance(sender, str) or sender.lower() != owner.lower():
+        return False
+    to = msg.get("toRecipients")
+    if (not isinstance(to, list) or len(to) != 1 or not isinstance(to[0], str)
+            or to[0].lower() != owner.lower()):
+        return False
+    if msg.get("ccRecipients") or msg.get("bccRecipients"):
+        return False
+    if not isinstance(subject, str) or not subject.startswith(prefix):
+        return False
+    labels = msg.get("labelIds") or []
+    return not (isinstance(labels, list) and "STARRED" in labels)
+
+
+def sweep_pick(source: str, keep: str, threads_path: str, config: Path) -> dict:
+    if not THREAD_ID.fullmatch(keep):
+        raise MailError("--keep must be 1-40 letters or digits")
+    try:
+        data = json.loads(Path(threads_path).read_text())
+    except (OSError, ValueError):
+        raise MailError("threads file is missing or not JSON") from None
+    items = data.get("threads", []) if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        raise MailError("threads file has the wrong shape")
+    ids = []
+    for t in items:
+        tid = t.get("id") if isinstance(t, dict) else None
+        if not isinstance(tid, str) or not THREAD_ID.fullmatch(tid):
+            raise MailError("a thread id is malformed")
+        ids.append(tid)
+    owner, prefix = owner_address(config), SWEEP_PREFIX.get(source)
+    if owner is None or prefix is None:
+        return {"sweep": False}
+    trash = [t["id"] for t in items if t["id"] != keep and _safe_thread(t, owner, prefix)][:SWEEP_MAX]
+    return {"trash": trash, "kept": len(items) - len(trash)}
+
+
 def _escape(text: str) -> str:
     return text.replace("\\", "\\\\").replace('"', '\\"')
 
@@ -149,15 +209,29 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--md", required=True)
             p.add_argument("--channel", required=True)
         elif name == "record":
-            p.add_argument("--result", required=True, choices=["sent", "fallback", "skipped"])
+            p.add_argument("--result", required=True, choices=["sent", "fallback", "skipped", "swept"])
             p.add_argument("--detail", required=True)
             p.add_argument("--ref")
         else:
             p.add_argument("--result", required=True, choices=["skipped", "fallback"])
+    p = sub.add_parser("sweep")
+    p.add_argument("action", choices=["query", "pick"])
+    p.add_argument("--source", required=True)
+    p.add_argument("--config")
+    p.add_argument("--keep")
+    p.add_argument("--threads")
     args = ap.parse_args(argv)
     try:
         if args.source is not None:
             _source(args.source)
+        if args.cmd == "sweep":
+            if args.action == "query":
+                print(json.dumps(sweep_query(args.source, _config_path(args.config))))
+            else:
+                if not args.keep or not args.threads:
+                    raise MailError("sweep pick needs --keep and --threads")
+                print(json.dumps(sweep_pick(args.source, args.keep, args.threads, _config_path(args.config))))
+            return 0
         if args.cmd == "prepare":
             print(json.dumps(prepare(args.subject, args.html, args.md, args.channel,
                                      _config_path(args.config))))
