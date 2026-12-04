@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.9.0](https://github.com/mattjenks/cta-skills/compare/core-v0.8.0...core-v0.9.0) (2026-12-04)
+
+
+### Features
+
+* **deliver:** sweep older digests and weekly reports to Trash after delivery ([0aaf5bd](https://github.com/mattjenks/cta-skills/commit/0aaf5bd44854e2de5d152af5b199a06f7724d403))
+
+
+### Bug Fixes
+
+* **deliver:** sweep keeps the send result's threadId, not its id ([921f5d3](https://github.com/mattjenks/cta-skills/commit/921f5d3f77d7037cac8bcfad3f0a0322f2c604d2))
+* **deliver:** sweep keeps threads whose labelIds is not a list ([b9584f9](https://github.com/mattjenks/cta-skills/commit/b9584f9fb657978619504bc4b4d736bec3b7cece))
+* **deliver:** sweep pick trashes nothing when --keep is missing from the search ([da6d0f5](https://github.com/mattjenks/cta-skills/commit/da6d0f539b2be1c74868f6388d087eaab060cb32))
+
+
+### Reverts
+
+* **deliver:** delivery only delivers; the sweep moves to monitor:tidy ([9f992f2](https://github.com/mattjenks/cta-skills/commit/9f992f2ef3d183fa38c8bfd3dc9548cd1bd4e38a))
+
 ## [0.8.0](https://github.com/mattjenks/cta-skills/compare/core-v0.7.0...core-v0.8.0) (2026-12-03)
 
 
