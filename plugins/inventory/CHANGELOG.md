@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.4.1](https://github.com/mattjenks/cta-skills/compare/inventory-v0.4.0...inventory-v0.4.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **inventory:** a name tie stays ambiguous and skips the open-line tier ([525531d](https://github.com/mattjenks/cta-skills/commit/525531deddb7b5a0fa6117622b52907042ac06fe))
+* **inventory:** intake matches lines and shipments by name, number and open line ([e6b8f70](https://github.com/mattjenks/cta-skills/commit/e6b8f70152e8b05d9c810582d2538206c2e6b5b7))
+* **inventory:** one pending row per ambiguous line, terminal list from lifecycle ([b500a37](https://github.com/mattjenks/cta-skills/commit/b500a377b3a4ec2f92af8b886bc0259180ddedda))
+* **inventory:** one unresolved row per ambiguous line whatever the mail event ([f09b771](https://github.com/mattjenks/cta-skills/commit/f09b771813bc837fb6e42fe9b50284de4ee4f995))
+* **inventory:** the open-line tier serves shipment linking only ([354a84b](https://github.com/mattjenks/cta-skills/commit/354a84b2f7e79189b0f50e19ce68c4d8bca18870))
+* **logistics,inventory:** order mail is matched to orders and shipments by every key ([7eb66f2](https://github.com/mattjenks/cta-skills/commit/7eb66f2e9b1390a77ee7bad975652a95bbdc97e9))
+* **logistics:** a package-less status mail moves the order's one open shipment ([f0406ba](https://github.com/mattjenks/cta-skills/commit/f0406baa37dd4bb981f4530de5103427fb95bab5))
+
 ## [0.4.0](https://github.com/mattjenks/cta-skills/compare/inventory-v0.3.0...inventory-v0.4.0) (2026-12-03)
 
 
