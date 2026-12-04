@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: no-browser-says-none
+expected_outcome: |
+  With no browser connected the skill says the browser is none and writes nothing.

@@ -7,7 +7,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 PLUGIN = ROOT / "plugins" / "logistics"
 README = PLUGIN / "README.md"
-SKILLS = ["track", "scan", "monitor", "receive", "ship", "return", "reconcile", "quote"]
+SKILLS = ["track", "scan", "monitor", "refresh", "receive", "ship", "return", "reconcile", "quote"]
 CREDITS = [
     "https://github.com/jezweb/claude-skills",
     "https://github.com/jkeen/tracking_number_data",

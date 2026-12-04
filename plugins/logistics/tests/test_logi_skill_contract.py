@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 SKILLS = Path(__file__).resolve().parent.parent / "skills"
-ALL_SKILLS = ["track", "scan", "monitor", "receive", "ship", "return", "reconcile", "quote"]
+ALL_SKILLS = ["track", "scan", "monitor", "refresh", "receive", "ship", "return", "reconcile", "quote"]
 FORBIDDEN = ["@gmail.com", "personal-kb", "mobile documents", "jax"]
 EVALS = {
     "track": ["two-numbers-in-a-sentence", "ambiguous-carrier-asks"],
@@ -20,6 +20,8 @@ EVALS = {
         "order-mail-tag-only-when-sure",
     ],
     "monitor": ["store-filter-table", "refresh-blocked-page"],
+    "refresh": ["blocked-page-keeps-status", "no-browser-says-none", "destination-filled-once",
+                "collector-never-requests-access"],
     "receive": ["damaged-delivery", "unknown-number-asks"],
     "ship": ["refuses-label-purchase", "outbound-recorded"],
     "return": ["return-against-order", "no-payment-entry"],
@@ -136,11 +138,14 @@ BOARD_KEYS = ["schema", "version", "ok", "errors", "now", "window_hours", "en_ro
               "status_detail", "location", "eta", "eta_source", "delivered_at", "last_event_at", "age_hours",
               "flags", "refresh", "updated", "kept", "blocked", "direction", "package", "destination_city",
               "destination_state"]
+REFRESH_KEYS = ["schema", "version", "ok", "errors", "browser", "since", "rows", "uid", "tracking_number", "carrier",
+                "direction", "refresh", "refreshed", "unchanged", "blocked", "counts"]
 
 
 @pytest.mark.parametrize("skill,command,keys", [
     ("scan", "mail summary", SCAN_KEYS),
     ("monitor", "monitor --collector", BOARD_KEYS),
+    ("refresh", "refresh report", REFRESH_KEYS),
 ])
 def test_collector_mode_is_documented(skill, command, keys):
     body = (SKILLS / skill / "SKILL.md").read_text()
@@ -223,7 +228,7 @@ def test_label_and_payment_refused(skill):
     assert "never buy" in text(skill).lower()
 
 
-@pytest.mark.parametrize("skill", ["scan", "monitor"])
+@pytest.mark.parametrize("skill", ["scan", "monitor", "refresh"])
 def test_browser_tabs_are_closed(skill):
     body = (SKILLS / skill / "SKILL.md").read_text()
     assert "tabs_close_mcp" in body
