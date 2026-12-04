@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.5.0](https://github.com/mattjenks/cta-skills/compare/logistics-v1.4.0...logistics-v1.5.0) (2026-12-04)
+
+
+### Features
+
+* **logistics,monitor:** unattended carrier-page refresh and parcel destinations ([aa2193e](https://github.com/mattjenks/cta-skills/commit/aa2193ee5d618a11627540aae3abdd238e5d9800))
+* **logistics:** destination city and state on shipments ([b9bdd9e](https://github.com/mattjenks/cta-skills/commit/b9bdd9eba4bf63ea9117764dd32c7ce8003ea581))
+* **logistics:** record where an outbound parcel is going ([0a1767b](https://github.com/mattjenks/cta-skills/commit/0a1767bc8a92ab6bc78596904168b10a9509a6f9))
+* **logistics:** refresh report for the digest ([dda9e35](https://github.com/mattjenks/cta-skills/commit/dda9e35780b6f4a3426ae816844f54e7b672e49b))
+* **logistics:** refresh skill reads carrier pages ([a2bd13c](https://github.com/mattjenks/cta-skills/commit/a2bd13c82b57c040cf790a83072b5694422960e5))
+* **logistics:** ship and track record the destination ([b7d657f](https://github.com/mattjenks/cta-skills/commit/b7d657f23378de4630c08b5167c04e8dd3d846b2))
+
+
+### Bug Fixes
+
+* **logistics:** carrier-page detail rejects digits like location ([87a2056](https://github.com/mattjenks/cta-skills/commit/87a205630b0c6479bfe82c942fe998e593c513a8))
+* **logistics:** refresh collector section closes tabs before the report ([9e54917](https://github.com/mattjenks/cta-skills/commit/9e549179231a192a3c671c5a4bc06bac572372b3))
+* **logistics:** refresh report takes the monitor filters so unread rows are not counted ([562618d](https://github.com/mattjenks/cta-skills/commit/562618dd790253345a1b4dc6d3940e71fa927329))
+* **logistics:** refresh says browser none when Chrome also refuses ([af211e0](https://github.com/mattjenks/cta-skills/commit/af211e0fb961af15d2918ab1b9c05e899037109d))
+* **logistics:** reject any digit in a carrier page location ([0ba3297](https://github.com/mattjenks/cta-skills/commit/0ba32971570f5b3c21ffb1f64be55cacf3e4e17d))
+
 ## [1.4.0](https://github.com/mattjenks/cta-skills/compare/logistics-v1.3.0...logistics-v1.4.0) (2026-12-04)
 
 

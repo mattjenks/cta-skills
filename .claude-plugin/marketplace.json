@@ -118,7 +118,7 @@
     },
     {
       "name": "logistics",
-      "version": "1.4.0",
+      "version": "1.5.0",
       "displayName": "CTA Logistics",
       "source": "./plugins/logistics",
       "description": "Chief Technology Assistant logistics: a local database for shipments, tracking events and shipping quotes, kept outside git.",
@@ -140,7 +140,7 @@
     },
     {
       "name": "monitor",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "displayName": "CTA Monitor",
       "source": "./plugins/monitor",
       "description": "Chief Technology Assistant monitor stage: watch GitHub repos for new releases and report only what is new.",
