@@ -1,0 +1,21 @@
+{
+  "schema": "cta.purchase.event",
+  "version": 1,
+  "id": "email:replay:c1a",
+  "channel": "email",
+  "mailbox": "replay-box",
+  "at": "2026-11-20T09:00:00",
+  "kind": "order",
+  "store": "Example Print Co",
+  "order_number": "EP-7001",
+  "lines": [
+    {
+      "name": "Example Print Nozzle Kit",
+      "qty": 1
+    },
+    {
+      "name": "Example Textured Build Plate",
+      "qty": 1
+    }
+  ]
+}
