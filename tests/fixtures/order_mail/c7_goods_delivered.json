@@ -1,0 +1,18 @@
+{
+  "schema": "cta.purchase.event",
+  "version": 1,
+  "id": "email:replay:c7b",
+  "channel": "email",
+  "mailbox": "replay-box",
+  "at": "2026-12-02T12:00:00",
+  "kind": "status",
+  "store": "Example Goods",
+  "order_number": "EG-9001",
+  "status": "DELIVERED",
+  "lines": [
+    {
+      "name": "Example Cable Organizer",
+      "qty": 1
+    }
+  ]
+}

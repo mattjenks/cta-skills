@@ -1,0 +1,20 @@
+{
+  "schema": "cta.purchase.event",
+  "version": 1,
+  "id": "email:replay:c4",
+  "channel": "email",
+  "mailbox": "replay-box",
+  "at": "2026-12-03T08:00:00",
+  "kind": "status",
+  "store": "Example Mart",
+  "order_number": "EM-5001",
+  "status": "OUT_FOR_DELIVERY",
+  "shipment": {
+    "carrier": "other",
+    "tracking_number": null,
+    "package_index": 2,
+    "package_count": 2,
+    "eta": null,
+    "items": null
+  }
+}

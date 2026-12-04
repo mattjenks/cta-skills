@@ -1,0 +1,18 @@
+{
+  "schema": "cta.purchase.event",
+  "version": 1,
+  "id": "email:replay:c5",
+  "channel": "email",
+  "mailbox": "replay-box",
+  "at": "2026-12-03T14:00:00",
+  "kind": "status",
+  "store": "Example Mart",
+  "order_number": "EM-5001",
+  "status": "DELIVERED",
+  "lines": [
+    {
+      "name": "Example Air Purifier with HEPA...",
+      "qty": 1
+    }
+  ]
+}

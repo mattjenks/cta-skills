@@ -1,0 +1,29 @@
+{
+  "schema": "cta.purchase.event",
+  "version": 1,
+  "id": "email:replay:c6b",
+  "channel": "email",
+  "mailbox": "replay-box",
+  "at": "2026-12-01T09:30:00",
+  "kind": "status",
+  "store": "Example Print Co",
+  "order_number": "EP-7001",
+  "status": "IN_TRANSIT",
+  "shipment": {
+    "carrier": "ups",
+    "tracking_number": "1Z0000000000000001",
+    "package_index": 1,
+    "package_count": 1,
+    "eta": null,
+    "items": [
+      {
+        "name": "Example Print Nozzle Kit",
+        "qty": 1
+      },
+      {
+        "name": "Example Textured Build Plate",
+        "qty": 1
+      }
+    ]
+  }
+}

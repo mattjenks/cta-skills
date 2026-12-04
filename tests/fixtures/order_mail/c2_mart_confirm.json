@@ -1,0 +1,29 @@
+{
+  "schema": "cta.purchase.event",
+  "version": 1,
+  "id": "email:replay:c2",
+  "channel": "email",
+  "mailbox": "replay-box",
+  "at": "2026-11-21T10:00:00",
+  "kind": "order",
+  "store": "Example Mart",
+  "order_number": "EM-5001",
+  "lines": [
+    {
+      "name": "Example PETG Filament Red",
+      "qty": 1
+    },
+    {
+      "name": "Example PETG Filament Blue",
+      "qty": 1
+    },
+    {
+      "name": "Example PETG Filament Green",
+      "qty": 1
+    },
+    {
+      "name": "Example Air Purifier with HEPA Filter, 500 sq ft",
+      "qty": 1
+    }
+  ]
+}

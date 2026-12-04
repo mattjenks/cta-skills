@@ -65,25 +65,62 @@ def match_order(conn, store: str | None, order_number: str | None, *, strict: bo
     return rows[0]["id"] if len(rows) == 1 else None
 
 
-def _match_line(conn, order_id: int, line: dict) -> tuple[int | None, str | None]:
-    """(order line id, None) when exactly one line fits, else (None, 'ambiguous' | 'no match')."""
+NOISE_WORDS = frozenset({"items", "item", "pack", "pcs"})
+MEASURE = re.compile(r"\d+(\.\d+)?(mm|g|kg|pcs|x)?")
+
+
+def _words(text: str, store_words: frozenset) -> set:
+    """Name tokens that say what the item is: no filler, no store name, no size or count."""
+    return {t for t in normalize_name(text).split()
+            if t not in NOISE_WORDS and t not in store_words and not MEASURE.fullmatch(t)}
+
+
+def _store_words(conn, order_id: int) -> frozenset:
+    row = conn.execute("SELECT o.name FROM purchase_order po LEFT JOIN org o ON o.id = po.vendor_id "
+                       "WHERE po.id=?", (order_id,)).fetchone()
+    return frozenset(normalize_name(row["name"] or "").split()) if row else frozenset()
+
+
+def _overlap_tier(conn, order_id: int, lines: list, name: str) -> list:
+    """The one line sharing at least two words with the name and strictly more than every other line, else
+    every line tied at the top (so a tie reads as ambiguous) or none."""
+    store_words = _store_words(conn, order_id)
+    wanted = _words(name, store_words)
+    shared = [(len(wanted & _words(r["name"], store_words)), r) for r in lines]
+    best = max((n for n, _ in shared), default=0)
+    if best < 2:
+        return []
+    return [r for n, r in shared if n == best]
+
+
+def _match_line(conn, order_id: int, line: dict, *, open_tier: bool = False) -> tuple[int | None, str | None]:
+    """(order line id, None) when exactly one line fits, else (None, 'ambiguous' | 'no match').
+
+    Tiers: sku; exact name; one name inside the other; shared words; then the order's only open line when
+    `open_tier` (shipment linking only), else the order's only line."""
     lines = _order_lines(conn, order_id)
     if not lines:
         return None, "no match"
     sku = (line.get("sku") or "").strip().lower()
     name = normalize_name(line.get("name") or "")
-    tiers = []
+    tiers = []  # (tier, is a name tier)
     if sku:
-        tiers.append([r for r in lines if (r["sku"] or "").strip().lower() == sku])
+        tiers.append(([r for r in lines if (r["sku"] or "").strip().lower() == sku], False))
     if name:
-        tiers.append([r for r in lines if normalize_name(r["name"]) == name])
-        tiers.append([r for r in lines if normalize_name(r["name"]) and
-                      (name in normalize_name(r["name"]) or normalize_name(r["name"]) in name)])
-    tiers.append(lines if len(lines) == 1 else [])
+        tiers.append(([r for r in lines if normalize_name(r["name"]) == name], True))
+        tiers.append(([r for r in lines if normalize_name(r["name"]) and
+                       (name in normalize_name(r["name"]) or normalize_name(r["name"]) in name)], True))
+        tiers.append((_overlap_tier(conn, order_id, lines, line.get("name") or ""), True))
+    if open_tier:
+        tiers.append(([r for r in lines if _unshipped(conn, r["id"])], False))
+    else:
+        tiers.append((lines if len(lines) == 1 else [], False))
     ambiguous = False
-    for found in tiers:
+    for found, by_name in tiers:
         if len(found) == 1:
             return found[0]["id"], None
+        if len(found) > 1 and by_name:
+            return None, "ambiguous"  # a name tie is final: the open-line tier must not break it
         ambiguous = ambiguous or len(found) > 1
     return None, "ambiguous" if ambiguous else "no match"
 
@@ -96,32 +133,67 @@ def match_line(conn, order_id: int, line: dict) -> int | None:
 
 def _ship_dict(row) -> dict:
     return dict(zip(("uid", "store", "order_number", "carrier", "tracking_number", "package_index",
-                     "direction"), tuple(row)))
+                     "direction", "status"), tuple(row)))
+
+
+SHIP_COLUMNS = "uid, store, order_number, carrier, tracking_number, package_index, direction, status"
 
 
 def _find_shipment(logi, store, order_number, tracking_number, package_index) -> dict | None:
-    """The same lookup logi.py uses: by tracking number, else by store, order and package with no number."""
+    """The same lookup logi.py's find_shipment uses: by tracking number; else by store, order and package index
+    (only when the event gave an index, any tracking number); else the order's one inbound shipment. An order
+    tier takes a shipment only when its number is NULL or the event's, and the one-shipment tier only when the
+    package indexes do not differ."""
     if logi is None:
         return None
+    number = re.sub(r"[\s\-.]+", "", tracking_number).upper() if tracking_number else None
     try:
-        if tracking_number:
-            number = re.sub(r"[\s\-.]+", "", tracking_number).upper()
-            row = logi.execute("SELECT uid, store, order_number, carrier, tracking_number, package_index, direction FROM shipment WHERE tracking_number=? AND direction='in' ORDER BY id",
-                               (number,)).fetchone()
+        if number:
+            row = logi.execute(f"SELECT {SHIP_COLUMNS} FROM shipment WHERE tracking_number=? AND direction='in' "
+                               "ORDER BY id", (number,)).fetchone()
             if row is not None:
                 return _ship_dict(row)
         if not store or not order_number:
             return None
-        rows = logi.execute("SELECT uid, store, order_number, carrier, tracking_number, package_index, direction FROM shipment WHERE order_number=? "
-                            "AND package_index=? AND tracking_number IS NULL AND direction='in' ORDER BY id", (order_number, package_index or 1)).fetchall()
+        rows = logi.execute(f"SELECT {SHIP_COLUMNS} FROM shipment WHERE order_number=? AND direction='in' "
+                            "ORDER BY id", (order_number,)).fetchall()
     except sqlite3.Error:
         return None
     wanted = normalize_name(store)
-    for row in rows:
-        ship = _ship_dict(row)
-        if ship["store"] and normalize_name(ship["store"]) == wanted:
-            return ship
-    return None
+    ships = [s for s in map(_ship_dict, rows) if s["store"] and normalize_name(s["store"]) == wanted]
+    if package_index is not None:
+        for ship in ships:
+            if ship["package_index"] == package_index and ship["tracking_number"] in (None, number):
+                return ship
+    if len(ships) > 1 and package_index is None and not number:
+        open_ships = [s for s in ships if s["status"] not in ("delivered", "returned")]
+        return open_ships[0] if len(open_ships) == 1 else None
+    if len(ships) != 1:
+        return None
+    ship = ships[0]
+    if package_index is not None and ship["package_index"] not in (None, package_index):
+        return None
+    if number and ship["tracking_number"] not in (None, number):
+        return None
+    return ship
+
+
+def _event_shipment(logi, event: dict) -> dict | None:
+    """The shipment this event's mail already moved (by source_ref), else the one the event's keys name."""
+    if logi is None:
+        return None
+    try:
+        row = logi.execute(
+            f"SELECT {', '.join('s.' + c.strip() for c in SHIP_COLUMNS.split(','))} FROM shipment_event e "
+            "JOIN shipment s ON s.id = e.shipment_id WHERE e.source_ref=? AND s.direction='in' "
+            "ORDER BY e.id LIMIT 1", (event["id"],)).fetchone()
+    except sqlite3.Error:
+        row = None
+    if row is not None:
+        return _ship_dict(row)
+    ship = event["shipment"] or {}
+    return _find_shipment(logi, event["store"], event["order_number"], ship.get("tracking_number"),
+                          ship.get("package_index"))
 
 
 def _shipments_of_order(logi, store, order_number) -> list[dict]:
@@ -165,10 +237,12 @@ def _order_uid(conn, row_id: int) -> str:
 
 def _pend(conn, out: _Out, event_id, order_id, reason, *, line_index=None, name=None, qty=None,
           held_status=None, notes=None) -> None:
+    # a plain (no note) row for a line is a duplicate of any unresolved row for it: one open row per line
+    # whatever the event; a shipment note only matches the same note
     dup = conn.execute(
-        "SELECT id FROM intake_pending WHERE resolved_at IS NULL AND order_id IS ? AND reason=? AND "
-        "line_index IS ? AND name IS ? AND held_status IS ? AND notes IS ?",
-        (order_id, reason, line_index, name, held_status, notes)).fetchone()
+        "SELECT id FROM intake_pending WHERE resolved_at IS NULL AND order_id IS :o AND reason=:r AND "
+        "line_index IS :i AND name IS :n AND held_status IS :h AND (:note IS NULL OR notes IS :note) ORDER BY id",
+        {"o": order_id, "r": reason, "i": line_index, "n": name, "h": held_status, "note": notes}).fetchone()
     if dup is not None:
         pid = dup["id"]
     else:
@@ -180,10 +254,24 @@ def _pend(conn, out: _Out, event_id, order_id, reason, *, line_index=None, name=
         out.pending.append(pid)
 
 
+def _adopt_pending(conn, out: _Out, event_id, order_id, reason, line_index, name, notes) -> bool:
+    """Give the shipment note to this event's own unresolved row for the line, so one line holds one row."""
+    row = conn.execute(
+        "SELECT id FROM intake_pending WHERE resolved_at IS NULL AND event_id=? AND order_id IS ? AND reason=? "
+        "AND line_index IS ? AND name IS ? AND notes IS NULL", (event_id, order_id, reason, line_index, name)).fetchone()
+    if row is None:
+        return False
+    same = conn.execute(
+        "SELECT 1 FROM intake_pending WHERE resolved_at IS NULL AND id<>? AND order_id IS ? AND reason=? AND "
+        "line_index IS ? AND name IS ? AND notes IS ?", (row["id"], order_id, reason, line_index, name, notes)).fetchone()
+    if same is None:  # a row already holds this note: do not make a second one
+        inv_db.write(conn, "intake_pending", "update", {"notes": notes}, row["id"])
+    return True
+
+
 def _has_terminal(conn, unit_id: int) -> bool:
-    return conn.execute("SELECT 1 FROM unit_event WHERE unit_id=? "
-                        "AND status IN ('RECEIVED', 'LOST', 'CANCELLED', 'RETURNED')",
-                        (unit_id,)).fetchone() is not None
+    return conn.execute("SELECT 1 FROM unit_event WHERE unit_id=? AND status IN (SELECT value FROM json_each(?))",
+                        (unit_id, json.dumps(list(inv_lifecycle.TERMINAL)))).fetchone() is not None
 
 
 def _all_received(conn, line_id: int) -> bool:
@@ -352,8 +440,10 @@ def untagged_lines(conn, store_key: str | None) -> list[dict]:
 def _unshipped(conn, line_id: int) -> list:
     return conn.execute(
         "SELECT u.id, u.uid FROM unit u WHERE u.order_line_id=? AND NOT EXISTS "
-        "(SELECT 1 FROM unit_shipment s WHERE s.unit_id = u.id AND s.role='inbound') ORDER BY u.seq",
-        (line_id,)).fetchall()
+        "(SELECT 1 FROM unit_shipment s WHERE s.unit_id = u.id AND s.role='inbound') AND NOT EXISTS "
+        "(SELECT 1 FROM unit_event e WHERE e.unit_id = u.id AND e.status IN "
+        "(SELECT value FROM json_each(?))) ORDER BY u.seq",
+        (line_id, json.dumps(list(inv_lifecycle.TERMINAL)))).fetchall()
 
 
 def _linked_lines(conn, order_id: int, shipment_uid: str) -> set:
@@ -382,10 +472,11 @@ def _link_shipment(conn, out: _Out, event_id, order_id: int, shipment_uid: str, 
     already = _linked_lines(conn, order_id, shipment_uid)
     if items:
         for i, item in enumerate(items, 1):
-            line_id, reason = _match_line(conn, order_id, {"name": item["name"]})
+            line_id, reason = _match_line(conn, order_id, {"name": item["name"]}, open_tier=True)
             if line_id is None:
-                _pend(conn, out, event_id, order_id, reason, line_index=i, name=item["name"],
-                      qty=item["qty"], notes=note)
+                if not _adopt_pending(conn, out, event_id, order_id, reason, i, item["name"], note):
+                    _pend(conn, out, event_id, order_id, reason, line_index=i, name=item["name"],
+                          qty=item["qty"], notes=note)
             elif line_id not in already:
                 _link_units(conn, out, line_id, shipment_uid, item["qty"])
                 already.add(line_id)
@@ -401,15 +492,18 @@ def _link_shipment(conn, out: _Out, event_id, order_id: int, shipment_uid: str, 
 
 def _link_event_shipment(conn, logi, out: _Out, event: dict, order_id: int) -> None:
     ship = event["shipment"]
-    if ship is None or event["status"] not in SHIPMENT_STATUSES:
+    if event["status"] not in SHIPMENT_STATUSES:
         return  # logistics writes no shipment for an unshipped status, so there is nothing to link
-    row = _find_shipment(logi, event["store"], event["order_number"], ship["tracking_number"],
-                         ship["package_index"])
+    if not any(_unshipped(conn, r["id"]) for r in _order_lines(conn, order_id)):
+        return  # nothing open on the order: every unit is received, lost, cancelled, returned or linked
+    row = _event_shipment(logi, event)
     if row is None:
-        note = json.dumps({"package": ship["package_index"] or 1})
-        _pend(conn, out, event["id"], order_id, "shipment not found", notes=note)
+        if ship is not None:
+            note = json.dumps({"package": ship["package_index"] or 1})
+            _pend(conn, out, event["id"], order_id, "shipment not found", notes=note)
         return
-    _link_shipment(conn, out, event["id"], order_id, row["uid"], ship["items"])
+    items = (ship or {}).get("items") or [{"name": l["name"], "qty": l["qty"]} for l in event["lines"] or []]
+    _link_shipment(conn, out, event["id"], order_id, row["uid"], items)
 
 
 def _seen(conn, event_id: str, outcome: str) -> None:

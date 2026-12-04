@@ -1,0 +1,26 @@
+{
+  "schema": "cta.purchase.event",
+  "version": 1,
+  "id": "email:replay:c3b",
+  "channel": "email",
+  "mailbox": "replay-box",
+  "at": "2026-11-24T18:00:00",
+  "kind": "status",
+  "store": "Example Mart",
+  "order_number": "EM-5001",
+  "status": "SHIPPED",
+  "lines": [
+    {
+      "name": "Example PETG Filament Red",
+      "qty": 1
+    }
+  ],
+  "shipment": {
+    "carrier": "other",
+    "tracking_number": null,
+    "package_index": 1,
+    "package_count": 2,
+    "eta": null,
+    "items": null
+  }
+}

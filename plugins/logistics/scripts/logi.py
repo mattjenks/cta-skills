@@ -31,6 +31,7 @@ import logi_db  # noqa: E402
 import purchase_event  # noqa: E402
 from logi_db import LogiDbError, LogiError  # noqa: E402
 
+CLOSED_STATUSES = ("delivered", "returned")  # a shipment in one of these is not moved by a package-less mail
 STATUSES = ("pre_transit", "in_transit", "out_for_delivery", "delivered", "exception", "returned", "unknown")
 DIRECTIONS = ("in", "out", "return")
 SOURCES = ("email", "carrier_page", "hand")
@@ -235,7 +236,13 @@ STATUS_EXCEPTION_KIND = {"DELAYED": "delayed", "ON_HOLD": "on_hold", "DELIVERY_A
 
 
 def find_shipment(conn, store, order_number, carrier, tracking_number, package_index):
-    """The shipment an event refers to: by (carrier, number), else by (store, order, package) with no number."""
+    """The shipment an event refers to: by (carrier, number); else by the order, never guessing between packages.
+
+    Order tiers: the event's package index when it gave one; else the order's one inbound shipment, when the
+    event gave no index or that shipment's index is the same or NULL. When the event carries a number, an order
+    tier only takes a shipment with no number or the same number. With several shipments, no index and no
+    number, the order's single shipment still open (not delivered or returned) is taken; otherwise none.
+    """
     if tracking_number:
         row = conn.execute("SELECT * FROM shipment WHERE carrier=? AND tracking_number=?",
                            (carrier, tracking_number)).fetchone()
@@ -243,8 +250,25 @@ def find_shipment(conn, store, order_number, carrier, tracking_number, package_i
             return row
     if store is None or order_number is None:
         return None
-    return conn.execute("SELECT * FROM shipment WHERE store=? AND order_number=? AND package_index=? "
-                        "AND tracking_number IS NULL", (store, order_number, package_index or 1)).fetchone()
+    if package_index is not None:
+        row = conn.execute("SELECT * FROM shipment WHERE store=? AND order_number=? AND package_index=? "
+                           "AND (? IS NULL OR tracking_number IS NULL OR tracking_number=?)",
+                           (store, order_number, package_index, tracking_number, tracking_number)).fetchone()
+        if row is not None:
+            return row
+    rows = conn.execute("SELECT * FROM shipment WHERE store=? AND order_number=? AND direction='in'",
+                        (store, order_number)).fetchall()
+    if len(rows) > 1 and package_index is None and not tracking_number:
+        open_rows = [r for r in rows if r["status"] not in CLOSED_STATUSES]
+        return open_rows[0] if len(open_rows) == 1 else None
+    if len(rows) != 1:
+        return None
+    row = rows[0]
+    if package_index is not None and row["package_index"] not in (None, package_index):
+        return None
+    if tracking_number and row["tracking_number"] not in (None, tracking_number):
+        return None
+    return row
 
 
 def cmd_intake(conn, a) -> dict:
@@ -256,14 +280,18 @@ def cmd_intake(conn, a) -> dict:
         raise LogiError("bad_value: channel (logistics takes email events only)")
     ship = event["shipment"]
     status = LIFECYCLE_TO_SHIPMENT.get(event["status"])
-    if ship is None or status is None:
-        return {"event": event["id"], "shipment": None}
+    if status is None:
+        return {"event": event["id"], "shipment": None, "written": False}
+    if ship is None:
+        ship = {"carrier": None, "tracking_number": None, "package_index": None, "package_count": None,
+                "eta": None, "items": None}
     seen = conn.execute("SELECT s.* FROM shipment_event e JOIN shipment s ON s.id = e.shipment_id "
                         "WHERE e.source_ref=? LIMIT 1", (event["id"],)).fetchone()
     if seen is not None:
         return {"event": event["id"], "shipment": {
             "uid": seen["uid"], "carrier": seen["carrier"], "tracking_number": seen["tracking_number"],
-            "package_index": seen["package_index"], "created": False, "applied": False, "seen": True}}
+            "package_index": seen["package_index"], "created": False, "applied": False, "seen": True},
+            "written": False}
     number = carriers.normalize(ship["tracking_number"]) if ship["tracking_number"] else None
     number = number or None
     if number and len(number) > carriers.MAX_NUMBER_LEN:
@@ -277,13 +305,28 @@ def cmd_intake(conn, a) -> dict:
         except LogiError:
             carrier = None
     carrier = carrier or "other"
-    index = ship["package_index"] or 1
+    index = ship["package_index"]
     row = find_shipment(conn, event["store"], event["order_number"], carrier, number, index)
     created = row is None
+    if created:
+        taken = 0
+        if event["store"] is not None and event["order_number"] is not None:
+            taken = conn.execute("SELECT COUNT(*) FROM shipment WHERE store=? AND order_number=? "
+                                 "AND direction='in'", (event["store"], event["order_number"])).fetchone()[0]
+            clash = index is not None and conn.execute(
+                "SELECT 1 FROM shipment WHERE store=? AND order_number=? AND package_index=?",
+                (event["store"], event["order_number"], index)).fetchone()
+        else:
+            clash = False
+            if event["shipment"] is None and number is None:
+                return {"event": event["id"], "shipment": None, "written": False}
+        if taken and index is None and number is None:
+            return {"event": event["id"], "shipment": None, "written": False}
+        index = None if clash else (index if index is not None else (None if taken else 1))
     if a.dry_run:
         return {"event": event["id"], "dry_run": True, "shipment": {
             "uid": None if created else row["uid"], "carrier": carrier, "tracking_number": number,
-            "package_index": index, "created": created, "applied": False}}
+            "package_index": index, "created": created, "applied": False}, "written": False}
     if created:
         recipient = logi_config.guess_recipient(logi_config.load(), None, event["mailbox"])
         values = {"direction": "in", "carrier": carrier, "tracking_number": number, "recipient": recipient,
@@ -308,7 +351,7 @@ def cmd_intake(conn, a) -> dict:
     final = conn.execute("SELECT * FROM shipment WHERE id=?", (row_id,)).fetchone()
     return {"event": event["id"], "shipment": {
         "uid": final["uid"], "carrier": final["carrier"], "tracking_number": final["tracking_number"],
-        "package_index": final["package_index"], "created": created, "applied": applied}}
+        "package_index": final["package_index"], "created": created, "applied": applied}, "written": True}
 
 
 def cmd_events_dir(conn, a) -> dict:
@@ -593,9 +636,25 @@ def cmd_mail_seen(conn, a) -> dict:
     return {"recorded": True}
 
 
+def _iso_date(text: str, what: str) -> date:
+    """A plain YYYY-MM-DD date, nothing else."""
+    raw = text.strip() if isinstance(text, str) else ""
+    try:
+        if len(raw) != 10:
+            raise ValueError
+        return date.fromisoformat(raw)
+    except ValueError:
+        raise LogiError(f"{what} must be a date as YYYY-MM-DD: {text!r}") from None
+
+
 def cmd_mail_since(conn, a) -> dict:
     _mailbox(a.mailbox)
     today = date.fromisoformat(_when(a.today, "today")) if a.today else date.today()
+    if a.from_date is not None:
+        start = _iso_date(a.from_date, "from")
+        if start > today:
+            raise LogiError(f"from is after today: {start.isoformat()}")
+        return {"since": start.isoformat()}
     floor = today - timedelta(days=SINCE_FLOOR_DAYS)
     latest = conn.execute("SELECT MAX(substr(seen_at, 1, 10)) AS d FROM mail_seen WHERE mailbox=?",
                           (a.mailbox,)).fetchone()["d"]
@@ -659,6 +718,27 @@ def cmd_mail_done(conn, a) -> dict:
         raise LogiError(f"policy for this message is {allowed}; refusing {a.action}")
     logi_db.write(conn, "mail_seen", "update", {"action": a.action}, row["id"])
     return {"mailbox": a.mailbox, "message_id": a.message_id, "action": a.action}
+
+
+RELEASE_OUTCOMES = ("no_tracking", "skipped")
+
+
+def cmd_mail_release(conn, a) -> dict:
+    """Forget mail that gave no tracking so the next scan reads it again. Captured mail is never released."""
+    _mailbox(a.mailbox)
+    since = _iso_date(a.since, "since") if a.since is not None else None
+    if since is None:
+        raise LogiError("since is required (YYYY-MM-DD)")
+    if since > date.today():
+        raise LogiError(f"since is in the future: {since.isoformat()}")
+    found = conn.execute("SELECT id, message_id FROM mail_seen WHERE mailbox=? AND outcome=? AND seen_at >= ? "
+                         "ORDER BY id", (a.mailbox, a.outcome, since.isoformat())).fetchall()
+    if not a.dry_run:
+        for r in found:
+            logi_db.write(conn, "mail_seen", "delete", {}, r["id"])
+    return {"mailbox": a.mailbox, "since": since.isoformat(), "outcome": a.outcome,
+            "released": len(found), "message_ids": [r["message_id"] for r in found],
+            "search_from": since.isoformat()}
 
 
 # ------------------------------------------------------------------ receive, ship, return, quote, reconcile
@@ -935,6 +1015,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = mail.add_parser("since")
     p.add_argument("mailbox")
     p.add_argument("--today", help="ISO 8601 date to treat as today (tests)")
+    p.add_argument("--from", dest="from_date", help="search back to this YYYY-MM-DD date (after a release)")
     p.set_defaults(fn=cmd_mail_since)
     p = mail.add_parser("policy")
     p.add_argument("mailbox")
@@ -952,6 +1033,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("message_id")
     p.add_argument("--action", required=True, choices=tuple(DONE_ACTIONS))
     p.set_defaults(fn=cmd_mail_done)
+    p = mail.add_parser("release")
+    p.add_argument("mailbox")
+    p.add_argument("--since", help="YYYY-MM-DD; releases rows seen on or after this date")
+    p.add_argument("--outcome", choices=RELEASE_OUTCOMES, default="no_tracking")
+    p.add_argument("--dry-run", dest="dry_run", action="store_true", help="list what would be released, delete nothing")
+    p.set_defaults(fn=cmd_mail_release)
 
     # -- receive, ship, return, quote, reconcile
     p = top.add_parser("receive")
