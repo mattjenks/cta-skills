@@ -217,3 +217,15 @@ def test_tie_with_one_tied_line_linked_stays_ambiguous(db, logi):
     assert result["outcome"] == "pending"
     assert [p["reason"] for p in _pending(db)] == ["ambiguous"]
     assert [r["line_id"] for r in _links(db)] == [white]
+
+
+def test_second_mail_on_ambiguous_line_keeps_one_row(db, logi):
+    intake(db, _event(lines=TWO_PLA))
+    logi.add()
+    name = [{"name": "Example PLA Basic...", "qty": 1}]
+    intake(db, _status(2, "SHIPPED", lines=name))
+    intake(db, _status(3, "OUT_FOR_DELIVERY", lines=name))
+    pending = _pending(db)
+    assert len(pending) == 1 and pending[0]["reason"] == "ambiguous" and pending[0]["resolved_at"] is None
+    assert json.loads(pending[0]["notes"])["shipment"]
+    assert _links(db) == []

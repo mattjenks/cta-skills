@@ -233,10 +233,12 @@ def _order_uid(conn, row_id: int) -> str:
 
 def _pend(conn, out: _Out, event_id, order_id, reason, *, line_index=None, name=None, qty=None,
           held_status=None, notes=None) -> None:
+    # a plain (no note) row for a line is a duplicate of any unresolved row for it: one open row per line
+    # whatever the event; a shipment note only matches the same note
     dup = conn.execute(
-        "SELECT id FROM intake_pending WHERE resolved_at IS NULL AND order_id IS ? AND reason=? AND "
-        "line_index IS ? AND name IS ? AND held_status IS ? AND notes IS ?",
-        (order_id, reason, line_index, name, held_status, notes)).fetchone()
+        "SELECT id FROM intake_pending WHERE resolved_at IS NULL AND order_id IS :o AND reason=:r AND "
+        "line_index IS :i AND name IS :n AND held_status IS :h AND (:note IS NULL OR notes IS :note) ORDER BY id",
+        {"o": order_id, "r": reason, "i": line_index, "n": name, "h": held_status, "note": notes}).fetchone()
     if dup is not None:
         pid = dup["id"]
     else:
@@ -255,7 +257,11 @@ def _adopt_pending(conn, out: _Out, event_id, order_id, reason, line_index, name
         "AND line_index IS ? AND name IS ? AND notes IS NULL", (event_id, order_id, reason, line_index, name)).fetchone()
     if row is None:
         return False
-    inv_db.write(conn, "intake_pending", "update", {"notes": notes}, row["id"])
+    same = conn.execute(
+        "SELECT 1 FROM intake_pending WHERE resolved_at IS NULL AND id<>? AND order_id IS ? AND reason=? AND "
+        "line_index IS ? AND name IS ? AND notes IS ?", (row["id"], order_id, reason, line_index, name, notes)).fetchone()
+    if same is None:  # a row already holds this note: do not make a second one
+        inv_db.write(conn, "intake_pending", "update", {"notes": notes}, row["id"])
     return True
 
 
