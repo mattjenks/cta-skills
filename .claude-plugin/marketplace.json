@@ -140,7 +140,7 @@
     },
     {
       "name": "monitor",
-      "version": "0.7.0",
+      "version": "0.7.1",
       "displayName": "CTA Monitor",
       "source": "./plugins/monitor",
       "description": "Chief Technology Assistant monitor stage: watch GitHub repos for new releases and report only what is new.",
