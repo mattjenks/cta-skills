@@ -336,7 +336,7 @@ def test_resolve_apply_writes_held_status(db, tmp_path, capsys):
     assert fresh.execute("SELECT resolved_at FROM intake_pending WHERE id=?", (pid,)).fetchone()[0] is not None
 
 
-def test_resolve_apply_filament_needs_spool_label(db, tmp_path, capsys):
+def test_resolve_apply_filament_numbers_spool(db, tmp_path, capsys):
     intake(db, tmp_path, _event(lines=[{"name": "PLA Basic Black", "qty": 1}]))
     db.execute("UPDATE product SET kind='filament'")
     db.commit()
@@ -345,12 +345,10 @@ def test_resolve_apply_filament_needs_spool_label(db, tmp_path, capsys):
     db.commit()
     pid = _pending(db)[0]["id"]
     code, _, err = run(capsys, "intake", "resolve", str(pid), "--apply")
-    assert code == 2 and "spool label" in err
-    code, _, err = run(capsys, "intake", "resolve", str(pid), "--apply", "--spool-label", "42")
     assert code == 0, err
     fresh = inv_db.connect()
     spool = fresh.execute("SELECT label, status, unit_id FROM spool").fetchone()
-    assert (spool[0], spool[1]) == ("42", "on_hand") and spool[2] is not None
+    assert (spool[0], spool[1]) == ("1", "on_hand") and spool[2] is not None
 
 
 def test_resolve_apply_refuses_other_reason(db, tmp_path, capsys):

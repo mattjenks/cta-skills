@@ -350,7 +350,7 @@ def add_parser(top, parser_class) -> None:
     c = sub.add_parser("receive")
     c.add_argument("refs", nargs="*", help="<order label>:<line n>[:<seq>] or a unit uid")
     c.add_argument("--all-in-shipment", help="a logistics shipment uid")
-    c.add_argument("--spool-label", help="the label on the spool, for a filament unit")
+    c.add_argument("--spool-label", help="a label for one filament unit; left out, spools get the next free numbers")
     c.add_argument("--at", help="when it arrived (ISO 8601); default now")
     c.add_argument("--via", choices=("chat", "photo"), default="chat", help="how the owner showed it arrived")
     c.add_argument("--detail", help="in your own words: kind of photo, item, count (never text copied from it)")

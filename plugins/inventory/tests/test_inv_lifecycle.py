@@ -203,13 +203,23 @@ def test_receive_whole_line_and_second_command_gets_next_id(db, events_dir, caps
     assert db.execute("SELECT count(*) FROM unit_event WHERE status='RECEIVED'").fetchone()[0] == 2
 
 
-def test_receive_filament_needs_spool_label(db, events_dir, capsys):
-    label = _order(db, qty=1, kind="filament")
-    code, _, err = run(capsys, "unit", "receive", f"{label}:1")
-    assert code == 2 and "filament unit needs a spool label" in err
-    assert not list(events_dir.glob("*.json"))
+def test_receive_filament_numbers_spool_itself(db, events_dir, capsys):
+    label = _order(db, qty=2, kind="filament")
+    for existing in ("7", "19-2", "H3C-C"):
+        inv_db.write(db, "spool", "insert", {"label": existing, "status": "on_hand"})
+    db.commit()
+    code, out, err = run(capsys, "unit", "receive", f"{label}:1")
+    assert code == 0, err
+    assert out["spools"] == ["8", "9"]
+    got = sorted(r[0] for r in db.execute("SELECT label FROM spool WHERE unit_id IS NOT NULL"))
+    assert got == ["8", "9"]
+
+
+def test_receive_one_label_for_several_spools_refused(db, events_dir, capsys):
+    label = _order(db, qty=2, kind="filament")
+    code, _, err = run(capsys, "unit", "receive", f"{label}:1", "--spool-label", "S-7")
+    assert code == 2 and "names one spool" in err
     assert db.execute("SELECT count(*) FROM unit_event WHERE status='RECEIVED'").fetchone()[0] == 0
-    assert db.execute("SELECT count(*) FROM intake_seen WHERE event_id LIKE 'chat:%'").fetchone()[0] == 0
 
 
 def test_receive_creates_spool_on_hand(db, events_dir, capsys):

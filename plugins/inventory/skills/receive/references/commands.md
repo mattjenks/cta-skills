@@ -24,9 +24,11 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" unit receive 'example-sto
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" unit receive 'example-store-EX-1001:1:3' --at '2026-12-02T14:30:00'
 ```
 
-A filament unit needs the label on the spool:
+A filament unit gets the next free spool number by itself; the JSON lists it under `spools`. Give
+`--spool-label` only when the owner named one, and only for a single unit:
 
 ```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" unit receive 'example-store-EX-1001:2:1'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" unit receive 'example-store-EX-1001:2:1' --spool-label '24'
 ```
 
