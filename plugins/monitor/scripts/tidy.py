@@ -12,7 +12,8 @@ Usage:
 thread ids to trash: only single-message, unstarred mail from the owner to the owner whose subject is the
 kind's name and a date (`CTA daily digest DATE`, `CTA weekly report DATE`, or the older formats with a
 suffix after the date), and only those with a date older than the newest. A date after tomorrow (local date, or `--today`) is
-never a candidate. At most 50 ids.
+never a candidate. At most 50 ids. The query excludes starred mail (`-is:starred`), because the summary view's
+messages carry no `labelIds`; a message whose `labelIds` is present is still refused when it is starred or not a list.
 Kinds: `CTA Digest`, `CTA weekly report`; any other source prints `{"tidy": false}`, as does no owner address.
 The address is `[owner] email` in the CTA config (`CTA_CONFIG` or ~/.config/cta/config.toml), else
 `[learn.delivery] to`. Exit 2: bad input.
@@ -74,7 +75,7 @@ def query(source: str, config: Path) -> dict:
     to, kind = owner_address(config), KINDS.get(source)
     if to is None or kind is None:
         return {"tidy": False}
-    return {"tidy": True, "query": f'from:{to} to:{to} subject:({kind[0]})'}
+    return {"tidy": True, "query": f'from:{to} to:{to} -is:starred subject:({kind[0]})'}
 
 
 def _key(thread: object, owner: str, patterns: tuple, latest: str) -> str | None:
@@ -93,8 +94,8 @@ def _key(thread: object, owner: str, patterns: tuple, latest: str) -> str | None
         return None
     if msg.get("ccRecipients") or msg.get("bccRecipients"):
         return None
-    labels = msg.get("labelIds")
-    if not isinstance(labels, list) or "STARRED" in labels:
+    # The summary view omits labelIds; starred mail is then excluded by the query (single-message threads only).
+    if "labelIds" in msg and (not isinstance(msg["labelIds"], list) or "STARRED" in msg["labelIds"]):
         return None
     if not isinstance(subject, str):
         return None
