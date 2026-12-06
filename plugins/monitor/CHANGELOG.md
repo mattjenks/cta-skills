@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.7.1](https://github.com/mattjenks/cta-skills/compare/monitor-v0.7.0...monitor-v0.7.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **monitor:** tidy keeps only the latest copy of the newest day ([8a3bc5b](https://github.com/mattjenks/cta-skills/commit/8a3bc5b07b2fe94fc580347e9424be02d564b862))
+* **monitor:** tidy keeps only the latest copy of the newest day ([b654704](https://github.com/mattjenks/cta-skills/commit/b654704a20ed4288c6c88a8247dddced1f03f032))
+* **monitor:** tidy trashes again; summary view carries no labelIds ([3e8a148](https://github.com/mattjenks/cta-skills/commit/3e8a14834aafb199023de963ff7201b56b5aa634))
+* **monitor:** tidy trashes again; summary view carries no labelIds ([39f67c1](https://github.com/mattjenks/cta-skills/commit/39f67c1bcd93f489bdae96dfb06d2acc2aeaee5a))
+
 ## [0.7.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.6.0...monitor-v0.7.0) (2026-12-04)
 
 
