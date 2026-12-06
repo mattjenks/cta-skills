@@ -54,9 +54,9 @@ def legacy(tid, date, half="AM", **kw):
 def test_query_format(config):
     res = run("query", "--source", DIGEST, "--config", str(config))
     assert json.loads(res.stdout) == {
-        "tidy": True, "query": f'from:{OWNER} to:{OWNER} subject:(CTA digest)'}
+        "tidy": True, "query": f'from:{OWNER} to:{OWNER} -is:starred subject:(CTA digest)'}
     res = run("query", "--source", WEEKLY, "--config", str(config))
-    assert json.loads(res.stdout)["query"] == f'from:{OWNER} to:{OWNER} subject:(CTA weekly report)'
+    assert json.loads(res.stdout)["query"] == f'from:{OWNER} to:{OWNER} -is:starred subject:(CTA weekly report)'
 
 
 def test_query_unknown_source_and_no_address(config, tmp_path):
@@ -120,12 +120,23 @@ def test_starred_kept(tmp_path, config):
     assert out["trash"] == [] and out["keep"] == ["new1"]
 
 
-def test_label_ids_non_list_or_missing_kept(tmp_path, config):
+def test_label_ids_non_list_kept(tmp_path, config):
     bad = d("bad1", "2026-12-01", msg={"labelIds": "STARRED"})
-    none = d("none1", "2026-12-02")
-    del none["messages"][0]["labelIds"]
-    out = pick(tmp_path, config, DIGEST, [bad, none, d("old1", "2026-12-03"), d("new1", "2026-12-04")])
+    out = pick(tmp_path, config, DIGEST, [bad, d("old1", "2026-12-03"), d("new1", "2026-12-04")])
     assert out["trash"] == ["old1"]
+
+
+def summary_thread(tid, date):
+    """The real THREAD_VIEW_SUMMARY shape: no labelIds, no date, no ccRecipients on the message."""
+    return {"id": tid, "messageCount": 1,
+            "messages": [{"id": tid, "threadId": tid, "sender": OWNER, "toRecipients": [OWNER],
+                          "subject": f"CTA daily digest {date}"}]}
+
+
+def test_summary_view_without_label_ids_is_tidied(tmp_path, config):
+    threads = [summary_thread("new1", "2026-12-04"), summary_thread("old1", "2026-12-03"),
+               summary_thread("old2", "2026-12-02")]
+    assert pick(tmp_path, config, DIGEST, threads) == {"tidy": True, "trash": ["old1", "old2"], "keep": ["new1"]}
 
 
 def test_future_dated_thread_neither_kept_nor_trashed(tmp_path, config):
