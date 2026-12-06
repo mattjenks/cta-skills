@@ -12,7 +12,8 @@ Usage:
 thread ids to trash: only single-message, unstarred mail from the owner to the owner whose subject is the
 kind's name and a date (`CTA daily digest DATE`, `CTA weekly report DATE`, or the older formats with a
 suffix after the date), and only those with a date older than the newest. A date after tomorrow (local date, or `--today`) is
-never a candidate. At most 50 ids. The query excludes starred mail (`-is:starred`), because the summary view's
+never a candidate. Of several copies on the newest date, only the one with the largest Gmail id (the latest sent)
+is kept; if any of them has an id that is not a Gmail id, all of them are kept. At most 50 ids. The query excludes starred mail (`-is:starred`), because the summary view's
 messages carry no `labelIds`; a message whose `labelIds` is present is still refused when it is starred or not a list.
 Kinds: `CTA Digest`, `CTA weekly report`; any other source prints `{"tidy": false}`, as does no owner address.
 The address is `[owner] email` in the CTA config (`CTA_CONFIG` or ~/.config/cta/config.toml), else
@@ -32,6 +33,8 @@ from pathlib import Path
 
 RECIPIENT = re.compile(r"[^\s,;<>\"'()\[\]\\]+@[^\s,;<>\"'()\[\]\\]+")
 THREAD_ID = re.compile(r"[A-Za-z0-9]{1,40}")
+# A Gmail id is 16 hex digits whose high bits are the send time, so a larger id is a later message.
+GMAIL_ID = re.compile(r"[0-9a-f]{16}")
 TRASH_MAX = 50
 # Each kind: its search words and the subject patterns (current, then legacy) that make a thread a candidate.
 KINDS = {
@@ -129,8 +132,11 @@ def pick(source: str, threads_path: str, config: Path, today: str | None = None)
     if not keyed:
         return {"tidy": True, "trash": [], "keep": []}
     newest = max(k for k, _ in keyed)
-    trash = [tid for k, tid in keyed if k < newest][:TRASH_MAX]
-    return {"tidy": True, "trash": trash, "keep": [tid for k, tid in keyed if k == newest]}
+    keep = [tid for k, tid in keyed if k == newest]
+    if len(keep) > 1 and all(GMAIL_ID.fullmatch(tid) for tid in keep):
+        keep = [max(keep, key=lambda tid: int(tid, 16))]
+    trash = [tid for _, tid in keyed if tid not in keep][:TRASH_MAX]
+    return {"tidy": True, "trash": trash, "keep": keep}
 
 
 def main(argv: list[str] | None = None) -> int:
