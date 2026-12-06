@@ -110,8 +110,9 @@ backup_dir = "~/Backups/cta-telemetry"   # any folder, e.g. one inside a synced 
 ```
 
 Three user agents live in `telemetry/launchd/`: `net.cta.drift-enrich` (02:00, `--since 26h`),
-`net.cta.telemetry-backup` (02:30) and `net.cta.telemetry-health` (at login: waits up to 5 minutes
-for Docker, runs `smoke_test.py`, notifies **only on failure**). All set `CTA_UNATTENDED=1`, so the
+`net.cta.telemetry-backup` (02:30) and `net.cta.telemetry-health` (at login: within one 5-minute
+budget waits for Docker, then runs `smoke_test.py` until it passes, since containers come up after
+Docker does; notifies **only on failure** and logs the last attempt's output). All set `CTA_UNATTENDED=1`, so the
 notify hook stays silent.
 
 ```sh
