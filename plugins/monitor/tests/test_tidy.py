@@ -78,6 +78,18 @@ def test_older_trashed_newest_kept(tmp_path, config):
     assert out == {"tidy": True, "trash": ["old1", "mid1"], "keep": ["new1"]}
 
 
+def test_same_date_keeps_only_the_latest_gmail_id(tmp_path, config):
+    am, pm, old = "1a24b0ea45a4948e", "1a24c83f75ae64d3", "1a2475df37a05d2a"
+    out = pick(tmp_path, config, DIGEST, [d(am, "2026-12-04"), d(old, "2026-12-03"), d(pm, "2026-12-04")])
+    assert out == {"tidy": True, "trash": [am, old], "keep": [pm]}
+
+
+def test_same_date_with_a_non_gmail_id_keeps_all(tmp_path, config):
+    pm = "1a24c83f75ae64d3"
+    out = pick(tmp_path, config, DIGEST, [d(pm, "2026-12-04"), d("ZZ1", "2026-12-04"), d("o1", "2026-12-03")])
+    assert out["trash"] == ["o1"] and sorted(out["keep"]) == sorted([pm, "ZZ1"])
+
+
 def test_same_date_am_and_pm_legacy_both_kept(tmp_path, config):
     out = pick(tmp_path, config, DIGEST, [legacy("am1", "2026-12-04", "AM"), legacy("pm1", "2026-12-04", "PM"),
                                           legacy("o1", "2026-12-03", "PM")])
