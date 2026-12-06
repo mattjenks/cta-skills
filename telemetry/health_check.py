@@ -2,10 +2,13 @@
 # /// script
 # requires-python = ">=3.12"
 # ///
-"""Login health check: wait up to 5 minutes for Docker, then run smoke_test.py.
+"""Login health check: within one 5-minute budget, wait for Docker, then run
+smoke_test.py until it passes.
 
-Exit 0 and print one line on success. On any failure, raise a macOS notification
-and exit 1. Never notifies on success.
+After a reboot Docker answers before the containers inside it serve requests, so a
+failed smoke test is retried until the budget runs out. Exit 0 and print one line on
+success. On failure, log the last attempt's output, raise a macOS notification and
+exit 1. Never notifies on success.
 """
 import subprocess
 import sys
@@ -33,6 +36,16 @@ def docker_ready(run) -> bool:
         return False
 
 
+def smoke(run) -> tuple[int, str]:
+    """Run smoke_test.py once; return its exit code and combined stdout/stderr."""
+    try:
+        r = run(["uv", "run", "--script", str(SMOKE)], capture_output=True, text=True, timeout=180)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 1, str(exc)
+    out = " ".join(x.strip() for x in (r.stdout or "", r.stderr or "") if x and x.strip())
+    return r.returncode, out
+
+
 def main(run=subprocess.run, sleep=time.sleep, clock=time.monotonic) -> int:
     start = clock()
     while not docker_ready(run):
@@ -41,15 +54,18 @@ def main(run=subprocess.run, sleep=time.sleep, clock=time.monotonic) -> int:
             print("docker not ready after 5 minutes", file=sys.stderr)
             return 1
         sleep(POLL_S)
-    try:
-        r = run(["uv", "run", "--script", str(SMOKE)], capture_output=True, text=True, timeout=180)
-        rc, err = r.returncode, (r.stderr or "").strip()
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        rc, err = 1, str(exc)
-    if rc != 0:
-        notify(run, "Smoke test failed; stack is not healthy")
-        print(f"smoke test failed (exit {rc}): {err}", file=sys.stderr)
-        return 1
+    attempts = 0
+    while True:
+        attempts += 1
+        rc, out = smoke(run)
+        if rc == 0:
+            break
+        if clock() - start >= WAIT_S:
+            notify(run, "Smoke test failed; stack is not healthy")
+            print(f"smoke test failed after {attempts} attempts (exit {rc}): {out}",
+                  file=sys.stderr)
+            return 1
+        sleep(POLL_S)
     print("CTA telemetry healthy: docker up, smoke test passed")
     return 0
 
