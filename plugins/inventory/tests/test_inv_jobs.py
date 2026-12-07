@@ -239,6 +239,18 @@ def test_printer_add_with_name_and_list(cli):
     assert [(p["label"], p["name"]) for p in listed["printers"]] == [("X1", "Forge"), ("P2S", None)]
 
 
+def test_printer_blank_name_is_none_and_names_are_stripped(cli):
+    code, out, err = _named(cli, "X1", "")
+    assert code == 0, err
+    code, out, err = _named(cli, "X2", "   ")
+    assert code == 0, err
+    code, listed, _ = cli("printer", "list")
+    assert [(p["label"], p["name"]) for p in listed["printers"]] == [("X1", None), ("X2", None)]
+    code, out, err = _named(cli, "X3", " Hammer ")
+    assert code == 0, err
+    assert out["name"] == "Hammer"
+
+
 def test_printer_ref_by_name_any_case(cli):
     _named(cli, "X1", "Forge")
     code, ams, err = cli("ams", "add", "--printer", "forge", "--slots", "4")

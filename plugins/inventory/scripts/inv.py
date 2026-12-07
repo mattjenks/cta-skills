@@ -387,7 +387,8 @@ def cmd_order_list(conn, a) -> dict:
 # ------------------------------------------------------------------ printers, ams
 
 def cmd_printer_add(conn, a) -> dict:
-    values = {"label": a.label, "name": a.name, "model": a.model, "notes": a.notes}
+    name = a.name.strip() if a.name is not None else None
+    values = {"label": a.label, "name": name or None, "model": a.model, "notes": a.notes}
     if a.nozzle_mm is not None:
         values["nozzle_mm"] = _non_negative(a.nozzle_mm, "nozzle size")
     if a.product:
