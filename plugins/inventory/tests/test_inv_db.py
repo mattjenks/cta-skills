@@ -68,7 +68,7 @@ def test_connect_creates_db_at_inventory_dir(tmp_path):
     path = tmp_path / "inventory" / "inventory.db"
     assert path.is_file()
     assert inv_db.db_path() == path
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
     assert (tmp_path / "inventory").stat().st_mode & 0o777 == 0o700
 
 
@@ -108,10 +108,10 @@ def test_pragmas():
 
 def test_migrate_is_idempotent():
     conn = inv_db.connect()
-    assert inv_db.migrate(conn) == 6
-    assert inv_db.migrate(conn) == 6
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
-    assert inv_db.connect().execute("PRAGMA user_version").fetchone()[0] == 6
+    assert inv_db.migrate(conn) == 7
+    assert inv_db.migrate(conn) == 7
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
+    assert inv_db.connect().execute("PRAGMA user_version").fetchone()[0] == 7
 
 
 def test_readonly_refuses_write():

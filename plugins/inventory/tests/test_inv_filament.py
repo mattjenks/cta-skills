@@ -289,11 +289,12 @@ def test_migration_003_keeps_existing_rows(tmp_path):
     before_usage = [dict(r) for r in conn.execute("SELECT * FROM usage ORDER BY id")]
     before_product = [dict(r) for r in conn.execute("SELECT * FROM product ORDER BY id")]
 
-    assert inv_db.migrate(conn) == 6
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
+    assert inv_db.migrate(conn) == 7
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     after = [dict(r) for r in conn.execute("SELECT * FROM usage ORDER BY id")]
+    assert [r["shore_hardness"] for r in conn.execute("SELECT shore_hardness FROM filament")] == [None, None]
     assert [r["filament_id"] for r in after] == [f1, f2, f1]
     for old, new in zip(before_usage, after):
         assert {k: v for k, v in new.items() if k != "filament_id"} == old
@@ -302,7 +303,7 @@ def test_migration_003_keeps_existing_rows(tmp_path):
     # the rebuilt tables still reference the right parents
     assert conn.execute("SELECT count(*) FROM v_spool_remaining").fetchone()[0] == 2
     assert conn.execute("SELECT count(*) FROM v_stock_on_hand").fetchone()[0] == 1
-    assert inv_db.migrate(conn) == 6
+    assert inv_db.migrate(conn) == 7
 
 
 def test_migration_aborts_on_foreign_key_violation(tmp_path, monkeypatch):
@@ -396,3 +397,86 @@ def test_import_nested_error_keeps_reason(cli, tmp_path):
     code, _, err = cli("import", _write_json(tmp_path, data, "c.json"))
     assert code == 2 and "lines[0]" in err["error"] and "nope" in err["error"]
     assert _count("product") == 0 and _count("import_run") == 0
+
+
+# ------------------------------------------------------------------ shore hardness
+
+def _tpu(cli, *extra, slug="acme-tpu-75a-black", name="Acme TPU Black"):
+    return cli("product", "add", "--kind", "filament", "--name", name, "--material", "TPU", "--unit", "g",
+               "--diameter-mm", "2.85", "--slug", slug, *extra)
+
+
+def test_shore_hardness_add_normalizes_case_and_space(cli):
+    code, out, err = _tpu(cli, "--shore-hardness", " 75a ")
+    assert code == 0, err
+    assert out["filament"]["shore_hardness"] == "75A"
+    code, out, err = _tpu(cli, "--shore-hardness", "68d", slug="acme-tpu-68d", name="Acme TPU D")
+    assert code == 0 and out["filament"]["shore_hardness"] == "68D"
+
+
+def test_shore_hardness_blank_is_none(cli):
+    code, out, err = _tpu(cli, "--shore-hardness", "  ")
+    assert code == 0, err
+    assert out["filament"]["shore_hardness"] is None
+
+
+@pytest.mark.parametrize("bad", ["101A", "75", "A", "75B", "7 5A", "1234A", "75AA", "-5A"])
+def test_shore_hardness_bad_value_exits_2_on_add(cli, bad):
+    code, _, err = _tpu(cli, "--shore-hardness", bad)
+    assert code == 2 and "shore" in err["error"].lower()
+    assert _count("filament") == 0
+
+
+def test_shore_hardness_edit_sets_clears_and_rejects(cli):
+    _tpu(cli)
+    ref = "filament:acme-tpu-75a-black"
+    out = ok(cli, "edit", ref, "--set", "shore_hardness=95a")
+    assert out["row"]["shore_hardness"] == "95A"
+    code, _, err = cli("edit", ref, "--set", "shore_hardness=101A")
+    assert code == 2 and "shore" in err["error"].lower()
+    code, _, _ = cli("edit", ref, "--set", "shore_hardness=soft")
+    assert code == 2
+    assert ok(cli, "show", ref)["row"]["shore_hardness"] == "95A"
+    out = ok(cli, "edit", ref, "--set", "shore_hardness=")
+    assert out["row"]["shore_hardness"] is None
+
+
+def test_shore_hardness_check_constraint_rejects_junk():
+    conn = inv_db.connect()
+    pid = conn.execute("INSERT INTO product(uid, kind, name, unit) VALUES (?, 'filament', 'X', 'g')",
+                       (_rec(conn, "product"),)).lastrowid
+    for bad in ("soft", "75", "A", "1234A", "7A5A"):
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO filament(uid, product_id, material, slug, shore_hardness) "
+                         "VALUES (?, ?, 'TPU', 'x-tpu', ?)", (_rec(conn, "filament"), pid, bad))
+    conn.execute("INSERT INTO filament(uid, product_id, material, slug, shore_hardness) "
+                 "VALUES (?, ?, 'TPU', 'x-tpu', '95A')", (_rec(conn, "filament"), pid))
+    conn.close()
+
+
+def test_slug_proposal_includes_hardness_after_material(cli):
+    ok(cli, "org", "add", "--name", "Acme")
+    code, _, err = cli("product", "add", "--kind", "filament", "--name", "Acme TPU Black", "--material", "TPU",
+                       "--manufacturer", "Acme", "--shore-hardness", "75a", "--color-name", "Black")
+    assert code == 2 and "acme-tpu-75a-black" in err["error"]
+    code, _, err = cli("product", "add", "--kind", "filament", "--name", "Acme PLA Black", "--material", "PLA",
+                       "--manufacturer", "Acme", "--color-name", "Black")
+    assert code == 2 and "acme-pla-black" in err["error"]
+
+
+def test_listings_show_material_diameter_and_hardness(cli):
+    _tpu(cli, "--shore-hardness", "75A")
+    _filament(cli)
+    ok(cli, "product", "add", "--kind", "consumable", "--name", "Nozzle", "--unit", "each")
+    ok(cli, "spool", "add", "--label", "1", "--product", "Acme TPU Black")
+    ok(cli, "spool", "add", "--label", "2", "--product", "Nozzle")
+    products = {p["name"]: p for p in ok(cli, "product", "list")["products"]}
+    assert (products["Acme TPU Black"]["diameter_mm"], products["Acme TPU Black"]["shore_hardness"]) == (2.85, "75A")
+    assert products["Acme PLA Black"]["shore_hardness"] is None
+    spools = {s["label"]: s for s in ok(cli, "spool", "list")["spools"]}
+    assert (spools["1"]["material"], spools["1"]["diameter_mm"], spools["1"]["shore_hardness"]) == ("TPU", 2.85, "75A")
+    assert (spools["2"]["material"], spools["2"]["diameter_mm"], spools["2"]["shore_hardness"]) == (None, None, None)
+    shown = ok(cli, "spool", "show", "1")["spool"]
+    assert (shown["material"], shown["diameter_mm"], shown["shore_hardness"]) == ("TPU", 2.85, "75A")
+    shown = ok(cli, "spool", "show", "2")["spool"]
+    assert (shown["material"], shown["diameter_mm"], shown["shore_hardness"]) == (None, None, None)

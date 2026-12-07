@@ -41,8 +41,9 @@ FILAMENT_FIELDS = {  # CLI option -> filament column
     "material": "material", "line": "line", "color_name": "color_name", "color_code": "color_code",
     "color_hex": "color_hex", "diameter_mm": "diameter_mm", "net_weight_g": "net_weight_g",
     "form": "form", "abrasive": "abrasive", "has_rfid": "has_rfid", "printer_note": "printer_note",
-    "slug": "slug",
+    "slug": "slug", "shore_hardness": "shore_hardness",
 }
+SHORE_PATTERN = re.compile(r"\d{1,3}[AD]")
 SLUG_PATTERN = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 
 
@@ -133,13 +134,27 @@ def _check_slug(slug: str, proposal: str = "") -> str:
     return slug
 
 
+def _check_shore(value):
+    """Uppercase and validate a Shore hardness (75A, 68D); blank is None."""
+    if value is None:
+        return None
+    text = str(value).strip().upper()
+    if not text:
+        return None
+    if not SHORE_PATTERN.fullmatch(text) or int(text[:-1]) > 100:
+        raise InvError(f"shore hardness is a number from 0 to 100 then A or D (75A, 68D): {value!r}")
+    return text
+
+
 def cmd_product_add(conn, a) -> dict:
     manufacturer = _ref(conn, "org", a.manufacturer)[0] if a.manufacturer else None
     if a.kind == "filament":
         if a.material is None:
             raise InvError("a filament product needs --material")
         maker = conn.execute("SELECT name FROM org WHERE id=?", (manufacturer,)).fetchone() if manufacturer else None
-        proposal = _slugify(maker[0] if maker else None, a.material, a.line, a.color_name)
+        shore = _check_shore(a.shore_hardness)
+        a.shore_hardness = shore
+        proposal = _slugify(maker[0] if maker else None, a.material, shore, a.line, a.color_name)
         if a.slug is None:
             raise InvError(f"a filament needs --slug (lowercase words joined by hyphens); proposed: {proposal}")
         _check_slug(a.slug, proposal)
@@ -157,7 +172,7 @@ def cmd_product_add(conn, a) -> dict:
 
 
 def cmd_product_list(conn, a) -> dict:
-    sql = ("SELECT p.*, f.material, f.line, f.color_name FROM product p "
+    sql = ("SELECT p.*, f.material, f.line, f.color_name, f.diameter_mm, f.shore_hardness FROM product p "
            "LEFT JOIN filament f ON f.product_id = p.id WHERE (? IS NULL OR p.kind = ?) ORDER BY p.name")
     return {"products": [dict(r) for r in conn.execute(sql, (a.kind, a.kind))]}
 
@@ -176,7 +191,8 @@ def cmd_spool_add(conn, a) -> dict:
 
 
 def cmd_spool_list(conn, a) -> dict:
-    sql = ("SELECT s.*, p.name AS product FROM spool s LEFT JOIN product p ON p.id = s.product_id "
+    sql = ("SELECT s.*, p.name AS product, f.material, f.diameter_mm, f.shore_hardness FROM spool s "
+           "LEFT JOIN product p ON p.id = s.product_id LEFT JOIN filament f ON f.product_id = s.product_id "
            "WHERE (? IS NULL OR s.status = ?) ORDER BY s.id")
     return {"spools": [dict(r) for r in conn.execute(sql, (a.status, a.status))]}
 
@@ -195,6 +211,8 @@ def _links(conn, uid: str) -> list[dict]:
 def cmd_spool_show(conn, a) -> dict:
     spool_id, uid = _ref(conn, "spool", a.spool)
     row = _row(conn, "spool", spool_id)
+    row.update(dict(conn.execute("SELECT f.material, f.diameter_mm, f.shore_hardness FROM (SELECT ? AS pid) x "
+                                 "LEFT JOIN filament f ON f.product_id = x.pid", (row["product_id"],)).fetchone()))
     weighings = conn.execute("SELECT * FROM weighing WHERE spool_id=? ORDER BY at DESC, id DESC LIMIT 5",
                              (spool_id,))
     product = conn.execute("SELECT name FROM product WHERE id=?", (row["product_id"],)).fetchone()
@@ -605,6 +623,8 @@ def cmd_edit(conn, a) -> dict:
             values[field] = _when(values[field], field)
         if table == "filament" and field == "slug":
             _check_slug(values[field])
+        if table == "filament" and field == "shore_hardness":
+            values[field] = _check_shore(values[field])
     if table == "print_job" and ("started_at" in values or "finished_at" in values):
         merged = {**_row(conn, table, row_id), **values}
         if not merged["started_at"] and not merged["finished_at"]:

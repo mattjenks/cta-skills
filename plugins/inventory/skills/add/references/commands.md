@@ -19,8 +19,9 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" product add --name 'PLA G
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" product add --name '0.4 mm nozzle' --kind 'consumable' --unit 'each'
 ```
 
-A filament without `--slug` exits 2 and names the proposed one (manufacturer, material, line, colour). A slug
-that exists exits 2.
+A filament without `--slug` exits 2 and names the proposed one (manufacturer, material, Shore hardness, line,
+colour). A slug that exists exits 2. `--shore-hardness '75A'` records a Shore hardness: a number 0-100 then A or D,
+stored uppercase; anything else exits 2. `product list` shows `diameter_mm` and `shore_hardness` beside material.
 
 ## Order and lines
 
