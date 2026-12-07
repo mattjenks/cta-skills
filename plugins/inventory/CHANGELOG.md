@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.5.0](https://github.com/mattjenks/cta-skills/compare/inventory-v0.4.2...inventory-v0.5.0) (2026-12-07)
+
+
+### Features
+
+* **inventory:** filaments record Shore hardness; listings show diameter ([5ef44e6](https://github.com/mattjenks/cta-skills/commit/5ef44e6a0c6579473b68f7f745b2a4c7cbf9f3b9))
+* **inventory:** filaments record Shore hardness; listings show diameter ([107d804](https://github.com/mattjenks/cta-skills/commit/107d804bb70d227567866ebbd98fda1bdf167dbb))
+* **inventory:** printers carry a unique name usable as a ref ([f342a3d](https://github.com/mattjenks/cta-skills/commit/f342a3d0a0eb8605db5bfc64073dbde403fed37c))
+* **inventory:** printers carry a unique name usable as a ref ([1da7b99](https://github.com/mattjenks/cta-skills/commit/1da7b998b9f09d29f2099179e3f566d231ced5f5))
+
+
+### Bug Fixes
+
+* **inventory:** a blank printer name is stored as none ([ce4e87a](https://github.com/mattjenks/cta-skills/commit/ce4e87ac205b6a58a781d7991a1531a395c32f26))
+* **inventory:** import checks Shore hardness like the CLI ([cff6ab2](https://github.com/mattjenks/cta-skills/commit/cff6ab2acefc54353a3b81de30e44950195c4398))
+* **inventory:** Shore hardness drops leading zeros ([407ab51](https://github.com/mattjenks/cta-skills/commit/407ab513ff5054e564ed5af54e9b1cb3d7773e60))
+
 ## [0.4.2](https://github.com/mattjenks/cta-skills/compare/inventory-v0.4.1...inventory-v0.4.2) (2026-12-07)
 
 
