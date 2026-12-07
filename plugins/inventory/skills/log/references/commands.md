@@ -13,7 +13,7 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" printer list
 
 ## A print
 
-The label is a slug such as a date and a short name.
+The label is a slug such as a date and a short name. `--printer` takes a printer's label or name.
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" job add --label '2026-11-29-widget' --printer 'P2S' --started-at '2026-11-29T14:00' --finished-at '2026-11-29T16:30' --status 'completed' --actual-grams '58'
@@ -44,7 +44,7 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" stock use 'Glue stick' '1
 
 ## Maintenance
 
-The kind is one of `calibrate`, `oil`, `nozzle_change`, `clean`, `repair`, `other`.
+The kind is one of `calibrate`, `oil`, `nozzle_change`, `clean`, `repair`, `other`. `--printer` takes a printer's label or name.
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" maintenance add --printer 'P2S' --kind 'oil' --at '2026-11-29' --notes 'rails'

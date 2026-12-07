@@ -1252,7 +1252,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     maint = group("maintenance")
     p = maint.add_parser("add")
-    p.add_argument("--printer", required=True)
+    p.add_argument("--printer", required=True, help="a printer label, name or ref")
     p.add_argument("--kind", required=True,
                    choices=("calibrate", "oil", "nozzle_change", "clean", "repair", "other"))
     p.add_argument("--job", help="the print that prompted it")
@@ -1265,7 +1265,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--notes")
     p.set_defaults(fn=cmd_maintenance_add)
     p = maint.add_parser("list")
-    p.add_argument("--printer")
+    p.add_argument("--printer", help="a printer label, name or ref")
     p.set_defaults(fn=cmd_maintenance_list)
 
     p = top.add_parser("edit")
