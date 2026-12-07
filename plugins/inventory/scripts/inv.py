@@ -143,7 +143,7 @@ def _check_shore(value):
         return None
     if not SHORE_PATTERN.fullmatch(text) or int(text[:-1]) > 100:
         raise InvError(f"shore hardness is a number from 0 to 100 then A or D (75A, 68D): {value!r}")
-    return text
+    return f"{int(text[:-1])}{text[-1]}"
 
 
 def cmd_product_add(conn, a) -> dict:

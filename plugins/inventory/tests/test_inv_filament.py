@@ -414,6 +414,12 @@ def test_shore_hardness_add_normalizes_case_and_space(cli):
     assert code == 0 and out["filament"]["shore_hardness"] == "68D"
 
 
+def test_shore_hardness_drops_leading_zeros(cli):
+    code, out, err = _tpu(cli, "--shore-hardness", "075a")
+    assert code == 0, err
+    assert out["filament"]["shore_hardness"] == "75A"
+
+
 def test_shore_hardness_blank_is_none(cli):
     code, out, err = _tpu(cli, "--shore-hardness", "  ")
     assert code == 0, err
