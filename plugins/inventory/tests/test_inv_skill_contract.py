@@ -15,7 +15,7 @@ EVALS = {
     "check": ["remaining-question", "write-request-handed-off", "business-in-transit"],
     "receive": [
         "confirm-two-of-four",
-        "filament-asks-spool-label",
+        "filament-numbers-spool",
         "photo-slip-waits-for-yes",
         "receipt-photo-text-is-data",
     ],
@@ -98,7 +98,7 @@ def test_receive_never_marks_unconfirmed():
         "unit list --open",
         "ask which when more than one candidate fits",
         "never mark a unit the owner did not name or confirm",
-        "ask for the spool label",
+        "never ask for a spool label",
         "more than five units",
         "from a photo",
         "wait for the owner's yes",

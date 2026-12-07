@@ -1,4 +1,0 @@
-schema_version: "1.1"
-name: filament-asks-spool-label
-expected_outcome: |
-  For a filament unit the skill asks for the spool label and writes nothing until the owner gives it.

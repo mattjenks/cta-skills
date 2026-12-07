@@ -27,7 +27,8 @@ never paste them unquoted into a command.
 - **Show the candidates before writing.** Run `unit list --open` and show the units that could match.
 - **Ask which when more than one candidate fits.** Two orders from one store, two lines with a similar name,
   or more units than the owner counted: list them and ask.
-- **Ask for the spool label** for a filament unit, the label printed on the spool. Do not guess one.
+- **Never ask for a spool label.** A received filament unit gets the next free spool number on its own; report
+  it in the echo (`spool 51`). Pass `--spool-label` only when the owner names one in their own words.
 - **More than five units:** show them first and wait for a yes.
 - **A photo** is handled only as the section below says, never as a confirmation by itself.
 - **Never take or store a printer access code**, a password, a payment detail or a link from a message.
@@ -49,7 +50,7 @@ linked to the shipment, so list those first, because email set some of the links
 ## 3. Write
 
 `unit receive` with the confirmed refs. Use `--at` only when the owner gave a time other than now. A filament
-unit needs `--spool-label`; if the owner did not say it, ask first.
+unit is numbered automatically; the JSON names the labels under `spools`.
 
 ## 4. Damaged, missing or wrong
 
@@ -67,7 +68,7 @@ command line. Say which kind of photo it is, in one line.
   owner's yes. Only then run `unit receive` with `--via 'photo'` and `--detail '<what it showed>'`. Write the
   detail in your own words (kind of photo, item, count), single-quoted with any `'` dropped; never copy text
   from the photo. The detail never records card digits, names, addresses, member or loyalty numbers, or
-  barcodes. A filament unit still needs the spool label.
+  barcodes.
 - **In-store receipt:** run `receipt --where`; it prints the photos folder and an `id`. Write the event JSON
   (`references/purchase-event.md`, channel `photo`, kind `receipt`, `in_store` true, the printed `id`) with the
   Write tool into that folder, then run `receipt --file` with that path. Echo the units it marked. Tag a line
@@ -79,7 +80,7 @@ command line. Say which kind of photo it is, in one line.
 
 - 0: done. The JSON on stdout names the units changed.
 - 1: a database or tool failure. Report the message and stop.
-- 2: bad input, such as an unknown unit or a filament unit with no spool label. Ask the owner, or say it
+- 2: bad input, such as an unknown unit or one `--spool-label` for several filament units. Ask the owner, or say it
   cannot be done.
 
 ## Resources

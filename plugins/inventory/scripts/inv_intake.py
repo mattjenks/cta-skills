@@ -597,17 +597,30 @@ def _covered_by_loose_spool(conn, unit_id: int, line_id: int) -> bool:
 
 
 def _require_spool_label(needed: list, spool_label) -> None:
-    if needed and not spool_label:
-        raise InvError("filament unit needs a spool label")
-    if len(needed) > 1:
-        raise InvError("several filament units need a spool label each; receive one unit at a time")
+    """A label the owner gave names one spool; with none, every spool is numbered in turn."""
+    if spool_label and len(needed) > 1:
+        raise InvError("--spool-label names one spool; leave it out to number several in turn")
 
 
-def _create_spools(conn, needed: list, spool_label, received_on: str) -> None:
+def next_spool_number(conn) -> int:
+    """One past the highest all-digit spool label; 1 for an empty table. Labels like `19-2` are ignored."""
+    numbers = [int(r[0]) for r in conn.execute("SELECT label FROM spool")
+               if r[0].isascii() and r[0].isdigit()]
+    return max(numbers, default=0) + 1
+
+
+def _create_spools(conn, needed: list, spool_label, received_on: str) -> list:
+    """Create one on-hand spool per needed unit; returns the labels used."""
+    labels = []
+    number = next_spool_number(conn)
     for unit_id, line_id, product_id in needed:
-        inv_db.write(conn, "spool", "insert", {"label": spool_label, "product_id": product_id,
+        label = spool_label or str(number)
+        number += 1
+        inv_db.write(conn, "spool", "insert", {"label": label, "product_id": product_id,
                                                "order_line_id": line_id, "unit_id": unit_id,
                                                "status": "on_hand", "received_on": received_on})
+        labels.append(label)
+    return labels
 
 
 def _apply_owner(conn, event: dict, spool_label) -> dict:
@@ -632,7 +645,7 @@ def _apply_owner(conn, event: dict, spool_label) -> dict:
     if status == "RECEIVED":
         needed = _spool_needed(conn, list(units))
         _require_spool_label(needed, label)
-        _create_spools(conn, needed, label, event["at"][:10])
+        spools = _create_spools(conn, needed, label, event["at"][:10])
         out.wrote = bool(needed)
     for unit_id in units:
         _unit_event(conn, out, unit_id, event["at"], status, "chat", event_id, event["detail"])
@@ -640,6 +653,8 @@ def _apply_owner(conn, event: dict, spool_label) -> dict:
     _seen(conn, event_id, outcome)
     result = _result(event_id, outcome, None, out)
     result["skipped"] = out.skipped  # units that already had this status; their detail was not recorded
+    if status == "RECEIVED":
+        result["spools"] = spools
     return result
 
 
@@ -823,11 +838,11 @@ def _resolve_apply(conn, row, spool_label) -> dict:
     _require_spool_label(needed, spool_label)
     out = _Out()
     now = _now()
-    _create_spools(conn, needed, spool_label, now[:10])
+    spools = _create_spools(conn, needed, spool_label, now[:10])
     for unit in units:
         _unit_event(conn, out, unit["id"], now, status, "chat", None)
     _close(conn, row["id"], f"applied {status}")
-    return {"pending": row["id"], "resolved": True, "applied": status, "units": out.units}
+    return {"pending": row["id"], "resolved": True, "applied": status, "units": out.units, "spools": spools}
 
 
 def cmd_resolve(conn, a) -> dict:
