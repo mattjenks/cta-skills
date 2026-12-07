@@ -317,5 +317,5 @@ def test_migration_006_leaves_existing_printers_unnamed(tmp_path):
     conn.execute("INSERT INTO record(uid, table_name) VALUES ('a', 'printer')")
     conn.execute("INSERT INTO printer(uid, label) VALUES ('a', 'P2S')")
     conn.commit()
-    assert inv_db.migrate(conn) == 6
+    assert inv_db.migrate(conn) == 7
     assert conn.execute("SELECT name FROM printer").fetchone()[0] is None

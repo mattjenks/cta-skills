@@ -40,7 +40,7 @@ def test_migration_marks_existing_orders_exempt(tmp_path):
     conn = _v4_db(tmp_path / "old.db")
     old = _order_sql(conn, "EX-1001")
     conn.commit()
-    assert inv_db.migrate(conn) == 6
+    assert inv_db.migrate(conn) == 7
     assert conn.execute("SELECT tag_exempt FROM purchase_order WHERE id=?", (old,)).fetchone()[0] == 1
     new = _order_sql(conn, "EX-1002")
     assert conn.execute("SELECT tag_exempt FROM purchase_order WHERE id=?", (new,)).fetchone()[0] == 0

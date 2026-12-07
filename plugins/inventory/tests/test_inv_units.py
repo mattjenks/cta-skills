@@ -57,7 +57,7 @@ def test_backfill_units_per_qty(tmp_path):
     conn = _v3_db(tmp_path / "old.db")
     line = _line(conn, _order(conn, received_on="2026-11-03"), _product(conn), 3)
     conn.commit()
-    assert inv_db.migrate(conn) == 6
+    assert inv_db.migrate(conn) == 7
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     units = _units(conn, line)
     assert [u["seq"] for u in units] == [1, 2, 3]
@@ -118,7 +118,7 @@ def test_same_number_other_vendor_or_no_vendor_is_allowed(tmp_path):
     _order(conn, "EX-1", label="c")
     _order(conn, "EX-1", label="d")
     conn.commit()
-    assert inv_db.migrate(conn) == 6
+    assert inv_db.migrate(conn) == 7
 
 
 def test_new_enums_accepted():

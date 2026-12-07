@@ -39,7 +39,9 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" edit 'spool:24' --set 'no
 ```
 
 Money fields on `edit` are integer cents. A whole-number column takes digits only and a decimal column a
-number; anything else exits 2. A filament's `slug` stays lowercase words joined by hyphens. Prefer the typed commands above when one exists.
+number; anything else exits 2. A filament's `slug` stays lowercase words joined by hyphens, and its `shore_hardness` is a number 0-100 then A or D
+(`--set 'shore_hardness=75A'`; empty clears it). `spool list` and `spool show` carry `material`, `diameter_mm` and
+`shore_hardness`. Prefer the typed commands above when one exists.
 
 ## Delete
 

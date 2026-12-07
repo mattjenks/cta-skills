@@ -17,7 +17,8 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" report job-cost
 
 ## Lists
 
-One `list` per kind of record.
+One `list` per kind of record. `spool list` and `spool show` carry the filament's `material`, `diameter_mm` and
+`shore_hardness`; `product list` carries `diameter_mm` and `shore_hardness`.
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" spool list --status 'in_use'
