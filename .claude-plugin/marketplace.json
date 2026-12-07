@@ -76,7 +76,7 @@
     },
     {
       "name": "inventory",
-      "version": "0.4.1",
+      "version": "0.4.2",
       "displayName": "CTA Inventory",
       "source": "./plugins/inventory",
       "description": "Chief Technology Assistant inventory: a local database for filament, orders and print jobs, kept outside git.",

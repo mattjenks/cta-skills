@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.2](https://github.com/mattjenks/cta-skills/compare/inventory-v0.4.1...inventory-v0.4.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* **inventory:** number received spools automatically ([88805b0](https://github.com/mattjenks/cta-skills/commit/88805b04c62736f4733c903d30d32f869e9e3bbf))
+* **inventory:** number received spools automatically ([255f640](https://github.com/mattjenks/cta-skills/commit/255f64076371baca5ef00893265560a70103a154))
+
 ## [0.4.1](https://github.com/mattjenks/cta-skills/compare/inventory-v0.4.0...inventory-v0.4.1) (2026-12-04)
 
 
