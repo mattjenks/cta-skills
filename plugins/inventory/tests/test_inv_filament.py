@@ -289,8 +289,8 @@ def test_migration_003_keeps_existing_rows(tmp_path):
     before_usage = [dict(r) for r in conn.execute("SELECT * FROM usage ORDER BY id")]
     before_product = [dict(r) for r in conn.execute("SELECT * FROM product ORDER BY id")]
 
-    assert inv_db.migrate(conn) == 5
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
+    assert inv_db.migrate(conn) == 6
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     after = [dict(r) for r in conn.execute("SELECT * FROM usage ORDER BY id")]
@@ -302,7 +302,7 @@ def test_migration_003_keeps_existing_rows(tmp_path):
     # the rebuilt tables still reference the right parents
     assert conn.execute("SELECT count(*) FROM v_spool_remaining").fetchone()[0] == 2
     assert conn.execute("SELECT count(*) FROM v_stock_on_hand").fetchone()[0] == 1
-    assert inv_db.migrate(conn) == 5
+    assert inv_db.migrate(conn) == 6
 
 
 def test_migration_aborts_on_foreign_key_violation(tmp_path, monkeypatch):

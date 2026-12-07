@@ -222,3 +222,100 @@ def test_maintenance_links_job(cli):
     assert code == 2
     code, _, _ = cli("maintenance", "add", "--printer", "P2S", "--kind", "oil", "--job", "missing")
     assert code == 2
+
+
+# ------------------------------------------------------------------ printer names
+
+def _named(cli, label, name, model="Forge X1"):
+    return cli("printer", "add", "--label", label, "--model", model, "--name", name)
+
+
+def test_printer_add_with_name_and_list(cli):
+    code, out, err = _named(cli, "X1", "Forge")
+    assert code == 0, err
+    assert out["name"] == "Forge"
+    _printer(cli)  # no name stays valid
+    code, listed, _ = cli("printer", "list")
+    assert [(p["label"], p["name"]) for p in listed["printers"]] == [("X1", "Forge"), ("P2S", None)]
+
+
+def test_printer_blank_name_is_none_and_names_are_stripped(cli):
+    code, out, err = _named(cli, "X1", "")
+    assert code == 0, err
+    code, out, err = _named(cli, "X2", "   ")
+    assert code == 0, err
+    code, listed, _ = cli("printer", "list")
+    assert [(p["label"], p["name"]) for p in listed["printers"]] == [("X1", None), ("X2", None)]
+    code, out, err = _named(cli, "X3", " Hammer ")
+    assert code == 0, err
+    assert out["name"] == "Hammer"
+
+
+def test_printer_ref_by_name_any_case(cli):
+    _named(cli, "X1", "Forge")
+    code, ams, err = cli("ams", "add", "--printer", "forge", "--slots", "4")
+    assert code == 0, err
+    assert ams["printer_id"] == _query("SELECT id FROM printer")[0]["id"]
+    code, out, err = cli("edit", "printer:FORGE", "--set", "notes=bench")
+    assert code == 0, err
+    assert out["row"]["notes"] == "bench"
+    code, out, err = cli("edit", "printer:X1", "--set", "name=Anvil")
+    assert code == 0, err
+    assert out["row"]["name"] == "Anvil"
+    code, _, _ = cli("ams", "add", "--printer", "x1", "--slots", "4")  # labels stay case-sensitive
+    assert code == 2
+
+
+def test_printer_duplicate_name_rejected(cli):
+    _named(cli, "X1", "Forge")
+    code, _, err = _named(cli, "X2", "forge")
+    assert code == 2 and err
+    assert _query("SELECT count(*) AS n FROM printer")[0]["n"] == 1
+    _named(cli, "X2", "Anvil")
+    code, _, err = cli("edit", "printer:X2", "--set", "name=FORGE")
+    assert code == 2 and "error" in err
+
+
+def test_printer_name_equal_to_other_label_rejected(cli):
+    _printer(cli)
+    code, _, err = _named(cli, "X1", "P2S")
+    assert code == 2 and err
+    _named(cli, "X1", "Forge")
+    code, _, _ = cli("edit", "printer:X1", "--set", "name=p2s")
+    assert code == 2
+    assert _query("SELECT name FROM printer WHERE label='X1'")[0]["name"] == "Forge"
+
+
+def test_printer_label_equal_to_other_name_rejected(cli):
+    _named(cli, "X1", "Forge")
+    code, _, err = cli("printer", "add", "--label", "forge")
+    assert code == 2 and err
+    _printer(cli)
+    code, _, _ = cli("edit", "printer:P2S", "--set", "label=Forge")
+    assert code == 2
+
+
+def test_listings_show_printer_name(cli):
+    _named(cli, "X1", "Forge")
+    _job(cli, "j1", "--printer", "Forge")
+    cli("maintenance", "add", "--printer", "Forge", "--kind", "oil")
+    code, jobs, _ = cli("job", "list")
+    assert (jobs["jobs"][0]["printer"], jobs["jobs"][0]["printer_name"]) == ("X1", "Forge")
+    code, maint, _ = cli("maintenance", "list", "--printer", "forge")
+    assert (maint["maintenance"][0]["printer"], maint["maintenance"][0]["printer_name"]) == ("X1", "Forge")
+
+
+def test_migration_006_leaves_existing_printers_unnamed(tmp_path):
+    import sqlite3
+    conn = sqlite3.connect(tmp_path / "old.db")
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+    for version, script in inv_db._migration_files():
+        if version <= 5:
+            conn.executescript(script.read_text())
+    conn.execute("PRAGMA user_version = 5")
+    conn.execute("INSERT INTO record(uid, table_name) VALUES ('a', 'printer')")
+    conn.execute("INSERT INTO printer(uid, label) VALUES ('a', 'P2S')")
+    conn.commit()
+    assert inv_db.migrate(conn) == 6
+    assert conn.execute("SELECT name FROM printer").fetchone()[0] is None

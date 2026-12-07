@@ -3,7 +3,7 @@
 Run each as `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" ...`. Every argument value is in single
 quotes, including a value copied from a stored note. `inv.py <command> --help` lists every option.
 
-A record reference is `<type>:<label>` (`spool:24`, `order:P`, `job:<slug>`, `printer:P2S`) or a 32-hex uid.
+A record reference is `<type>:<label>` (`spool:24`, `order:P`, `job:<slug>`, `printer:P2S`) or a 32-hex uid. A printer is also found by its name in any case (`printer:forge`).
 
 ## Look first
 
