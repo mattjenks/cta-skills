@@ -48,15 +48,18 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" stock receive '0.4 mm noz
 
 ## Printer, equipment and AMS
 
-A label, a model and a nozzle size only. Never an access code, IP address or serial number. Equipment is a product
+A label, an optional name (unique in any case; it works as a ref like the label), a model and a nozzle size only. Never an access code, IP address or serial number. Equipment is a product
 of kind `equipment` bought on an order line (`<order label>:<n>`); the printer links to both.
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" product add --name 'Example P2S' --kind 'equipment' --unit 'each'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" order line 'P' --product 'Example P2S' --qty '1' --list '$549.00' --paid '$499.00'
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" printer add --label 'P2S' --model 'Example P2S' --nozzle-mm '0.4' --product 'Example P2S' --order-line 'P:2'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" printer add --label 'P2S' --name 'Forge' --model 'Example P2S' --nozzle-mm '0.4' --product 'Example P2S' --order-line 'P:2'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" ams add --printer 'P2S' --slots '4'
 ```
+
+Any `--printer` takes the label or the name, so `--printer 'forge'` finds the same printer. `edit printer:P2S --set name=Forge`
+sets or changes the name.
 
 ## Bulk import
 

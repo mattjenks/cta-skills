@@ -7,7 +7,7 @@
 Usage: inv.py <command> ... (see --help). Every command prints one JSON document on stdout.
 
 A record is named `<type>:<label>` (`spool:24`, `product:<name>`, `org:<name>`, `order:P`, `job:<slug>`,
-`printer:P2S`) or by its 32-hex uid. A spool argument is a label (`24`) or a ref, never a row id.
+`printer:P2S`) or by its 32-hex uid. A printer is also found by its name, in any case (`printer:Forge`). A spool argument is a label (`24`) or a ref, never a row id.
 
 Exit 0 done; 1 database or tool failure; 2 bad input. An error is `{"error": "<message>"}` on stderr.
 Each command runs in one transaction: it all happens or none of it does.
@@ -387,7 +387,7 @@ def cmd_order_list(conn, a) -> dict:
 # ------------------------------------------------------------------ printers, ams
 
 def cmd_printer_add(conn, a) -> dict:
-    values = {"label": a.label, "model": a.model, "notes": a.notes}
+    values = {"label": a.label, "name": a.name, "model": a.model, "notes": a.notes}
     if a.nozzle_mm is not None:
         values["nozzle_mm"] = _non_negative(a.nozzle_mm, "nozzle size")
     if a.product:
@@ -494,7 +494,7 @@ def cmd_job_show(conn, a) -> dict:
 
 
 def cmd_job_list(conn, a) -> dict:
-    sql = ("SELECT j.*, p.label AS printer FROM print_job j LEFT JOIN printer p ON p.id = j.printer_id "
+    sql = ("SELECT j.*, p.label AS printer, p.name AS printer_name FROM print_job j LEFT JOIN printer p ON p.id = j.printer_id "
            "WHERE (? IS NULL OR j.status = ?) ORDER BY COALESCE(j.started_at, j.finished_at, j.created_at), j.id")
     return {"jobs": [dict(r) for r in conn.execute(sql, (a.status, a.status))]}
 
@@ -552,10 +552,11 @@ def cmd_maintenance_add(conn, a) -> dict:
 
 
 def cmd_maintenance_list(conn, a) -> dict:
-    sql = ("SELECT m.*, p.label AS printer FROM maintenance m JOIN printer p ON p.id = m.printer_id "
-           "WHERE (? IS NULL OR p.label = ?) ORDER BY m.at, m.id")
+    sql = ("SELECT m.*, p.label AS printer, p.name AS printer_name FROM maintenance m "
+           "JOIN printer p ON p.id = m.printer_id "
+           "WHERE (? IS NULL OR p.label = ? OR p.name = ? COLLATE NOCASE) ORDER BY m.at, m.id")
     out = []
-    for r in conn.execute(sql, (a.printer, a.printer)).fetchall():
+    for r in conn.execute(sql, (a.printer, a.printer, a.printer)).fetchall():
         parts = conn.execute(
             "SELECT p.name AS product, -SUM(s.qty) AS qty FROM stock_move s JOIN product p ON p.id = s.product_id "
             "WHERE s.maintenance_id=? GROUP BY p.id ORDER BY p.name", (r["id"],))
@@ -1188,6 +1189,7 @@ def build_parser() -> argparse.ArgumentParser:
     printer = group("printer")
     p = printer.add_parser("add")
     p.add_argument("--label", required=True)
+    p.add_argument("--name", help="the printer's own name, unique in any case; works as a ref like the label")
     p.add_argument("--model")
     p.add_argument("--nozzle-mm", dest="nozzle_mm")
     p.add_argument("--product", help="the equipment product it is: a name or ref")
@@ -1198,7 +1200,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     ams = group("ams")
     p = ams.add_parser("add")
-    p.add_argument("--printer", required=True, help="a printer label or ref")
+    p.add_argument("--printer", required=True, help="a printer label, name or ref")
     p.add_argument("--model")
     p.add_argument("--slots")
     p.add_argument("--notes")
@@ -1207,7 +1209,7 @@ def build_parser() -> argparse.ArgumentParser:
     job = group("job")
 
     def job_options(p) -> None:
-        p.add_argument("--printer", help="a printer label or ref")
+        p.add_argument("--printer", help="a printer label, name or ref")
         for col in JOB_TEXT:
             p.add_argument("--" + col.replace("_", "-"), dest=col)
         for col in JOB_REAL + ("quantity", "filament_changes"):

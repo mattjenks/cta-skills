@@ -38,7 +38,7 @@ label exists the script exits 2 and changes nothing, so ask for another label.
 
 Order of work for an order with spools: `org add` for a new vendor, `product add` for a new product,
 `order add`, then one `order line` per product with `--spool-labels` to create its spools. Plain stock with no
-spool: `stock receive`. A printer: `printer add`. See `references/commands.md` for each.
+spool: `stock receive`. A printer: `printer add`, with `--name` for its own name; a printer ref takes the label or the name. See `references/commands.md` for each.
 
 A filament product needs `--slug`, lowercase words joined by hyphens (`sunlu-pla-black`). Without one the script
 exits 2 and prints a proposed slug: show it and ask, then rerun with it. Equipment (a printer, a cabinet, a tool

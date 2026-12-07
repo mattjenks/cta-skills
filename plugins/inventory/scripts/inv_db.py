@@ -233,6 +233,8 @@ _ID_BY_LABEL = {
     kind: "SELECT id, uid FROM " + _quote(table) + " WHERE " + _quote(col) + "=?"
     for kind, (table, col) in TYPED_REFS.items()
 }
+# A printer ref is its label (case-sensitive) or its name (case-insensitive).
+_ID_BY_LABEL["printer"] = "SELECT id, uid FROM printer WHERE label = ? OR name = ? COLLATE NOCASE"
 
 
 def _now() -> str:
@@ -381,7 +383,8 @@ def resolve(conn: sqlite3.Connection, ref: str) -> tuple[str, int, str]:
         raise InvError(f"not a reference: {ref!r} (use <type>:<label> or a uid)")
     if kind not in TYPED_REFS:
         raise InvError(f"unknown type {kind!r} (one of {', '.join(sorted(TYPED_REFS))})")
-    rows = conn.execute(_ID_BY_LABEL[kind], (label,)).fetchall()
+    params = (label, label) if kind == "printer" else (label,)
+    rows = conn.execute(_ID_BY_LABEL[kind], params).fetchall()
     if not rows:
         raise InvError(f"no {kind} named {label!r}")
     if len(rows) > 1:
