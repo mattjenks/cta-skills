@@ -454,6 +454,18 @@ def test_shore_hardness_check_constraint_rejects_junk():
     conn.close()
 
 
+def test_import_checks_shore_hardness_like_the_cli(cli, tmp_path):
+    data = {"products": [{"name": "Acme TPU", "kind": "filament",
+                          "filament": {"material": "TPU", "slug": "acme-tpu", "shore_hardness": "150A"}}]}
+    code, _, err = cli("import", _write_json(tmp_path, data))
+    assert code == 2 and "shore" in err["error"].lower()
+    assert _count("product") == 0 and _count("import_run") == 0
+    data = {"products": [{"name": "Acme TPU", "kind": "filament",
+                          "filament": {"material": "TPU", "slug": "acme-tpu", "shore_hardness": "75a"}}]}
+    ok(cli, "import", _write_json(tmp_path, data, "b.json"))
+    assert _query("SELECT shore_hardness FROM filament") == [{"shore_hardness": "75A"}]
+
+
 def test_slug_proposal_includes_hardness_after_material(cli):
     ok(cli, "org", "add", "--name", "Acme")
     code, _, err = cli("product", "add", "--kind", "filament", "--name", "Acme TPU Black", "--material", "TPU",

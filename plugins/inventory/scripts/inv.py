@@ -974,6 +974,8 @@ def _import_nested(conn, rec: dict, key: str, table: str, refs: dict, parent: di
             values.update(parent)
             if table == "filament":
                 _check_slug(values.get("slug") or "")
+                if "shore_hardness" in values:
+                    values["shore_hardness"] = _check_shore(values["shore_hardness"])
             inv_db._write(conn, table, "insert", values, allow_uid=True)
         except InvError as exc:
             raise InvError((key if key == "filament" else f"{key}[{i}]") + f": {exc}") from None
