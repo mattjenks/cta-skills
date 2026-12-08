@@ -60,7 +60,7 @@ def _cells(line: str) -> list[str]:
     text = line.strip()
     text = text[1:] if text.startswith("|") else text
     text = text[:-1] if text.endswith("|") else text
-    return [cell.strip() for cell in text.split("|")]
+    return [cell.strip() for cell in re.split(r"(?<!\\)\|", text)]
 
 
 def read_ledger(path: Path) -> list[dict[str, str]]:
@@ -70,6 +70,7 @@ def read_ledger(path: Path) -> list[dict[str, str]]:
     except OSError:
         return []
     header: list[str] | None = None
+    legacy = False
     rows: list[dict[str, str]] = []
     for line in text.splitlines():
         stripped = line.strip()
@@ -78,6 +79,9 @@ def read_ledger(path: Path) -> list[dict[str, str]]:
                 names = [cell.lower() for cell in _cells(stripped)]
                 if "#" in names and "status" in names:
                     header = names
+                elif names[:2] == ["task", "title"] and "status" in names:
+                    header = names
+                    legacy = True
             continue
         if not stripped:
             continue
@@ -87,7 +91,10 @@ def read_ledger(path: Path) -> list[dict[str, str]]:
         if all(SEPARATOR_CELL.fullmatch(cell) for cell in cells):
             continue
         if len(cells) >= len(header):
-            rows.append(dict(zip(header, cells)))
+            row = dict(zip(header, cells))
+            if legacy:
+                row["#"], row["task"] = row.get("task", ""), row.get("title", "")
+            rows.append(row)
     return rows
 
 
@@ -133,7 +140,9 @@ def resume_line(root: Path) -> str | None:
         if status != "done":
             return (f"{PREFIX} {topic}. Resume /build:implement from {ledger}, next task "
                     f"{number}: {_title(title)} (status {status}). Read the ledger before acting.")
-    return f"{PREFIX} {topic}. All tasks are done; continue /build:loop at validate (ledger {ledger})."
+    return (f"{PREFIX} {topic}. All tasks are done; continue /build:loop after implement: check "
+            f"{folder} for security.json and pr-notes.md to see which of validate, secure, review and pr "
+            f"already ran (ledger {ledger}).")
 
 
 def _emit(text: str) -> None:

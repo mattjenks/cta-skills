@@ -78,8 +78,24 @@ def test_next_task_line(active, folder, monkeypatch, capsys):
 def test_all_done_line(active, folder, monkeypatch, capsys):
     write_ledger(folder, "| 1 | First | done | |\n| 2 | Second | Done | |\n")
     _, out = run_main(monkeypatch, capsys, active)
-    assert "All tasks are done; continue /build:loop at validate" in context_of(out)
+    line = context_of(out)
+    assert "continue /build:loop after implement" in line
+    assert "security.json and pr-notes.md" in line
     assert f"(ledger {folder}/progress.md)" in context_of(out)
+
+
+def test_parses_task_title_header_shape(active, folder, monkeypatch, capsys):
+    (folder / "progress.md").write_text(
+        "| Task | Title | Status | Base | Head | Notes |\n|---|---|---|---|---|---|\n"
+        "| 1 | First | done | a | b | |\n| 2 | Second thing | building | a | | |\n")
+    _, out = run_main(monkeypatch, capsys, active)
+    assert "next task 2: Second thing" in context_of(out)
+
+
+def test_escaped_pipe_in_title(active, folder, monkeypatch, capsys):
+    write_ledger(folder, "| 1 | a \\| b | building | |\n")
+    _, out = run_main(monkeypatch, capsys, active)
+    assert "next task 1: a \\| b (status building)" in context_of(out)
 
 
 def test_no_ledger_line(active, folder, monkeypatch, capsys):
@@ -246,6 +262,11 @@ def snapshot(*roots: Path) -> dict:
                 continue
             stat = path.stat()
             seen[str(path)] = (stat.st_mtime_ns, stat.st_size)
+        for name in ("index", "config"):
+            git_file = root / ".git" / name
+            if git_file.exists():
+                stat = git_file.stat()
+                seen[str(git_file)] = (stat.st_mtime_ns, stat.st_size)
     return seen
 
 
