@@ -15,6 +15,7 @@ import csv
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -22,7 +23,9 @@ import sqlite3
 import sys
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import unquote
 
+import fab_blender
 import fab_db
 import fab_photos
 from fab_db import FabDbError, FabError
@@ -250,6 +253,225 @@ def cmd_workspace(conn, a) -> dict:
     return {"design_id": a.design, "kind": a.kind, "folder": str(folder),
             "folder_relative": (folder.relative_to(root)).as_posix(), "name": name,
             "path": str(folder / name), "relative_path": (folder / name).relative_to(root).as_posix()}
+
+
+# ------------------------------------------------------------------ blender
+
+BLEND_INPUTS = {
+    "repair": {".glb", ".gltf", ".obj", ".stl", ".blend"},
+    "size": {".blend"}, "base": {".blend"}, "recess": {".blend"}, "preview": {".blend"},
+    "export": {".blend"}, "analyze": {".blend", ".stl"}, "coupon": set(),
+}
+BLEND_OUTPUTS = {  # op -> (kind, extension)
+    "repair": ("blend", ".blend"), "size": ("blend", ".blend"), "base": ("blend", ".blend"),
+    "recess": ("blend", ".blend"), "export": ("stl", ".stl"), "coupon": ("stl", ".stl"),
+}
+PREVIEW_VIEWS = ("front", "back", "right", "underside")
+BLEND_OPTS = ("input", "size_mm", "axis", "rotate", "cut_mm", "diameter", "depth", "x", "y", "margin",
+              "cover", "min_wall", "steps")
+AXES = ("x", "y", "z", "longest")
+DEFAULT_STEPS = "0.05,0.1,0.15,0.2,0.25"
+SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+MAX_GLTF_JSON = 64 * 1024 * 1024
+
+
+def _num(name: str, raw, lo: float, hi: float, *, lo_open: bool = False) -> float:
+    flag = "--" + name.replace("_", "-")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        raise FabError(f"{flag} must be a number") from None
+    low_ok = value > lo if lo_open else value >= lo
+    if not math.isfinite(value) or not low_ok or value > hi:
+        raise FabError(f"{flag} must be in {'(' if lo_open else '['}{lo:g}, {hi:g}]")
+    return value
+
+
+def _num_list(name: str, raw: str, lo: float, hi: float, *, count: tuple[int, int]) -> list[float]:
+    parts = str(raw).split(",")
+    if not count[0] <= len(parts) <= count[1]:
+        want = str(count[0]) if count[0] == count[1] else f"{count[0]} to {count[1]}"
+        raise FabError(f"--{name.replace('_', '-')} needs {want} comma-separated numbers")
+    return [_num(name, part.strip(), lo, hi) for part in parts]
+
+
+def _blender_params(op: str, a) -> dict:
+    """Validate every number given; return the params the op uses, with defaults filled in."""
+    def get(name, default, lo, hi, **kw):
+        raw = getattr(a, name, None)
+        return default if raw is None else _num(name, raw, lo, hi, **kw)
+
+    diameter = get("diameter", 6.2, 1, 50)
+    depth = get("depth", 2.2, 0.2, 20)
+    margin = get("margin", 1.2, 0.4, 10)
+    cover = get("cover", 1.0, 0.4, 10)
+    min_wall = get("min_wall", 0.8, 0.2, 5)
+    cut_mm = get("cut_mm", 0.4, 0, 5)
+    size_mm = get("size_mm", None, 0, 400, lo_open=True)
+    x, y = get("x", None, -1000, 1000), get("y", None, -1000, 1000)
+    if (x is None) != (y is None):
+        raise FabError("--x and --y go together")
+    axis = a.axis if a.axis is not None else "longest"
+    if axis not in AXES:
+        raise FabError(f"--axis must be one of {', '.join(AXES)}")
+    rotate = (_num_list("rotate", a.rotate, -360, 360, count=(3, 3)) if a.rotate is not None
+              else [0.0, 0.0, 0.0])
+    steps = _num_list("steps", a.steps if a.steps is not None else DEFAULT_STEPS, 0, 1, count=(1, 8))
+    if op == "size":
+        if size_mm is None:
+            raise FabError("--size-mm is required")
+        return {"size_mm": size_mm, "axis": axis}
+    if op == "base":
+        return {"rotate": rotate, "cut_mm": cut_mm}
+    if op == "recess":
+        return {"diameter": diameter, "depth": depth, "x": x, "y": y, "margin": margin, "cover": cover}
+    if op == "analyze":
+        params = {"min_wall": min_wall}
+        if a.diameter is not None:
+            params.update(diameter=diameter, depth=depth, x=x, y=y, margin=margin, cover=cover)
+        return params
+    if op == "coupon":
+        return {"diameter": diameter, "depth": depth, "steps": steps}
+    return {}
+
+
+def _inside_folder(folder: Path, reference: str) -> bool:
+    if "\x00" in reference or "\\" in reference or SCHEME_RE.match(reference):
+        return False
+    try:
+        target = (folder / unquote(reference)).resolve()
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return target.is_relative_to(folder)
+
+
+def _gltf_json(path: Path) -> dict:
+    with open(path, "rb") as fh:
+        head = fh.read(20)
+        if path.suffix.lower() == ".glb":
+            if len(head) < 20 or head[:4] != b"glTF" or head[16:20] != b"JSON":
+                raise FabError("glb file has no JSON chunk first")
+            length = int.from_bytes(head[12:16], "little")
+            if length > MAX_GLTF_JSON:
+                raise FabError("glb JSON chunk is too large")
+            raw = fh.read(length)
+        else:
+            raw = head + fh.read(MAX_GLTF_JSON + 1 - len(head))
+            if len(raw) > MAX_GLTF_JSON:
+                raise FabError("gltf file is too large")
+    try:
+        doc = json.loads(raw.decode("utf-8-sig"))
+    except (ValueError, UnicodeDecodeError):
+        raise FabError("gltf JSON could not be read") from None
+    if not isinstance(doc, dict):
+        raise FabError("gltf JSON could not be read")
+    return doc
+
+
+def _check_external_refs(path: Path) -> None:
+    """Refuse a glTF, GLB or OBJ that points outside its own folder, before Blender starts."""
+    folder = path.parent.resolve()
+    suffix = path.suffix.lower()
+    refs: list[tuple[str, str]] = []
+    if suffix in (".gltf", ".glb"):
+        doc = _gltf_json(path)
+        for key in ("buffers", "images"):
+            items = doc.get(key, [])
+            for item in items if isinstance(items, list) else []:
+                uri = item.get("uri") if isinstance(item, dict) else None
+                if uri is None:
+                    continue
+                if not isinstance(uri, str):
+                    raise FabError(f"{key} uri is not text")
+                if not uri.lower().startswith("data:"):
+                    refs.append((key, uri))
+    elif suffix == ".obj":
+        with open(path, "rb") as fh:
+            for raw in fh:
+                line = raw.decode("utf-8", "replace").strip()
+                if line.startswith("mtllib") and line[6:7] in ("", " ", "\t"):
+                    value = line[6:].strip()
+                    for ref in {value, *value.split()}:
+                        if ref:
+                            refs.append(("mtllib", ref))
+    for kind, ref in refs:
+        if ref.startswith(("/", "~")) or not _inside_folder(folder, ref):
+            shown = "".join(c if " " <= c <= "~" else "?" for c in ref)[:80]
+            raise FabError(f"{kind} reference {shown!r} points outside the input's folder")
+
+
+def _blender_input(a, op: str, root: Path) -> Path | None:
+    allowed = BLEND_INPUTS[op]
+    if not allowed:
+        if a.input is not None:
+            raise FabError(f"blender {op} takes no --input")
+        return None
+    if a.input in (None, ""):
+        raise FabError("--input is required")
+    if "\x00" in a.input:
+        raise FabError("--input is not a valid path")
+    path = fab_db.inside_workspace(a.input)
+    if path.suffix.lower() not in allowed:
+        raise FabError(f"blender {op} takes {', '.join(sorted(allowed))} input")
+    if not path.is_file():
+        raise FabError("--input is not an existing file")
+    if path.suffix.lower() == ".blend":
+        if not path.is_relative_to(root / KIND_FOLDERS["blend"] / a.design):
+            raise FabError(f"a .blend must sit under {KIND_FOLDERS['blend']}/{a.design}/; "
+                           "a downloaded .blend is never opened")
+    else:
+        _check_external_refs(path)
+    return path
+
+
+def cmd_blender(conn, a) -> dict:
+    """Run one Blender op headless. Writes files only, never a row; every output is a fresh name."""
+    op = a.sub
+    _need(a, "design")
+    _check_design_id(a.design)
+    _design_row(conn, a.design)
+    params = _blender_params(op, a)
+    root = fab_db.workspace().resolve()
+    source = _blender_input(a, op, root)
+    reserved: list[Path] = []
+    outputs: dict[str, Path] = {}
+
+    def reserve(name: str, kind: str, stem: str, ext: str) -> None:
+        folder = _stage_folder(kind, a.design)
+        target, handle = fab_db.next_free(folder, f"{a.design}-{stem}", ext)
+        handle.close()
+        reserved.append(target)
+        outputs[name] = target
+
+    try:
+        if op == "preview":
+            for view in PREVIEW_VIEWS:
+                reserve(view, "preview", f"preview-{view}", ".png")
+        elif op in BLEND_OUTPUTS:
+            kind, ext = BLEND_OUTPUTS[op]
+            reserve(kind, kind, op, ext)
+        payload = {"op": op, "input": str(source) if source else None,
+                   "outputs": {k: str(v) for k, v in outputs.items()}, "params": params}
+        result = fab_blender.run(payload)
+        if not result["ok"]:
+            raise FabError(result.get("reason") or f"blender {op} failed")
+        metrics = result["metrics"]
+        if op == "analyze":
+            report = {"input": source.relative_to(root).as_posix(), "input_sha256": _sha256(source),
+                      "metrics": metrics}
+            reserve("report", "report", "analyze", ".json")
+            outputs["report"].write_text(json.dumps(report, indent=2) + "\n")
+    except BaseException:
+        for target in reserved:  # a failed run leaves no empty reserved file behind
+            try:
+                if target.stat().st_size == 0:
+                    target.unlink()
+            except OSError:
+                pass
+        raise
+    return {"op": op, "design_id": a.design, "ok": True,
+            "outputs": {k: v.relative_to(root).as_posix() for k, v in outputs.items()},
+            "metrics": metrics}
 
 
 # ------------------------------------------------------------------ designs
@@ -882,6 +1104,12 @@ def build_parser() -> argparse.ArgumentParser:
     d = top.add_parser("workspace")
     _opts(d, "design", "kind", "stem", "ext")
     d.set_defaults(fn=cmd_workspace)
+
+    blender = top.add_parser("blender").add_subparsers(dest="sub", required=True)
+    for op in fab_blender.OPS:
+        d = blender.add_parser(op)
+        _opts(d, "design", *BLEND_OPTS)
+        d.set_defaults(fn=cmd_blender)
 
     def add_cmd(group, name, fn, *, positional=(), opts=(), flags=()):
         sp = group.add_parser(name)
