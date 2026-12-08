@@ -9,6 +9,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,17 @@ PLUGIN = Path(__file__).resolve().parent.parent
 HOOK_DIR = PLUGIN / "hooks" / "git"
 HOOK_NAMES = ("pre-commit", "pre-merge-commit", "pre-applypatch")
 MARK = "DANGER"
+
+# The fake scanners below are sh scripts. On Windows the gate runs only .exe scanners (a batch or
+# script wrapper is refused by design), so a real commit through a faked scanner cannot happen
+# there. Windows keeps check(), the chaining and the install tests; these end-to-end commits run on
+# macOS and Linux.
+POSIX_FAKE_SCANNERS = pytest.mark.skipif(
+    sys.platform == "win32", reason="fake scanners are sh scripts; Windows runs only .exe scanners")
+
+
+def fake_path(name):
+    return "/b/" + name + (".exe" if sys.platform == "win32" else "")
 
 FAKE_SEMGREP = """#!/bin/sh
 # flags every scanned file whose text contains the marker
@@ -192,6 +204,7 @@ def test_chain_uses_run_hook(gated, env, tmp_path, monkeypatch):
     for key, value in env.items():
         monkeypatch.setenv(key, value)
     monkeypatch.chdir(gated)
+    monkeypatch.setattr(gitgate, "check", lambda top, index: (0, ""))  # chaining only
     calls = []
 
     def fake_run_hook(path, args):
@@ -211,6 +224,7 @@ def test_chain_reports_unrunnable_hook(gated, env, tmp_path, monkeypatch, capsys
     for key, value in env.items():
         monkeypatch.setenv(key, value)
     monkeypatch.chdir(gated)
+    monkeypatch.setattr(gitgate, "check", lambda top, index: (0, ""))  # chaining only
 
     def boom(path, args):
         raise FileNotFoundError("sh")
@@ -376,6 +390,7 @@ def test_markdown_only_exempt(tmp_path, bins):
     assert git(repo, env, "commit", "-q", "-m", "x", check=False).returncode == 0
 
 
+@POSIX_FAKE_SCANNERS
 def test_staged_finding_blocks_plain_commit(gated, env):
     (gated / "a.py").write_text(f"token = '{MARK} value-123'\n")
     git(gated, env, "add", "a.py")
@@ -387,6 +402,7 @@ def test_staged_finding_blocks_plain_commit(gated, env):
     assert head(gated, env) == before
 
 
+@POSIX_FAKE_SCANNERS
 def test_clean_commit_passes(gated, env):
     (gated / "a.py").write_text("x = 1\n")
     git(gated, env, "add", "a.py")
@@ -394,6 +410,7 @@ def test_clean_commit_passes(gated, env):
     assert result.returncode == 0, result.stderr
 
 
+@POSIX_FAKE_SCANNERS
 def test_commit_all_scans_unstaged_tracked_file(gated, env):
     (gated / "a.py").write_text("x = 1\n")
     git(gated, env, "add", "a.py")
@@ -406,6 +423,7 @@ def test_commit_all_scans_unstaged_tracked_file(gated, env):
     assert not leaked(gated, env)
 
 
+@POSIX_FAKE_SCANNERS
 def test_commit_with_pathspec_scans_the_temporary_index(gated, env):
     (gated / "b.py").write_text(f"y = '{MARK}'\n")
     result = git(gated, env, "commit", "-m", "x", "--", "b.py", check=False)
@@ -413,6 +431,7 @@ def test_commit_with_pathspec_scans_the_temporary_index(gated, env):
     assert not leaked(gated, env)
 
 
+@POSIX_FAKE_SCANNERS
 def test_pathspec_commit_ignores_findings_outside_the_commit(gated, env):
     # the real index holds a finding, but `commit -- README.md` commits only README.md:
     # the hook must scan git's temporary index (GIT_INDEX_FILE), not the real one
@@ -426,6 +445,7 @@ def test_pathspec_commit_ignores_findings_outside_the_commit(gated, env):
     assert not leaked(gated, env)
 
 
+@POSIX_FAKE_SCANNERS
 def test_git_add_inside_message_substitution_is_scanned(gated, env):
     (gated / "b.py").write_text(f"y = '{MARK}'\n")
     result = sh('git commit -m "$(git add b.py; echo msg)"', gated, env)
@@ -433,6 +453,7 @@ def test_git_add_inside_message_substitution_is_scanned(gated, env):
     assert not leaked(gated, env)
 
 
+@POSIX_FAKE_SCANNERS
 def test_info_findings_listed_not_blocking(gated, env, bins):
     _exe(bins["fake"] / "semgrep", '#!/bin/sh\necho \'{"results": [{"check_id": "r.note", "path": "a.py", '
          '"start": {"line": 2}, "extra": {"severity": "INFO", "message": "fyi"}}], "errors": []}\'\n')
@@ -443,6 +464,7 @@ def test_info_findings_listed_not_blocking(gated, env, bins):
     assert "[info] a.py:2 r.note - fyi" in result.stderr
 
 
+@POSIX_FAKE_SCANNERS
 def test_merge_commit_with_finding_blocked_by_pre_merge_commit(tmp_path, env):
     repo = make_repo(tmp_path / "repo", env)
     git(repo, env, "checkout", "-q", "-b", "other")
@@ -464,6 +486,7 @@ def test_merge_commit_with_finding_blocked_by_pre_merge_commit(tmp_path, env):
     assert head(repo, env) == before
 
 
+@POSIX_FAKE_SCANNERS
 def test_am_with_finding_blocked_by_pre_applypatch(tmp_path, env):
     repo = make_repo(tmp_path / "repo", env)
     git(repo, env, "checkout", "-q", "-b", "other")
@@ -567,6 +590,7 @@ def test_bypass_vector_ends_blocked(template, vector_repo, env):
     assert refused or not leaked(vector_repo, env), command
 
 
+@POSIX_FAKE_SCANNERS
 def test_fake_scanners_win_in_login_shell(bins, env, tmp_path):
     """The vectors only prove anything if the hook scans with the fake scanners, even under `bash -l`."""
     for tool in ("semgrep", "gitleaks"):
@@ -581,6 +605,7 @@ def chained_hook(directory: Path, name: str, code: int, marker: Path) -> Path:
     return _exe(directory / name, f'#!/bin/sh\necho "ran $# $*" >> "{marker}"\ncat >> "{marker}"\nexit {code}\n')
 
 
+@POSIX_FAKE_SCANNERS
 def test_chains_to_git_dir_hook_and_preserves_exit_code(gated, env, tmp_path):
     marker = tmp_path / "marker"
     chained_hook(gated / ".git" / "hooks", "pre-commit", 3, marker)
@@ -595,6 +620,7 @@ def test_chains_to_git_dir_hook_and_preserves_exit_code(gated, env, tmp_path):
     assert "ran 2 one two" in marker.read_text() and "from-stdin" in marker.read_text()
 
 
+@POSIX_FAKE_SCANNERS
 def test_chained_hook_success_lets_commit_through(gated, env, tmp_path):
     marker = tmp_path / "marker"
     chained_hook(gated / ".git" / "hooks", "pre-commit", 0, marker)
@@ -613,6 +639,7 @@ def test_chained_hook_not_run_when_gate_blocks(gated, env, tmp_path):
     assert not marker.exists()
 
 
+@POSIX_FAKE_SCANNERS
 def test_chains_to_previous_hooks_path(tmp_path, env):
     repo = make_repo(tmp_path / "repo", env, gated=True)
     marker = tmp_path / "marker"
@@ -627,6 +654,7 @@ def test_chains_to_previous_hooks_path(tmp_path, env):
     assert hooks_path(repo, env) == "myhooks"
 
 
+@POSIX_FAKE_SCANNERS
 def test_non_executable_chained_hook_is_skipped(gated, env, tmp_path):
     marker = tmp_path / "marker"
     hook = chained_hook(gated / ".git" / "hooks", "pre-commit", 5, marker)
@@ -652,6 +680,7 @@ def test_not_gated_still_chains(tmp_path, env):
 WIPES = ["rm -rf .cta", "git clean -fdx", "rm .cta/active-*", "rm -rf .cta && git clean -fdx"]
 
 
+@POSIX_FAKE_SCANNERS
 @pytest.mark.parametrize("wipe", WIPES)
 def test_deleting_work_tree_state_does_not_ungate(wipe, gated, env):
     (gated / "a.py").write_text(f"x = '{MARK}'\n")
@@ -662,6 +691,7 @@ def test_deleting_work_tree_state_does_not_ungate(wipe, gated, env):
     assert not leaked(gated, env)
 
 
+@POSIX_FAKE_SCANNERS
 def test_linked_worktree_commit_is_gated(gated, env, tmp_path):
     wt = tmp_path / "linked"
     git(gated, env, "worktree", "add", "-q", "-b", "feature", str(wt))
@@ -673,6 +703,7 @@ def test_linked_worktree_commit_is_gated(gated, env, tmp_path):
     assert not leaked(gated, env)
 
 
+@POSIX_FAKE_SCANNERS
 def test_global_hooks_path_is_chained_after_install(tmp_path, env, monkeypatch):
     marker = tmp_path / "marker"
     chained_hook(tmp_path / "globalhooks", "pre-commit", 9, marker)
@@ -799,7 +830,7 @@ def test_check_manifest_requires_osv_scanner(tmp_path, env):
 def test_fast_scan_reads_the_given_index(tmp_path, env, monkeypatch):
     import scan
 
-    monkeypatch.setattr(platform_env, "which", lambda name, env=None, allow_batch=False: "/b/" + name)
+    monkeypatch.setattr(platform_env, "which", lambda name, env=None, allow_batch=False: fake_path(name))
 
     repo = make_repo(tmp_path / "repo", env)
     temp_index = tmp_path / "temp-index"
@@ -813,7 +844,7 @@ def test_fast_scan_reads_the_given_index(tmp_path, env, monkeypatch):
         if argv[0] == "git":
             return subprocess.run(argv, **kw)
         seen.append(argv)
-        if os.path.basename(argv[0]) == "semgrep":
+        if os.path.basename(argv[0]).removesuffix(".exe") == "semgrep":
             return subprocess.CompletedProcess(argv, 0, '{"results": [], "errors": []}', "")
         report = argv[argv.index("--report-path") + 1]
         Path(report).write_text("[]")
@@ -828,7 +859,7 @@ def test_fast_scan_reads_the_given_index(tmp_path, env, monkeypatch):
 def test_fast_scan_passes_deadline_and_tags_tool(tmp_path, env, monkeypatch):
     import scan
 
-    monkeypatch.setattr(platform_env, "which", lambda name, env=None, allow_batch=False: "/b/" + name)
+    monkeypatch.setattr(platform_env, "which", lambda name, env=None, allow_batch=False: fake_path(name))
 
     repo = make_repo(tmp_path / "repo", env)
     (repo / "a.py").write_text("x = 1\n")
@@ -851,7 +882,7 @@ def test_fast_scan_passes_deadline_and_tags_tool(tmp_path, env, monkeypatch):
 def test_fast_scan_without_timeout_adds_none(tmp_path, env, monkeypatch):
     import scan
 
-    monkeypatch.setattr(platform_env, "which", lambda name, env=None, allow_batch=False: "/b/" + name)
+    monkeypatch.setattr(platform_env, "which", lambda name, env=None, allow_batch=False: fake_path(name))
 
     repo = make_repo(tmp_path / "repo", env)
     (repo / "a.py").write_text("x = 1\n")
@@ -917,6 +948,7 @@ def test_check_keeps_file_level_and_unmapped_findings(tmp_path, env):
     assert gitgate.check(repo, None, lambda t, i: unmapped, ALL)[0] == 1
 
 
+@POSIX_FAKE_SCANNERS
 def test_edit_away_from_preexisting_finding_commits(tmp_path, bins):
     env = make_env(bins)
     repo = _committed(tmp_path, env, {"old.py": f"y = '{MARK}'\nz = 2\n"})

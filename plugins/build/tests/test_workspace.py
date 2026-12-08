@@ -124,7 +124,7 @@ def test_cli_prints_paths(tmp_path):
         [sys.executable, str(SCRIPT), *a], capture_output=True, text=True, cwd=repo
     )
     ws = run("workspace", str(plan))
-    assert ws.returncode == 0 and ws.stdout.strip().endswith(".cta/sdd/topic-plan")
+    assert ws.returncode == 0 and Path(ws.stdout.strip()).parts[-3:] == (".cta", "sdd", "topic-plan")
     br = run("brief", str(plan), "1")
     assert br.returncode == 0 and br.stdout.strip().endswith("task-1-brief.md")
     bad = run("brief", str(plan), "42")
@@ -184,7 +184,7 @@ def test_small_change_design_file_works_for_workspace_and_package(tmp_path):
         [sys.executable, str(SCRIPT), *a], capture_output=True, text=True, cwd=repo
     )
     ws = run("workspace", str(design))
-    assert ws.returncode == 0 and ws.stdout.strip().endswith(".cta/sdd/topic-design")
+    assert ws.returncode == 0 and Path(ws.stdout.strip()).parts[-3:] == (".cta", "sdd", "topic-design")
     pk = run("package", str(design), base, head)
     assert pk.returncode == 0 and pk.stdout.strip().endswith(".diff")
     br = run("brief", str(design), "1")

@@ -9,6 +9,11 @@ import pytest
 import kbwork
 from kbwork import KbError
 
+
+def q(path) -> str:
+    """`path` as a TOML basic string; Windows backslashes are escaped."""
+    return json.dumps(str(path))
+
 TODAY = date(2026, 1, 2)
 GIT = ["git", "-c", "user.name=Ada", "-c", "user.email=ada@example.invalid"]
 
@@ -43,7 +48,7 @@ def test_record_project_appends_without_rewriting(tmp_path):
     text = cfg.read_text()
     assert text.startswith(original)
     assert "[projects]" in text
-    assert f'"{repo.resolve()}" = "app"' in text
+    assert f'{q(repo.resolve())} = "app"' in text
     other = tmp_path / "other"
     other.mkdir()
     kbwork.record_project(cfg, other, "other-app")
@@ -211,12 +216,12 @@ def test_record_project_inserts_before_next_table(tmp_path):
     data = tomllib.loads(cfg.read_text())
     assert data["projects"] == {"/a": "a", str(repo.resolve()): "app"}
     assert data["notify"] == {"min_turn_seconds": 5}
-    assert cfg.read_text().index(str(repo.resolve())) < cfg.read_text().index("[notify]")
+    assert cfg.read_text().index(q(repo.resolve())) < cfg.read_text().index("[notify]")
 
 
 def test_record_project_replaces_same_key(tmp_path):
     repo = _repo(tmp_path)
-    cfg = _cfg(tmp_path, f'[projects]\n"{repo.resolve()}" = "old"\n"/b" = "b"\n')
+    cfg = _cfg(tmp_path, f'[projects]\n{q(repo.resolve())} = "old"\n"/b" = "b"\n')
     kbwork.record_project(cfg, repo, "new")
     assert tomllib.loads(cfg.read_text())["projects"] == {str(repo.resolve()): "new", "/b": "b"}
 
@@ -403,7 +408,7 @@ def test_project_cli_kb_missing_points_to_init_kb(tmp_path, capsys):
 
 
 def test_project_cli_unmapped_repo_reports_null_slug(tmp_path, capsys):
-    code, out, _, _ = run_project(tmp_path, capsys, config_text=f'kb = "{tmp_path}"\n')
+    code, out, _, _ = run_project(tmp_path, capsys, config_text=f'kb = {q(tmp_path)}\n')
     assert code == 0
     assert out["slug"] is None
     assert out["kb"] == str(tmp_path)
@@ -411,7 +416,7 @@ def test_project_cli_unmapped_repo_reports_null_slug(tmp_path, capsys):
 
 
 def test_project_cli_records_then_resolves(tmp_path, capsys):
-    cfg_text = f'kb = "{tmp_path}"\nprojects_dir = "work"\n'
+    cfg_text = f'kb = {q(tmp_path)}\nprojects_dir = "work"\n'
     code, out, cfg, repo = run_project(tmp_path, capsys, "--slug", "ada-app", config_text=cfg_text)
     assert code == 0 and out["slug"] == "ada-app" and out["projects_dir"] == "work"
     assert tomllib.loads(cfg.read_text())["projects"] == {str(repo.resolve()): "ada-app"}
@@ -420,7 +425,7 @@ def test_project_cli_records_then_resolves(tmp_path, capsys):
 
 
 def test_project_cli_rejects_bad_slug(tmp_path, capsys):
-    code, out, _, _ = run_project(tmp_path, capsys, "--slug", "Bad Slug", config_text=f'kb = "{tmp_path}"\n')
+    code, out, _, _ = run_project(tmp_path, capsys, "--slug", "Bad Slug", config_text=f'kb = {q(tmp_path)}\n')
     assert code == 1 and "slug" in out["error"]
 
 
@@ -509,7 +514,7 @@ def test_main_checkout_non_repo_falls_back_to_path(tmp_path):
 
 def test_project_info_from_worktree_finds_mapped_slug(tmp_path):
     main, wt = _worktree(tmp_path)
-    cfg = _cfg(tmp_path, f'kb = "{tmp_path}"\n[projects]\n"{main.resolve()}" = "cta"\n')
+    cfg = _cfg(tmp_path, f'kb = {q(tmp_path)}\n[projects]\n{q(main.resolve())} = "cta"\n')
     info = kbwork.project_info(wt, cfg)
     assert info["slug"] == "cta"
     assert info["repo"] == str(main.resolve())
@@ -517,13 +522,13 @@ def test_project_info_from_worktree_finds_mapped_slug(tmp_path):
 
 def test_project_cli_from_worktree(tmp_path, capsys):
     main, wt = _worktree(tmp_path)
-    cfg = _cfg(tmp_path, f'kb = "{tmp_path}"\n[projects]\n"{main.resolve()}" = "cta"\n')
+    cfg = _cfg(tmp_path, f'kb = {q(tmp_path)}\n[projects]\n{q(main.resolve())} = "cta"\n')
     assert kbwork.main(["project", "--repo", str(wt), "--config", str(cfg)]) == 0
     assert json.loads(capsys.readouterr().out)["slug"] == "cta"
 
 
 def test_record_project_from_worktree_keys_main_checkout(tmp_path):
     main, wt = _worktree(tmp_path)
-    cfg = _cfg(tmp_path, f'kb = "{tmp_path}"\n')
+    cfg = _cfg(tmp_path, f'kb = {q(tmp_path)}\n')
     kbwork.record_project(cfg, wt, "cta")
     assert tomllib.loads(cfg.read_text())["projects"] == {str(main.resolve()): "cta"}

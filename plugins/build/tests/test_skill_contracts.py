@@ -15,8 +15,8 @@ ALL_SKILLS = ["prime", "design", "plan", "implement", "validate", "secure", "rev
 def text(skill: str) -> str:
     """SKILL.md plus its references, the whole instruction text of one skill."""
     root = SKILLS / skill
-    parts = [(root / "SKILL.md").read_text()]
-    parts += [p.read_text() for p in sorted((root / "references").glob("*.md"))]
+    parts = [(root / "SKILL.md").read_text(encoding="utf-8")]
+    parts += [p.read_text(encoding="utf-8") for p in sorted((root / "references").glob("*.md"))]
     return "\n".join(parts)
 
 
@@ -28,13 +28,13 @@ def has(skill: str, *patterns: str) -> None:
 
 @pytest.mark.parametrize("skill", ALL_SKILLS)
 def test_skill_exists_with_matching_name(skill):
-    head = (SKILLS / skill / "SKILL.md").read_text().split("---")[1]
+    head = (SKILLS / skill / "SKILL.md").read_text(encoding="utf-8").split("---")[1]
     assert re.search(rf"^name: {skill}$", head, re.M)
 
 
 @pytest.mark.parametrize("skill", ALL_SKILLS)
 def test_no_fable_and_no_persona(skill):
-    body = text(skill).replace((SKILLS / "implement/references/models.md").read_text(), "")
+    body = text(skill).replace((SKILLS / "implement/references/models.md").read_text(encoding="utf-8"), "")
     assert not re.search(r"\bfable\b", body, re.I)
     assert not re.search(r"\bjax\b", body, re.I)
 
@@ -123,7 +123,7 @@ def test_design_has_accepted_gaps_and_no_builder_check():
 
 
 def test_design_credits_superpowers():
-    assert "Adapted from obra/superpowers" in (SKILLS / "design/SKILL.md").read_text()
+    assert "Adapted from obra/superpowers" in (SKILLS / "design/SKILL.md").read_text(encoding="utf-8")
 
 
 # --- plan ---
@@ -135,12 +135,12 @@ def test_plan_normal_only():
 
 def test_plan_writes_topic_plan_md_in_the_build_folder():
     has("plan", r"<folder>/<topic>-plan\.md", r"plan-format\.md")
-    body = (SKILLS / "plan/SKILL.md").read_text()
+    body = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
     assert not re.search(r"<projects_dir>/<slug>/<topic>-plan", body)
 
 
 def test_plan_format_has_required_sections():
-    fmt = (SKILLS / "plan/references/plan-format.md").read_text()
+    fmt = (SKILLS / "plan/references/plan-format.md").read_text(encoding="utf-8")
     for needle in ("Global Constraints", "Review Focus", "Files:", "Interfaces", "failing test"):
         assert needle in fmt, needle
     assert re.search(r"five|5 ", fmt, re.I)
@@ -176,7 +176,7 @@ def test_plan_review_by_reviewer_two_rounds_and_status_line():
 
 
 def test_plan_writes_no_requirement():
-    body = (SKILLS / "plan/SKILL.md").read_text()
+    body = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
     for m in re.finditer(r"prd\.md", body):
         line = body[body.rfind("\n", 0, m.start()) + 1 : body.find("\n", m.end())]
         assert re.search(r"read|from", line, re.I), line
@@ -184,7 +184,7 @@ def test_plan_writes_no_requirement():
 
 
 def test_plan_credits_both_sources():
-    body = (SKILLS / "plan/SKILL.md").read_text() + (SKILLS / "plan/references/plan-format.md").read_text()
+    body = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8") + (SKILLS / "plan/references/plan-format.md").read_text(encoding="utf-8")
     assert "Adapted from obra/superpowers" in body
     assert "Adapted from coleam00/skills" in body
 
@@ -207,7 +207,7 @@ def undeclared_dispatches(body: str) -> list[str]:
 
 @pytest.mark.parametrize("skill", ALL_SKILLS)
 def test_every_dispatch_names_its_model_and_links_models_md(skill):
-    assert undeclared_dispatches((SKILLS / skill / "SKILL.md").read_text()) == []
+    assert undeclared_dispatches((SKILLS / skill / "SKILL.md").read_text(encoding="utf-8")) == []
 
 
 def test_dispatch_check_fails_when_a_dispatch_names_no_model():
@@ -222,13 +222,13 @@ def test_dispatch_check_fails_when_a_dispatch_names_no_model():
 
 
 def test_design_writes_status_line_before_committing():
-    body = (SKILLS / "design/SKILL.md").read_text()
+    body = (SKILLS / "design/SKILL.md").read_text(encoding="utf-8")
     assert "Status: approved — Small" in body and "Status: approved — Normal" in body
     assert body.index("Status: approved") < body.index("docs(<slug>): design for <topic>")
 
 
 def test_plan_reads_status_line_and_refuses_without_approval():
-    pre = (SKILLS / "plan/SKILL.md").read_text().split("## 1.")[0]
+    pre = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8").split("## 1.")[0]
     assert "Status: approved" in pre
     assert re.search(r"missing|absent|no `?Status", pre, re.I)
     assert re.search(r"refuse|stop", pre, re.I)
@@ -236,7 +236,7 @@ def test_plan_reads_status_line_and_refuses_without_approval():
 
 
 def test_design_push_step_handles_no_remote_and_failure():
-    step = (SKILLS / "design/SKILL.md").read_text().split("## 7.")[1]
+    step = (SKILLS / "design/SKILL.md").read_text(encoding="utf-8").split("## 7.")[1]
     assert re.search(r"no (git )?remote", step, re.I)
     assert re.search(r"push fails|fails|failed", step, re.I)
     assert re.search(r"keep the commit", step, re.I)
@@ -316,7 +316,7 @@ def test_implement_usage_gate():
 
 def test_implement_pins_ledger_header():
     header = "| # | Task | Status | Base | Head | Review rounds | Notes |"
-    assert header in (SKILLS / "implement/SKILL.md").read_text()
+    assert header in (SKILLS / "implement/SKILL.md").read_text(encoding="utf-8")
 
 
 def test_implement_no_hand_off():
@@ -332,7 +332,7 @@ def test_implement_passes_paths_not_content():
 
 def test_implement_reviewer_default_sonnet_opus_narrow():
     has("implement", r"models\.md")
-    models = (SKILLS / "implement/references/models.md").read_text()
+    models = (SKILLS / "implement/references/models.md").read_text(encoding="utf-8")
     assert re.search(r"reviewer[^|]*\|\s*sonnet", models, re.I)
     assert not re.search(r"touch hooks, guards, auth or secrets", models)
     assert re.search(r"Critical", models)
@@ -342,7 +342,7 @@ def test_implement_reviewer_default_sonnet_opus_narrow():
 def test_implement_references_exist_and_fix_loop_is_two_rounds():
     for name in ("implementer-prompt.md", "reviewer-prompt.md", "re-review-prompt.md", "fix-loop.md"):
         assert (SKILLS / "implement/references" / name).is_file(), name
-    fix = (SKILLS / "implement/references/fix-loop.md").read_text()
+    fix = (SKILLS / "implement/references/fix-loop.md").read_text(encoding="utf-8")
     assert re.search(r"[Tt]wo rounds", fix) and re.search(r"[Nn]ever start round 3", fix)
     assert re.search(r"open at PR", fix) and re.search(r"Opus is not used", fix)
 
@@ -354,10 +354,10 @@ def test_implement_credits_sources():
 
 
 def test_implement_builder_tests_first_and_prompts_use_paths():
-    impl = (SKILLS / "implement/references/implementer-prompt.md").read_text()
+    impl = (SKILLS / "implement/references/implementer-prompt.md").read_text(encoding="utf-8")
     assert re.search(r"failing test|RED", impl)
     assert re.search(r"report", impl, re.I) and re.search(r"DONE_WITH_CONCERNS", impl)
-    rev = (SKILLS / "implement/references/reviewer-prompt.md").read_text()
+    rev = (SKILLS / "implement/references/reviewer-prompt.md").read_text(encoding="utf-8")
     assert re.search(r"Critical", rev) and re.search(r"Important", rev)
 
 
@@ -390,7 +390,7 @@ def _step_positions(body, *titles):
 
 
 def test_implement_dependency_check_runs_after_fix_loop_and_validate_before_push():
-    body = (SKILLS / "implement/SKILL.md").read_text()
+    body = (SKILLS / "implement/SKILL.md").read_text(encoding="utf-8")
     pos = _step_positions(body, "Fix loop", "Validate", "Dependency check", "Push and ledger")
     assert pos == sorted(pos)
     check = body[pos[2] : pos[3]]
@@ -401,13 +401,13 @@ def test_implement_dependency_check_runs_after_fix_loop_and_validate_before_push
 
 
 def test_builder_commits_locally_and_package_follows_the_commit():
-    body = (SKILLS / "implement/SKILL.md").read_text()
+    body = (SKILLS / "implement/SKILL.md").read_text(encoding="utf-8")
     build, review = _step_positions(body, "Build", "Review")
     assert build < review
     assert re.search(r"commits? (its|the) (task )?work", body[build:review], re.I)
     assert not re.search(r"commits nothing", body)
     assert "package PLAN BASE HEAD" in body[review:]
-    prompt = (SKILLS / "implement/references/implementer-prompt.md").read_text()
+    prompt = (SKILLS / "implement/references/implementer-prompt.md").read_text(encoding="utf-8")
     assert re.search(r"commit[^.\n]*(conventional|locally)", prompt, re.I)
     assert re.search(r"do not push", prompt, re.I)
     assert not re.search(r"do not commit", prompt, re.I)
@@ -427,27 +427,27 @@ def test_implement_stops_on_default_branch_and_unknown_usage():
 
 
 def test_rereview_floor_is_sonnet_not_haiku():
-    models = (SKILLS / "implement/references/models.md").read_text()
+    models = (SKILLS / "implement/references/models.md").read_text(encoding="utf-8")
     row = next(l for l in models.splitlines() if "re-review" in l.lower() and l.startswith("|"))
     assert "haiku" not in row and row.rstrip().endswith("| sonnet |")
     haiku_row = next(l for l in models.splitlines() if l.startswith("| Builder when"))
     assert "re-review" not in haiku_row.lower()
     assert re.search(r"re-review[^.]*sonnet", models, re.I)
     for name in ("re-review-prompt.md", "fix-loop.md"):
-        body = (SKILLS / "implement/references" / name).read_text()
+        body = (SKILLS / "implement/references" / name).read_text(encoding="utf-8")
         assert not re.search(r"\bhaiku\b", body, re.I), name
         assert "models.md" in body, name
 
 
 def test_fix_loop_never_blocks_a_task_on_review_findings():
-    fix = (SKILLS / "implement/references/fix-loop.md").read_text()
+    fix = (SKILLS / "implement/references/fix-loop.md").read_text(encoding="utf-8")
     assert re.search(r"[Nn]ever mark a task `?blocked`? for open review findings", fix)
-    skill = (SKILLS / "implement/SKILL.md").read_text()
+    skill = (SKILLS / "implement/SKILL.md").read_text(encoding="utf-8")
     assert re.search(r"open at PR", skill) and "fix-loop.md" in skill
 
 
 def test_implement_small_path_has_a_working_workspace_story():
-    body = (SKILLS / "implement/SKILL.md").read_text()
+    body = (SKILLS / "implement/SKILL.md").read_text(encoding="utf-8")
     assert re.search(r"Small[^.]*brief[^.]*by hand", body, re.S)
     assert re.search(r"(workspace|package)[^.]*design file|design file[^.]*(workspace|package)", body, re.S)
 
@@ -456,7 +456,7 @@ def test_implement_small_path_has_a_working_workspace_story():
 
 
 def test_default_branch_check_precedes_builder_dispatch():
-    body = (SKILLS / "implement/SKILL.md").read_text()
+    body = (SKILLS / "implement/SKILL.md").read_text(encoding="utf-8")
     build = body.index("**Build.**")
     early = body[:build]
     assert re.search(r"default branch[^.]*stop|stop[^.]*default branch", early, re.I | re.S)
@@ -465,16 +465,16 @@ def test_default_branch_check_precedes_builder_dispatch():
 
 
 def test_fix_diff_comes_from_the_commit_range_not_working_tree():
-    fix = (SKILLS / "implement/references/fix-loop.md").read_text()
+    fix = (SKILLS / "implement/references/fix-loop.md").read_text(encoding="utf-8")
     assert re.search(r"pre-fix (sha|head)", fix, re.I)
     assert re.search(r"workspace\.py\" package PLAN <pre-fix-sha> HEAD|package PLAN <pre-fix-sha> HEAD", fix)
     assert not re.search(r"`git diff` the fix", fix)
-    rr = (SKILLS / "implement/references/re-review-prompt.md").read_text()
+    rr = (SKILLS / "implement/references/re-review-prompt.md").read_text(encoding="utf-8")
     assert not re.search(r"git diff <before-fix-sha> HEAD", rr) or "package" in rr
 
 
 def test_ledger_head_recorded_right_after_builder_commit():
-    body = (SKILLS / "implement/SKILL.md").read_text()
+    body = (SKILLS / "implement/SKILL.md").read_text(encoding="utf-8")
     build, review = _step_positions(body, "Build", "Review")
     assert re.search(r"record[^.]*`?head`?[^.]*ledger|ledger[^.]*`?head`?", body[build:review], re.I | re.S)
 
@@ -523,12 +523,12 @@ def test_secure_builder_only_proposes():
         r"review[^.]*closes",
         r"accepted risk[^.]*stays `?open`?",
     )
-    assert not re.search(r"hook", (SKILLS / "secure" / "SKILL.md").read_text(), re.I)
+    assert not re.search(r"hook", (SKILLS / "secure" / "SKILL.md").read_text(encoding="utf-8"), re.I)
 
 
 def test_review_closes_proposed_false_positives():
     for name in ("review", "review/references/final-review"):
-        body = (SKILLS / f"{name}.md" if "/" in name else SKILLS / name / "SKILL.md").read_text()
+        body = (SKILLS / f"{name}.md" if "/" in name else SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
         for pattern in (
             r"proposed-false-positive",
             r"closed_by",
@@ -545,7 +545,7 @@ def test_review_closes_proposed_false_positives():
         r"do not judge",
         r"exit 6",
     )
-    ref = (SKILLS / "review/references/final-review.md").read_text()
+    ref = (SKILLS / "review/references/final-review.md").read_text(encoding="utf-8")
     for pattern in (r"\[FINDINGS_PATH\]", r"`close`", r"`reopen`"):
         assert re.search(pattern, ref), f"final-review: missing /{pattern}/"
 
@@ -588,7 +588,7 @@ def test_review_grades_against_the_design_gaps_and_lists_plan_review_waves():
         r"Open findings[^.]*Proposed requirements",
     )
     assert re.search(r"<folder>/<topic>-design\.md|\[DESIGN_PATH\]", text("review"))
-    ref = (SKILLS / "review/references/final-review.md").read_text()
+    ref = (SKILLS / "review/references/final-review.md").read_text(encoding="utf-8")
     assert re.search(r"From the plan review", ref)
     assert re.search(r"list[^.]*(never|not)[^.]*drop|never silently drop|not silently drop", ref, re.I)
 
@@ -608,7 +608,7 @@ def test_secure_and_review_stay_in_their_lane():
 def test_secure_has_one_flow_rescan_on_finish_no_stamp():
     body = text("secure")
     assert "stamp" not in body
-    finish = (SKILLS / "secure/SKILL.md").read_text().split("## 5.")[1]
+    finish = (SKILLS / "secure/SKILL.md").read_text(encoding="utf-8").split("## 5.")[1]
     assert re.search(r"secure\.py\" scan", finish)
     assert re.search(r"final head|final branch", finish)
     assert re.search(r"reopen", body, re.I) and re.search(r"not rediscovered", body)
@@ -671,7 +671,7 @@ def test_pr_pushes_and_opens_two_linked_prs_then_clears_pointer_last():
 
 
 def test_pr_clear_pointer_is_last_step():
-    last = (SKILLS / "pr/SKILL.md").read_text().split("\n## ")[-1]
+    last = (SKILLS / "pr/SKILL.md").read_text(encoding="utf-8").split("\n## ")[-1]
     assert re.search(r"pointer", last.splitlines()[0], re.I) and "clear" in last
 
 
@@ -680,7 +680,7 @@ def test_pr_turns_on_auto_fix_and_archive_for_the_code_pr():
         r"auto_archive_on_close: true", r"standing request", r"attended or unattended",
         r"[Nn]ever set auto-merge", r"never bind or watch the knowledge-base PR",
         r"never retry through another session", r"(missing|refuses)[^.]*continue")
-    skill = (SKILLS / "pr/SKILL.md").read_text()
+    skill = (SKILLS / "pr/SKILL.md").read_text(encoding="utf-8")
     sec4 = skill.split("\n## 4.")[1].split("\n## 5.")[0]
     assert sec4.find("set_monitor") > sec4.find("gh pr edit") > sec4.find("gh pr create") > -1
     assert re.search(r"set_monitor` with the code PR's `url`", sec4)
@@ -711,7 +711,7 @@ def test_retro_contents_and_event():
 
 def test_retro_reads_the_design_and_plan_from_the_folder():
     has("retro", r"<folder>/<topic>-design\.md|`<topic>-design\.md`", r"<topic>-plan\.md")
-    gather = (SKILLS / "retro/SKILL.md").read_text().split("## 2.")[1].split("## 3.")[0]
+    gather = (SKILLS / "retro/SKILL.md").read_text(encoding="utf-8").split("## 2.")[1].split("## 3.")[0]
     assert gather.count("project folder") == 1 and "older build" in gather
 
 
@@ -727,7 +727,7 @@ def test_retro_on_demand_never_asks_a_rating():
         r"findings_critical", r"findings_important", r"findings_minor", r"fix_rounds")
     assert "1 to 5" not in body and "1-5" not in body
     assert _only_negative_rating_lines(body)
-    template = (SKILLS / "retro" / "references" / "retro-template.md").read_text()
+    template = (SKILLS / "retro" / "references" / "retro-template.md").read_text(encoding="utf-8")
     assert "## Rating" not in template and '"rating"' not in template
 
 
@@ -749,7 +749,7 @@ def test_debug_root_cause_before_fix():
 
 
 def test_debug_credits_superpowers():
-    assert "Adapted from obra/superpowers skills/systematic-debugging" in (SKILLS / "debug/SKILL.md").read_text()
+    assert "Adapted from obra/superpowers skills/systematic-debugging" in (SKILLS / "debug/SKILL.md").read_text(encoding="utf-8")
 
 
 def test_fix_issue_chain():
@@ -827,17 +827,17 @@ def test_loop_gate_carry_and_kb_without_git():
 
 
 def test_loop_does_not_duplicate_procedures():
-    assert len((SKILLS / "loop/SKILL.md").read_text().splitlines()) < 110
+    assert len((SKILLS / "loop/SKILL.md").read_text(encoding="utf-8").splitlines()) < 110
 
 
 @pytest.mark.parametrize("skill", ["commit", "pr", "review-pr", "retro", "debug", "fix-issue", "loop"])
 def test_new_skills_say_what_and_when(skill):
-    head = (SKILLS / skill / "SKILL.md").read_text().split("---")[1]
+    head = (SKILLS / skill / "SKILL.md").read_text(encoding="utf-8").split("---")[1]
     assert re.search(r"^description: .*(Use (when|after|to|at)|when asked)", head, re.M | re.I)
 
 
 def _frontmatter(skill: str) -> str:
-    return (SKILLS / skill / "SKILL.md").read_text().split("---")[1]
+    return (SKILLS / skill / "SKILL.md").read_text(encoding="utf-8").split("---")[1]
 
 
 def test_implement_and_loop_take_unattended_flag():
@@ -872,7 +872,7 @@ def test_loop_passes_unattended_to_implement():
 
 
 def test_design_allows_the_issue_build_prd_edit():
-    text = " ".join((SKILLS / "design/SKILL.md").read_text().split())
+    text = " ".join((SKILLS / "design/SKILL.md").read_text(encoding="utf-8").split())
     assert "## PRD impact" in text
     assert "#<n>" in text
     assert "committed with the design" in text
@@ -880,12 +880,12 @@ def test_design_allows_the_issue_build_prd_edit():
 
 def test_pr_and_plan_fall_back_to_older_builds():
     for skill in ("pr", "plan"):
-        body = " ".join((SKILLS / skill / "SKILL.md").read_text().split())
+        body = " ".join((SKILLS / skill / "SKILL.md").read_text(encoding="utf-8").split())
         assert "an older build may keep it in the project folder" in body
 
 
 def test_design_issue_prd_edit_never_weakens_guards():
-    body = " ".join((SKILLS / "design/SKILL.md").read_text().split())
+    body = " ".join((SKILLS / "design/SKILL.md").read_text(encoding="utf-8").split())
     assert "never removes or weakens a non-goal, anti-goal or security line" in body
 
 

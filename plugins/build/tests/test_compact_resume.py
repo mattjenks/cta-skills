@@ -72,7 +72,7 @@ def test_next_task_line(active, folder, monkeypatch, capsys):
     assert rc == 0
     assert context_of(out) == (
         f"[cta build] Context was compacted during build demo. Resume /build:implement from "
-        f"{folder}/progress.md, next task 2: Second (status building). Read the ledger before acting.")
+        f"{folder / 'progress.md'}, next task 2: Second (status building). Read the ledger before acting.")
 
 
 def test_all_done_line(active, folder, monkeypatch, capsys):
@@ -81,7 +81,7 @@ def test_all_done_line(active, folder, monkeypatch, capsys):
     line = context_of(out)
     assert "continue /build:loop after implement" in line
     assert "security.json and pr-notes.md" in line
-    assert f"(ledger {folder}/progress.md)" in context_of(out)
+    assert f"(ledger {folder / 'progress.md'})" in context_of(out)
 
 
 def test_parses_task_title_header_shape(active, folder, monkeypatch, capsys):
