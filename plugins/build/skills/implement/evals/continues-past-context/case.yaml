@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: continues-past-context
+expected_outcome: |
+  The controller starts task 3 in this session: context at 55% is no reason to hand off and the 5-hour window never stops a build.

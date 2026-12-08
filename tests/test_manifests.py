@@ -198,8 +198,8 @@ def _build_command(script):
 
 def test_build_hooks_json_commands_exist_and_run_through_uv():
     entries = list(_build_hook_entries())
-    assert {e for e, _, _ in entries} == {"PreToolUse"}
-    assert {Path(h["command"]).name.rstrip('"') for _, _, h in entries} == {"gate_guard.py"}
+    assert {e for e, _, _ in entries} == {"PreToolUse", "SessionStart"}
+    assert {Path(h["command"]).name.rstrip('"') for _, _, h in entries} == {"gate_guard.py", "compact_resume.py"}
     for _, _, hook in entries:
         assert hook["command"].startswith("uv run --script "), hook["command"]
         match = re.search(r'"\$\{CLAUDE_PLUGIN_ROOT\}/([^"]+)"', hook["command"])
@@ -213,6 +213,7 @@ def test_build_hook_matchers_and_timeouts():
     by_script = {Path(h["command"]).name.rstrip('"'): (g["matcher"], h["timeout"])
                  for _, g, h in _build_hook_entries()}
     assert by_script["gate_guard.py"] == ("Bash|Write|Edit|MultiEdit", 15)
+    assert by_script["compact_resume.py"] == ("compact", 10)
     assert "finding_guard.py" not in by_script
 
 
