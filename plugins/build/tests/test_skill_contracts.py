@@ -307,7 +307,14 @@ def test_implement_usage_gate():
         r"before (each|dispatching|the) task|task boundary",
         r"reset",
         r"progress\.md",
+        r"resume /build:implement from",
+        r"Weekly",
     )
+
+
+def test_implement_pins_ledger_header():
+    header = "| # | Task | Status | Base | Head | Review rounds | Notes |"
+    assert header in (SKILLS / "implement/SKILL.md").read_text()
 
 
 def test_implement_no_hand_off():

@@ -32,7 +32,8 @@ prompts pass file paths, never pasted content. Model map: `references/models.md`
 - Workspace: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.py" workspace PLAN` (PLAN is `<topic>-plan.md`, or the
   design file for a Small change). Briefs and review packages are written there, outside git status.
 - Ledger: `<build.folder>/progress.md` (the build's `folder` from the pointer, in the knowledge-base
-  worktree). One row per task: number, title, status (`todo`, `building`, `reviewing`, `fixing`, `done`,
+  worktree). The controller writes this exact table
+  header: `| # | Task | Status | Base | Head | Review rounds | Notes |`. One row per task: number, title, status (`todo`, `building`, `reviewing`, `fixing`, `done`,
   `blocked`), base and head sha, review rounds, notes. Write it before dispatching, update it after every
   step. A session resumes from this file alone (after compaction or a usage stop).
   The header carries a line `Mode: unattended` or `Mode: attended` (default attended), written with the
