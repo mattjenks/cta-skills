@@ -15,6 +15,7 @@ import pytest
 
 import gitgate
 import kbwork
+import platform_env
 from findings import Finding
 
 PLUGIN = Path(__file__).resolve().parent.parent
@@ -259,7 +260,7 @@ def test_tracked_security_toml_gates(tmp_path, bins):
     git(repo, env, "add", "a.py")
     result = git(repo, env, "commit", "-q", "-m", "x", check=False)
     assert result.returncode != 0
-    assert "install semgrep, gitleaks" in result.stderr
+    assert "cta commit gate: install semgrep, gitleaks (" in result.stderr
 
 
 # ---- gated: blocking ---------------------------------------------------------------------
@@ -614,6 +615,23 @@ def staged(tmp_path, env):
 
 
 ALL = lambda n: f"/bin/{n}"  # noqa: E731
+
+
+def test_check_missing_scanners_exact_text(staged, monkeypatch):
+    monkeypatch.setattr(platform_env, "system", lambda: "macos")
+    monkeypatch.setattr(platform_env, "package_managers", lambda which=None: ["brew"])
+    code, text = gitgate.check(staged, None, which_fn=lambda n: None)
+    assert code == 1
+    assert text == "cta commit gate: install semgrep, gitleaks (brew install semgrep gitleaks)"
+
+
+def test_check_missing_scanners_hint_follows_system(staged, monkeypatch):
+    monkeypatch.setattr(platform_env, "system", lambda: "windows")
+    monkeypatch.setattr(platform_env, "package_managers", lambda which=None: ["winget"])
+    code, text = gitgate.check(staged, None, which_fn=lambda n: None)
+    assert code == 1
+    assert text == ("cta commit gate: install semgrep, gitleaks "
+                    "(uv tool install semgrep; winget install --id Gitleaks.Gitleaks -e)")
 
 
 def test_check_internal_error_fails_closed(staged):

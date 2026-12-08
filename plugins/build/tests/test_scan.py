@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 import findings
+import platform_env
 import scan
 from scan import ScanError
 
@@ -983,3 +984,38 @@ def test_semgrep_ignores_an_outer_work_tree(tmp_path, monkeypatch):
 
     scan.fast_scan(repo, run=FakeRun({"semgrep": semgrep, "gitleaks": gl("[]")}))
     assert seen == {"inside_outer": True, "no_git_ignore": True, "target": "eval(x)\n"}
+
+
+# ---------------------------------------------------------------- absolute scanner paths
+
+def test_run_uses_absolute_scanner_path(tmp_path):
+    seen = []
+
+    def run(argv, **kw):
+        seen.append(list(argv))
+        return cp("", 0)
+
+    scan._run("semgrep", ["semgrep", "--json"], tmp_path, run, which=lambda n: "/abs/semgrep")
+    assert seen == [["/abs/semgrep", "--json"]]
+    with pytest.raises(ScanError, match="semgrep is not installed"):
+        scan._run("semgrep", ["semgrep", "--json"], tmp_path, run, which=lambda n: None)
+    assert len(seen) == 1
+
+
+def test_run_allows_batch_only_for_npm(tmp_path):
+    asked = []
+
+    def which(name, allow_batch=False):
+        asked.append((name, allow_batch))
+        return "/abs/" + name
+
+    scan._run("npm", ["npm", "audit"], tmp_path, lambda argv, **kw: cp("", 0), which=which)
+    scan._run("semgrep", ["semgrep"], tmp_path, lambda argv, **kw: cp("", 0), which=which)
+    assert asked == [("npm", True), ("semgrep", False)]
+
+
+def test_run_refuses_batch_scanner(tmp_path, monkeypatch):
+    monkeypatch.setattr(platform_env, "system", lambda: "windows")
+    with pytest.raises(ScanError, match="refusing batch wrapper"):
+        scan._run("semgrep", ["semgrep"], tmp_path, lambda argv, **kw: cp("", 0),
+                  which=lambda n: "C:/x/semgrep.cmd")

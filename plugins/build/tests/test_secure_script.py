@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 import findings
+import platform_env
 import scan
 import secure
 
@@ -32,13 +33,35 @@ def fake_scan(found):
     return lambda repo, base, **kw: found
 
 
-def test_missing_scanner_stops_with_install_command(repo, tmp_path, capsys):
+def test_missing_scanner_stops_with_install_command(repo, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(platform_env, "system", lambda: "macos")
+    monkeypatch.setattr(platform_env, "package_managers", lambda which=None: ["brew"])
     out = tmp_path / "s.json"
     rc = secure.main(["scan", "--repo", str(repo), "--base", "main", "--out", str(out)],
                      which=lambda n: None)
     assert rc == 3 and not out.exists()
     err = capsys.readouterr().err
     assert "brew install semgrep" in err and "brew install gitleaks" in err
+
+
+def test_missing_scanner_hint_on_windows(repo, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(platform_env, "system", lambda: "windows")
+    monkeypatch.setattr(platform_env, "package_managers", lambda which=None: ["winget"])
+    out = tmp_path / "s.json"
+    rc = secure.main(["scan", "--repo", str(repo), "--base", "main", "--out", str(out)],
+                     which=lambda n: None)
+    assert rc == 3 and not out.exists()
+    err = capsys.readouterr().err
+    assert "uv tool install semgrep" in err
+    assert "winget install --id Gitleaks.Gitleaks -e" in err
+
+
+def test_install_tip_uses_platform_env(monkeypatch):
+    monkeypatch.setattr(platform_env, "system", lambda: "macos")
+    monkeypatch.setattr(platform_env, "package_managers", lambda which=None: ["brew"])
+    assert secure.install_tip("osv-scanner") == "brew install osv-scanner"
+    assert secure.install_tip("npm") == "install Node.js (npm)"
+    assert not hasattr(secure, "INSTALL")
 
 
 def test_scan_writes_record_with_diff_hash(repo, tmp_path):
