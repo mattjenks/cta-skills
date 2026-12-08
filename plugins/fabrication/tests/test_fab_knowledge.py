@@ -155,3 +155,68 @@ def test_preset_add_and_nozzle_scope(capsys):
     assert [p["name"] for p in got] == ["n"]
     code, _, _ = run(capsys, "recall", "--nozzle", "wide")
     assert code == 2
+
+
+def test_stdin_unverified_must_be_a_real_flag(capsys, monkeypatch):
+    make_inventory(printers=["p2s"])
+    code, _, err = run(capsys, "lesson", "add", "--stdin-json", monkeypatch=monkeypatch,
+                       stdin=json.dumps({"topic": "t", "statement": "s", "printer": "ghost",
+                                         "unverified": "false"}))
+    assert code == 2 and "unverified" in err
+    assert ok(capsys, "recall", "--include-superseded")["lessons"] == []
+    row = ok(capsys, "lesson", "add", "--stdin-json", monkeypatch=monkeypatch,
+             stdin=json.dumps({"topic": "t", "statement": "s", "printer": "ghost",
+                               "unverified": True}))["lesson"]
+    assert row["unverified"] == 1
+    row = ok(capsys, "lesson", "add", "--stdin-json", monkeypatch=monkeypatch,
+             stdin=json.dumps({"topic": "t", "statement": "s2", "printer": "p2s", "unverified": 0}))["lesson"]
+    assert row["unverified"] == 0
+
+
+def test_empty_reference_is_null(capsys):
+    make_inventory(jobs=["j1"])
+    exp = ok(capsys, "experiment", "add", "--variable", "temp", "--design", "d", "--job", "j1")["experiment"]
+    assert exp["job_label"] == "j1"
+    upd = ok(capsys, "experiment", "update", str(exp["id"]), "--job", "")["experiment"]
+    assert upd["job_label"] is None
+    row = lesson(capsys, "t", "s", "--printer", "")["lesson"]
+    assert row["printer"] is None and row["unverified"] == 0
+
+
+def test_supersede_refuses_self_and_cycles(capsys):
+    a = lesson(capsys, "t", "a")["lesson"]["id"]
+    b = lesson(capsys, "t", "b")["lesson"]["id"]
+    c = lesson(capsys, "t", "c")["lesson"]["id"]
+    assert run(capsys, "lesson", "supersede", str(a), "--by", str(a))[0] == 2
+    ok(capsys, "lesson", "supersede", str(a), "--by", str(b))
+    code, _, err = run(capsys, "lesson", "supersede", str(b), "--by", str(a))
+    assert code == 2 and "cycle" in err
+    ok(capsys, "lesson", "supersede", str(b), "--by", str(c))
+    assert run(capsys, "lesson", "supersede", str(c), "--by", str(a))[0] == 2
+    rows = {r["id"]: r for r in ok(capsys, "lesson", "list", "--include-superseded")["lessons"]}
+    assert rows[b]["superseded_by"] == c and rows[c]["superseded_by"] is None
+
+
+def test_experiment_unresolved_job_refused(capsys):
+    make_inventory(jobs=["j1"])
+    code, _, _ = run(capsys, "experiment", "add", "--variable", "v", "--design", "d", "--job", "nope")
+    assert code == 2
+    assert ok(capsys, "recall")["experiments"] == []
+
+
+def test_issue_and_preset_add_stdin_and_dangling(capsys, monkeypatch):
+    make_inventory(printers=["p2s"], filaments=["pla"], jobs=["j1"])
+    iss = ok(capsys, "issue", "add", "--stdin-json", monkeypatch=monkeypatch,
+             stdin=json.dumps({"title": "It's 'bad'", "symptom": "warp", "printer": "p2s"}))["issue"]
+    assert iss["title"] == "It's 'bad'" and iss["printer"] == "p2s"
+    pre = ok(capsys, "preset", "add", "--stdin-json", monkeypatch=monkeypatch,
+             stdin=json.dumps({"name": "n", "tab": "t", "field": "f", "value": "1", "printer": "p2s",
+                               "filament": "pla", "job": "j1"}))["preset"]
+    assert pre["validated_by_job"] == "j1"
+    assert ok(capsys, "recall")["dangling"] == []
+    ok(capsys, "issue", "add", "--title", "x", "--symptom", "y", "--printer", "ghost", "--unverified")
+    ok(capsys, "preset", "add", "--name", "m", "--tab", "t", "--field", "f", "--value", "2",
+       "--printer", "ghost", "--unverified")
+    dangling = ok(capsys, "recall")["dangling"]
+    assert {"table": "issue", "id": 2, "column": "printer", "value": "ghost"} in dangling
+    assert {"table": "preset", "id": 2, "column": "printer", "value": "ghost"} in dangling

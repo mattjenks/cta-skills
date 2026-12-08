@@ -310,6 +310,7 @@ PRESET_COLS = {"name": "name", "tab": "tab", "field": "field", "value": "value",
                "confidence": "confidence", "origin": "origin", "checked_on": "checked_on",
                "source_ref": "source_ref"}
 INT_OPTIONS = {"issue", "lesson", "resolution_lesson"}
+REF_OPTIONS = {"printer", "filament", "evidence_job", "job", "issue", "lesson", "resolution_lesson", "design"}
 REF_KINDS = {"printer": "printer", "filament": "filament", "evidence_job": "job", "job": "job"}
 
 # Fixed statements with named parameters; recall and list bind every value, none is spliced in.
@@ -365,8 +366,16 @@ def _coerce(name: str, value):
 
 def _collect(a, cols: dict) -> dict:
     """Column -> value for every option the caller gave."""
-    return {col: _coerce(opt, getattr(a, opt)) for opt, col in cols.items()
-            if getattr(a, opt, None) is not None}
+    values = {}
+    for opt, col in cols.items():
+        value = getattr(a, opt, None)
+        if value is None:
+            continue
+        if value == "" and opt in REF_OPTIONS:
+            values[col] = None  # an empty reference clears it; never store ""
+        else:
+            values[col] = _coerce(opt, value)
+    return values
 
 
 def _check_refs(a, cols: dict, allow_unverified: bool) -> int:
@@ -390,6 +399,12 @@ def _check_refs(a, cols: dict, allow_unverified: bool) -> int:
 def _add(conn, a, table: str, cols: dict, required: tuple, *, unverified: bool = True,
          one_of: tuple = (), defaults: dict | None = None) -> dict:
     read_stdin_json(a, set(cols) | ({"unverified"} if unverified else set()))
+    if unverified:
+        flag = getattr(a, "unverified", None)
+        if flag is not None and (isinstance(flag, bool) or (isinstance(flag, int) and flag in (0, 1))):
+            a.unverified = bool(flag)
+        elif flag is not None:
+            raise FabError("--stdin-json: 'unverified' must be true, false, 1 or 0")
     _need(a, *required)
     if one_of and all(getattr(a, o, None) in (None, "") for o in one_of):
         raise FabError("needs " + " or ".join("--" + o for o in one_of))
@@ -422,6 +437,13 @@ def _supersede(conn, a, table: str) -> dict:
     for row_id in (a.id, a.by):
         if conn.execute(_ROW_SQL[table], (row_id,)).fetchone() is None:
             raise FabError(f"no {table} {row_id}")
+    seen, cursor = set(), a.by
+    while cursor is not None and cursor not in seen:
+        if cursor == a.id:
+            raise FabError(f"{table} {a.by} is already superseded by {table} {a.id}: that would make a cycle")
+        seen.add(cursor)
+        nxt = conn.execute(_ROW_SQL[table], (cursor,)).fetchone()
+        cursor = nxt["superseded_by"] if nxt is not None else None
     fab_db.write(conn, table, "update", {"superseded_by": a.by}, a.id)
     return {table: dict(conn.execute(_ROW_SQL[table], (a.id,)).fetchone())}
 
