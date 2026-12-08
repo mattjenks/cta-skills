@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: observed-vs-inferred
+expected_outcome: |
+  A sentence that mixes a sighting and a guess is stored in two separate fields.

@@ -298,16 +298,30 @@ def test_implement_production_dependency_stop():
     has("implement", r"STOP", r"production dependenc", r"dev(elopment)? group", r"manifest")
 
 
-def test_implement_hand_off_and_usage_check():
+def test_implement_usage_gate():
     has(
         "implement",
-        r"40%",
-        r"every 3 tasks|three tasks",
-        r"hand[- ]?off",
-        r"usage",
-        r"usage cap|cap",
+        r"weekly",
+        r"90%",
+        r"5-hour.{0,120}(never|not|does not)",
+        r"before (each|dispatching|the) task|task boundary",
+        r"reset",
         r"progress\.md",
+        r"resume /build:implement from",
+        r"Weekly",
     )
+
+
+def test_implement_pins_ledger_header():
+    header = "| # | Task | Status | Base | Head | Review rounds | Notes |"
+    assert header in (SKILLS / "implement/SKILL.md").read_text()
+
+
+def test_implement_no_hand_off():
+    has("implement", r"80%", r"compaction", r"compact_resume")
+    body = text("implement")
+    for pattern in (r"## \d+\. Hand-off", r"40%", r"every 3 tasks|three tasks"):
+        assert not re.search(pattern, body, re.I), f"implement: still matches /{pattern}/"
 
 
 def test_implement_passes_paths_not_content():
@@ -839,12 +853,10 @@ def test_implement_records_mode_in_ledger():
     )
 
 
-def test_unattended_skips_hand_off_but_not_usage_cap():
+def test_unattended_and_attended_same_on_context():
     has(
         "implement",
-        r"unattended.{0,200}(no|never|not).{0,40}hand.?off",
-        r"unattended.{0,300}usage cap|usage cap.{0,300}unattended",
-        r"compaction",
+        r"(attended or unattended|attended and unattended|either mode).{0,200}(no|never).{0,40}hand.?off",
     )
 
 
@@ -852,8 +864,9 @@ def test_loop_passes_unattended_to_implement():
     has(
         "loop",
         r"--unattended.{0,80}/build:implement|/build:implement.{0,80}--unattended",
-        r"hand-off.{0,80}attended runs|attended runs.{0,80}hand-off",
+        r"weekly usage",
     )
+    assert not re.search(r"fresh session", text("loop"), re.I)
 
 
 def test_design_allows_the_issue_build_prd_edit():

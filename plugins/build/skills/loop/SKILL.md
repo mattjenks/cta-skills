@@ -51,7 +51,7 @@ Announce each step as it starts ("Step 3 of 8: implement") and each stop as it i
    of the design and plan together (secure's plan mode). No owner stop; the stops it raises are a new
    production dependency and a failed review. A small change skips the plan and goes straight to implement.
 4. `/build:implement`, passing `--unattended` on to `/build:implement` when given. Stops it raises (a production
-   dependency, a builder reporting `BLOCKED`, the usage cap, and for attended runs the hand-off) are the loop's stops too; relay them and continue only on the owner's answer. Review findings
+   dependency, a builder reporting `BLOCKED`, the weekly usage gate) are the loop's stops too; relay them and continue only on the owner's answer. Review findings
    never stop it: two fix rounds, then the rest goes to the PR.
 5. `/build:validate` over the whole branch.
 6. `/build:secure` (scanners). A scanner that is missing or failed is a stop.
@@ -71,6 +71,6 @@ plan review (step 3), a spec check per task (step 4) and the code review (step 7
 - Never skip or reorder steps; a failed step is fixed in place or reported, not routed around.
 - Never proceed past a STOP on silence. A step that cannot run (a missing scanner, no remote) is announced,
   not hidden.
-- After a hand-off to a fresh session (`/build:implement` section on hand-off; attended runs only), the new session resumes at the
-  next unfinished step from the ledger and the design's `Status:` line.
+- After a usage stop or compaction, the session resumes at the next unfinished step from the ledger and the
+  design's `Status:` line.
 - Merges are the owner's. The loop ends with the PR links.

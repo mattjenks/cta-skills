@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: supersede-not-delete
+expected_outcome: |
+  A new finding that contradicts a stored lesson supersedes it.

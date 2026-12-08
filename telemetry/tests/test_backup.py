@@ -133,6 +133,7 @@ def not_macos(monkeypatch):
 def isolated_inventory(monkeypatch, tmp_path):
     """Never reach the real inventory: point it at an empty tmp folder."""
     monkeypatch.setenv("CTA_INVENTORY_DIR", str(tmp_path / "no-local-inventory"))
+    monkeypatch.setenv("CTA_FABRICATION_DIR", str(tmp_path / "no-local-fabrication"))
     monkeypatch.setenv("CTA_CONFIG", str(tmp_path / "no-config.toml"))
 
 
@@ -683,3 +684,60 @@ def test_old_named_decision_log_is_backed_up_as_verdicts(dirs, monkeypatch, tmp_
     monkeypatch.setattr(backup_mod, "ARCHIVE", src)
     assert backup_mod.main(["--day", "2026-03-10"], run=FakeRun()) == 0
     assert (tmp_path / "CTA" / "learn" / "verdicts.jsonl").read_text() == '{"old":1}\n'
+
+
+# ---- fabrication database backup ----
+
+
+def test_fabrication_db_backed_up_and_pruned(dirs, monkeypatch, tmp_path, capsys):
+    src, _ = dirs
+    fab_local = tmp_path / "fab-local"
+    fab_local.mkdir()
+    make_inv_db(fab_local / "fab.db", rows=2)
+    monkeypatch.setenv("CTA_FABRICATION_DIR", str(fab_local))
+    backup_dir = tmp_path / "CTA" / "telemetry"
+    out = tmp_path / "CTA" / "fabrication"
+    out.mkdir(parents=True)
+    for i in range(30):  # 30 older copies; today's makes 31, so the oldest goes
+        (out / f"fab-2026-01-{i + 1:02d}.db").write_bytes(b"x")
+    (out / "inventory-2026-01-01.db").write_bytes(b"inventory copy")
+    monkeypatch.setattr(backup_mod, "configured_dest", lambda: backup_dir)
+    monkeypatch.setattr(backup_mod, "ARCHIVE", dirs[0])
+    assert backup_mod.main(["--day", "2026-03-10"], run=FakeRun()) == 0
+    assert "backed up the fabrication database" in capsys.readouterr().out
+    names_out = sorted(p.name for p in out.iterdir())
+    assert "fab-2026-01-01.db" not in names_out
+    assert "fab-2026-03-10.db" in names_out
+    assert len([n for n in names_out if n.startswith("fab-")]) == 30
+    assert (out / "inventory-2026-01-01.db").read_bytes() == b"inventory copy"
+    conn = sqlite3.connect(out / "fab-2026-03-10.db")
+    assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 2
+    assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    conn.close()
+
+
+def test_missing_fabrication_db_skipped(dirs, monkeypatch, tmp_path):
+    src, dest = dirs
+    monkeypatch.setenv("CTA_FABRICATION_DIR", str(tmp_path / "absent"))
+    assert backup_mod.backup_sqlite(tmp_path / "absent" / "fab.db", tmp_path / "fabrication",
+                                    "fab", DAY, 30) is False
+    monkeypatch.setattr(backup_mod.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(backup_mod, "configured_dest", lambda: dest)
+    monkeypatch.setattr(backup_mod, "ARCHIVE", src)
+    run = FakeRun()
+    assert backup_mod.main(["--day", "2026-03-10"], run=run) == 0
+    assert run.calls == []
+    assert not (tmp_path / "fabrication").exists()
+
+
+def test_local_fabrication_db_follows_rules(monkeypatch, tmp_path):
+    monkeypatch.setenv("CTA_FABRICATION_DIR", str(tmp_path / "env"))
+    assert backup_mod.local_fabrication_db() == tmp_path / "env" / "fab.db"
+    monkeypatch.delenv("CTA_FABRICATION_DIR")
+    cfg = tmp_path / "c.toml"
+    monkeypatch.setenv("CTA_CONFIG", str(cfg))
+    cfg.write_text(f'[fabrication]\ndir = "{tmp_path}/cfg"\n')
+    assert backup_mod.local_fabrication_db() == tmp_path / "cfg" / "fab.db"
+    cfg.write_text('[fabrication]\ndir = "rel/../x"\n')
+    assert backup_mod.local_fabrication_db() == (
+        backup_mod.Path.home() / ".local/share/cta/fabrication/fab.db")

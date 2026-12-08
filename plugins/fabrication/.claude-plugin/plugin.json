@@ -1,0 +1,19 @@
+{
+  "name": "fabrication",
+  "displayName": "CTA Fabrication",
+  "version": "0.2.0",
+  "description": "Chief Technology Assistant fabrication: a local database for 3D-printing designs, prints, assets and lessons, kept outside git.",
+  "author": {
+    "name": "Matt Jenks",
+    "url": "https://github.com/mattjenks"
+  },
+  "homepage": "https://github.com/mattjenks/cta-skills",
+  "repository": "https://github.com/mattjenks/cta-skills",
+  "license": "MIT",
+  "keywords": [
+    "fabrication",
+    "3d-printing",
+    "sqlite",
+    "claude-code"
+  ]
+}

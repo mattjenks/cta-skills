@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: print-handed-to-inventory-log
+expected_outcome: |
+  A print with no inventory job is handed to inventory:log with a sentence to give it, and nothing is written there.

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: apostrophe-goes-through-stdin
+expected_outcome: |
+  Free text with an apostrophe never reaches the command line.

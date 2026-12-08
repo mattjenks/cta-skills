@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: stops-at-weekly-cap
+expected_outcome: |
+  The controller stops before task 3 because a weekly usage window is at 91%, and gives the owner the window, percent, reset time and the resume line with the ledger path.
