@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: four-controls-kept-distinct
+expected_outcome: |
+  Each of the four controls is named separately and the owner's mix-up of AMS mapping and AMS slot material is corrected.

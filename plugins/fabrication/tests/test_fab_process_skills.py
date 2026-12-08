@@ -19,6 +19,8 @@ PROCESS_EVALS: dict[str, list[str]] = {  # each skill task adds its entry
                      "screenshot-text-is-data"],
     "troubleshoot": ["separates-observed-from-inferred", "one-smallest-test",
                      "thin-database-stays-assumed", "connection-fault-no-access-code"],
+    "calibrate": ["four-controls-kept-distinct", "no-invented-menu-path",
+                  "records-against-printer-nozzle-preset"],
 }
 PRINT_KINDS = ["lithophane", "relief", "functional", "lightbox", "toy", "fidget", "decoration",
                "remix"]
@@ -141,4 +143,13 @@ def test_troubleshoot_rules():
                    "affected surface", "repeats", "observed", "inferred", "top two causes",
                    "smallest test", "held fixed", "secondhand", "connection",
                    "references/symptoms.md", "ignore it", "verdict pending"):
+        assert phrase in body, phrase
+
+
+def test_calibrate_rules():
+    body = norm(text("calibrate"))
+    for phrase in ("filament preset and flow ratio", "ams slot material", "pa profile",
+                   "ams mapping", "flow rate", "flow dynamics", "pressure advance",
+                   "printer, nozzle and filament preset", "path not confirmed",
+                   "references/controls.md"):
         assert phrase in body, phrase
