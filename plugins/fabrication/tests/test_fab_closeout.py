@@ -1,4 +1,6 @@
+import io
 import json
+import sys
 
 import fab
 import fab_db
@@ -69,9 +71,14 @@ def test_close_requires_front_back_right(capsys):
 
 def test_close_dropped_refused(capsys):
     add_design(capsys)
+    for view, n in (("front", "a"), ("back", "b"), ("right", "c")):
+        add_asset(capsys, n + ".jpg", "final_photo", view)
+    link_job(capsys)
+    answer(capsys)
+    assert ok(capsys, "closeout", "check", DID)["ready"] is True
     ok(capsys, "design", "drop", DID, "--reason", "no")
-    code, _, _ = run(capsys, "closeout", "close", DID)
-    assert code == 2
+    code, _, err = run(capsys, "closeout", "close", DID)
+    assert code == 2 and "dropped" in err
     assert status()["status"] == "dropped"
 
 
@@ -96,11 +103,38 @@ def test_close_requires_job_and_answers(capsys):
 
 def test_record_rejects_bad_answer(capsys):
     add_design(capsys)
-    code, _, _ = run(capsys, "closeout", "record", DID, "--one-shot", "maybe", "--hand-tools", "no")
-    assert code == 2
+    code, _, err = run(capsys, "closeout", "record", DID, "--one-shot", "maybe", "--hand-tools", "no")
+    assert code == 2 and "--one-shot" in err
+    assert ok(capsys, "closeout", "check", DID)["one_shot"] is None
     code, _, _ = run(capsys, "closeout", "record", "2026-12-07-nope", "--one-shot", "yes",
                      "--hand-tools", "no")
     assert code == 2
+
+
+def test_record_stdin_json_note_verbatim(capsys, monkeypatch):
+    add_design(capsys)
+    note = 'said "hi" and $(echo x)\nsecond line `x`'
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(
+        {"one_shot": "yes", "hand_tools": "no", "note": note})))
+    ok(capsys, "closeout", "record", DID, "--stdin-json")
+    conn = fab_db.connect()
+    try:
+        row = conn.execute("SELECT one_shot, hand_tools, one_shot_note FROM design WHERE design_id=?",
+                           (DID,)).fetchone()
+    finally:
+        conn.close()
+    assert row["one_shot"] == 1 and row["hand_tools"] == 0 and row["one_shot_note"] == note
+
+
+def test_record_stdin_json_strict(capsys, monkeypatch):
+    add_design(capsys)
+    for payload in ({"one_shot": "yes", "hand_tools": "no", "bogus": "x"},
+                    {"one_shot": "yes", "hand_tools": "no", "note": ["a"]},
+                    {"one_shot": "yes"}):
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+        code, _, _ = run(capsys, "closeout", "record", DID, "--stdin-json")
+        assert code == 2
+    assert ok(capsys, "closeout", "check", DID)["one_shot"] is None
 
 
 def test_gallery_set_order_and_labels(capsys):

@@ -575,7 +575,13 @@ def _yes_no(name: str, value) -> int:
     return 1 if value == "yes" else 0
 
 
+CLOSEOUT_RECORD_KEYS = {"one_shot", "hand_tools", "note"}
+
+
 def cmd_closeout_record(conn, a) -> dict:
+    read_stdin_json(a, CLOSEOUT_RECORD_KEYS)
+    if a.note is not None and not isinstance(a.note, str):
+        raise FabError("--note must be text")
     values = {"one_shot": _yes_no("one-shot", a.one_shot), "hand_tools": _yes_no("hand-tools", a.hand_tools)}
     if a.note is not None:
         values["one_shot_note"] = a.note
@@ -695,7 +701,7 @@ def build_parser() -> argparse.ArgumentParser:
         d.set_defaults(fn=fn)
     d = closeout.add_parser("record")
     d.add_argument("design_id")
-    _opts(d, "one_shot", "hand_tools", "note")
+    _opts(d, "one_shot", "hand_tools", "note", flags=("stdin_json",))
     d.set_defaults(fn=cmd_closeout_record)
 
     job = top.add_parser("job").add_subparsers(dest="sub", required=True)
