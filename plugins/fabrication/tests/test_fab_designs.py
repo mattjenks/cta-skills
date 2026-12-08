@@ -1,0 +1,224 @@
+import io
+import json
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+
+import fab
+import fab_db
+
+INVENTORY_SCRIPTS = Path(__file__).resolve().parents[2] / "inventory" / "scripts"
+DID = "2026-12-07-test-dragon"
+
+
+def run(capsys, *argv, stdin=None, monkeypatch=None):
+    if stdin is not None:
+        monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
+    code = fab.main(list(argv))
+    cap = capsys.readouterr()
+    return code, cap.out, cap.err
+
+
+def ok(capsys, *argv, **kw):
+    code, out, err = run(capsys, *argv, **kw)
+    assert code == 0, err
+    return json.loads(out)
+
+
+def add_design(capsys, design_id=DID):
+    return ok(capsys, "design", "add", "--id", design_id, "--title", "Test Dragon", "--kind", "toy")
+
+
+def count(table):
+    conn = fab_db.connect()
+    try:
+        sql = {"design": "SELECT COUNT(*) FROM design", "asset": "SELECT COUNT(*) FROM asset",
+               "design_job": "SELECT COUNT(*) FROM design_job"}[table]
+        return conn.execute(sql).fetchone()[0]
+    finally:
+        conn.close()
+
+
+def make_inventory(label):
+    sys.path.insert(0, str(INVENTORY_SCRIPTS))
+    try:
+        import inv_db
+        inv = inv_db.connect()
+        inv_db.write(inv, "print_job", "insert", {"label": label})
+        inv.commit()
+        inv.close()
+    finally:
+        sys.path.remove(str(INVENTORY_SCRIPTS))
+
+
+def test_design_add_and_show(capsys):
+    add_design(capsys)
+    out = ok(capsys, "design", "show", DID)
+    assert out["design"]["design_id"] == DID
+    assert out["missing_views"] == ["front", "back", "right"]
+    assert out["assets"] == [] and out["jobs"] == []
+    listed = ok(capsys, "design", "list", "--kind", "toy")
+    assert [d["design_id"] for d in listed["designs"]] == [DID]
+
+
+@pytest.mark.parametrize("bad", ["Dragon", "2026-12-07-Dragon", "2026-12-07-a/../b"])
+def test_design_id_rejected(capsys, bad):
+    code, _, _ = run(capsys, "design", "add", "--id", bad, "--title", "T", "--kind", "toy")
+    assert code == 2
+    assert count("design") == 0
+
+
+def test_design_status_closed_refused_outside_closeout(capsys):
+    code, _, _ = run(capsys, "design", "add", "--id", DID, "--title", "T", "--kind", "toy",
+                     "--status", "closed")
+    assert code == 2
+    add_design(capsys)
+    code, _, err = run(capsys, "design", "update", DID, "--status", "closed")
+    assert code == 2 and "closeout close" in err
+    assert ok(capsys, "design", "show", DID)["design"]["status"] == "idea"
+    ok(capsys, "design", "update", DID, "--status", "concept", "--title", "New")
+    assert ok(capsys, "design", "show", DID)["design"]["title"] == "New"
+    ok(capsys, "design", "drop", DID, "--reason", "not wanted")
+    d = ok(capsys, "design", "show", DID)["design"]
+    assert d["status"] == "dropped" and d["drop_reason"] == "not wanted"
+
+
+def test_asset_path_outside_workspace_refused(capsys, tmp_path):
+    add_design(capsys)
+    ws = tmp_path / "workspace"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "x.jpg").write_bytes(b"x")
+    (ws / "link").symlink_to(outside)
+    for path in ("../outside/x.jpg", str(outside / "x.jpg"), "link/x.jpg"):
+        code, _, _ = run(capsys, "asset", "add", "--design", DID, "--kind", "reference", "--path", path)
+        assert code == 2, path
+    assert count("asset") == 0
+
+
+def test_asset_add_in_workspace_hashes_and_stores_relative(capsys, tmp_path):
+    add_design(capsys)
+    f = tmp_path / "workspace" / "previews" / "a.jpg"
+    f.parent.mkdir()
+    f.write_bytes(b"abc")
+    out = ok(capsys, "asset", "add", "--design", DID, "--kind", "preview", "--path", str(f))
+    row = ok(capsys, "asset", "list", "--design", DID)["assets"][0]
+    assert row["id"] == out["asset_id"]
+    assert row["path"] == "previews/a.jpg"
+    assert row["sha256"] == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert row["version"] == 1
+
+
+def test_asset_copy_generates_name_and_never_moves_source(capsys, tmp_path):
+    add_design(capsys)
+    src = tmp_path / "elsewhere" / "My Photo.jpg"
+    src.parent.mkdir()
+    src.write_bytes(b"pic")
+    ok(capsys, "asset", "add", "--design", DID, "--kind", "reference", "--path", str(src), "--copy")
+    assert src.read_bytes() == b"pic"
+    dest = tmp_path / "workspace" / "reference-images" / DID / f"{DID}-reference-1.jpg"
+    assert dest.read_bytes() == b"pic"
+    row = ok(capsys, "asset", "list", "--design", DID)["assets"][0]
+    assert row["path"] == f"reference-images/{DID}/{DID}-reference-1.jpg"
+
+
+def test_copy_never_overwrites_existing_file(capsys, tmp_path):
+    add_design(capsys)
+    folder = tmp_path / "workspace" / "reference-images" / DID
+    folder.mkdir(parents=True)
+    existing = folder / f"{DID}-reference-1.jpg"
+    existing.write_bytes(b"keep")
+    src = tmp_path / "s.jpg"
+    src.write_bytes(b"new")
+    ok(capsys, "asset", "add", "--design", DID, "--kind", "reference", "--path", str(src), "--copy")
+    assert existing.read_bytes() == b"keep"
+    assert (folder / f"{DID}-reference-2.jpg").read_bytes() == b"new"
+
+
+def test_asset_version_increments_per_kind_view(capsys, tmp_path):
+    add_design(capsys)
+    for i, (kind, view) in enumerate([("concept", "front"), ("concept", "front"),
+                                      ("concept", "back"), ("render", "front")]):
+        f = tmp_path / "workspace" / f"f{i}.png"
+        f.write_bytes(bytes([i]))
+        ok(capsys, "asset", "add", "--design", DID, "--kind", kind, "--view", view, "--path", f.name)
+    versions = [a["version"] for a in ok(capsys, "asset", "list", "--design", DID)["assets"]]
+    assert versions == [1, 2, 1, 1]
+    only = ok(capsys, "asset", "list", "--design", DID, "--kind", "render")["assets"]
+    assert len(only) == 1
+    ok(capsys, "asset", "update", str(only[0]["id"]), "--approved", "--view", "back")
+    row = ok(capsys, "asset", "list", "--design", DID, "--kind", "render")["assets"][0]
+    assert row["approved"] == 1 and row["view"] == "back"
+
+
+def test_asset_bad_photos_id_refused(capsys, tmp_path):
+    add_design(capsys)
+    (tmp_path / "workspace" / "a.jpg").write_bytes(b"a")
+    code, _, _ = run(capsys, "asset", "add", "--design", DID, "--kind", "reference", "--path", "a.jpg",
+                     "--photos-id", "not-an-id")
+    assert code == 2 and count("asset") == 0
+
+
+def test_job_link_requires_resolvable_label(capsys):
+    add_design(capsys)
+    code, _, _ = run(capsys, "job", "link", "--design", DID, "--job", "job-a", "--role", "final")
+    assert code == 2 and count("design_job") == 0
+    out = ok(capsys, "job", "link", "--design", DID, "--job", "job-a", "--role", "final", "--unverified")
+    assert out["job"]["unverified"] == 1 and out["job"]["seq"] == 1
+    make_inventory("job-b")
+    out = ok(capsys, "job", "link", "--design", DID, "--job", "job-b", "--role", "test")
+    assert out["job"]["unverified"] == 0 and out["job"]["seq"] == 2
+    code, _, _ = run(capsys, "job", "link", "--design", DID, "--job", "job-zzz", "--role", "test")
+    assert code == 2
+    assert [j["job_label"] for j in ok(capsys, "design", "show", DID)["jobs"]] == ["job-a", "job-b"]
+
+
+def test_undo_reverts_last_write(capsys):
+    add_design(capsys)
+    out = ok(capsys, "undo")
+    assert out["undone"]["table_name"] == "design"
+    assert count("design") == 0
+    code, _, _ = run(capsys, "undo")
+    assert code == 2
+
+
+def test_stdin_json_free_text(capsys, monkeypatch):
+    brief = 'it\'s $(echo x) "q"'
+    ok(capsys, "design", "add", "--stdin-json", monkeypatch=monkeypatch, stdin=json.dumps(
+        {"id": DID, "title": "T", "kind": "toy", "brief": brief}))
+    assert ok(capsys, "design", "show", DID)["design"]["brief"] == brief
+    code, _, _ = run(capsys, "design", "update", DID, "--stdin-json",
+                     stdin='{"bogus": "x"}', monkeypatch=monkeypatch)
+    assert code == 2
+    code, _, _ = run(capsys, "design", "update", DID, "--title", "A", "--stdin-json",
+                     stdin='{"title": "B"}', monkeypatch=monkeypatch)
+    assert code == 2
+    code, _, _ = run(capsys, "design", "update", DID, "--stdin-json",
+                     stdin='[1]', monkeypatch=monkeypatch)
+    assert code == 2
+
+
+def test_export_csv_guards_formulas(capsys):
+    ok(capsys, "design", "add", "--id", DID, "--title", '=HYPERLINK("x")', "--kind", "toy")
+    code, out, _ = run(capsys, "export", "--table", "design")
+    assert code == 0
+    assert "'=HYPERLINK(" in out
+    assert ',=HYPERLINK' not in out and '\n=HYPERLINK' not in out
+    code, _, _ = run(capsys, "export", "--table", "sqlite_master")
+    assert code == 2
+
+
+def test_init_creates_database(capsys):
+    out = ok(capsys, "init")
+    assert out["user_version"] == 1
+    assert fab_db.db_path().exists()
+
+
+def test_db_error_exits_1(capsys, monkeypatch):
+    def boom(*a, **k):
+        raise sqlite3.OperationalError("locked")
+    monkeypatch.setattr(fab_db, "connect", boom)
+    code, _, err = run(capsys, "design", "list")
+    assert code == 1 and "database error" in err
