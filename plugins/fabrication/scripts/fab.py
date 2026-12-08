@@ -94,7 +94,7 @@ def _design_row(conn, design_id: str) -> dict:
 
 
 def _check_design_id(design_id: str) -> None:
-    if not fab_db.DESIGN_ID_RE.match(design_id):
+    if not fab_db.DESIGN_ID_RE.fullmatch(design_id):
         raise FabError(f"design id {design_id!r} must look like 2026-12-07-small-dragon")
 
 
@@ -140,7 +140,7 @@ def add_asset(conn, design_id: str, kind: str, path: Path, *, view: str = "none"
             folder.mkdir(parents=True, exist_ok=True)
             fab_db.inside_workspace(folder)  # after mkdir, so a symlinked folder is caught
             ext = resolved.suffix.lower()
-            target, out = fab_db.next_free(folder, f"{design_id}-{kind}", ext if EXT_RE.match(ext) else "")
+            target, out = fab_db.next_free(folder, f"{design_id}-{kind}", ext if EXT_RE.fullmatch(ext) else "")
             created = target
             try:
                 with out, open(resolved, "rb") as fh:
