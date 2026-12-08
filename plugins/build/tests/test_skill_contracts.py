@@ -7,7 +7,7 @@ import pytest
 
 SKILLS = Path(__file__).resolve().parent.parent / "skills"
 ALL_SKILLS = ["prime", "design", "plan", "implement", "validate", "secure", "review",
-              "commit", "pr", "review-pr", "retro", "debug", "fix-issue", "loop"]
+              "commit", "pr", "review-pr", "retro", "debug", "fix-issue", "loop", "doctor"]
 
 
 def text(skill: str) -> str:
@@ -890,3 +890,55 @@ def test_design_issue_prd_edit_never_weakens_guards():
 def test_no_bare_python3_in_build_skills():
     for skill in ALL_SKILLS:
         assert not re.search(r'python3 "\$\{CLAUDE_PLUGIN_ROOT\}', text(skill)), skill
+
+
+def doctor_text() -> str:
+    return " ".join(text("doctor").split())
+
+
+def test_doctor_quiet_and_all_set():
+    body = doctor_text()
+    assert "--quiet" in body and "doctor: all set" in body
+    assert re.search(r"quiet.{0,200}say nothing", body, re.I)
+
+
+def test_doctor_asks_once_before_installing():
+    body = doctor_text()
+    assert re.search(r"one question", body, re.I)
+    assert re.search(r"on a yes.{0,80}one at a time", body, re.I)
+    assert "tool, why it is needed, command" in body
+
+
+def test_doctor_never_runs_sudo_or_system_managers():
+    body = doctor_text()
+    assert re.search(r"never runs?.{0,200}sudo.{0,80}apt.{0,40}dnf.{0,40}pacman.{0,40}choco", body, re.I)
+
+
+def test_doctor_runs_only_allowlisted_installers():
+    body = doctor_text()
+    assert re.search(r"only commands that start with `brew install`, `winget install`, `scoop install` "
+                     r"or `uv tool install`", body)
+    assert "doctor.py" in body and "verbatim" in body
+    assert re.search(r"never (runs|fetches).{0,200}uv installer", body, re.I)
+    assert re.search(r"`download <tool>: <url>`", body)
+    assert re.search(r"never fetches a URL", body, re.I)
+
+
+def test_doctor_stops_without_uv():
+    body = doctor_text()
+    assert "uv --version" in body
+    assert re.search(r"uv --version.{0,300}\*\*stop\*\*", body, re.I)
+
+
+def test_doctor_offers_longpaths_on_windows():
+    body = doctor_text()
+    assert "git config --global core.longpaths true" in body
+    assert "260" in body
+
+
+def test_loop_runs_doctor_quiet_first():
+    body = " ".join(text("loop").split())
+    start = body.index("## 0. Start")
+    first = body.index("/build:doctor --quiet")
+    assert first < body.index("The code repo is a git work tree", start)
+    assert re.search(r"silent.{0,120}missing required tools, stop", body, re.I)
