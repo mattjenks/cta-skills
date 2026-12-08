@@ -79,8 +79,8 @@ def test_guard_reads_utf8_payload_bytes(tmp_path):
                GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
     subprocess.run(["git", "init", "-q", str(repo)], check=True, env=env)
     payload = {"tool_name": "Bash", "cwd": str(repo),
-               "tool_input": {"command": "git commit -m 'café ☕ ā'--no-verify"}}
-    done = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload).encode("utf-8"),
+               "tool_input": {"command": "git commit -m 'café ☕ ā' --no-verify"}}
+    done = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
                           capture_output=True, env=env, check=False)
     assert done.returncode == 2, done.stderr
     assert "--no-verify" in done.stderr.decode("utf-8", "replace")
