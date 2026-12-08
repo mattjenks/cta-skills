@@ -168,3 +168,16 @@ def test_every_eval_has_two_graders_and_yaml_name(skill):
         case = SKILLS / skill / "evals" / name
         assert re.search(rf"^name: {name}$", (case / "case.yaml").read_text(), re.M)
         assert len(list((case / "graders").glob("0*.md"))) >= 2, case
+
+
+def test_migrate_columns_per_table_and_dedupe():
+    body = _norm(text("migrate"))
+    assert "issues carry only source_ref" in body
+    assert "unconfirmed" in body
+    assert "already migrated" in body
+    assert "skipped by source_ref" in body
+    assert "recall --include-superseded" in body
+    assert "design list" in body and "design show" in body
+    assert "every row carries" not in body
+    sk = _norm((SKILLS / "migrate" / "SKILL.md").read_text())
+    assert "already migrated" in sk and "source_ref" in sk

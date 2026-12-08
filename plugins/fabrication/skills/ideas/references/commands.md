@@ -2,7 +2,7 @@
 
 Run each as `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" ...`. Short values are in single quotes.
 Free text never goes on the command line; a caption is never typed into a command. `fab.py <command> --help`
-lists every option. All three Photos commands need macOS permission to control Photos (first run: macOS asks
+lists every option. Both Photos commands need macOS permission to control Photos (first run: macOS asks
 once; a denial shows -1743 in the error).
 
 ## Scan the album

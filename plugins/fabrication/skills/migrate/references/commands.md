@@ -5,9 +5,27 @@ Free text goes as JSON on stdin with `--stdin-json` and a quoted heredoc, never 
 are the option names with underscores for dashes. `fab.py <command> --help` lists every option. These commands
 write only to the database; none touches the knowledge base or Photos.
 
-Every migrated row gets `"origin"` (`kb_migration`, or the named source), a `"confidence"` and a
-`"source_ref"` of `<file>#<section>`. Text marked secondhand stays `secondhand`; nothing is `confirmed`
-on knowledge-base text alone.
+Columns per table: lessons and presets take `"origin"` (`kb_migration`, or the named source), `"confidence"`
+and `"source_ref"` of `<file>#<section>`. Issues carry only source_ref (no origin, no confidence); a
+secondhand issue is marked in its observed or inferred text, or with `"status": "unconfirmed"`. Designs take
+`origin` and `kb_ref`. Text marked secondhand stays `secondhand`; nothing is `confirmed` on knowledge-base
+text alone.
+
+## Already migrated
+
+Before each batch, list what is in the database with its source (JSON on stdout, rows have `source_ref`):
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" recall --include-superseded
+```
+
+Drop proposed rows whose `source_ref` matches a lesson, issue or preset row; list them as already migrated.
+For projects, `design list` returns each design's `kb_ref`, and `design show` on a proposed id says whether it
+exists (`design add` fails for an existing id).
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design list
+```
 
 ## A lesson
 
