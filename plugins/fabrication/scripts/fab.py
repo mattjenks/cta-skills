@@ -18,6 +18,7 @@ import re
 import shutil
 import sqlite3
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import fab_db
@@ -69,7 +70,7 @@ def read_stdin_json(args, allowed: set[str]) -> None:
             raise FabError(f"--stdin-json: unknown key {key!r}")
         if getattr(args, key, None) is not None:
             raise FabError(f"--stdin-json: {key!r} is also given on the command line")
-        if value is not None and not isinstance(value, (str, int, bool)):
+        if value is not None and not isinstance(value, (str, int, float, bool)):
             raise FabError(f"--stdin-json: {key!r} must be text, a number or a boolean")
         setattr(args, key, value)
 
@@ -286,6 +287,222 @@ def cmd_export(conn, a) -> str:
     return buf.getvalue()
 
 
+# ------------------------------------------------------------------ knowledge: lessons, issues, experiments, presets
+
+# option name -> column, per table
+LESSON_COLS = {"topic": "topic", "statement": "statement", "printer": "printer", "nozzle": "nozzle_mm",
+               "filament": "filament", "plate": "plate", "firmware": "firmware",
+               "confidence": "confidence", "origin": "origin", "evidence": "evidence",
+               "evidence_job": "evidence_job", "checked_on": "checked_on", "design": "design_id",
+               "source_ref": "source_ref"}
+ISSUE_COLS = {"title": "title", "symptom": "symptom", "observed": "observed", "inferred": "inferred",
+              "printer": "printer", "design": "design_id", "status": "status", "source_ref": "source_ref"}
+ISSUE_UPDATE_COLS = {"status": "status", "observed": "observed", "inferred": "inferred",
+                     "resolution_lesson": "resolution_lesson", "closed_on": "closed_on"}
+EXPERIMENT_COLS = {"variable": "variable", "issue": "issue_id", "design": "design_id",
+                   "before": "before_value", "after": "after_value", "expected": "expected",
+                   "observed": "observed", "verdict": "verdict", "job": "job_label", "lesson": "lesson_id"}
+EXPERIMENT_UPDATE_COLS = {"observed": "observed", "verdict": "verdict", "job": "job_label",
+                          "lesson": "lesson_id"}
+PRESET_COLS = {"name": "name", "tab": "tab", "field": "field", "value": "value", "section": "section",
+               "unit": "unit", "printer": "printer", "nozzle": "nozzle_mm", "filament": "filament",
+               "plate": "plate", "when": "when_set", "job": "validated_by_job",
+               "confidence": "confidence", "origin": "origin", "checked_on": "checked_on",
+               "source_ref": "source_ref"}
+INT_OPTIONS = {"issue", "lesson", "resolution_lesson"}
+REF_KINDS = {"printer": "printer", "filament": "filament", "evidence_job": "job", "job": "job"}
+
+# Fixed statements with named parameters; recall and list bind every value, none is spliced in.
+_SCOPE = ("(:printer IS NULL OR printer IS NULL OR printer = :printer COLLATE NOCASE) "
+          "AND (:nozzle IS NULL OR nozzle_mm IS NULL OR nozzle_mm = :nozzle) "
+          "AND (:filament IS NULL OR filament IS NULL OR filament = :filament COLLATE NOCASE) "
+          "AND (:plate IS NULL OR plate IS NULL OR plate = :plate COLLATE NOCASE) ")
+_RECALL_SQL = {
+    "lesson": "SELECT * FROM lesson WHERE " + _SCOPE +
+              "AND (:topic IS NULL OR topic = :topic COLLATE NOCASE) "
+              "AND (:design IS NULL OR design_id IS NULL OR design_id = :design) "
+              "AND (:superseded OR superseded_by IS NULL) "
+              "AND (:pat IS NULL OR topic LIKE :pat ESCAPE '\\' OR statement LIKE :pat ESCAPE '\\' "
+              "OR evidence LIKE :pat ESCAPE '\\' OR firmware LIKE :pat ESCAPE '\\') ORDER BY id",
+    "issue": "SELECT * FROM issue WHERE (:printer IS NULL OR printer IS NULL OR printer = :printer COLLATE NOCASE) "
+             "AND (:design IS NULL OR design_id IS NULL OR design_id = :design) "
+             "AND (:pat IS NULL OR title LIKE :pat ESCAPE '\\' OR symptom LIKE :pat ESCAPE '\\' "
+             "OR observed LIKE :pat ESCAPE '\\' OR inferred LIKE :pat ESCAPE '\\') ORDER BY id",
+    "experiment": "SELECT * FROM experiment WHERE (:design IS NULL OR design_id IS NULL OR design_id = :design) "
+                  "AND (:pat IS NULL OR variable LIKE :pat ESCAPE '\\' OR before_value LIKE :pat ESCAPE '\\' "
+                  "OR after_value LIKE :pat ESCAPE '\\' OR expected LIKE :pat ESCAPE '\\' "
+                  "OR observed LIKE :pat ESCAPE '\\') ORDER BY id",
+    "preset": "SELECT * FROM preset WHERE " + _SCOPE +
+              "AND (:superseded OR superseded_by IS NULL) "
+              "AND (:pat IS NULL OR name LIKE :pat ESCAPE '\\' OR tab LIKE :pat ESCAPE '\\' "
+              "OR section LIKE :pat ESCAPE '\\' OR field LIKE :pat ESCAPE '\\' "
+              "OR value LIKE :pat ESCAPE '\\') ORDER BY id",
+}
+_DANGLING_COLUMNS = {
+    "lesson": (("printer", "printer"), ("filament", "filament"), ("evidence_job", "job")),
+    "issue": (("printer", "printer"),),
+    "experiment": (("job_label", "job"),),
+    "preset": (("printer", "printer"), ("filament", "filament"), ("validated_by_job", "job")),
+}
+_ROW_SQL = {t: "SELECT * FROM " + fab_db._quote(t) + " WHERE id=?" for t in fab_db.TABLES}
+
+
+def _coerce(name: str, value):
+    if value is None:
+        return None
+    if name == "nozzle":
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            raise FabError(f"--nozzle must be a number, not {value!r}") from None
+    if name in INT_OPTIONS:
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            raise FabError(f"--{name.replace('_', '-')} must be a whole number, not {value!r}") from None
+    return value
+
+
+def _collect(a, cols: dict) -> dict:
+    """Column -> value for every option the caller gave."""
+    return {col: _coerce(opt, getattr(a, opt)) for opt, col in cols.items()
+            if getattr(a, opt, None) is not None}
+
+
+def _check_refs(a, cols: dict, allow_unverified: bool) -> int:
+    """Check each printer, filament and job against the inventory; return 1 if any went unverified."""
+    flagged = 0
+    for opt, kind in REF_KINDS.items():
+        value = getattr(a, opt, None) if opt in cols else None
+        if value in (None, ""):
+            continue
+        found = fab_db.resolve(kind, value)
+        if found is True:
+            continue
+        if not (allow_unverified and a.unverified):
+            why = "there is no inventory database" if found is None else f"the inventory has no such {kind}"
+            hint = "; pass --unverified to store it anyway" if allow_unverified else ""
+            raise FabError(f"cannot verify {kind} {value!r}: {why}{hint}")
+        flagged = 1
+    return flagged
+
+
+def _add(conn, a, table: str, cols: dict, required: tuple, *, unverified: bool = True,
+         one_of: tuple = (), defaults: dict | None = None) -> dict:
+    read_stdin_json(a, set(cols) | ({"unverified"} if unverified else set()))
+    _need(a, *required)
+    if one_of and all(getattr(a, o, None) in (None, "") for o in one_of):
+        raise FabError("needs " + " or ".join("--" + o for o in one_of))
+    values = dict(defaults or {})
+    values.update(_collect(a, cols))
+    if unverified:
+        values["unverified"] = _check_refs(a, cols, True)
+    else:
+        _check_refs(a, cols, False)
+    row_id = fab_db.write(conn, table, "insert", values)
+    return dict(conn.execute(_ROW_SQL[table], (row_id,)).fetchone())
+
+
+def _update(conn, a, table: str, cols: dict) -> dict:
+    read_stdin_json(a, set(cols))
+    values = _collect(a, cols)
+    if not values:
+        raise FabError("nothing to update")
+    _check_refs(a, cols, False)
+    fab_db.write(conn, table, "update", values, a.id)
+    return dict(conn.execute(_ROW_SQL[table], (a.id,)).fetchone())
+
+
+def _supersede(conn, a, table: str) -> dict:
+    a.by = _coerce("lesson", a.by)
+    if a.by is None:
+        raise FabError("--by is required")
+    if a.id == a.by:
+        raise FabError("a row cannot supersede itself")
+    for row_id in (a.id, a.by):
+        if conn.execute(_ROW_SQL[table], (row_id,)).fetchone() is None:
+            raise FabError(f"no {table} {row_id}")
+    fab_db.write(conn, table, "update", {"superseded_by": a.by}, a.id)
+    return {table: dict(conn.execute(_ROW_SQL[table], (a.id,)).fetchone())}
+
+
+def cmd_lesson_add(conn, a) -> dict:
+    return {"lesson": _add(conn, a, "lesson", LESSON_COLS, ("topic", "statement"))}
+
+
+def cmd_issue_add(conn, a) -> dict:
+    return {"issue": _add(conn, a, "issue", ISSUE_COLS, ("title", "symptom"),
+                          defaults={"opened_on": datetime.now().date().isoformat()})}
+
+
+def cmd_issue_update(conn, a) -> dict:
+    return {"issue": _update(conn, a, "issue", ISSUE_UPDATE_COLS)}
+
+
+def cmd_experiment_add(conn, a) -> dict:
+    return {"experiment": _add(conn, a, "experiment", EXPERIMENT_COLS, ("variable",), unverified=False,
+                               one_of=("issue", "design"))}
+
+
+def cmd_experiment_update(conn, a) -> dict:
+    return {"experiment": _update(conn, a, "experiment", EXPERIMENT_UPDATE_COLS)}
+
+
+def cmd_preset_add(conn, a) -> dict:
+    return {"preset": _add(conn, a, "preset", PRESET_COLS, ("name", "tab", "field", "value"))}
+
+
+def cmd_lesson_supersede(conn, a) -> dict:
+    return _supersede(conn, a, "lesson")
+
+
+def cmd_preset_supersede(conn, a) -> dict:
+    return _supersede(conn, a, "preset")
+
+
+def _like(text: str | None) -> str | None:
+    if text is None:
+        return None
+    return "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def _params(a) -> dict:
+    return {"printer": a.printer, "nozzle": _coerce("nozzle", a.nozzle), "filament": a.filament,
+            "plate": a.plate, "topic": a.topic, "design": a.design,
+            "superseded": 1 if a.include_superseded else 0, "pat": _like(a.text)}
+
+
+def _fetch(conn, a, *tables: str) -> dict:
+    params = _params(a)
+    return {t: [dict(r) for r in conn.execute(_RECALL_SQL[t], params)] for t in tables}
+
+
+def cmd_lesson_list(conn, a) -> dict:
+    return {"lessons": _fetch(conn, a, "lesson")["lesson"]}
+
+
+def cmd_preset_list(conn, a) -> dict:
+    return {"presets": _fetch(conn, a, "preset")["preset"]}
+
+
+def cmd_recall(conn, a) -> dict:
+    got = _fetch(conn, a, "lesson", "issue", "experiment", "preset")
+    dangling = []
+    cache: dict[tuple[str, str], bool | None] = {}
+    for table, columns in _DANGLING_COLUMNS.items():
+        for row in got[table]:
+            for column, kind in columns:
+                value = row[column]
+                if value in (None, ""):
+                    continue
+                if (kind, value) not in cache:
+                    cache[(kind, value)] = fab_db.resolve(kind, value)
+                if cache[(kind, value)] is False:
+                    dangling.append({"table": table, "id": row["id"], "column": column, "value": value})
+    return {"lessons": got["lesson"], "issues": got["issue"], "experiments": got["experiment"],
+            "presets": got["preset"], "dangling": dangling}
+
+
 # ------------------------------------------------------------------ parser and main
 
 def _opts(p, *names, flags=()):
@@ -342,6 +559,32 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--design", required=True)
     d.add_argument("--kind", default=None)
     d.set_defaults(fn=cmd_asset_list)
+
+    def add_cmd(group, name, fn, *, positional=(), opts=(), flags=()):
+        sp = group.add_parser(name)
+        for pos in positional:
+            sp.add_argument(pos, type=int)
+        _opts(sp, *opts, flags=flags)
+        sp.set_defaults(fn=fn)
+
+    scope = ("printer", "nozzle", "filament", "plate", "topic", "design")
+    lesson = top.add_parser("lesson").add_subparsers(dest="sub", required=True)
+    add_cmd(lesson, "add", cmd_lesson_add, opts=tuple(LESSON_COLS), flags=("unverified", "stdin_json"))
+    add_cmd(lesson, "supersede", cmd_lesson_supersede, positional=("id",), opts=("by",))
+    add_cmd(lesson, "list", cmd_lesson_list, opts=scope + ("text",), flags=("include_superseded",))
+    issue = top.add_parser("issue").add_subparsers(dest="sub", required=True)
+    add_cmd(issue, "add", cmd_issue_add, opts=tuple(ISSUE_COLS), flags=("unverified", "stdin_json"))
+    add_cmd(issue, "update", cmd_issue_update, positional=("id",), opts=tuple(ISSUE_UPDATE_COLS),
+            flags=("stdin_json",))
+    experiment = top.add_parser("experiment").add_subparsers(dest="sub", required=True)
+    add_cmd(experiment, "add", cmd_experiment_add, opts=tuple(EXPERIMENT_COLS), flags=("stdin_json",))
+    add_cmd(experiment, "update", cmd_experiment_update, positional=("id",),
+            opts=tuple(EXPERIMENT_UPDATE_COLS), flags=("stdin_json",))
+    preset = top.add_parser("preset").add_subparsers(dest="sub", required=True)
+    add_cmd(preset, "add", cmd_preset_add, opts=tuple(PRESET_COLS), flags=("unverified", "stdin_json"))
+    add_cmd(preset, "supersede", cmd_preset_supersede, positional=("id",), opts=("by",))
+    add_cmd(preset, "list", cmd_preset_list, opts=scope + ("text",), flags=("include_superseded",))
+    add_cmd(top, "recall", cmd_recall, opts=scope + ("text",), flags=("include_superseded",))
 
     job = top.add_parser("job").add_subparsers(dest="sub", required=True)
     d = job.add_parser("link")
