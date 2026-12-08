@@ -130,13 +130,18 @@ def add_asset(conn, design_id: str, kind: str, path: Path, *, view: str = "none"
             raise FabError("file not found")
         if resolved != root and not resolved.is_relative_to(root):
             folder = root / KIND_FOLDERS[kind] / design_id
+            fab_db.inside_workspace(folder)  # before mkdir, so a symlinked folder writes nothing outside
             folder.mkdir(parents=True, exist_ok=True)
             fab_db.inside_workspace(folder)  # after mkdir, so a symlinked folder is caught
             ext = resolved.suffix.lower()
             target, out = fab_db.next_free(folder, f"{design_id}-{kind}", ext if EXT_RE.match(ext) else "")
             created = target
-            with out, open(resolved, "rb") as fh:
-                shutil.copyfileobj(fh, out)
+            try:
+                with out, open(resolved, "rb") as fh:
+                    shutil.copyfileobj(fh, out)
+            except BaseException:
+                target.unlink(missing_ok=True)
+                raise
             resolved = target.resolve()
     else:
         resolved = fab_db.inside_workspace(given)
@@ -290,8 +295,13 @@ def _opts(p, *names, flags=()):
         p.add_argument("--" + name.replace("_", "-"), dest=name, action="store_true", default=None)
 
 
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str):  # bad input is exit 2 with a JSON error, not usage text
+        raise FabError(message)
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="fab")
+    p = _Parser(prog="fab")
     top = p.add_subparsers(dest="cmd", required=True)
 
     top.add_parser("init").set_defaults(fn=cmd_init)
@@ -358,7 +368,12 @@ def main(argv: list[str] | None = None) -> int:
             conn.rollback()
         print(json.dumps({"error": str(exc)}), file=sys.stderr)
         return 2
-    except (FabDbError, sqlite3.Error, OSError) as exc:
+    except OSError as exc:
+        if conn is not None:
+            conn.rollback()
+        print(json.dumps({"error": f"file error: {exc}"}), file=sys.stderr)
+        return 1
+    except (FabDbError, sqlite3.Error) as exc:
         if conn is not None:
             conn.rollback()
         print(json.dumps({"error": f"database error: {exc}"}), file=sys.stderr)

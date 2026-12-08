@@ -222,3 +222,43 @@ def test_db_error_exits_1(capsys, monkeypatch):
     monkeypatch.setattr(fab_db, "connect", boom)
     code, _, err = run(capsys, "design", "list")
     assert code == 1 and "database error" in err
+
+
+def test_copy_through_symlinked_folder_writes_nothing_outside(capsys, tmp_path):
+    add_design(capsys)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (tmp_path / "workspace" / "reference-images").symlink_to(outside, target_is_directory=True)
+    src = tmp_path / "s.jpg"
+    src.write_bytes(b"pic")
+    code, _, err = run(capsys, "asset", "add", "--design", DID, "--kind", "reference",
+                       "--path", str(src), "--copy")
+    assert code == 2, err
+    assert list(outside.iterdir()) == []
+    assert count("asset") == 0
+
+
+def test_argparse_errors_are_json_exit_2(capsys):
+    for argv in (("bogus",), ("export", "--table", "nope")):
+        code, out, err = run(capsys, *argv)
+        assert code == 2
+        assert "error" in json.loads(err)
+
+
+def test_failed_copy_removes_partial_file_and_reports_file_error(capsys, tmp_path, monkeypatch):
+    add_design(capsys)
+    src = tmp_path / "s.jpg"
+    src.write_bytes(b"pic")
+
+    def boom(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(fab.shutil, "copyfileobj", boom)
+    code, _, err = run(capsys, "asset", "add", "--design", DID, "--kind", "reference",
+                       "--path", str(src), "--copy")
+    assert code == 1
+    msg = json.loads(err)["error"]
+    assert "database" not in msg
+    folder = tmp_path / "workspace" / "reference-images" / DID
+    assert list(folder.iterdir()) == []
+    assert count("asset") == 0
