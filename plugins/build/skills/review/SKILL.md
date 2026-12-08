@@ -24,7 +24,7 @@ for a Normal change, so it finds what matters and stops there. Model map: `../im
 
 ## 1. Gather
 
-- Review package: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.py" package PLAN BASE HEAD` (the whole
+- Review package: `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.py" package PLAN BASE HEAD` (the whole
   branch range). Paths only, never pasted content.
 - Open items: every `open at PR` line in the ledger, collected into one file in the workspace.
 - Skill changes: list the `SKILL.md` files the diff adds or changes, and for each run core's checker:
