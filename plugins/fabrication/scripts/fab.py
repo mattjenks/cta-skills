@@ -22,6 +22,7 @@ from datetime import datetime
 from pathlib import Path
 
 import fab_db
+import fab_photos
 from fab_db import FabDbError, FabError
 
 PHOTOS_ID_RE = re.compile(
@@ -611,6 +612,157 @@ def cmd_closeout_close(conn, a) -> dict:
     return {"design": _design_row(conn, a.design_id)}
 
 
+# ------------------------------------------------------------------ Apple Photos
+
+def _check_photo_ids(ids) -> list[str]:
+    ids = list(ids or [])
+    if not ids:
+        raise FabError("--photo is required")
+    for photo_id in ids:
+        if not PHOTOS_ID_RE.match(photo_id):
+            raise FabError("photo id is not a Photos local identifier")
+    return list(dict.fromkeys(ids))
+
+
+def _registered_photo_ids(conn) -> set[str]:
+    return {r[0] for r in conn.execute("SELECT photos_id FROM asset WHERE photos_id IS NOT NULL")}
+
+
+def _stage_folder(kind: str, design_id: str) -> Path:
+    folder = fab_db.workspace().resolve() / KIND_FOLDERS[kind] / design_id
+    fab_db.inside_workspace(folder)  # before mkdir, so a symlinked folder writes nothing outside
+    folder.mkdir(parents=True, exist_ok=True)
+    fab_db.inside_workspace(folder)  # after mkdir, so a symlinked folder is caught
+    return folder
+
+
+def _export_and_register(conn, photos, design_id: str, kind: str, item) -> dict:
+    """Export one photo under a generated name and register it; raises FabError when the export is empty."""
+    folder = _stage_folder(kind, design_id)
+    staged = photos.export_one(item.id, folder)
+    if staged is None:
+        raise FabError("Photos exported zero or several files")
+    staged = Path(staged)
+    target = None
+    try:
+        if staged.is_symlink() or not staged.is_file():
+            raise FabError("Photos export is not a regular file")
+        target, out = fab_db.next_free(folder, f"{design_id}-{kind}", ".jpg")
+        with out, open(staged, "rb") as fh:
+            shutil.copyfileobj(fh, out)
+        asset_id = add_asset(conn, design_id, kind, target, source="photos", photos_id=item.id)
+    except BaseException:
+        if target is not None:
+            target.unlink(missing_ok=True)
+        raise
+    finally:
+        if staged.parent.parent == folder:
+            shutil.rmtree(staged.parent, ignore_errors=True)
+    row = conn.execute("SELECT path FROM asset WHERE id=?", (asset_id,)).fetchone()
+    return {"asset_id": asset_id, "path": row["path"], "photos_id": item.id}
+
+
+def _photo_row(item) -> dict:
+    return {"id": item.id, "filename": item.filename, "date": item.date.isoformat(timespec="seconds"),
+            "caption": item.caption}
+
+
+def cmd_ideas_scan(conn, a) -> dict:
+    items = fab_photos.get_photos().album_items(fab_db.albums()["ideas"])
+    seen = _registered_photo_ids(conn)
+    skipped = [{"id": i.id, "reason": "video"} for i in items if i.is_video]
+    fresh = [i for i in items if not i.is_video and i.id not in seen]
+    groups = [{"n": n, "title": g["title"], "items": [_photo_row(i) for i in g["items"]]}
+              for n, g in enumerate(fab_photos.group_ideas(fresh), 1)]
+    return {"groups": groups, "skipped": skipped}
+
+
+def cmd_ideas_import(conn, a) -> dict:
+    ids = _check_photo_ids(a.photo)
+    _need(a, "design", "kind")
+    _check_design_id(a.design)
+    photos = fab_photos.get_photos()
+    album = {i.id: i for i in photos.album_items(fab_db.albums()["ideas"])}
+    unknown = [i for i in ids if i not in album]
+    if unknown:
+        raise FabError("photo is not in the ideas album: " + unknown[0])
+    chosen = sorted((album[i] for i in ids), key=lambda i: (i.date, i.id))
+    exists = conn.execute("SELECT 1 FROM design WHERE design_id=?", (a.design,)).fetchone()
+    if exists is None:
+        title = next((i.caption.strip() for i in chosen if i.caption.strip()),
+                     a.design.split("-", 3)[3])
+        fab_db.write(conn, "design", "insert", {"design_id": a.design, "title": title, "kind": a.kind,
+                                                "status": "idea"})
+    written, skipped, failed = [], [], []
+    seen = _registered_photo_ids(conn)
+    for item in chosen:
+        if item.is_video:
+            skipped.append({"id": item.id, "reason": "video"})
+        elif item.id in seen:
+            skipped.append({"id": item.id, "reason": "already registered"})
+        else:
+            _try_export(conn, photos, a.design, "idea_photo", item, written, failed)
+    return {"design_id": a.design, "written": written, "skipped": skipped, "failed": failed}
+
+
+def _try_export(conn, photos, design_id, kind, item, written, failed) -> None:
+    try:
+        written.append(_export_and_register(conn, photos, design_id, kind, item))
+    except FabError as exc:
+        failed.append({"id": item.id, "error": str(exc)})
+
+
+def cmd_photos_selection(conn, a) -> dict:
+    _need(a, "design", "kind")
+    if a.kind not in ("final_photo", "prototype_photo"):
+        raise FabError("--kind must be final_photo or prototype_photo")
+    _design_row(conn, a.design)
+    photos = fab_photos.get_photos()
+    written, skipped, failed = [], [], []
+    registered = {r[0] for r in conn.execute(
+        "SELECT photos_id FROM asset WHERE design_id=? AND kind=? AND photos_id IS NOT NULL",
+        (a.design, a.kind))}
+    for item in photos.selection():
+        if item.is_video:
+            skipped.append({"id": item.id, "reason": "video"})
+        elif item.id in registered:
+            skipped.append({"id": item.id, "reason": "already registered"})
+        else:
+            registered.add(item.id)
+            _try_export(conn, photos, a.design, a.kind, item, written, failed)
+    return {"design_id": a.design, "written": written, "skipped": skipped, "failed": failed}
+
+
+def cmd_gallery_export(conn, a) -> dict:
+    design = _design_row(conn, a.design_id)
+    entries = _gallery_set(conn, design)
+    todo = [e for e in entries if not e["exported"]]
+    album = fab_db.albums()["gallery"]
+    if not todo:
+        return {"imported": 0, "already_exported": len(entries), "already_in_album": 0, "album": album}
+    photos = fab_photos.get_photos()
+    photos.ensure_album(album)
+    in_album = photos.album_ids(album)
+    photo_ids = {r["id"]: r["photos_id"] for r in conn.execute(
+        "SELECT id, photos_id FROM asset WHERE design_id=?", (a.design_id,))}
+    already = [e for e in todo if photo_ids.get(e["asset_id"]) in in_album]
+    send = [e for e in todo if e not in already]
+    if send:
+        files = [fab_db.inside_workspace(e["path"]) for e in send]
+        for f in files:
+            if not f.is_file():
+                raise FabError(f"asset file is missing: {f.name}")
+        ids = photos.import_to_album(album, files, [e["keywords"] for e in send],
+                                     [e["description"] for e in send])
+        if len(ids) != len(send):
+            raise FabDbError("Photos imported a different number of items than were sent")
+    stamp = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    for e in todo:
+        fab_db.write(conn, "asset", "update", {"gallery_at": stamp}, e["asset_id"])
+    return {"imported": len(send), "already_exported": len(entries) - len(todo),
+            "already_in_album": len(already), "album": album}
+
+
 # ------------------------------------------------------------------ parser and main
 
 def _opts(p, *names, flags=()):
@@ -703,6 +855,19 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("design_id")
     _opts(d, "one_shot", "hand_tools", "note", flags=("stdin_json",))
     d.set_defaults(fn=cmd_closeout_record)
+
+    ideas = top.add_parser("ideas").add_subparsers(dest="sub", required=True)
+    ideas.add_parser("scan").set_defaults(fn=cmd_ideas_scan)
+    d = ideas.add_parser("import")
+    _opts(d, "design", "kind")
+    d.add_argument("--photo", action="append", default=None)
+    d.set_defaults(fn=cmd_ideas_import)
+    d = top.add_parser("photos").add_subparsers(dest="sub", required=True).add_parser("selection")
+    _opts(d, "design", "kind")
+    d.set_defaults(fn=cmd_photos_selection)
+    d = top.add_parser("gallery").add_subparsers(dest="sub", required=True).add_parser("export")
+    d.add_argument("design_id")
+    d.set_defaults(fn=cmd_gallery_export)
 
     job = top.add_parser("job").add_subparsers(dest="sub", required=True)
     d = job.add_parser("link")
