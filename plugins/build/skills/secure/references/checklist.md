@@ -46,9 +46,9 @@ The code review in `/build:review` applies the same nine checks to the diff, gra
 
 ## Scanner notes
 
-- Required: `semgrep` and `gitleaks` (`brew install semgrep gitleaks`). A repo with manifests also needs the
-  auditors `scan.py` names: `pip-audit` (`uv tool install pip-audit`), `osv-scanner` (`brew install
-  osv-scanner`), `npm`. `secure.py` prints the command; the assistant never installs a tool unasked.
+- Required: `semgrep` and `gitleaks`. A repo with manifests also needs the auditors `scan.py` names:
+  `pip-audit`, `osv-scanner`, `npm`. `secure.py` and the commit gate print the install command for your
+  system; `/build:doctor` checks everything at once. The assistant never installs a tool unasked.
 - Semgrep's `p/default` ruleset is fetched from the registry on the first run, so that run needs network
   access (and may be slow). Offline, the scan fails closed: STOP and tell the owner; do not substitute
   another ruleset.

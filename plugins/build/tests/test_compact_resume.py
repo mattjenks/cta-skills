@@ -57,7 +57,7 @@ def active(repo, folder):
 
 def run_main(monkeypatch, capsys, cwd, stdin=None):
     payload = json.dumps({"cwd": str(cwd)}) if stdin is None else stdin
-    monkeypatch.setattr(sys, "stdin", io.StringIO(payload))
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(payload.encode("utf-8")), encoding="utf-8"))
     rc = compact_resume.main()
     return rc, capsys.readouterr().out
 
@@ -72,7 +72,7 @@ def test_next_task_line(active, folder, monkeypatch, capsys):
     assert rc == 0
     assert context_of(out) == (
         f"[cta build] Context was compacted during build demo. Resume /build:implement from "
-        f"{folder}/progress.md, next task 2: Second (status building). Read the ledger before acting.")
+        f"{folder / 'progress.md'}, next task 2: Second (status building). Read the ledger before acting.")
 
 
 def test_all_done_line(active, folder, monkeypatch, capsys):
@@ -81,7 +81,7 @@ def test_all_done_line(active, folder, monkeypatch, capsys):
     line = context_of(out)
     assert "continue /build:loop after implement" in line
     assert "security.json and pr-notes.md" in line
-    assert f"(ledger {folder}/progress.md)" in context_of(out)
+    assert f"(ledger {folder / 'progress.md'})" in context_of(out)
 
 
 def test_parses_task_title_header_shape(active, folder, monkeypatch, capsys):
@@ -295,3 +295,19 @@ def test_subprocess_emits_session_start_json(active, folder):
 
 def test_hook_file_is_executable():
     assert os.access(HOOK, os.X_OK)
+
+
+def test_hook_reads_utf8_payload_bytes_under_cp1252(tmp_path):
+    repo = make_repo(tmp_path / "rēpo ā")
+    kb = tmp_path / "kb" / "build"
+    kb.mkdir(parents=True)
+    write_pointer(repo, kb)
+    write_ledger(kb, "| 1 | First | todo | |\n")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    env = {**ENV, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}
+    payload = json.dumps({"cwd": str(repo)}, ensure_ascii=False).encode("utf-8")
+    result = subprocess.run([sys.executable, str(HOOK)], input=payload, capture_output=True,
+                            env=env, cwd=elsewhere, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert "next task 1: First" in json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]

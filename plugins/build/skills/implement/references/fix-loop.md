@@ -19,7 +19,7 @@ into the PR description's **Open findings** section, where the owner decides bef
 2. Record the pre-fix sha (current HEAD) in the ledger, then dispatch the fixer with `implementer-prompt.md`, passing the findings path in place of the brief and the
    instruction: write the failing test for each finding first, then fix, and report as before.
 3. The fixer commits on top (never rewriting history). Write the fix diff from the commit range, never a
-   working-tree `git diff` (it would be empty): `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.py" 
+   working-tree `git diff` (it would be empty): `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.py" 
    package PLAN <pre-fix-sha> HEAD`. Record the round and the new head in the ledger.
 4. Dispatch the re-reviewer with `re-review-prompt.md`, passing the findings path and the fix diff path that step 3 printed.
 5. APPROVED: go on to validate. CHANGES REQUESTED: round 2 with the findings still open; after round 2,

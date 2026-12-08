@@ -39,7 +39,7 @@ class WorkspaceError(Exception):
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
 def repo_root(start: Path) -> Path:
@@ -74,9 +74,9 @@ def workspace_dir(repo: Path, plan_file: Path) -> Path:
     def owns(d: Path) -> bool:
         marker = d / "plan-path"
         if marker.exists():
-            return marker.read_text().strip() == plan_id
+            return marker.read_text(encoding="utf-8").strip() == plan_id
         d.mkdir(parents=True, exist_ok=True)
-        marker.write_text(plan_id + "\n")
+        marker.write_text(plan_id + "\n", encoding="utf-8")
         return True
 
     d = base / slug
@@ -91,7 +91,7 @@ def workspace_dir(repo: Path, plan_file: Path) -> Path:
 
     gitignore = base / ".gitignore"
     if not gitignore.exists():  # create-only: a repo may version its own
-        gitignore.write_text("*\n")
+        gitignore.write_text("*\n", encoding="utf-8")
     return d
 
 
@@ -151,7 +151,7 @@ def task_brief(plan_file: Path, task: str, out_dir: Path) -> Path:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"task-{task}-brief.md"
-    out.write_text("\n".join(captured) + "\n")
+    out.write_text("\n".join(captured) + "\n", encoding="utf-8")
     return out
 
 
@@ -186,7 +186,7 @@ def review_package(repo: Path, base: str, head: str, out_dir: Path) -> Path:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"review-{short(base)}..{short(head)}.diff"
-    out.write_text(text)
+    out.write_text(text, encoding="utf-8")
     return out
 
 

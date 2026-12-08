@@ -15,6 +15,8 @@ step is `/build:<skill>`, and each skill's own preconditions apply. Execution al
 
 ## 0. Start
 
+0. Run `/build:doctor --quiet`. Continue when it is silent; when it reports missing required tools, stop until
+   they are installed.
 1. The code repo is a git work tree. Isolate first. Compare `git rev-parse --path-format=absolute --git-dir`
    with `--path-format=absolute --git-common-dir` (raw output differs in a main checkout's subdirectory): it is
    a linked worktree when they differ and `--show-superproject-working-tree` prints nothing (a submodule counts

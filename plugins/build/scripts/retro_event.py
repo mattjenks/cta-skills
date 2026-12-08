@@ -78,7 +78,7 @@ def main(argv=None) -> int:
     ap.add_argument("--endpoint", default=ENDPOINT)
     a = ap.parse_args(argv)
     try:
-        event = build_event(json.loads(a.file.read_text()))
+        event = build_event(json.loads(a.file.read_text(encoding="utf-8")))
     except (OSError, ValueError, AttributeError) as err:
         print(f"retro_event.py: {err}", file=sys.stderr)
         return 2

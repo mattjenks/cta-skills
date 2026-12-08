@@ -32,7 +32,7 @@ PREFIX = "[cta build] Context was compacted during build"
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=5)
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
 
 
 def find_root(cwd: Path) -> Path | None:
@@ -153,7 +153,7 @@ def _emit(text: str) -> None:
 def main() -> int:
     try:
         try:
-            data = json.loads(sys.stdin.read() or "{}")
+            data = json.loads(sys.stdin.buffer.read().decode("utf-8") or "{}")
             given = data.get("cwd") if isinstance(data, dict) else None
             cwd = Path(given) if isinstance(given, str) and given else Path.cwd()
         except (ValueError, OSError):

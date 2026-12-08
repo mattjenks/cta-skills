@@ -29,7 +29,7 @@ prompts pass file paths, never pasted content. Model map: `references/models.md`
 
 ## 1. Workspace and ledger
 
-- Workspace: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.py" workspace PLAN` (PLAN is `<topic>-plan.md`, or the
+- Workspace: `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.py" workspace PLAN` (PLAN is `<topic>-plan.md`, or the
   design file for a Small change). Briefs and review packages are written there, outside git status.
 - Ledger: `<build.folder>/progress.md` (the build's `folder` from the pointer, in the knowledge-base
   worktree). The controller writes this exact table
@@ -60,7 +60,7 @@ Repeat for each task in order, never in parallel.
    compacted session at the ledger.
 2. **Branch.** Before the builder commits anything, run `git branch --show-current` in the code repo. If it is
    the default branch, stop and tell the owner; never build there.
-3. **Brief.** `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.py" brief PLAN TASK` writes the task brief;
+3. **Brief.** `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.py" brief PLAN TASK` writes the task brief;
    for a Small change write the brief by hand from the design (`brief` needs `### Task N:` headings, which a
    design file lacks; `workspace` and `package` accept the design file as PLAN). Record `base` = current HEAD in the ledger before the builder runs.
 4. **Build.** Dispatch a builder subagent on the model the map in `references/models.md` names (haiku when
@@ -71,7 +71,7 @@ Repeat for each task in order, never in parallel.
    `NEEDS_CONTEXT` or `BLOCKED`. Right after its commit, record the ledger `head` (that commit's sha). Answer `NEEDS_CONTEXT` from the design; escalate `BLOCKED` to the owner.
 5. **Review.** Small change: no per-task review; go to validate. The one code review happens in
    `/build:review`. Normal change: once the builder has committed,
-   `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.py" package PLAN BASE HEAD` writes the review package
+   `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.py" package PLAN BASE HEAD` writes the review package
    (diff, brief, Review Focus). Dispatch a reviewer subagent on sonnet (map: `references/models.md`) with
    `references/reviewer-prompt.md`: a spec check only, not spec and quality, which the code review covers.
 6. **Fix loop.** Critical or Important findings go through `references/fix-loop.md`: at most 2 rounds,

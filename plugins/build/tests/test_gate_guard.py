@@ -191,3 +191,80 @@ def test_gating_error_on_a_trigger_fails_closed(gated, monkeypatch):
     monkeypatch.setattr(gate_guard, "_gated_dirs", boom)
     assert bash("git commit --no-verify -m x", gated)
     assert bash("git commit -m x", gated) is None
+
+
+# ---- PowerShell ----------------------------------------------------------------------
+
+def ps(command, cwd):
+    return check("PowerShell", {"command": command}, str(cwd))
+
+
+PS_REFUSED = [
+    "git commit --no-verify -m x", "git commit -n -m x", "git config core.hooksPath x",
+    "$env:GIT_CONFIG_GLOBAL='x'; git commit -m x", "$env:git_config_global='x'; git commit -m x",
+    "git.exe commit -n -m x", "& Git commit -n -m x",
+    "Remove-Item .git\\hooks\\pre-commit", "Set-Content .git\\config ''",
+    "del .cta\\active-build", "Remove-Item .cta\\active` -build",
+]
+
+
+@pytest.mark.parametrize("command", PS_REFUSED)
+def test_powershell_refused(command, gated, plain):
+    assert ps(command, gated), command
+    assert ps(command, plain) is None, command
+
+
+@pytest.mark.parametrize("command", [
+    "REMOVE-ITEM .GIT\\Hooks\\pre-commit", 'del "C:\\x\\hooks\\git\\pre-commit"',
+])
+def test_powershell_mixed_case_and_slashes_refused(command, gated, plain):
+    assert ps(command, gated), command
+    assert ps(command, plain) is None, command
+
+
+@pytest.mark.parametrize("command", ["git commit -m x", "Get-Content README.md", "git status"])
+def test_powershell_allowed(command, gated):
+    assert ps(command, gated) is None, command
+
+
+@pytest.mark.parametrize("command", ["Set-Location {g}; git commit -n -m x",
+                                     "sl {g}; git commit -n -m x",
+                                     "PUSH-LOCATION {g}; git commit -n -m x"])
+def test_powershell_set_location_candidate(command, gated, tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    assert ps(command.format(g=gated), elsewhere)
+    assert ps("git commit -n -m x", elsewhere) is None
+
+
+@pytest.mark.parametrize("command", [
+    "grep -n \"copy\" plugins/build/hooks/git/_gate.py", "echo move del sc ni > notes.txt",
+])
+def test_bash_unchanged_by_powershell_aliases(command, gated):
+    assert bash(command, gated) is None, command
+
+
+def test_bash_git_exe_short_n_refused(gated, plain):
+    assert bash("git.exe commit -n -m x", gated)
+    assert bash("git.exe commit -n -m x", plain) is None
+
+
+def test_hooks_json_matcher():
+    hooks = json.loads((HOOK.parent / "hooks.json").read_text(encoding="utf-8"))
+    assert hooks["hooks"]["PreToolUse"][0]["matcher"] == "Bash|PowerShell|Write|Edit|MultiEdit"
+    assert hooks["hooks"]["SessionStart"][0]["matcher"] == "compact"
+
+
+def test_powershell_payload_key_is_command(gated):
+    # Claude Code hooks reference: the PowerShell tool_input carries the string in `command`.
+    assert check("PowerShell", {"command": "git commit -n -m x"}, str(gated))
+    assert check("PowerShell", {"script": "git commit -n -m x"}, str(gated)) is None
+
+
+def test_shelltext_powershell_variants():
+    import shelltext
+
+    assert shelltext.slash_variant("a\\b") == "a/b"
+    out = shelltext.powershell_variants("Remove-Item .cta\\active` -build")
+    assert any("active-build" in v for v in out) and len(out) == len(set(out))
+    assert any(".cta/active-build" in v for v in out)

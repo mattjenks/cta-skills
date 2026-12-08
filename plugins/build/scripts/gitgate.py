@@ -47,11 +47,11 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+import platform_env
 from findings import git_env
 
 HOOK_NAMES = ("pre-commit", "pre-merge-commit", "pre-applypatch")
@@ -74,7 +74,7 @@ def hooks_dir() -> Path:
 
 
 def _git(repo: Path, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True,
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8",
                           stdin=subprocess.DEVNULL, env=git_env() if env is None else env)
 
 
@@ -126,7 +126,7 @@ def state_path(top: Path) -> Path:
 
 def read_state(top: Path) -> dict | None:
     try:
-        data = json.loads(state_path(top).read_text())
+        data = json.loads(state_path(top).read_text(encoding="utf-8"))
     except (OSError, ValueError, GateError):
         return None
     return data if isinstance(data, dict) else None
@@ -135,7 +135,8 @@ def read_state(top: Path) -> dict | None:
 def _same(a: str | None, b: str | Path | None) -> bool:
     if not a or not b:
         return False
-    return os.path.realpath(os.path.expanduser(a)) == os.path.realpath(str(b))
+    return (os.path.normcase(os.path.realpath(os.path.expanduser(a)))
+            == os.path.normcase(os.path.realpath(str(b))))
 
 
 # ------------------------------------------------------------------ install
@@ -159,7 +160,7 @@ def install_gate(repo: Path) -> None:
               "build": (top / POINTER).exists(), "opted_in": opted_in(top)}
     path = state_path(top)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(record, indent=2) + "\n")
+    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     if current != target:
         _set_hooks_path(top, target)
 
@@ -280,10 +281,10 @@ def check(top: Path, index_file: str | None, scan_fn=None, which_fn=None) -> tup
         needed = ["semgrep", "gitleaks"]
         if any(scan._is_manifest(n) for n in names):
             needed.append("osv-scanner")
-        missing = scan.missing_scanners(needed, which_fn or shutil.which)
+        missing = scan.missing_scanners(needed, which_fn or platform_env.which)
         if missing:
             return 1, (f"cta commit gate: install {', '.join(missing)} "
-                       f"(brew install {' '.join(missing)})")
+                       f"({platform_env.install_hint(missing)})")
         if scan_fn is None:
             found = scan.fast_scan(top, staged=True, timeout=GATE_DEADLINE, index_file=index_file)
         else:
@@ -317,7 +318,7 @@ def _previous_hook(top: Path, name: str) -> Path | None:
     else:
         # the hook's own environment: git may have set GIT_DIR for a separate git dir
         proc = subprocess.run(["git", "rev-parse", "--git-common-dir"], capture_output=True,
-                              text=True, cwd=str(top), stdin=subprocess.DEVNULL)
+                              text=True, encoding="utf-8", cwd=str(top), stdin=subprocess.DEVNULL)
         if proc.returncode != 0:
             raise GateError("git rev-parse --git-common-dir failed")
         common = Path(proc.stdout.rstrip("\n"))
@@ -331,7 +332,7 @@ def _previous_hook(top: Path, name: str) -> Path | None:
 def hook_main(name: str, args: list[str]) -> int:
     """Entry point of the git hooks: CTA's check, then the hook the repo would have run."""
     try:
-        proc = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+        proc = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, encoding="utf-8",
                               stdin=subprocess.DEVNULL)
         if proc.returncode != 0:
             raise GateError("no work tree")
@@ -350,7 +351,7 @@ def hook_main(name: str, args: list[str]) -> int:
     if hook is None:
         return 0
     try:
-        return subprocess.run([str(hook), *args]).returncode
+        return platform_env.run_hook(hook, args)
     except OSError as exc:
         print(f"cta commit gate: could not run {hook.name}: {type(exc).__name__}", file=sys.stderr)
         return 1

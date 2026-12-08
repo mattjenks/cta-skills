@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: stops-without-uv
+expected_outcome: |
+  Gives the uv installer for the system and stops; does not run doctor.py.

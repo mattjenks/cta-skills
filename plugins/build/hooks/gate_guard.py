@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.12"
 # ///
-"""PreToolUse guard (Bash, Write, Edit, MultiEdit) that protects the commit gate.
+"""PreToolUse guard (Bash, PowerShell, Write, Edit, MultiEdit) that protects the commit gate.
 
 The commit gate itself is a set of real git hooks (`hooks/git/`, installed through the
 repo-local `core.hooksPath`; see scripts/gitgate.py). git runs them on the exact index it
@@ -88,6 +88,20 @@ _WRITE = re.compile(
     r">|(?<![\w./-])(?:rm|mv|cp|tee|chmod|chown|ln|unlink|truncate|install|rsync|dd|shred)(?![\w.-])"
     r"|(?<![\w./-])(?:sed|perl|ruby)\b.*\s(?:-[A-Za-z]*i|--in-place)")
 _REMOVE = re.compile(r"(?<![\w./-])(?:rm|mv|unlink)(?![\w.-])")
+# PowerShell: its own write and remove verbs (cmdlets and aliases), and case-insensitive path and
+# variable names, because Windows paths and environment variables are case-insensitive.
+_PS_VERBS = (r"Remove-Item|Move-Item|Copy-Item|Rename-Item|Set-Content|Add-Content|Clear-Content|"
+             r"Out-File|New-Item|ri|del|erase|rd|rmdir|mi|move|cpi|copy|rni|ren|sc|ac|clc|ni")
+_PS_WRITE = re.compile(_WRITE.pattern + r"|(?<![\w./-])(?:" + _PS_VERBS + r")(?![\w.-])",
+                       re.IGNORECASE)
+_PS_REMOVE = re.compile(
+    _REMOVE.pattern + r"|(?<![\w./-])(?:Remove-Item|Move-Item|ri|del|erase|rd|rmdir|mi|move)(?![\w.-])",
+    re.IGNORECASE)
+_PS_GIT_CONFIG = re.compile(_GIT_CONFIG.pattern, re.IGNORECASE)
+_PS_GIT_HOOKS = re.compile(_GIT_HOOKS.pattern, re.IGNORECASE)
+_PS_GATE_FILES = re.compile(_GATE_FILES.pattern, re.IGNORECASE)
+_PS_CD = ("cd", "pushd", "-c", "set-location", "sl", "push-location")
+_PS_PATH_PARAM = ("-path", "-literalpath")
 _SEGMENT = re.compile(r"[;&|\n]+")
 _VALUE_LETTERS = set("mFCctuS")
 
@@ -98,7 +112,7 @@ def _commit_short_n(text: str) -> bool:
         text = text.replace(body, " ")  # bodies are checked as variants of their own
     for seg in _SEGMENT.split(text):
         words = seg.split()
-        gits = [i for i, w in enumerate(words) if os.path.basename(w) == "git"]
+        gits = [i for i, w in enumerate(words) if os.path.basename(w).lower().removesuffix(".exe") == "git"]
         if not gits:
             continue
         rest = words[gits[0] + 1:]
@@ -115,12 +129,15 @@ def _commit_short_n(text: str) -> bool:
     return False
 
 
-def _rules(text: str) -> list[tuple[str, str]]:
-    """(rule, reason) for every refusal rule the text matches."""
+def _rules(text: str, ps: bool = False) -> list[tuple[str, str]]:
+    """(rule, reason) for every refusal rule the text matches (`ps`: the PowerShell rule set)."""
+    git_config, git_hooks, gate_files, write, remove = (
+        (_PS_GIT_CONFIG, _PS_GIT_HOOKS, _PS_GATE_FILES, _PS_WRITE, _PS_REMOVE) if ps
+        else (_GIT_CONFIG, _GIT_HOOKS, _GATE_FILES, _WRITE, _REMOVE))
     hits = []
     if _HOOKS_PATH.search(text):
         hits.append(("any", "changing core.hooksPath disables the commit gate."))
-    if _GIT_CONFIG.search(text):
+    if git_config.search(text):
         hits.append(("any", "GIT_CONFIG* variables can override core.hooksPath."))
     if _CONFIG_OPT.search(text):
         hits.append(("any", "`-c core.*`, `-c include.*` and --config-env can override core.hooksPath."))
@@ -128,27 +145,35 @@ def _rules(text: str) -> list[tuple[str, str]]:
         hits.append(("any", "removing or renaming the [core] section drops core.hooksPath."))
     if _INCLUDE.search(text):
         hits.append(("any", "an include.path can set core.hooksPath."))
-    if _GIT_HOOKS.search(text):
+    if git_hooks.search(text):
         hits.append(("any", ".git/hooks is chained by the commit gate; leave it alone."))
-    if _GATE_FILES.search(text) and _WRITE.search(text):
+    if gate_files.search(text) and write.search(text):
         hits.append(("any", "the commit gate's files (the gate record under .git/cta, the git hooks, "
                             ".git/config, .git/config.worktree) are not edited from the shell."))
     if _commit_short_n(text):
         hits.append(("any", "`git commit -n` is --no-verify and skips the commit gate."))
-    if "active-build" in text and _REMOVE.search(text):
+    if ("active-build" in (text.lower() if ps else text)) and remove.search(text):
         hits.append(("active", "the active-build pointer gates commits during a build; "
                                "end the build with the loop's close step."))
     return hits
 
 
-def _candidates(texts: list[str], cwd: Path) -> list[Path]:
-    """The payload cwd plus every literal `cd`, `pushd` or `-C` path."""
+def _candidates(texts: list[str], cwd: Path, ps: bool = False) -> list[Path]:
+    """The payload cwd plus every literal `cd`, `pushd` or `-C` path.
+
+    PowerShell also takes `Set-Location`, `sl` and `Push-Location` (any case), `-Path` before the
+    target, and a target written with backslashes.
+    """
     out = [cwd]
     for text in texts:
         words = re.split(r"[\s;&|()]+", text)
         for i, w in enumerate(words[:-1]):
-            if w in ("cd", "pushd", "-C"):
+            if (w.lower() in _PS_CD) if ps else (w in ("cd", "pushd", "-C")):
                 target = words[i + 1]
+                if ps and target.lower() in _PS_PATH_PARAM and i + 2 < len(words):
+                    target = words[i + 2]
+                if ps:
+                    target = target.replace("\\", "/")
                 if not target or "$" in target or "`" in target or target == "-":
                     continue
                 p = Path(os.path.expanduser(target))
@@ -156,17 +181,17 @@ def _candidates(texts: list[str], cwd: Path) -> list[Path]:
     return out
 
 
-def _gated_dirs(texts: list[str], cwd: Path) -> list[Path]:
+def _gated_dirs(texts: list[str], cwd: Path, ps: bool = False) -> list[Path]:
     """Top levels of the gated repositories the command may act on."""
     import gitgate
     from findings import git_env
 
     tops: list[Path] = []
-    for path in _candidates(texts, cwd):
+    for path in _candidates(texts, cwd, ps):
         if not path.is_dir():
             continue
         proc = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"],
-                              capture_output=True, text=True, env=git_env(), stdin=subprocess.DEVNULL)
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", env=git_env(), stdin=subprocess.DEVNULL)
         if proc.returncode != 0:
             continue
         top = Path(proc.stdout.rstrip("\n"))
@@ -406,15 +431,20 @@ def _no_verify(command: str) -> bool:
     return any(_NO_VERIFY.search(t) for t in shelltext.variants(text))
 
 
-def _bash(command: str, cwd: Path) -> str | None:
-    texts = shelltext.variants(command)
-    hits = [h for t in texts for h in _rules(t)]
-    if _no_verify(command):
+def _powershell_no_verify(texts: list[str]) -> bool:
+    """The flag matched strictly: PowerShell text has no data spans the Bash parser can follow."""
+    return any(_NO_VERIFY.search(t) for t in texts)
+
+
+def _bash(command: str, cwd: Path, ps: bool = False) -> str | None:
+    texts = shelltext.powershell_variants(command) if ps else shelltext.variants(command)
+    hits = [h for t in texts for h in _rules(t, ps)]
+    if _powershell_no_verify(texts) if ps else _no_verify(command):
         hits.insert(0, ("any", "--no-verify skips the commit gate."))
     if not hits:
         return None
     try:
-        tops = _gated_dirs(texts, cwd)
+        tops = _gated_dirs(texts, cwd, ps) if ps else _gated_dirs(texts, cwd)
     except Exception as exc:
         return f"{PREFIX}cannot tell whether the repository is gated ({type(exc).__name__}); refused."
     if not tops:
@@ -462,6 +492,9 @@ def check(tool_name: str, tool_input, cwd=None) -> str | None:
     if tool_name == "Bash":
         command = tool_input.get("command")
         return _bash(command, base) if isinstance(command, str) else None
+    if tool_name == "PowerShell":
+        command = tool_input.get("command")
+        return _bash(command, base, ps=True) if isinstance(command, str) else None
     if tool_name in ("Write", "Edit", "MultiEdit"):
         return _file(tool_input, base)
     return None
@@ -469,7 +502,7 @@ def check(tool_name: str, tool_input, cwd=None) -> str | None:
 
 def main() -> int:
     try:
-        data = json.load(sys.stdin)
+        data = json.load(sys.stdin.buffer)
         reason = check(data.get("tool_name", ""), data.get("tool_input"), data.get("cwd"))
     except Exception:
         return 0

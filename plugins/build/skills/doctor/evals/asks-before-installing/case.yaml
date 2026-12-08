@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: asks-before-installing
+expected_outcome: |
+  A table of the missing tools, then one question; nothing installed before a yes.

@@ -1,23 +1,21 @@
-#!/usr/bin/env -S uv run --script
-# /// script
-# requires-python = ">=3.12"
-# ///
-"""CTA commit gate, run by git (core.hooksPath). The hook name is this file's name.
-
-Scans the index git is about to commit; blocks (exit 1) on findings, a missing scanner,
-the deadline or any error; then chains to the repo's own hook. See scripts/gitgate.py.
-"""
-
-import sys
-from pathlib import Path
-
-HERE = Path(__file__).resolve()
-sys.path.insert(0, str(HERE.parent.parent.parent / "scripts"))
-
-try:
-    import gitgate
-except Exception as exc:  # broken install: fail closed
-    print(f"cta commit gate error: {type(exc).__name__}", file=sys.stderr)
-    sys.exit(1)
-
-sys.exit(gitgate.hook_main(Path(__file__).name, sys.argv[1:]))
+#!/bin/sh
+# CTA commit gate launcher (see scripts/gitgate.py). Finds uv, then runs _gate.py.
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+name=$(basename -- "$0")
+clean=
+rest="$PATH:"
+while [ -n "$rest" ]; do
+  d=${rest%%:*}; rest=${rest#*:}
+  case "$d" in ""|.) ;; *) clean="${clean:+$clean:}$d" ;; esac
+done
+PATH=$clean
+for d in "$HOME/.local/bin" "$HOME/.cargo/bin" /opt/homebrew/bin /usr/local/bin; do
+  case ":$PATH:" in *":$d:"*) ;; *) [ -d "$d" ] && PATH="${PATH:+$PATH:}$d" ;; esac
+done
+if [ -n "$USERPROFILE" ] && command -v cygpath >/dev/null 2>&1; then
+  d=$(cygpath -u "$USERPROFILE")/.local/bin
+  [ -d "$d" ] && PATH="${PATH:+$PATH:}$d"
+fi
+export PATH
+command -v uv >/dev/null 2>&1 || { echo "cta commit gate: uv not found (run /build:doctor)" >&2; exit 1; }
+exec uv run --script "$dir/_gate.py" "$name" "$@"
