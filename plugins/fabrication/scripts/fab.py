@@ -27,6 +27,7 @@ from urllib.parse import unquote
 
 import fab_blender
 import fab_db
+import fab_mesh
 import fab_photos
 from fab_db import FabDbError, FabError
 
@@ -472,6 +473,113 @@ def cmd_blender(conn, a) -> dict:
     return {"op": op, "design_id": a.design, "ok": True,
             "outputs": {k: v.relative_to(root).as_posix() for k, v in outputs.items()},
             "metrics": metrics}
+
+
+# ------------------------------------------------------------------ validate
+
+VALIDATE_OPTS = ("path", "target_mm", "recess_diameter", "recess_depth", "recess_x", "recess_y",
+                 "margin", "cover", "min_wall")
+VALIDATE_CHECKS = ("watertight", "manifold", "dimensions", "plate_contact", "overhangs",
+                   "magnet_recess", "min_wall", "fragile_features", "collisions", "fit")
+NOT_AUTOMATIC = {"verdict": "not_checked", "reason": "not checked automatically"}
+
+
+def _is_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _analyze_metrics(design_id: str, sha: str) -> tuple[dict, str] | None:
+    """Metrics and relative path of the newest analyze report whose input_sha256 is `sha`."""
+    root = fab_db.workspace().resolve()
+    folder = root / KIND_FOLDERS["report"] / design_id
+    try:
+        fab_db.inside_workspace(folder)
+        found = [p for p in folder.glob("*-analyze-*.json") if p.is_file() and not p.is_symlink()]
+        found.sort(key=lambda p: (p.stat().st_mtime_ns, p.name), reverse=True)
+    except (OSError, FabError):
+        return None
+    for path in found:
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if (isinstance(data, dict) and data.get("input_sha256") == sha
+                and isinstance(data.get("metrics"), dict)):
+            return data["metrics"], path.relative_to(root).as_posix()
+    return None
+
+
+def cmd_validate(conn, a) -> dict:
+    """Check one STL with the standard-library checks. Reads files only; writes no file and no row."""
+    _need(a, "design", "path")
+    _check_design_id(a.design)
+    _design_row(conn, a.design)
+    if "\x00" in a.path:
+        raise FabError("--path is not a valid path")
+    path = fab_db.inside_workspace(a.path)
+    if path.suffix.lower() != ".stl":
+        raise FabError("--path must be an .stl file")
+    if not path.is_file():
+        raise FabError("--path is not an existing file")
+    root = fab_db.workspace().resolve()
+    target = None
+    if a.target_mm is not None:
+        parts = str(a.target_mm).split(",")
+        if len(parts) != 3:
+            raise FabError("--target-mm needs 3 comma-separated numbers")
+        target = tuple(_num("target_mm", p.strip(), 0, 1000, lo_open=True) for p in parts)
+    min_wall = _num("min_wall", a.min_wall if a.min_wall is not None else 0.8, 0.2, 5)
+    recess = None
+    if a.recess_diameter is not None or a.recess_depth is not None:
+        if a.recess_diameter is None or a.recess_depth is None:
+            raise FabError("--recess-diameter and --recess-depth go together")
+        if (a.recess_x is None) != (a.recess_y is None):
+            raise FabError("--recess-x and --recess-y go together")
+        recess = {"diameter": _num("recess_diameter", a.recess_diameter, 1, 50),
+                  "depth": _num("recess_depth", a.recess_depth, 0.2, 20),
+                  "margin": _num("margin", a.margin if a.margin is not None else 1.2, 0.4, 10),
+                  "cover": _num("cover", a.cover if a.cover is not None else 1.0, 0.4, 10)}
+        if a.recess_x is not None:
+            recess["x"] = _num("recess_x", a.recess_x, -1000, 1000)
+            recess["y"] = _num("recess_y", a.recess_y, -1000, 1000)
+    elif any(getattr(a, n) is not None for n in ("recess_x", "recess_y", "margin", "cover")):
+        raise FabError("--recess-x, --recess-y, --margin and --cover need --recess-diameter")
+    mesh = fab_mesh.read_stl(path)
+    sha = _sha256(path)
+    checks = {
+        "watertight": fab_mesh.check_watertight(mesh),
+        "manifold": fab_mesh.check_manifold(mesh),
+        "dimensions": fab_mesh.check_dimensions(mesh, target),
+        "plate_contact": fab_mesh.check_plate_contact(mesh),
+        "overhangs": fab_mesh.check_overhangs(mesh),
+    }
+    if recess is None:
+        checks["magnet_recess"] = {"verdict": "not_checked", "reason": "no --recess-diameter given"}
+    else:
+        if "x" not in recess:
+            recess["x"], recess["y"] = fab_mesh.footprint_centroid(mesh)
+        checks["magnet_recess"] = fab_mesh.check_recess(mesh, **recess)
+    missing = {"verdict": "not_checked",
+               "reason": "no analyze report for this file; run blender analyze"}
+    checks["min_wall"] = checks["fragile_features"] = missing
+    report = _analyze_metrics(a.design, sha)
+    if report is not None:
+        metrics, rel = report
+        wall = metrics.get("min_wall_mm")
+        if _is_number(wall):
+            checks["min_wall"] = {"verdict": "pass" if wall >= min_wall else "fail",
+                                  "min_wall_mm": wall, "required_mm": min_wall, "report": rel}
+        parts, thin = metrics.get("fragile_parts"), metrics.get("thin_share")
+        if _is_number(parts) and _is_number(thin):
+            checks["fragile_features"] = {"verdict": "pass" if parts == 0 and thin <= 0.05 else "fail",
+                                          "fragile_parts": parts, "thin_share": thin, "report": rel}
+    checks["collisions"] = dict(NOT_AUTOMATIC)
+    checks["fit"] = dict(NOT_AUTOMATIC)
+    ordered = {name: checks[name] for name in VALIDATE_CHECKS}
+    return {"design_id": a.design, "path": path.relative_to(root).as_posix(), "sha256": sha,
+            "verdict": "fail" if any(c["verdict"] == "fail" for c in ordered.values()) else "pass",
+            "checks": ordered,
+            "not_checked": [n for n, c in ordered.items() if c["verdict"] == "not_checked"]}
 
 
 # ------------------------------------------------------------------ designs
@@ -1110,6 +1218,10 @@ def build_parser() -> argparse.ArgumentParser:
         d = blender.add_parser(op)
         _opts(d, "design", *BLEND_OPTS)
         d.set_defaults(fn=cmd_blender)
+
+    d = top.add_parser("validate")
+    _opts(d, "design", *VALIDATE_OPTS)
+    d.set_defaults(fn=cmd_validate)
 
     def add_cmd(group, name, fn, *, positional=(), opts=(), flags=()):
         sp = group.add_parser(name)

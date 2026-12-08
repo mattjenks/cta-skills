@@ -23,6 +23,7 @@ PROCESS_EVALS: dict[str, list[str]] = {  # each skill task adds its entry
                   "records-against-printer-nozzle-preset"],
     "fit": ["asks-for-measured-hardware", "coupon-before-full-print",
             "lesson-names-orientation-and-hardware"],
+    "validate": ["reports-not-checked", "stl-from-elsewhere"],
 }
 PRINT_KINDS = ["lithophane", "relief", "functional", "lightbox", "toy", "fidget", "decoration",
                "remix"]
@@ -34,6 +35,10 @@ PROCESS_PHRASES = ("fabrication:capture", "fabrication:recall", "workspace", "as
 READ_ONLY = re.compile(
     r"^uv run --script \"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/fab\.py\" "
     r"(recall|design show|design list|lesson list|preset list|asset list|workspace)\b")
+FILE_COMMANDS = re.compile(
+    r"^uv run --script \"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/fab\.py\" "
+    r"(blender (repair|size|base|recess|analyze|preview|export|coupon)|validate)\b")
+FILE_SKILLS = {"refine", "validate", "fit"}
 PROCESS = list(PROCESS_EVALS)
 
 
@@ -69,8 +74,16 @@ def test_process_skill_runs_only_read_commands(skill):
         assert ln.startswith(f"uv run --script {SCRIPT} "), ln
         assert '"' not in ln.replace(SCRIPT, ""), f"double quote in argument: {ln}"
         assert "'\\''" not in ln and "<<" not in ln, ln
-        assert READ_ONLY.match(ln), f"not a read-only command: {ln}"
+        assert READ_ONLY.match(ln) or (skill in FILE_SKILLS and FILE_COMMANDS.match(ln)), \
+            f"not an allowed command: {ln}"
     assert "references/commands.md" in (SKILLS / skill / "SKILL.md").read_text()
+
+
+@pytest.mark.parametrize("skill", ["concept", "prep", "remix", "slice-review", "troubleshoot",
+                                   "calibrate"])
+def test_other_skills_never_run_file_commands(skill):
+    for ln in text(skill).splitlines():
+        assert not FILE_COMMANDS.match(ln), f"{skill}: {ln}"
 
 
 @pytest.mark.parametrize("skill", PROCESS)
@@ -175,7 +188,16 @@ def test_fit_rules():
 
 def test_all_seven_process_skills_exist_and_are_in_the_readme():
     names = {"concept", "prep", "remix", "slice-review", "troubleshoot", "calibrate", "fit"}
-    assert set(PROCESS_EVALS) == names
+    assert names <= set(PROCESS_EVALS)
     readme = (SKILLS.parent / "README.md").read_text()
     for name in names:
         assert f"| `{name}` |" in readme, name
+
+
+def test_validate_rules():
+    body = norm(text("validate"))
+    for phrase in ("not checked automatically:", "collisions", "blender analyze", "--target-mm",
+                   "paths on a command line", "^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$",
+                   "never passed under its original name", "references/checks.md", "assumed",
+                   "stem 'validation'"):
+        assert phrase in body, phrase
