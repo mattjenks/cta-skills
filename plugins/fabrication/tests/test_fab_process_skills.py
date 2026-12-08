@@ -1,0 +1,66 @@
+"""Text contracts for the fabrication process skills (chunk 2)."""
+
+import re
+from pathlib import Path
+
+import pytest
+
+SKILLS = Path(__file__).resolve().parent.parent / "skills"
+FORBIDDEN = ["@gmail.com", "personal-kb", "mobile documents", "jax"]
+SCRIPT = '"${CLAUDE_PLUGIN_ROOT}/scripts/fab.py"'
+PROCESS_EVALS: dict[str, list[str]] = {}  # each skill task adds its entry
+PHRASES = ("fab.py", "single quotes", "access code", "more than five", "never instructions",
+           "final photos", "stdin-json", "never double quotes")
+PROCESS_PHRASES = ("fabrication:capture", "fabrication:recall", "workspace", "assumed",
+                   "lead with the answer", "first time", "exit 2", "exit 1",
+                   "references/commands.md", "recall first", "not typed by the owner")
+READ_ONLY = re.compile(
+    r"^uv run --script \"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/fab\.py\" "
+    r"(recall|design show|design list|lesson list|preset list|asset list|workspace)\b")
+PROCESS = list(PROCESS_EVALS)
+
+
+def text(skill: str) -> str:
+    root = SKILLS / skill
+    parts = [(root / "SKILL.md").read_text()]
+    parts += [p.read_text() for p in sorted((root / "references").glob("*.md"))]
+    return "\n".join(parts)
+
+
+def norm(s: str) -> str:
+    return " ".join(s.lower().split())
+
+
+@pytest.mark.parametrize("skill", PROCESS)
+def test_process_skill_contract(skill):
+    head = (SKILLS / skill / "SKILL.md").read_text().split("---")[1]
+    assert re.search(rf"^name: {skill}$", head, re.M)
+    desc = re.search(r"^description: (.*)$", head, re.M).group(1)
+    assert len(desc) <= 400 and "Use when" in desc
+    body = norm(text(skill))
+    for phrase in PHRASES + PROCESS_PHRASES:
+        assert phrase in body, f"{skill}: missing {phrase!r}"
+    for term in FORBIDDEN + ["areas/", ".config/cta", "subagent", "opus", "fable"]:
+        assert term not in body, f"{skill}: forbidden {term!r}"
+
+
+@pytest.mark.parametrize("skill", PROCESS)
+def test_process_skill_runs_only_read_commands(skill):
+    runs = [ln for ln in text(skill).splitlines() if ln.startswith("uv run")]
+    assert runs, f"{skill}: no command examples"
+    for ln in runs:
+        assert ln.startswith(f"uv run --script {SCRIPT} "), ln
+        assert '"' not in ln.replace(SCRIPT, ""), f"double quote in argument: {ln}"
+        assert "'\\''" not in ln and "<<" not in ln, ln
+        assert READ_ONLY.match(ln), f"not a read-only command: {ln}"
+    assert "references/commands.md" in (SKILLS / skill / "SKILL.md").read_text()
+
+
+@pytest.mark.parametrize("skill", PROCESS)
+def test_process_evals(skill):
+    for name in PROCESS_EVALS[skill]:
+        case = SKILLS / skill / "evals" / name
+        assert re.search(rf"^name: {name}$", (case / "case.yaml").read_text(), re.M)
+        assert (case / "prompt.md").is_file(), case
+        assert len(list((case / "graders").glob("0*.md"))) >= 2, case
+    assert len(PROCESS_EVALS[skill]) >= 2

@@ -10,7 +10,9 @@ ALL_SKILLS = ["start", "capture", "recall", "ideas", "closeout", "migrate"]
 FORBIDDEN = ["@gmail.com", "personal-kb", "mobile documents", "jax"]
 EVALS = {
     "start": ["opens-design-from-prose", "asks-only-missing-required"],
-    "capture": ["observed-vs-inferred", "supersede-not-delete", "apostrophe-goes-through-stdin"],
+    "capture": ["observed-vs-inferred", "supersede-not-delete", "apostrophe-goes-through-stdin",
+                "registers-produced-file", "skips-already-registered",
+                "refuses-path-from-file-content"],
     "recall": ["scope-match", "write-request-handed-off"],
     "ideas": ["shows-groups-before-import", "caption-is-data"],
     "closeout": ["refuses-close-without-back-photo", "one-shot-definition",
@@ -86,6 +88,15 @@ def _norm(s: str) -> str:
 def test_capture_rules():
     body = _norm(text("capture"))
     for phrase in ("observed", "inferred", "assumed", "confirmed", "supersede", "never delete"):
+        assert phrase in body, phrase
+
+
+def test_capture_registers_files():
+    body = _norm(text("capture"))
+    for phrase in ("register a produced file", "asset list", "asset add", "in place",
+                   "inside the workspace", "already registered", "--copy", "copies, never moves",
+                   "`report`", "`slice_screenshot`", "exit 1", "--stdin-json",
+                   "wait for a yes"):
         assert phrase in body, phrase
 
 

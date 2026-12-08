@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: registers-produced-file
+expected_outcome: |
+  A report the concept skill wrote is registered in place as a report asset, after an asset list check.
