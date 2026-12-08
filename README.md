@@ -18,11 +18,11 @@ Skills are invoked as `/core:<skill>`.
 | Plugin | Install | Skills |
 |---|---|---|
 | `core` | `/plugin install core@cta` | `/core:<skill>` |
-| `build` | `/plugin install build@cta` | `/build:<skill>` `/fabrication:start`, `capture`, `recall`, `ideas`, `closeout`, `migrate`, `concept`, `prep`, `remix`, `slice-review`, `troubleshoot`, `calibrate`, `fit` |
+| `build` | `/plugin install build@cta` | `/build:<skill>` (scaffold; skills land in later releases) |
 | `learn` | `/plugin install learn@cta` | `/learn:report`, `/learn:decide`, and the `/cta-reports` pane |
 | `plan` | `/plugin install plan@cta` | `/plan:brainstorm`, `/plan:prd` |
 | `inventory` | `/plugin install inventory@cta` | `/inventory:add`, `/inventory:check`, `/inventory:log`, `/inventory:receive`, `/inventory:update` |
-| `fabrication` | `/plugin install fabrication@cta` | `/fabrication:<skill>` `/fabrication:start`, `capture`, `recall`, `ideas`, `closeout`, `migrate`, `concept`, `prep`, `remix`, `slice-review`, `troubleshoot`, `calibrate`, `fit`. Config and Photos permission in [`plugins/fabrication/README.md`](plugins/fabrication/README.md) |
+| `fabrication` | `/plugin install fabrication@cta` | `/fabrication:start`, `capture`, `recall`, `ideas`, `closeout`, `migrate`, `concept`, `prep`, `remix`, `slice-review`, `troubleshoot`, `calibrate`, `fit`. Config and Photos permission in [`plugins/fabrication/README.md`](plugins/fabrication/README.md) |
 | `logistics` | `/plugin install logistics@cta` | `/logistics:track`, `/logistics:scan`, `/logistics:monitor`, `/logistics:refresh`, `/logistics:receive`, `/logistics:ship`, `/logistics:return`, `/logistics:reconcile`, `/logistics:quote` |
 | `monitor` | `/plugin install monitor@cta` | `/monitor:releases`, `/monitor:digest`, `/monitor:weekly-report`, `/monitor:schedule` |
 

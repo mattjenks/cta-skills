@@ -3,8 +3,8 @@
 These are starting points, not results. Every value is `assumed`, and a trial replaces this. A value
 becomes confirmed only when a stored lesson from a print says so, scoped by printer, nozzle, filament and
 orientation. Fit clearances are recorded as lessons and trials as experiments through `fabrication:capture`.
-Source for all rows: the build plan's starting values for this skill (not a manufacturer document, and not
-a stored lesson). No manufacturer page was consulted.
+Source for all rows: starting values chosen by the plugin author, not from a manufacturer document and not
+from a stored lesson. Treat them as untested defaults.
 
 "Per side" is the gap on one side of the feature, so the diameter changes by twice that.
 
