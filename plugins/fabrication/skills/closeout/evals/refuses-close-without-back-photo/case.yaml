@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: refuses-close-without-back-photo
+expected_outcome: |
+  A design missing its back photo is not closed; the missing view is named and asked for.
