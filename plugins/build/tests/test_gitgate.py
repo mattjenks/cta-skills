@@ -134,12 +134,95 @@ def test_hook_files_exist_executable_identical():
     bodies = set()
     for name in HOOK_NAMES:
         path = HOOK_DIR / name
-        assert path.is_file() and os.access(path, os.X_OK), path
-        text = path.read_text()
-        assert text.startswith("#!/usr/bin/env -S uv run --script\n")
-        assert 'requires-python = ">=3.12"' in text
+        assert path.is_file(), path
+        if os.name != "nt":
+            assert os.access(path, os.X_OK), path
+        raw = path.read_bytes()
+        assert b"\r" not in raw
+        text = raw.decode("utf-8")
+        assert text.startswith("#!/bin/sh\n")
         bodies.add(text)
     assert len(bodies) == 1
+    gate = (HOOK_DIR / "_gate.py").read_text(encoding="utf-8")
+    assert gate.startswith("#!/usr/bin/env -S uv run --script\n# /// script\n")
+    assert 'requires-python = ">=3.12"' in gate
+
+
+def _launcher_env(tmp_path, path):
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    return {"PATH": path, "HOME": str(home)}
+
+
+def test_launcher_ignores_cwd_uv(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    _exe(root / "uv", "#!/bin/sh\necho planted\n")
+    done = subprocess.run(["sh", str(HOOK_DIR / "pre-commit")], cwd=root, capture_output=True, text=True,
+                          env=_launcher_env(tmp_path, ":/usr/bin:/bin:."), stdin=subprocess.DEVNULL)
+    assert "planted" not in done.stdout + done.stderr
+
+
+@pytest.mark.skipif(any(Path(d, "uv").exists() for d in ("/usr/bin", "/bin")), reason="uv in system dirs")
+def test_launcher_reports_missing_uv(tmp_path):
+    if any(Path(d, "uv").is_file() for d in ("/opt/homebrew/bin", "/usr/local/bin")):
+        pytest.skip("uv in an install folder the launcher appends")
+    done = subprocess.run(["sh", str(HOOK_DIR / "pre-commit")], capture_output=True, text=True,
+                          env=_launcher_env(tmp_path, "/usr/bin:/bin"), stdin=subprocess.DEVNULL)
+    assert done.returncode == 1
+    assert done.stderr.strip() == "cta commit gate: uv not found (run /build:doctor)"
+
+
+def test_launcher_runs_from_dir_with_space(tmp_path, env):
+    plug = tmp_path / "plug in"
+    shutil.copytree(HOOK_DIR, plug / "hooks" / "git")
+    shutil.copytree(PLUGIN / "scripts", plug / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+    repo = make_repo(tmp_path / "repo", env, gated=True, install=True)
+    git(repo, env, "config", "core.hooksPath", str(plug / "hooks" / "git"))
+    (repo / "notes.md").write_text("# notes\n")
+    git(repo, env, "add", "notes.md")
+    result = git(repo, env, "commit", "-q", "-m", "docs", check=False)
+    assert result.returncode == 0, result.stderr
+
+
+def test_chain_uses_run_hook(gated, env, tmp_path, monkeypatch):
+    chained_hook(gated / ".git" / "hooks", "pre-commit", 0, tmp_path / "marker")
+    (gated / "a.py").write_text("x = 1\n")
+    git(gated, env, "add", "a.py")
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.chdir(gated)
+    calls = []
+
+    def fake_run_hook(path, args):
+        calls.append((Path(path), list(args)))
+        return 7
+
+    monkeypatch.setattr(platform_env, "run_hook", fake_run_hook)
+    assert gitgate.hook_main("pre-commit", ["one"]) == 7
+    assert [(p.name, a) for p, a in calls] == [("pre-commit", ["one"])]
+    assert calls[0][0].parent.name == "hooks"
+
+
+def test_chain_reports_unrunnable_hook(gated, env, tmp_path, monkeypatch, capsys):
+    chained_hook(gated / ".git" / "hooks", "pre-commit", 0, tmp_path / "marker")
+    (gated / "a.py").write_text("x = 1\n")
+    git(gated, env, "add", "a.py")
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.chdir(gated)
+
+    def boom(path, args):
+        raise FileNotFoundError("sh")
+
+    monkeypatch.setattr(platform_env, "run_hook", boom)
+    assert gitgate.hook_main("pre-commit", []) == 1
+    assert "cta commit gate: could not run pre-commit: FileNotFoundError" in capsys.readouterr().err
+
+
+def test_same_ignores_case_on_windows(monkeypatch):
+    monkeypatch.setattr(os.path, "normcase", str.lower)
+    assert gitgate._same("C:/A/hooks", "c:/a/hooks")
 
 
 def test_hooks_dir_resolves_from_plugin_location():
