@@ -50,8 +50,9 @@ designs of the same kind, and `recall --design` for up to three of them. If `rec
 Take the kind from the design (`design show`) or the owner's words: `lithophane`, `relief`, `functional`,
 `lightbox`, `toy`, `fidget`, `decoration` or `remix`. Read the matching `## <kind>` section of
 `references/kinds.md`. Items cover dimensions at final size (mm), minimum wall, overhangs and support access,
-flat base and first layer, magnet recess and fit features. Each item is a question for the owner or for a
-later Blender run, never a claim that the model passes. Every item carries a status, `unverified` until answered.
+flat base and first layer, and magnet recess and fit features where the kind uses them. Each item is a
+question for the owner or for a later Blender run, never a claim that the model passes. Every item carries a
+status, `unverified` until answered.
 
 ## 3. Ask, then record answers
 
