@@ -74,7 +74,7 @@ def hooks_dir() -> Path:
 
 
 def _git(repo: Path, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True,
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
                           stdin=subprocess.DEVNULL, env=git_env() if env is None else env)
 
 
@@ -126,7 +126,7 @@ def state_path(top: Path) -> Path:
 
 def read_state(top: Path) -> dict | None:
     try:
-        data = json.loads(state_path(top).read_text())
+        data = json.loads(state_path(top).read_text(encoding="utf-8"))
     except (OSError, ValueError, GateError):
         return None
     return data if isinstance(data, dict) else None
@@ -159,7 +159,7 @@ def install_gate(repo: Path) -> None:
               "build": (top / POINTER).exists(), "opted_in": opted_in(top)}
     path = state_path(top)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(record, indent=2) + "\n")
+    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     if current != target:
         _set_hooks_path(top, target)
 
@@ -317,7 +317,7 @@ def _previous_hook(top: Path, name: str) -> Path | None:
     else:
         # the hook's own environment: git may have set GIT_DIR for a separate git dir
         proc = subprocess.run(["git", "rev-parse", "--git-common-dir"], capture_output=True,
-                              text=True, cwd=str(top), stdin=subprocess.DEVNULL)
+                              text=True, encoding="utf-8", errors="replace", cwd=str(top), stdin=subprocess.DEVNULL)
         if proc.returncode != 0:
             raise GateError("git rev-parse --git-common-dir failed")
         common = Path(proc.stdout.rstrip("\n"))
@@ -331,7 +331,7 @@ def _previous_hook(top: Path, name: str) -> Path | None:
 def hook_main(name: str, args: list[str]) -> int:
     """Entry point of the git hooks: CTA's check, then the hook the repo would have run."""
     try:
-        proc = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+        proc = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, encoding="utf-8", errors="replace",
                               stdin=subprocess.DEVNULL)
         if proc.returncode != 0:
             raise GateError("no work tree")

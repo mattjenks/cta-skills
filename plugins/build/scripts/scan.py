@@ -289,7 +289,7 @@ def _clean_for_semgrep(dest: Path) -> None:
     root_ignore = dest / ".semgrepignore"
     if root_ignore.is_symlink() or root_ignore.exists():
         raise ScanError("semgrep", "a .semgrepignore directory or link is in the scanned tree")
-    root_ignore.write_text("")
+    root_ignore.write_text("", encoding="utf-8")
 
 
 def _remove_symlinks(root: Path) -> list[str]:
@@ -384,7 +384,7 @@ def _run(tool: str, argv: list[str], cwd: Path, run, deadline: float | None = No
         kw["timeout"] = left
     try:
         # git_env(): gitleaks runs git itself, and must use the source, not a hook's GIT_DIR
-        proc = run(argv, cwd=str(cwd), capture_output=True, text=True, env=git_env(), **kw)
+        proc = run(argv, cwd=str(cwd), capture_output=True, text=True, encoding="utf-8", errors="replace", env=git_env(), **kw)
     except FileNotFoundError:
         raise ScanError(tool, f"{argv[0]} is not installed") from None
     except subprocess.TimeoutExpired as exc:
@@ -467,7 +467,7 @@ def _gitleaks(mode: str, source: Path, run, log_opts: str | None = None,
         argv.append(str(source))
         proc = _run("gitleaks", argv, source, run, deadline, which)
         try:
-            text = report.read_text().strip()
+            text = report.read_text(encoding="utf-8").strip()
         except FileNotFoundError:
             text = ""
     if not text:
@@ -552,7 +552,7 @@ def _manifests(root: Path) -> list[str]:
 
 def _has_project_table(path: Path) -> bool:
     try:
-        return "project" in tomllib.loads(path.read_text())
+        return "project" in tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
 
@@ -625,7 +625,7 @@ def _ancestors(d: str) -> list[str]:
 def _npm_lock_lists(root: Path, lock: str, member: str) -> bool:
     """The npm lock (v2/v3) lists `member` (a directory relative to the lock's) in `packages`."""
     try:
-        data = json.loads((root / lock).read_text())
+        data = json.loads((root / lock).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
     pkgs = data.get("packages") if isinstance(data, dict) else None
@@ -635,7 +635,7 @@ def _npm_lock_lists(root: Path, lock: str, member: str) -> bool:
 def _uv_workspace_has(root: Path, ws: str, member: str) -> bool:
     """`ws`/pyproject.toml declares `member` (relative to ws) in [tool.uv.workspace]."""
     try:
-        conf = tomllib.loads((root / ws / "pyproject.toml").read_text())
+        conf = tomllib.loads((root / ws / "pyproject.toml").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
     wsconf = conf.get("tool", {}).get("uv", {}).get("workspace")
@@ -721,7 +721,7 @@ def _clone_for_history(repo: Path, dest: Path, shas: list[str], run) -> None:
     detached HEAD) is normally present already; otherwise it is fetched.
     """
     proc = run(["git", "clone", "--quiet", "--no-checkout", "--shared", "--template=",
-                str(repo), str(dest)], capture_output=True, text=True, env=git_env())
+                str(repo), str(dest)], capture_output=True, text=True, encoding="utf-8", errors="replace", env=git_env())
     if proc.returncode != 0:
         raise ScanError("git", proc.stderr)
     for sha in shas:

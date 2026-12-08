@@ -161,7 +161,7 @@ def diff_hash(repo: Path, base: str, head: str = "HEAD") -> str:
 
 def load(path: Path) -> Record:
     """Read a record. A missing file raises FileNotFoundError; callers decide."""
-    return json.loads(Path(path).read_text())
+    return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
 def save(path: Path, record: Record) -> None:
@@ -170,7 +170,7 @@ def save(path: Path, record: Record) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w") as fh:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(record, fh, indent=2, sort_keys=True)
             fh.write("\n")
             fh.flush()

@@ -40,7 +40,7 @@ def _stop(msg: str) -> int:
 
 def _head(repo: Path) -> str:
     return subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True,
-                          text=True, env=findings.git_env()).stdout.strip()
+                          text=True, encoding="utf-8", errors="replace", env=findings.git_env()).stdout.strip()
 
 
 def _filled(value) -> bool:

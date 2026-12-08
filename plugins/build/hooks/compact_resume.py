@@ -32,7 +32,7 @@ PREFIX = "[cta build] Context was compacted during build"
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=5)
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
 
 
 def find_root(cwd: Path) -> Path | None:

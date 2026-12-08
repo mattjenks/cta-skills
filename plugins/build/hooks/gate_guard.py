@@ -166,7 +166,7 @@ def _gated_dirs(texts: list[str], cwd: Path) -> list[Path]:
         if not path.is_dir():
             continue
         proc = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"],
-                              capture_output=True, text=True, env=git_env(), stdin=subprocess.DEVNULL)
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", env=git_env(), stdin=subprocess.DEVNULL)
         if proc.returncode != 0:
             continue
         top = Path(proc.stdout.rstrip("\n"))
@@ -469,7 +469,7 @@ def check(tool_name: str, tool_input, cwd=None) -> str | None:
 
 def main() -> int:
     try:
-        data = json.load(sys.stdin)
+        data = json.load(sys.stdin.buffer)
         reason = check(data.get("tool_name", ""), data.get("tool_input"), data.get("cwd"))
     except Exception:
         return 0

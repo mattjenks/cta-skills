@@ -66,7 +66,7 @@ def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProce
         ["git", "-C", str(cwd), *args],
         check=check,
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         timeout=60,
     )
 
@@ -355,10 +355,10 @@ def exclude_path(repo: Path, entry: str) -> bool:
     if not exclude.is_absolute():
         exclude = repo / exclude
     exclude.parent.mkdir(parents=True, exist_ok=True)
-    existing = exclude.read_text() if exclude.exists() else ""
+    existing = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
     if entry not in existing.splitlines():
         sep = "" if not existing or existing.endswith("\n") else "\n"
-        exclude.write_text(existing + sep + entry + "\n")
+        exclude.write_text(existing + sep + entry + "\n", encoding="utf-8")
     return True
 
 
@@ -377,7 +377,8 @@ def write_pointer(repo: Path, build: Build) -> Path:
             },
             indent=2,
         )
-        + "\n"
+        + "\n",
+        encoding="utf-8",
     )
     exclude_path(repo, ".cta/active-build")
     import gitgate  # here, not at the top: gitgate imports this module
@@ -388,7 +389,7 @@ def write_pointer(repo: Path, build: Build) -> Path:
 
 def read_pointer(repo: Path) -> Build | None:
     try:
-        data = json.loads((Path(repo) / POINTER).read_text())
+        data = json.loads((Path(repo) / POINTER).read_text(encoding="utf-8"))
         slug, topic, branch = data["slug"], data["topic"], data["branch"]
         stamp = branch.removeprefix(f"build/{slug}-")[:10]
         return Build(
@@ -451,7 +452,7 @@ def project_info(repo: Path, config: Path | None = None, slug: str | None = None
     )
     path = path.expanduser()
     try:
-        data = tomllib.loads(path.read_text()) if path.exists() else {}
+        data = tomllib.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     except tomllib.TOMLDecodeError as exc:
         raise KbError(f"{path} is not valid TOML ({exc})") from exc
     kb = data.get("kb")
@@ -459,7 +460,7 @@ def project_info(repo: Path, config: Path | None = None, slug: str | None = None
         raise KbError(f"`kb` is not set in {path}; run /core:init-kb")
     if slug is not None:
         record_project(path, repo, slug)
-        data = tomllib.loads(path.read_text())
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
     projects_dir = data.get("projects_dir")
     if not isinstance(projects_dir, str) or not projects_dir:
         projects_dir = "projects"
