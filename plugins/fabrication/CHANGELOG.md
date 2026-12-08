@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.1](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.3.0...fabrication-v0.3.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **fabrication:** design ID and extension checks reject a trailing newline ([6da9840](https://github.com/mattjenks/cta-skills/commit/6da9840e4e41491eaa71091842c1f7f680bb0cb3))
+* **fabrication:** design ID and extension checks reject a trailing newline ([23cce7c](https://github.com/mattjenks/cta-skills/commit/23cce7cf4153c0937b5a969a5a001cce405128cc))
+
 ## [0.3.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.2.0...fabrication-v0.3.0) (2026-12-08)
 
 
