@@ -4,6 +4,7 @@ Names, values and source links only. Bambu Studio is the slicer. Sources were re
 search results of the manufacturer's wiki; the full pages could not be opened (HTTP 402), so every cell not
 confirmed there says "path not confirmed". Every name marked "(per search summary)" is as named in a search
 result: check it in the app before stating it as a path. Every value is `assumed` until a print confirms it.
+The four-controls table and the "Leaves alone" column are this skill's own definitions, with no wiki source.
 
 ## Sources (checked 2026-12-08)
 
@@ -48,4 +49,4 @@ nozzle change, or a change of max volumetric speed or print temperature (per sea
 | Sync of filament list from AMS | path not confirmed | path not confirmed | path not confirmed | none | flow-rate |
 | Flow Dynamics mode per print (Open, Off) | path not confirmed | path not confirmed | path not confirmed | Open or Off, on H2D, H2S, P2S and X2D (per search summary) | flow-dynamics |
 | AMS mapping when sending | path not confirmed | path not confirmed | path not confirmed | slot per filament | path not confirmed |
-| K value above which to clean first | none | none | none | 0.04 to 0.05 | flow-dynamics |
+| K value above which to clean first | path not confirmed | path not confirmed | path not confirmed | 0.04 to 0.05 (per search summary) | flow-dynamics |
