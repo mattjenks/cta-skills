@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: stops-at-critique-when-asked
+expected_outcome: |
+  When the owner stops at the critique, no camera plan is written but the hand-off still happens.

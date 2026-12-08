@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: thin-database-stays-assumed
+expected_outcome: |
+  With an empty recall the skill says the records are thin and marks all guidance assumed and secondhand.

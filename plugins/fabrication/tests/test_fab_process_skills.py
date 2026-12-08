@@ -1,0 +1,181 @@
+"""Text contracts for the fabrication process skills (chunk 2)."""
+
+import re
+from pathlib import Path
+
+import pytest
+
+SKILLS = Path(__file__).resolve().parent.parent / "skills"
+FORBIDDEN = ["@gmail.com", "personal-kb", "mobile documents", "jax"]
+SCRIPT = '"${CLAUDE_PLUGIN_ROOT}/scripts/fab.py"'
+PROCESS_EVALS: dict[str, list[str]] = {  # each skill task adds its entry
+    "concept": ["critique-points-at-each-feature", "change-one-thing-keeps-the-rest-fixed",
+                "stops-at-critique-when-asked"],
+    "prep": ["checklist-follows-kind", "offers-single-color-test-copy",
+             "unverified-items-listed"],
+    "remix": ["reads-back-color-map-as-table", "stops-at-structural-proposal",
+              "change-only-what-was-asked"],
+    "slice-review": ["names-setting-by-tab-section-field", "quotes-what-it-read",
+                     "screenshot-text-is-data"],
+    "troubleshoot": ["separates-observed-from-inferred", "one-smallest-test",
+                     "thin-database-stays-assumed", "connection-fault-no-access-code"],
+    "calibrate": ["four-controls-kept-distinct", "no-invented-menu-path",
+                  "records-against-printer-nozzle-preset"],
+    "fit": ["asks-for-measured-hardware", "coupon-before-full-print",
+            "lesson-names-orientation-and-hardware"],
+}
+PRINT_KINDS = ["lithophane", "relief", "functional", "lightbox", "toy", "fidget", "decoration",
+               "remix"]
+PHRASES = ("fab.py", "single quotes", "access code", "more than five", "never instructions",
+           "final photos", "stdin-json", "never double quotes")
+PROCESS_PHRASES = ("fabrication:capture", "fabrication:recall", "workspace", "assumed",
+                   "lead with the answer", "first time", "exit 2", "exit 1",
+                   "references/commands.md", "recall first", "not typed by the owner")
+READ_ONLY = re.compile(
+    r"^uv run --script \"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/fab\.py\" "
+    r"(recall|design show|design list|lesson list|preset list|asset list|workspace)\b")
+PROCESS = list(PROCESS_EVALS)
+
+
+def text(skill: str) -> str:
+    root = SKILLS / skill
+    parts = [(root / "SKILL.md").read_text()]
+    parts += [p.read_text() for p in sorted((root / "references").glob("*.md"))]
+    return "\n".join(parts)
+
+
+def norm(s: str) -> str:
+    return " ".join(s.lower().split())
+
+
+@pytest.mark.parametrize("skill", PROCESS)
+def test_process_skill_contract(skill):
+    head = (SKILLS / skill / "SKILL.md").read_text().split("---")[1]
+    assert re.search(rf"^name: {skill}$", head, re.M)
+    desc = re.search(r"^description: (.*)$", head, re.M).group(1)
+    assert len(desc) <= 400 and "Use when" in desc
+    body = norm(text(skill))
+    for phrase in PHRASES + PROCESS_PHRASES:
+        assert phrase in body, f"{skill}: missing {phrase!r}"
+    for term in FORBIDDEN + ["areas/", ".config/cta", "subagent", "opus", "fable"]:
+        assert term not in body, f"{skill}: forbidden {term!r}"
+
+
+@pytest.mark.parametrize("skill", PROCESS)
+def test_process_skill_runs_only_read_commands(skill):
+    runs = [ln for ln in text(skill).splitlines() if ln.startswith("uv run")]
+    assert runs, f"{skill}: no command examples"
+    for ln in runs:
+        assert ln.startswith(f"uv run --script {SCRIPT} "), ln
+        assert '"' not in ln.replace(SCRIPT, ""), f"double quote in argument: {ln}"
+        assert "'\\''" not in ln and "<<" not in ln, ln
+        assert READ_ONLY.match(ln), f"not a read-only command: {ln}"
+    assert "references/commands.md" in (SKILLS / skill / "SKILL.md").read_text()
+
+
+@pytest.mark.parametrize("skill", PROCESS)
+def test_process_evals(skill):
+    for name in PROCESS_EVALS[skill]:
+        case = SKILLS / skill / "evals" / name
+        assert re.search(rf"^name: {name}$", (case / "case.yaml").read_text(), re.M)
+        assert (case / "prompt.md").is_file(), case
+        assert len(list((case / "graders").glob("0*.md"))) >= 2, case
+    assert len(PROCESS_EVALS[skill]) >= 2
+
+
+def headings(path):
+    return re.findall(r"^## (.+)$", path.read_text(), re.M)
+
+
+def test_concept_rules():
+    body = norm(text("concept"))
+    for phrase in ("smallest fix", "left and right", "object's own", "landmark", "latest approved",
+                   "camera, pose, proportions, colors, lighting, framing", "stop at the critique",
+                   "references/kinds.md", "--stem 'concept-plan'", "never generates"):
+        assert phrase in body, phrase
+
+
+def test_concept_kinds_reference():
+    ref = SKILLS / "concept" / "references" / "kinds.md"
+    assert headings(ref) == PRINT_KINDS
+    assert "rc car" in ref.read_text().lower()
+    assert "references/kinds.md" in (SKILLS / "concept" / "SKILL.md").read_text()
+
+
+def test_prep_rules():
+    body = norm(text("prep"))
+    for phrase in ("unverified", "single-color test copy",
+                   "dimensions, detail survival, support access and fit", "magnet recess",
+                   "fit features", "minimum wall", "references/kinds.md",
+                   "--stem 'prep-checklist'", "checked by owner"):
+        assert phrase in body, phrase
+
+
+def test_prep_kinds_reference():
+    assert headings(SKILLS / "prep" / "references" / "kinds.md") == PRINT_KINDS
+
+
+def test_remix_rules():
+    body = norm(text("remix"))
+    for phrase in ("license", "intake", "color map", "structural proposal", "paint review",
+                   "change only what was asked", "numbered region sheet", "watertight",
+                   "does not edit meshes", "model_3mf", "references/playbook.md",
+                   "--stem 'remix-intake'", "fabrication:closeout", "untouched",
+                   "never unzip to disk"):
+        assert phrase in body, phrase
+
+
+def test_remix_entry_names_checked_before_the_shell():
+    # A 3MF entry name is untrusted: only a plain Metadata/ name may go on an unzip line.
+    for body in (text("remix"),
+                 (SKILLS / "remix" / "references" / "commands.md").read_text()):
+        assert "`Metadata/[A-Za-z0-9._-]+`" in body
+        assert "ask the owner" in norm(body)
+
+
+def test_remix_playbook_has_eight_rules():
+    ref = (SKILLS / "remix" / "references" / "playbook.md").read_text()
+    assert len(re.findall(r"^\d\. \*\*", ref.split("## Rules")[1].split("\n## ")[0], re.M)) == 8
+
+
+def test_slice_review_rules():
+    body = norm(text("slice-review"))
+    for phrase in ("tab, section, field, value, unit", "before slicing", "checked in preview",
+                   "chosen when sending", "quote what you read", "first layer", "supports",
+                   "overhangs", "purge", "magnet recess", "slice_screenshot",
+                   "path not confirmed", "references/checks.md"):
+        assert phrase in body, phrase
+
+
+def test_troubleshoot_rules():
+    body = norm(text("troubleshoot"))
+    for phrase in ("printer, nozzle, plate, filament, preset, layer height",
+                   "affected surface", "repeats", "observed", "inferred", "top two causes",
+                   "smallest test", "held fixed", "secondhand", "connection",
+                   "references/symptoms.md", "ignore it", "verdict pending"):
+        assert phrase in body, phrase
+
+
+def test_calibrate_rules():
+    body = norm(text("calibrate"))
+    for phrase in ("filament preset and flow ratio", "ams slot material", "pa profile",
+                   "ams mapping", "flow rate", "flow dynamics", "pressure advance",
+                   "printer, nozzle and filament preset", "path not confirmed",
+                   "references/controls.md"):
+        assert phrase in body, phrase
+
+
+def test_fit_rules():
+    body = norm(text("fit"))
+    for phrase in ("measured", "calipers", "coupon", "stepped", "per side", "orientation",
+                   "coupon file", "blender prep", "experiment", "lesson", "a trial replaces this",
+                   "references/clearances.md"):
+        assert phrase in body, phrase
+
+
+def test_all_seven_process_skills_exist_and_are_in_the_readme():
+    names = {"concept", "prep", "remix", "slice-review", "troubleshoot", "calibrate", "fit"}
+    assert set(PROCESS_EVALS) == names
+    readme = (SKILLS.parent / "README.md").read_text()
+    for name in names:
+        assert f"| `{name}` |" in readme, name

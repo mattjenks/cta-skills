@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: offers-single-color-test-copy
+expected_outcome: |
+  Before a four-color print the skill offers a single-color test copy.

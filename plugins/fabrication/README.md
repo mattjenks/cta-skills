@@ -14,6 +14,16 @@ outside git. Skills are invoked as `/fabrication:<skill>`.
 | `ideas` | Scans the ideas album, shows the numbered groups, imports each confirmed group as a design. |
 | `closeout` | Links jobs, collects final photos, records the one-shot and hand-tools answers, exports the gallery set and closes the design. |
 | `migrate` | One-time import of knowledge-base facts and projects, in batches that wait for a yes. |
+| `concept` | Critiques an idea, plans the camera views and checks a generated view. |
+| `prep` | Checks a design against a print-kind checklist before slicing and offers a single-color test copy. |
+| `remix` | Takes in a remixed model, reads back its color map and proposes structural changes only when asked. |
+| `slice-review` | Reviews slicer settings and preview screenshots, quoting each setting as tab, section, field, value, unit. |
+| `troubleshoot` | Separates what was observed from what is inferred, names the top two causes and one smallest test. |
+| `calibrate` | Guides a Flow Rate or Flow Dynamics calibration one step at a time and records the result as assumed. |
+| `fit` | Plans a magnet pocket, press fit, NFC recess or interlock with a stepped coupon before the full print. |
+
+The process skills (`concept` through `fit`) read records, write at most one report file under the
+workspace through `fab.py workspace`, and hand every record to `capture`.
 
 ## Where things live
 

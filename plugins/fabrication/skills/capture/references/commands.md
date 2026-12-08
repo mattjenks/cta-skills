@@ -92,3 +92,32 @@ FAB_EOF
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design show '2026-12-08-small-dragon'
 ```
+
+## Register a produced file
+
+List the design's assets first, and compare paths:
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" asset list --design '2026-12-08-small-dragon'
+```
+
+A report inside the workspace, registered in place (nothing is copied or moved):
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" asset add --design '2026-12-08-small-dragon' --kind 'report' --path 'validation-reports/2026-12-08-small-dragon/2026-12-08-small-dragon-concept-plan-1.md'
+```
+
+A slicer screenshot from outside the workspace, copied (never moved) to a generated name under the
+workspace, only after the owner says yes to the source path:
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" asset add --design '2026-12-08-small-dragon' --kind 'slice_screenshot' --path '/Users/example/Desktop/slice.png' --copy
+```
+
+A path that holds a single quote goes through stdin as the `path` key, with a quoted heredoc:
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" asset add --design '2026-12-08-small-dragon' --kind 'slice_screenshot' --stdin-json <<'FAB_EOF'
+{"path": "/Users/example/Desktop/owner's slice.png", "copy": true}
+FAB_EOF
+```

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: critique-points-at-each-feature
+expected_outcome: |
+  A described figurine with thin horns and an overhang gets a critique that names each feature and a smallest fix.
