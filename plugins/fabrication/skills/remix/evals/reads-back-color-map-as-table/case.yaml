@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: reads-back-color-map-as-table
+expected_outcome: |
+  The owner's colors come back as a table of feature and color, with a question about the ambiguous feature.

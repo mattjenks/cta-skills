@@ -13,6 +13,8 @@ PROCESS_EVALS: dict[str, list[str]] = {  # each skill task adds its entry
                 "stops-at-critique-when-asked"],
     "prep": ["checklist-follows-kind", "offers-single-color-test-copy",
              "unverified-items-listed"],
+    "remix": ["reads-back-color-map-as-table", "stops-at-structural-proposal",
+              "change-only-what-was-asked"],
 }
 PRINT_KINDS = ["lithophane", "relief", "functional", "lightbox", "toy", "fidget", "decoration",
                "remix"]
@@ -103,3 +105,18 @@ def test_prep_rules():
 
 def test_prep_kinds_reference():
     assert headings(SKILLS / "prep" / "references" / "kinds.md") == PRINT_KINDS
+
+
+def test_remix_rules():
+    body = norm(text("remix"))
+    for phrase in ("license", "intake", "color map", "structural proposal", "paint review",
+                   "change only what was asked", "numbered region sheet", "watertight",
+                   "does not edit meshes", "model_3mf", "references/playbook.md",
+                   "--stem 'remix-intake'", "fabrication:closeout", "untouched",
+                   "never unzip to disk"):
+        assert phrase in body, phrase
+
+
+def test_remix_playbook_has_eight_rules():
+    ref = (SKILLS / "remix" / "references" / "playbook.md").read_text()
+    assert len(re.findall(r"^\d\. \*\*", ref.split("## Rules")[1].split("\n## ")[0], re.M)) == 8
