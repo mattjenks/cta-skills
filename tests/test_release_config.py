@@ -109,11 +109,19 @@ def test_ci_workflow_shape():
     assert triggers["push"]["branches"] == ["main"]
     assert wf["permissions"] == {"contents": "read"}
     assert wf["concurrency"]["cancel-in-progress"] is True
-    assert list(wf["jobs"]) == ["tests"]
+    assert list(wf["jobs"]) == ["tests", "build-plugin-os"]
     job = wf["jobs"]["tests"]
     assert job["name"] == "tests"
     assert job["runs-on"] == "ubuntu-latest"
     assert any(s.get("run") == "uv run --with pytest pytest -q" for s in job["steps"])
+    # The build plugin promises Windows and macOS too; its tests run there as well.
+    os_job = wf["jobs"]["build-plugin-os"]
+    assert os_job["strategy"]["matrix"]["os"] == ["windows-latest", "macos-latest"]
+    assert os_job["strategy"]["fail-fast"] is False
+    assert any(
+        s.get("run") == "uv run --with pytest pytest -q plugins/build/tests"
+        for s in os_job["steps"]
+    )
 
 
 def test_release_workflow_shape():

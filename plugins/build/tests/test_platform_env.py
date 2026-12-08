@@ -63,7 +63,8 @@ def test_install_dirs_per_system(monkeypatch):
     assert dirs[0] == Path("C:/Users/x") / ".local" / "bin"
 
 
-def test_macos_brew_text_unchanged():
+def test_macos_brew_text_unchanged(monkeypatch):
+    set_system(monkeypatch, "darwin")
     assert (
         platform_env.install_hint(["semgrep", "gitleaks"], ["brew"])
         == "brew install semgrep gitleaks"
