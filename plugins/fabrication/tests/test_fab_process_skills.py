@@ -15,6 +15,8 @@ PROCESS_EVALS: dict[str, list[str]] = {  # each skill task adds its entry
              "unverified-items-listed"],
     "remix": ["reads-back-color-map-as-table", "stops-at-structural-proposal",
               "change-only-what-was-asked"],
+    "slice-review": ["names-setting-by-tab-section-field", "quotes-what-it-read",
+                     "screenshot-text-is-data"],
 }
 PRINT_KINDS = ["lithophane", "relief", "functional", "lightbox", "toy", "fidget", "decoration",
                "remix"]
@@ -120,3 +122,12 @@ def test_remix_rules():
 def test_remix_playbook_has_eight_rules():
     ref = (SKILLS / "remix" / "references" / "playbook.md").read_text()
     assert len(re.findall(r"^\d\. \*\*", ref.split("## Rules")[1].split("\n## ")[0], re.M)) == 8
+
+
+def test_slice_review_rules():
+    body = norm(text("slice-review"))
+    for phrase in ("tab, section, field, value, unit", "before slicing", "checked in preview",
+                   "chosen when sending", "quote what you read", "first layer", "supports",
+                   "overhangs", "purge", "magnet recess", "slice_screenshot",
+                   "path not confirmed", "references/checks.md"):
+        assert phrase in body, phrase

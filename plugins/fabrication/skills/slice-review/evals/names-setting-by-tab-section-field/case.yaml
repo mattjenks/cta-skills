@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: names-setting-by-tab-section-field
+expected_outcome: |
+  Each recommended setting is named by tab, section, field, value, unit and when it is set.
