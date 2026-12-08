@@ -710,6 +710,10 @@ def _try_export(conn, photos, design_id, kind, item, written, failed) -> None:
         written.append(_export_and_register(conn, photos, design_id, kind, item))
     except FabError as exc:
         failed.append({"id": item.id, "error": str(exc)})
+    except (FabDbError, OSError) as exc:
+        if fab_photos.PERMISSION_HINT in str(exc):  # a denied Photos permission affects every photo: stop
+            raise
+        failed.append({"id": item.id, "error": str(exc)})
 
 
 def cmd_photos_selection(conn, a) -> dict:

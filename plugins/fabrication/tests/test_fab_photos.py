@@ -46,6 +46,8 @@ class FakePhotos:
 
     def export_one(self, id, dest):
         self.exports.append(id)
+        if id in getattr(self, "raises", {}):
+            raise self.raises[id]
         if id in self.zero or id in self.many:
             return None
         tmp = Path(tempfile.mkdtemp(dir=dest))
@@ -417,3 +419,30 @@ def test_missing_album_is_bad_input(monkeypatch):
         cmd, 1, stdout="", stderr="execution error: fab-no-album (-2700)"))
     with pytest.raises(FabError):
         fab_photos.OsascriptPhotos().album_items("Nope")
+
+
+def test_export_error_for_one_photo_continues(capsys, fake):
+    photos = fake(album=[item(1, "a"), item(2, "b"), item(3, "c")])
+    photos.raises = {pid(2): fab_db.FabDbError("osascript exit 1: boom")}
+    out = ok(capsys, *import_args(pid(1), pid(2), pid(3)))
+    assert [f["id"] for f in out["failed"]] == [pid(2)]
+    assert [w["photos_id"] for w in out["written"]] == [pid(1), pid(3)]
+    assert [r["photos_id"] for r in assets()] == [pid(1), pid(3)]
+
+
+def test_selection_os_error_for_one_photo_continues(capsys, fake):
+    ok(capsys, "design", "add", "--id", DID, "--title", "Dragon", "--kind", "toy")
+    photos = fake(selection=[item(1), item(2), item(3)])
+    photos.raises = {pid(2): OSError("disk full")}
+    out = ok(capsys, "photos", "selection", "--design", DID, "--kind", "final_photo")
+    assert [f["id"] for f in out["failed"]] == [pid(2)]
+    assert [r["photos_id"] for r in assets()] == [pid(1), pid(3)]
+
+
+def test_permission_denial_still_stops_the_run(capsys, fake):
+    photos = fake(album=[item(1, "a"), item(2, "b"), item(3, "c")])
+    photos.raises = {pid(2): fab_db.FabDbError(
+        f"osascript exit 1: Not authorized (-1743); {fab_photos.PERMISSION_HINT}")}
+    code, _, err = run(capsys, *import_args(pid(1), pid(2), pid(3)))
+    assert code == 1 and "Automation" in err
+    assert photos.exports == [pid(1), pid(2)]
