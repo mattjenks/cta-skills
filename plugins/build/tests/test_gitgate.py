@@ -248,7 +248,14 @@ def test_hooks_without_install_record_do_not_gate(tmp_path, bins):
     assert head(repo, env) != before
 
 
+def _skip_if_scanners_installed_here():
+    """Install folders are appended to PATH, so scanners installed on this machine are found."""
+    if platform_env.which("semgrep") and platform_env.which("gitleaks"):
+        pytest.skip("semgrep and gitleaks are installed in a standard install folder here")
+
+
 def test_tracked_security_toml_gates(tmp_path, bins):
+    _skip_if_scanners_installed_here()
     env = make_env(bins, scanners=False)
     repo = make_repo(tmp_path / "repo", env)
     bare_hooks(repo, env)
@@ -266,6 +273,7 @@ def test_tracked_security_toml_gates(tmp_path, bins):
 # ---- gated: blocking ---------------------------------------------------------------------
 
 def test_missing_scanner_blocks(tmp_path, bins):
+    _skip_if_scanners_installed_here()
     env = make_env(bins, scanners=False)
     repo = make_repo(tmp_path / "repo", env, gated=True, install=True)
     (repo / "a.py").write_text("x = 1\n")
@@ -705,8 +713,10 @@ def test_check_manifest_requires_osv_scanner(tmp_path, env):
 
 # ---- scan.fast_scan honours an explicit index file --------------------------------------------
 
-def test_fast_scan_reads_the_given_index(tmp_path, env):
+def test_fast_scan_reads_the_given_index(tmp_path, env, monkeypatch):
     import scan
+
+    monkeypatch.setattr(platform_env, "which", lambda name, env=None, allow_batch=False: "/b/" + name)
 
     repo = make_repo(tmp_path / "repo", env)
     temp_index = tmp_path / "temp-index"
@@ -720,7 +730,7 @@ def test_fast_scan_reads_the_given_index(tmp_path, env):
         if argv[0] == "git":
             return subprocess.run(argv, **kw)
         seen.append(argv)
-        if argv[0] == "semgrep":
+        if os.path.basename(argv[0]) == "semgrep":
             return subprocess.CompletedProcess(argv, 0, '{"results": [], "errors": []}', "")
         report = argv[argv.index("--report-path") + 1]
         Path(report).write_text("[]")
@@ -732,8 +742,10 @@ def test_fast_scan_reads_the_given_index(tmp_path, env):
     assert any("only-in-temp.py" in a for a in seen[0])
 
 
-def test_fast_scan_passes_deadline_and_tags_tool(tmp_path, env):
+def test_fast_scan_passes_deadline_and_tags_tool(tmp_path, env, monkeypatch):
     import scan
+
+    monkeypatch.setattr(platform_env, "which", lambda name, env=None, allow_batch=False: "/b/" + name)
 
     repo = make_repo(tmp_path / "repo", env)
     (repo / "a.py").write_text("x = 1\n")
@@ -753,8 +765,10 @@ def test_fast_scan_passes_deadline_and_tags_tool(tmp_path, env):
     assert "--timeout" in seen["argv"]
 
 
-def test_fast_scan_without_timeout_adds_none(tmp_path, env):
+def test_fast_scan_without_timeout_adds_none(tmp_path, env, monkeypatch):
     import scan
+
+    monkeypatch.setattr(platform_env, "which", lambda name, env=None, allow_batch=False: "/b/" + name)
 
     repo = make_repo(tmp_path / "repo", env)
     (repo / "a.py").write_text("x = 1\n")

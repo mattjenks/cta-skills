@@ -88,13 +88,13 @@ from __future__ import annotations
 import glob
 import json
 import os
-import shutil
 import subprocess
 import tempfile
 import time
 import tomllib
 from pathlib import Path
 
+import platform_env
 from findings import Finding, check_ref, git_env
 
 SCANNERS = {
@@ -216,7 +216,7 @@ def detect_languages(repo: Path, paths: list[str]) -> set[str]:
     return langs
 
 
-def missing_scanners(needed: list[str], which=shutil.which) -> list[str]:
+def missing_scanners(needed: list[str], which=platform_env.which) -> list[str]:
     return [n for n in needed if which(n) is None]
 
 
@@ -351,9 +351,30 @@ def _config_changed(names: list[bytes]) -> list[Finding]:
 
 # ------------------------------------------------------------ scanner plumbing
 
-def _run(tool: str, argv: list[str], cwd: Path, run, deadline: float | None = None):
-    """Run a scanner. `deadline` (a time.monotonic() instant) bounds it: the call gets the time
-    left, and subprocess.TimeoutExpired (tagged with `.tool`) propagates when it runs out."""
+def _resolve_tool(tool: str, name: str, which) -> str:
+    """Absolute path of `name` from `which`; fails closed when it is not found. On Windows only
+    .exe and .com programs run (npm alone may be a batch wrapper)."""
+    which = which or platform_env.which
+    if name == "npm":
+        try:
+            found = which(name, allow_batch=True)
+        except TypeError:  # an injected single-argument lookup
+            found = which(name)
+    else:
+        found = which(name)
+    if not found:
+        raise ScanError(tool, f"{name} is not installed")
+    if (platform_env.system() == "windows" and name != "npm"
+            and not str(found).lower().endswith((".exe", ".com"))):
+        raise ScanError(tool, "refusing batch wrapper")
+    return found
+
+
+def _run(tool: str, argv: list[str], cwd: Path, run, deadline: float | None = None, which=None):
+    """Run a scanner by its absolute path. `deadline` (a time.monotonic() instant) bounds it: the
+    call gets the time left, and subprocess.TimeoutExpired (tagged with `.tool`) propagates when it
+    runs out."""
+    argv = [_resolve_tool(tool, argv[0], which), *argv[1:]]
     kw = {}
     if deadline is not None:
         left = deadline - time.monotonic()
@@ -396,10 +417,10 @@ def _clean_path(path: str, root: Path) -> str:
     return path
 
 
-def _semgrep(root: Path, paths: list[str], run, deadline: float | None = None) -> list[Finding]:
+def _semgrep(root: Path, paths: list[str], run, deadline: float | None = None, which=None) -> list[Finding]:
     if not paths:
         return []
-    proc = _run("semgrep", [*SCANNERS["semgrep"], *paths], root, run, deadline)
+    proc = _run("semgrep", [*SCANNERS["semgrep"], *paths], root, run, deadline, which)
     data = _json("semgrep", proc)
     if not isinstance(data, dict) or not isinstance(data.get("results"), list):
         raise ScanError("semgrep", "unexpected output shape")
@@ -429,7 +450,7 @@ def _semgrep(root: Path, paths: list[str], run, deadline: float | None = None) -
 
 
 def _gitleaks(mode: str, source: Path, run, log_opts: str | None = None,
-              strip: Path | None = None, deadline: float | None = None) -> list[Finding]:
+              strip: Path | None = None, deadline: float | None = None, which=None) -> list[Finding]:
     """`gitleaks dir <export>` (mode "dir") or `gitleaks git` in a throwaway clone (mode "git").
 
     `source` is never the user's working tree: gitleaks would read its .gitleaksignore.
@@ -445,7 +466,7 @@ def _gitleaks(mode: str, source: Path, run, log_opts: str | None = None,
         if log_opts:
             argv.append(f"--log-opts={log_opts}")
         argv.append(str(source))
-        proc = _run("gitleaks", argv, source, run, deadline)
+        proc = _run("gitleaks", argv, source, run, deadline, which)
         try:
             text = report.read_text().strip()
         except FileNotFoundError:
@@ -470,7 +491,7 @@ def _gitleaks(mode: str, source: Path, run, log_opts: str | None = None,
 
 
 def fast_scan(repo: Path, staged: bool = True, run=subprocess.run,
-              timeout: float | None = None, index_file: str | None = None) -> list[Finding]:
+              timeout: float | None = None, index_file: str | None = None, which=None) -> list[Finding]:
     """Pre-commit scan of the STAGED content: semgrep and `gitleaks dir` over the index export.
 
     `timeout` (seconds, optional) bounds the two scanner runs together; on expiry
@@ -498,8 +519,8 @@ def fast_scan(repo: Path, staged: bool = True, run=subprocess.run,
         # neither tool can honour them under the new name
         _hide_ignore_files(root)
         _clean_for_semgrep(root)
-        found += _semgrep(root, paths, run, deadline)
-        found += _gitleaks("dir", root, run, strip=root, deadline=deadline)
+        found += _semgrep(root, paths, run, deadline, which)
+        found += _gitleaks("dir", root, run, strip=root, deadline=deadline, which=which)
     return found
 
 
@@ -537,8 +558,8 @@ def _has_project_table(path: Path) -> bool:
         return False
 
 
-def _pip_audit_run(root: Path, extra: list[str], manifest: str, run) -> list[Finding]:
-    data = _json("pip-audit", _run("pip-audit", [*SCANNERS["pip-audit"], *extra], root, run))
+def _pip_audit_run(root: Path, extra: list[str], manifest: str, run, which=None) -> list[Finding]:
+    data = _json("pip-audit", _run("pip-audit", [*SCANNERS["pip-audit"], *extra], root, run, None, which))
     deps = data.get("dependencies") if isinstance(data, dict) else None
     if not isinstance(deps, list):
         raise ScanError("pip-audit", "unexpected output shape")
@@ -557,8 +578,8 @@ def _pip_audit_run(root: Path, extra: list[str], manifest: str, run) -> list[Fin
     return found
 
 
-def _npm_audit(root: Path, run) -> list[Finding]:
-    proc = _run("npm", SCANNERS["npm"], root, run)
+def _npm_audit(root: Path, run, which=None) -> list[Finding]:
+    proc = _run("npm", SCANNERS["npm"], root, run, None, which)
     data = _json("npm", proc)
     if not isinstance(data, dict) or "error" in data or "vulnerabilities" not in data:
         # stdout (the npm error object) is not echoed; fixed text plus the exit code
@@ -576,8 +597,8 @@ def _npm_audit(root: Path, run) -> list[Finding]:
     return list(found.values())
 
 
-def _osv(root: Path, run) -> list[Finding]:
-    data = _json("osv-scanner", _run("osv-scanner", [*SCANNERS["osv-scanner"], "-r", "."], root, run))
+def _osv(root: Path, run, which=None) -> list[Finding]:
+    data = _json("osv-scanner", _run("osv-scanner", [*SCANNERS["osv-scanner"], "-r", "."], root, run, None, which))
     if not isinstance(data, dict) or not isinstance(data.get("results"), list):
         raise ScanError("osv-scanner", "unexpected output shape")
     found = []
@@ -666,17 +687,17 @@ def _dependency_audit(root: Path, run, which, linked: list[str]) -> list[Finding
     covered: set[str] = set()
     for rel in manifests:
         if _is_requirements(rel):  # one run per file so findings name their file
-            found += _pip_audit_run(root, ["-r", rel], rel, run)
+            found += _pip_audit_run(root, ["-r", rel], rel, run, which)
             covered.add(rel)
     if _has_project_table(root / "pyproject.toml"):
-        found += _pip_audit_run(root, ["."], "pyproject.toml", run)
+        found += _pip_audit_run(root, ["."], "pyproject.toml", run, which)
         covered.add("pyproject.toml")
     if which("npm") and any(m in _NPM_LOCKS for m in manifests):
-        found += _npm_audit(root, run)
+        found += _npm_audit(root, run, which)
         covered.update(m for m in manifests if m in _NPM_LOCKS)
     osv_reads = [m for m in manifests if os.path.basename(m) in _OSV_READS]
     if osv_reads and which("osv-scanner"):
-        found += _osv(root, run)
+        found += _osv(root, run, which)
         covered.update(osv_reads)
     uncovered = [m for m in manifests if m not in covered and not _companion_covered(m, covered, root)]
     uncovered += [m for m in linked if _is_manifest(m)]  # symlinked manifests are never followed
@@ -711,7 +732,7 @@ def _clone_for_history(repo: Path, dest: Path, shas: list[str], run) -> None:
             _git(dest, ["fetch", "--quiet", "--no-tags", str(repo), sha], run)
 
 
-def full_scan(repo: Path, base: str, run=subprocess.run, which=shutil.which,
+def full_scan(repo: Path, base: str, run=subprocess.run, which=platform_env.which,
               head: str = "HEAD") -> list[Finding]:
     """Branch scan of the committed `head` tree: semgrep on the diff's files, gitleaks over
     base..head in a throwaway clone, and the dependency audit of every manifest in the tree."""
@@ -733,9 +754,9 @@ def full_scan(repo: Path, base: str, run=subprocess.run, which=shutil.which,
         found += skipped
         linked = _remove_symlinks(root)
         _clean_for_semgrep(root)
-        found += _semgrep(root, paths, run)
+        found += _semgrep(root, paths, run, None, which)
         clone = tmp_path / "history"
         _clone_for_history(repo, clone, [base_sha, head_sha], run)
-        found += _gitleaks("git", clone, run, log_opts=f"{base_sha}..{head_sha}")
+        found += _gitleaks("git", clone, run, log_opts=f"{base_sha}..{head_sha}", which=which)
         found += _dependency_audit(root, run, which, linked)
     return found

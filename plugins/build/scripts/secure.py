@@ -18,22 +18,19 @@ from __future__ import annotations
 
 import argparse
 import json
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import findings
+import platform_env
 import scan
 
-INSTALL = {
-    "semgrep": "brew install semgrep",
-    "gitleaks": "brew install gitleaks",
-    "pip-audit": "uv tool install pip-audit",
-    "osv-scanner": "brew install osv-scanner",
-    "npm": "install Node.js (npm)",
-}
 REQUIRED = ("semgrep", "gitleaks")
+
+
+def install_tip(tool: str) -> str:
+    return platform_env.install_command(tool)
 
 
 def _stop(msg: str) -> int:
@@ -82,7 +79,7 @@ def verify(repo: Path, base: str, path: Path) -> int:
     return 0
 
 
-def main(argv=None, which=shutil.which, scan_fn=scan.full_scan) -> int:
+def main(argv=None, which=platform_env.which, scan_fn=scan.full_scan) -> int:
     ap = argparse.ArgumentParser(prog="secure.py", description=__doc__.splitlines()[0])
     ap.add_argument("cmd", choices=["scan", "verify"])
     ap.add_argument("--repo", required=True)
@@ -104,11 +101,14 @@ def main(argv=None, which=shutil.which, scan_fn=scan.full_scan) -> int:
         return 2
     missing = scan.missing_scanners(list(REQUIRED), which)
     if missing:
-        return _stop("install " + "; ".join(f"{m}: {INSTALL[m]}" for m in missing))
+        return _stop("install " + "; ".join(f"{m}: {install_tip(m)}" for m in missing))
     try:
         found = scan_fn(repo, a.base)
     except scan.ScanError as err:
-        tip = INSTALL.get(err.tool)
+        try:
+            tip = install_tip(err.tool)
+        except KeyError:
+            tip = None
         return _stop(f"{err}" + (f" (install: {tip})" if tip else ""))
     rec = findings.new_record(a.base, head, dhash, found)
     lost: list[str] = []

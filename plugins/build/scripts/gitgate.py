@@ -47,11 +47,11 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+import platform_env
 from findings import git_env
 
 HOOK_NAMES = ("pre-commit", "pre-merge-commit", "pre-applypatch")
@@ -280,10 +280,10 @@ def check(top: Path, index_file: str | None, scan_fn=None, which_fn=None) -> tup
         needed = ["semgrep", "gitleaks"]
         if any(scan._is_manifest(n) for n in names):
             needed.append("osv-scanner")
-        missing = scan.missing_scanners(needed, which_fn or shutil.which)
+        missing = scan.missing_scanners(needed, which_fn or platform_env.which)
         if missing:
             return 1, (f"cta commit gate: install {', '.join(missing)} "
-                       f"(brew install {' '.join(missing)})")
+                       f"({platform_env.install_hint(missing)})")
         if scan_fn is None:
             found = scan.fast_scan(top, staged=True, timeout=GATE_DEADLINE, index_file=index_file)
         else:
