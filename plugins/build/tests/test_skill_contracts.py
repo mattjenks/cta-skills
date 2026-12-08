@@ -885,3 +885,8 @@ def test_pr_and_plan_fall_back_to_older_builds():
 def test_design_issue_prd_edit_never_weakens_guards():
     body = " ".join((SKILLS / "design/SKILL.md").read_text().split())
     assert "never removes or weakens a non-goal, anti-goal or security line" in body
+
+
+def test_no_bare_python3_in_build_skills():
+    for skill in ALL_SKILLS:
+        assert not re.search(r'python3 "\$\{CLAUDE_PLUGIN_ROOT\}', text(skill)), skill
