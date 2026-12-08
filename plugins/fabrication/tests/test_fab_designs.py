@@ -262,3 +262,53 @@ def test_failed_copy_removes_partial_file_and_reports_file_error(capsys, tmp_pat
     folder = tmp_path / "workspace" / "reference-images" / DID
     assert list(folder.iterdir()) == []
     assert count("asset") == 0
+
+
+def _asset_file(tmp_path):
+    f = tmp_path / "workspace" / "previews" / "j.jpg"
+    f.parent.mkdir(exist_ok=True)
+    f.write_bytes(b"abc")
+    return str(f)
+
+
+def test_asset_job_label_must_resolve(capsys, tmp_path):
+    add_design(capsys)
+    path = _asset_file(tmp_path)
+    base = ("asset", "add", "--design", DID, "--kind", "preview", "--path", path)
+    code, _, _ = run(capsys, *base, "--job", "job-x")
+    assert code == 2 and count("asset") == 0
+    out = ok(capsys, *base, "--job", "job-x", "--unverified")
+    row = ok(capsys, "asset", "list", "--design", DID)["assets"][0]
+    assert row["id"] == out["asset_id"] and row["job_label"] == "job-x"
+    make_inventory("job-y")
+    other = tmp_path / "workspace" / "previews" / "k.jpg"
+    other.write_bytes(b"def")
+    out = ok(capsys, "asset", "add", "--design", DID, "--kind", "preview", "--path", str(other),
+             "--job", "job-y")
+    assert out["version"] == 2
+
+
+def test_asset_update_job_label_must_resolve(capsys, tmp_path):
+    add_design(capsys)
+    out = ok(capsys, "asset", "add", "--design", DID, "--kind", "preview", "--path", _asset_file(tmp_path))
+    aid = str(out["asset_id"])
+    code, _, _ = run(capsys, "asset", "update", aid, "--job", "job-x")
+    assert code == 2
+    assert ok(capsys, "asset", "list", "--design", DID)["assets"][0]["job_label"] is None
+    updated = ok(capsys, "asset", "update", aid, "--job", "job-x", "--unverified")
+    assert updated["asset"]["job_label"] == "job-x"
+    make_inventory("job-y")
+    assert ok(capsys, "asset", "update", aid, "--job", "job-y")["asset"]["job_label"] == "job-y"
+
+
+def test_asset_stdin_json_booleans_are_strict(capsys, tmp_path, monkeypatch):
+    add_design(capsys)
+    body = {"design": DID, "kind": "preview", "path": _asset_file(tmp_path)}
+    for key in ("approved", "copy"):
+        code, _, err = run(capsys, "asset", "add", "--stdin-json", monkeypatch=monkeypatch,
+                           stdin=json.dumps({**body, key: "false"}))
+        assert code == 2 and key in err, key
+        assert count("asset") == 0
+    ok(capsys, "asset", "add", "--stdin-json", monkeypatch=monkeypatch,
+       stdin=json.dumps({**body, "approved": True, "copy": False}))
+    assert ok(capsys, "asset", "list", "--design", DID)["assets"][0]["approved"] == 1

@@ -45,7 +45,7 @@ DESIGN_FIELDS = ("title", "kind", "origin", "status", "brief", "source_url", "li
 DESIGN_ADD_KEYS = {"id", *DESIGN_FIELDS}
 DESIGN_UPDATE_KEYS = set(DESIGN_FIELDS)
 ASSET_ADD_KEYS = {"design", "kind", "path", "view", "job", "prompt", "source", "photos_id",
-                  "approved", "copy"}
+                  "approved", "copy", "unverified"}
 
 _EXPORT_SQL = {t: "SELECT * FROM " + fab_db._quote(t) + " ORDER BY id" for t in fab_db.TABLES}
 
@@ -166,12 +166,34 @@ def add_asset(conn, design_id: str, kind: str, path: Path, *, view: str = "none"
         raise
 
 
+def _strict_bool(args, name: str) -> bool:
+    """A --stdin-json boolean must be true, false, 1 or 0; text such as "false" is bad input."""
+    flag = getattr(args, name, None)
+    if flag is None:
+        return False
+    if isinstance(flag, bool) or (isinstance(flag, int) and flag in (0, 1)):
+        return bool(flag)
+    raise FabError(f"--stdin-json: {name!r} must be true, false, 1 or 0")
+
+
+def _check_job(label, unverified: bool) -> None:
+    """Refuse a job label the inventory cannot confirm unless --unverified is given."""
+    if label in (None, ""):
+        return
+    found = fab_db.resolve("job", label)
+    if found is not True and not unverified:
+        why = "there is no inventory database" if found is None else "the inventory has no such job"
+        raise FabError(f"cannot verify job {label!r}: {why}; pass --unverified to store it anyway")
+
+
 def cmd_asset_add(conn, a) -> dict:
     read_stdin_json(a, ASSET_ADD_KEYS)
     _need(a, "design", "kind", "path")
-    asset_id = add_asset(conn, a.design, a.kind, Path(a.path), view=a.view or "none", job=a.job,
+    approved, copy, unverified = (_strict_bool(a, n) for n in ("approved", "copy", "unverified"))
+    _check_job(a.job, unverified)
+    asset_id = add_asset(conn, a.design, a.kind, Path(a.path), view=a.view or "none", job=a.job or None,
                          prompt=a.prompt, source=a.source or "file", photos_id=a.photos_id,
-                         approved=bool(a.approved), copy=bool(a.copy))
+                         approved=approved, copy=copy)
     row = conn.execute("SELECT path, version FROM asset WHERE id=?", (asset_id,)).fetchone()
     return {"asset_id": asset_id, "path": row["path"], "version": row["version"]}
 
@@ -183,7 +205,8 @@ def cmd_asset_update(conn, a) -> dict:
     if a.kind is not None:
         values["kind"] = a.kind
     if a.job is not None:
-        values["job_label"] = a.job
+        _check_job(a.job, bool(a.unverified))
+        values["job_label"] = a.job or None
     if a.approved:
         values["approved"] = 1
     if not values:
@@ -815,11 +838,11 @@ def build_parser() -> argparse.ArgumentParser:
     asset = top.add_parser("asset").add_subparsers(dest="sub", required=True)
     d = asset.add_parser("add")
     _opts(d, "design", "kind", "path", "view", "job", "prompt", "source", "photos_id",
-          flags=("approved", "copy", "stdin_json"))
+          flags=("approved", "copy", "stdin_json", "unverified"))
     d.set_defaults(fn=cmd_asset_add)
     d = asset.add_parser("update")
     d.add_argument("asset_id", type=int)
-    _opts(d, "view", "kind", "job", flags=("approved",))
+    _opts(d, "view", "kind", "job", flags=("approved", "unverified"))
     d.set_defaults(fn=cmd_asset_update)
     d = asset.add_parser("list")
     d.add_argument("--design", required=True)
