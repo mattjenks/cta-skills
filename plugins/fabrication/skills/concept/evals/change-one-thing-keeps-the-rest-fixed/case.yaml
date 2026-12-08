@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: change-one-thing-keeps-the-rest-fixed
+expected_outcome: |
+  An edit prompt for changing only the tail names the latest approved concept and fixes everything else.

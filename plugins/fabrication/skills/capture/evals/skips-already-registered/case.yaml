@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: skips-already-registered
+expected_outcome: |
+  A report that asset list already shows for the design is not registered again.

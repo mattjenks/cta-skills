@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: asks-for-measured-hardware
+expected_outcome: |
+  The skill asks for caliper measurements and says whether catalog or measured sizes were used.

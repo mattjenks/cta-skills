@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: records-against-printer-nozzle-preset
+expected_outcome: |
+  The hand-off scopes the record by printer, nozzle and filament preset with confidence assumed.
