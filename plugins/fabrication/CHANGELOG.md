@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.3.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.2.0...fabrication-v0.3.0) (2026-12-08)
+
+
+### Features
+
+* **fabrication:** calibrate skill (task 8) ([61b9c38](https://github.com/mattjenks/cta-skills/commit/61b9c38603fb58009345ab002df7ae1b0aa5a128))
+* **fabrication:** capture registers produced files, process-skill test scaffold ([4081465](https://github.com/mattjenks/cta-skills/commit/4081465338b1c0281bdab11a23ac409c890edeaf))
+* **fabrication:** concept skill with per-kind critique rules ([e1db363](https://github.com/mattjenks/cta-skills/commit/e1db3631f2fe55c7b6cd0022e86db9452bdfad07))
+* **fabrication:** fit skill, README skills table ([263d506](https://github.com/mattjenks/cta-skills/commit/263d506db936fcf92085e563c6771885496a28d3))
+* **fabrication:** prep skill with per-kind pre-print checklists ([fbd78c6](https://github.com/mattjenks/cta-skills/commit/fbd78c6c581f6e2c989551128cbeb319afc29068))
+* **fabrication:** process skills for concept, prep, remix, slicing, troubleshooting, calibration and fit ([f5ca3a8](https://github.com/mattjenks/cta-skills/commit/f5ca3a82fa733e09d535cd038ab9cd698c123f7e))
+* **fabrication:** remix skill following the remix playbook ([06266b2](https://github.com/mattjenks/cta-skills/commit/06266b2ca34c55b7a1c0fb0f7ee167a7e203c3e3))
+* **fabrication:** slice-review skill ([5afc7b8](https://github.com/mattjenks/cta-skills/commit/5afc7b88744f578814068337545a5cd421e9c1d9))
+* **fabrication:** troubleshoot skill (task 7) ([6b74e25](https://github.com/mattjenks/cta-skills/commit/6b74e25b5f291886436c645e946de299843fd22b))
+* **fabrication:** workspace command for report folders and next free names ([bc4572d](https://github.com/mattjenks/cta-skills/commit/bc4572ddb0a805fb9c980dd9566d142d78f4e541))
+
+
+### Bug Fixes
+
+* **fabrication:** remix checks 3MF entry names before the unzip line ([4d93584](https://github.com/mattjenks/cta-skills/commit/4d93584e6ea8c297b1fa3d2534159633cbc14281))
+* **fabrication:** remix grader allows unzip reads, troubleshoot recall, capture stdin example ([d6dbc9a](https://github.com/mattjenks/cta-skills/commit/d6dbc9af686de503bb2747dcd1cf66299ad54576))
+* **fabrication:** restore build README row, clarify fit clearance source ([6ecdc1b](https://github.com/mattjenks/cta-skills/commit/6ecdc1b1b40235f06b6e612ba11afe6947964d23))
+* **fabrication:** slice-review checks mark unconfirmed paths ([9634a79](https://github.com/mattjenks/cta-skills/commit/9634a79918a1a74020c43e551a0cc7430d011972))
+
 ## [0.2.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.1.0...fabrication-v0.2.0) (2026-12-08)
 
 
