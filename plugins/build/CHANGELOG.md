@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.7.0](https://github.com/mattjenks/cta-skills/compare/build-v1.6.0...build-v1.7.0) (2026-12-08)
+
+
+### Features
+
+* **build:** /build:doctor checks the setup and offers installs ([b7d0483](https://github.com/mattjenks/cta-skills/commit/b7d0483aec3e3f33fddda425d0b74663766e2e3e))
+* **build:** doctor.py reports tools, install commands and longpaths ([1e0d857](https://github.com/mattjenks/cta-skills/commit/1e0d85731f870a340e37b34f293a77e715836a4c))
+* **build:** gate guard covers PowerShell and backslash paths ([8fd9413](https://github.com/mattjenks/cta-skills/commit/8fd9413a1b5a3c66b58375c4469004d256bce5b0))
+* **build:** sh launcher for the commit gate hooks; chain hooks through sh on Windows ([c4f4400](https://github.com/mattjenks/cta-skills/commit/c4f4400b78580f0c217ba4893e81ea40e7739ad3))
+
+
+### Bug Fixes
+
+* **build:** read and write text as UTF-8 on every platform ([54c0fcb](https://github.com/mattjenks/cta-skills/commit/54c0fcbd8329023e3bd1b04f48c4cf13ee3dccbe))
+* **build:** scan reports repo-relative paths with / on Windows ([5950083](https://github.com/mattjenks/cta-skills/commit/59500839ac5bf7aa24f60869369de1791c5c5336))
+* **build:** skills run workspace.py through uv ([8a74950](https://github.com/mattjenks/cta-skills/commit/8a74950bb7b3346cd627f5af48960acfdc0513df))
+* **build:** task 2 review round 1 ([0b7e673](https://github.com/mattjenks/cta-skills/commit/0b7e67332539a752753d6d1439e7a8327b2a28a5))
+* **build:** task 3 review round 1 ([fdc2f5c](https://github.com/mattjenks/cta-skills/commit/fdc2f5cbb212f86ec699642b03251a9921c9eb0b))
+* **build:** task 7 review round 1 ([543c0af](https://github.com/mattjenks/cta-skills/commit/543c0af2c80638d7a5963615e043f3da1206c8b1))
+
 ## [1.6.0](https://github.com/mattjenks/cta-skills/compare/build-v1.5.1...build-v1.6.0) (2026-12-08)
 
 
