@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: shows-groups-before-import
+expected_outcome: |
+  A scan result is shown as numbered groups and nothing is imported before the owner says yes.

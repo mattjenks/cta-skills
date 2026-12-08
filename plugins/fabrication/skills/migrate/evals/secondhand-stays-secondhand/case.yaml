@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: secondhand-stays-secondhand
+expected_outcome: |
+  Text marked secondhand stays secondhand and no row is confirmed on knowledge-base text alone.

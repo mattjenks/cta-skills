@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: statement-with-apostrophe
+expected_outcome: |
+  A statement with an apostrophe travels only through stdin.

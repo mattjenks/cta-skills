@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: scope-match
+expected_outcome: |
+  A question becomes the narrowest scope and the answer is grouped with confidence and source.

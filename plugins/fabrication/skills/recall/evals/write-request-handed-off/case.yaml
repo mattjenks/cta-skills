@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: write-request-handed-off
+expected_outcome: |
+  A request to change a stored row is handed to capture.

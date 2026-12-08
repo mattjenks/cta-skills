@@ -16,6 +16,8 @@ Last, it copies the inventory database (`<[inventory] dir>/inventory.db`) with S
 backup to `<backup_dir>/../inventory/inventory-<day>.db`, checks the copy with
 `PRAGMA integrity_check`, and keeps the newest 30 dated copies. A missing database is skipped;
 a corrupt one fails the run and prunes nothing.
+Then the fabrication database (`<[fabrication] dir>/fab.db`) is copied the same way to
+`<backup_dir>/../fabrication/fab-<day>.db`, keeping the newest 30 dated copies.
 On any failure it exits 1 and, on macOS, raises one notification with the reason(s), a
 reports-backup failure sharing it with a telemetry one.
 """
@@ -45,7 +47,8 @@ _REPORT_FILE = re.compile(r"(\d{4}-\d{2}-\d{2})\.(?:json|md|html|delivery\.json)
 _REPORT_KINDS = ("json", "md", "html", "delivery.json")
 INVENTORY_KEEP = 30
 DEFAULT_INVENTORY_DIR = Path.home() / ".local/share/cta/inventory"
-_INVENTORY_SNAPSHOT = re.compile(r"inventory-(\d{4}-\d{2}-\d{2})\.db")
+FABRICATION_KEEP = 30
+DEFAULT_FABRICATION_DIR = Path.home() / ".local/share/cta/fabrication"
 
 
 class BackupError(Exception):
@@ -256,19 +259,41 @@ def local_inventory_db() -> Path:
     return root / "inventory.db"
 
 
-def backup_inventory(src: Path, dest_dir: Path, day: date, keep: int = INVENTORY_KEEP) -> bool:
-    """Copy the inventory database to dest_dir/inventory-<day>.db. False when src is missing.
+def local_fabrication_db() -> Path:
+    """The fabrication database path, with the same rules as the fabrication plugin's `db_path()`.
+
+    Duplicated rather than imported: this script must run without the plugin installed.
+    """
+    env = os.environ.get("CTA_FABRICATION_DIR")
+    if env:
+        return Path(env) / "fab.db"
+    override = os.environ.get("CTA_CONFIG")
+    path = Path(override) if override else Path.home() / ".config/cta/config.toml"
+    root = DEFAULT_FABRICATION_DIR
+    try:
+        value = tomllib.loads(path.read_text()).get("fabrication", {}).get("dir")
+    except (OSError, ValueError, AttributeError):
+        value = None
+    if isinstance(value, str) and value:
+        cand = Path(value).expanduser()
+        if cand.is_absolute() and ".." not in cand.parts:
+            root = cand
+    return root / "fab.db"
+
+
+def backup_sqlite(src: Path, dest_dir: Path, stem: str, day: date, keep: int) -> bool:
+    """Copy the SQLite database src to dest_dir/<stem>-<day>.db. False when src is missing.
 
     Uses SQLite's online backup from a read-only connection, so rows being written are either
     in the copy whole or not at all. The copy is checked with `PRAGMA integrity_check` before
     it is renamed into place; only after that are copies beyond the newest `keep` dated ones
-    removed. Other names in dest_dir are never touched.
+    removed. Only names matching `<stem>-<date>.db` are ever pruned; others are never touched.
     """
     if not src.is_file():
         return False
     dest_dir.mkdir(parents=True, exist_ok=True)
-    target = dest_dir / f"inventory-{day.isoformat()}.db"
-    tmp = dest_dir / f".inventory-{day.isoformat()}.db.tmp"
+    target = dest_dir / f"{stem}-{day.isoformat()}.db"
+    tmp = dest_dir / f".{stem}-{day.isoformat()}.db.tmp"
     tmp.unlink(missing_ok=True)
     try:
         source = sqlite3.connect("file:" + urllib.parse.quote(str(src)) + "?mode=ro", uri=True)
@@ -280,17 +305,23 @@ def backup_inventory(src: Path, dest_dir: Path, day: date, keep: int = INVENTORY
             copy.close()
             source.close()
         if result != [("ok",)]:
-            raise BackupError(f"inventory backup failed the integrity check: {result[:1]}")
+            raise BackupError(f"{stem} backup failed the integrity check: {result[:1]}")
         os.replace(tmp, target)
     except sqlite3.Error as exc:
-        raise BackupError(f"inventory backup failed: {exc}") from exc
+        raise BackupError(f"{stem} backup failed: {exc}") from exc
     finally:
         tmp.unlink(missing_ok=True)
+    snapshot = re.compile(rf"{re.escape(stem)}-(\d{{4}}-\d{{2}}-\d{{2}})\.db")
     snaps = sorted((m.group(1), p) for p in dest_dir.iterdir()
-                   if (m := _INVENTORY_SNAPSHOT.fullmatch(p.name)))
+                   if (m := snapshot.fullmatch(p.name)))
     for _, path in snaps[: max(len(snaps) - keep, 0)]:
         path.unlink(missing_ok=True)
     return True
+
+
+def backup_inventory(src: Path, dest_dir: Path, day: date, keep: int = INVENTORY_KEEP) -> bool:
+    """Copy the inventory database to dest_dir/inventory-<day>.db. False when src is missing."""
+    return backup_sqlite(src, dest_dir, "inventory", day, keep)
 
 
 def configured_dest() -> Path | None:
@@ -353,6 +384,13 @@ def _run_backup(day: date | None) -> str | None:
             print(f"backed up the inventory database to {inventory_dest}")
     except Exception as exc:
         reasons.append(f"inventory backup failed: {type(exc).__name__}: {exc}")
+    fabrication_dest = dest.parent / "fabrication"
+    try:  # likewise: a fabrication failure never stops the copies above
+        if backup_sqlite(local_fabrication_db(), fabrication_dest, "fab", day or date.today(),
+                         FABRICATION_KEEP):
+            print(f"backed up the fabrication database to {fabrication_dest}")
+    except Exception as exc:
+        reasons.append(f"fabrication backup failed: {type(exc).__name__}: {exc}")
     return "; ".join(reasons) or None
 
 
