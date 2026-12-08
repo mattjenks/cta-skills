@@ -34,7 +34,7 @@ prompts pass file paths, never pasted content. Model map: `references/models.md`
 - Ledger: `<build.folder>/progress.md` (the build's `folder` from the pointer, in the knowledge-base
   worktree). One row per task: number, title, status (`todo`, `building`, `reviewing`, `fixing`, `done`,
   `blocked`), base and head sha, review rounds, notes. Write it before dispatching, update it after every
-  step. A fresh session resumes from this file alone.
+  step. A session resumes from this file alone (after compaction or a usage stop).
   The header carries a line `Mode: unattended` or `Mode: attended` (default attended), written with the
   ledger. A resumed session reads the mode from the ledger. A `--unattended` flag given on resume
   overrides the ledger and updates the line.
@@ -49,11 +49,14 @@ prompts pass file paths, never pasted content. Model map: `references/models.md`
 
 Repeat for each task in order, never in parallel.
 
-1. **Usage check.** Before dispatching, read the context level and the account usage with the app's usage
-   tool. Stop and tell the owner if the account is near its usage cap. Attended: if context is past 40% or three tasks
-   have run in this session, do the hand-off in section 4 instead of starting the task. With no usage tool
-   available, treat context as unknown and hand off every 3 tasks. Unattended: still stop at the account
-   usage cap, but never hand off for context or task count; leave context to automatic compaction.
+1. **Usage gate.** Before dispatching, read plan usage with the app's usage tool. If any window labelled
+   `Weekly…` is at 90% or more, stop at this task boundary and tell the owner the window, percent, reset
+   time and the resume line `resume /build:implement from <ledger>`. The 5-hour window never stops a
+   build. With no usage tool, carry on, treat context as unknown and note `usage unknown` in the row's
+   notes. Then read context: at 80% or more, confirm ledger and code are committed and pushed, then
+   continue. In either mode, attended or unattended, there is no hand-off for context or task count:
+   automatic compaction handles context, and the build plugin's `hooks/compact_resume.py` points the
+   compacted session at the ledger.
 2. **Branch.** Before the builder commits anything, run `git branch --show-current` in the code repo. If it is
    the default branch, stop and tell the owner; never build there.
 3. **Brief.** `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.py" brief PLAN TASK` writes the task brief;
@@ -93,20 +96,6 @@ Repeat for each task in order, never in parallel.
 
 When every task is `done`: run `/build:validate` once over the whole branch, then tell the owner the build is
 ready for `/build:secure` (scanners) and `/build:review` (the one code review). Do not start them uninvited.
-
-## 4. Hand-off
-
-Attended runs only. Unattended runs do not hand off; the ledger stays current after every step.
-
-Context is state you can lose, the ledger is not. Hand off to a fresh session at a task boundary, never
-mid-task, when context passes 40% or after every 3 tasks, whichever comes first:
-
-1. Make sure the ledger is current and committed and pushed in the worktree, and the code is committed and pushed.
-2. Use the app's session hand-off with a short brief: the ledger path, the next task number, the topic, and
-   the line "resume `/build:implement` from progress.md". Paths only, no pasted content.
-3. Stop. The new session reads the ledger and carries on at the next `todo` task.
-
-If the app has no hand-off tool, say so, give the owner that brief to paste into a new session, and stop.
 
 ## Resources
 
