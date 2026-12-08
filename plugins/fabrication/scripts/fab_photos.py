@@ -190,8 +190,12 @@ on run argv
     set imported to import {POSIX file filePath} into theAlbum skip check duplicates true
     if (count of imported) is not 1 then error "fab-import-empty"
     set m to item 1 of imported
-    set keywords of m to kwList
-    set description of m to descText
+    try
+      set keywords of m to kwList
+    end try
+    try
+      set description of m to descText
+    end try
     return id of m
   end tell
 end run

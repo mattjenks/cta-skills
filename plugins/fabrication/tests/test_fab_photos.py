@@ -446,3 +446,10 @@ def test_permission_denial_still_stops_the_run(capsys, fake):
     code, _, err = run(capsys, *import_args(pid(1), pid(2), pid(3)))
     assert code == 1 and "Automation" in err
     assert photos.exports == [pid(1), pid(2)]
+
+
+def test_import_script_metadata_errors_do_not_lose_the_id():
+    script = fab_photos.IMPORT_TO_ALBUM
+    assert "try\n      set keywords of m to kwList\n    end try" in script
+    assert "try\n      set description of m to descText\n    end try" in script
+    assert script.index("end try") < script.index("return id of m")
