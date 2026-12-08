@@ -29,11 +29,11 @@ Confirmed, because a print is named:
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" lesson add --stdin-json <<'FAB_EOF'
-{"topic": "first-layer", "statement": "Clean the plate with soap before PETG.", "printer": "P2S", "confidence": "confirmed", "origin": "personal_test", "evidence": "Reprint stuck after cleaning.", "evidence_job": "2026-12-01-widget"}
+{"topic": "first-layer", "statement": "Clean the plate with soap before PETG.", "printer": "P2S", "confidence": "confirmed", "origin": "personal_test", "evidence": "Reprint stuck after cleaning.", "evidence_job": "<job-label>"}
 FAB_EOF
 ```
 
-An unresolved printer, filament or job exits 2 with a hint; add `--unverified` only if the owner agrees.
+A job value (`<job-label>` above) must be an existing label in the inventory's print jobs; a design id is not a job label. An unresolved printer, filament or job exits 2 with a hint. `--unverified` applies only to `lesson add`, `issue add` and `preset add`, and only if the owner agrees; the link stays unchecked. For `issue update` and `experiment add|update`, an unresolved reference means asking the owner for a corrected value or dropping the field.
 
 ## Supersede
 
@@ -71,7 +71,7 @@ FAB_EOF
 ```
 
 ```
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" experiment update '2' --verdict 'confirmed' --job '2026-12-08-small-dragon' --stdin-json <<'FAB_EOF'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" experiment update '2' --verdict 'confirmed' --job '<job-label>' --stdin-json <<'FAB_EOF'
 {"observed": "No curl at 60 percent."}
 FAB_EOF
 ```

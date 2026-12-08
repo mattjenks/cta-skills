@@ -43,8 +43,8 @@ The brief is what the print has to be. Collect it from the owner's words: **size
 **colors**, **printer**, **orientation** and **functional features**. Write the ones given, one `name: value`
 per line, into the `brief` field. List the ones missing in a single line ("not yet given: colors,
 orientation"). None of them is required in this chunk, so ask about a missing one only if the owner wants to
-fill it now. A printer named here is a label that `inventory.db` knows, so use the label the owner gives; if
-it does not resolve the write exits 2, and the owner decides whether to rerun it with `--unverified`.
+fill it now. The printer in the brief is stored as part of the brief text, unchecked; printer links are
+checked only by `lesson add`, `issue add` and `preset add` (capture skill).
 
 `design add` takes the id, title, kind and brief as JSON on stdin. Echo the row.
 

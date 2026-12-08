@@ -84,6 +84,16 @@ def test_capture_rules():
         assert phrase in body, phrase
 
 
+def test_unverified_is_scoped_to_the_three_add_commands():
+    start = (SKILLS / "start" / "SKILL.md").read_text()
+    assert "--unverified" not in start
+    capture = (SKILLS / "capture" / "SKILL.md").read_text()
+    assert any(
+        "--unverified" in line and all(cmd in line for cmd in ("lesson add", "issue add", "preset add"))
+        for line in capture.splitlines()
+    ), "capture/SKILL.md must name --unverified with lesson add, issue add and preset add"
+
+
 def test_recall_reports_dangling_caveat():
     body = _norm(text("recall"))
     assert "dangling" in body and "inventory.db is missing" in body
