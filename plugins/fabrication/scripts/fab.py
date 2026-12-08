@@ -2,7 +2,8 @@
 # /// script
 # requires-python = ">=3.12"
 # ///
-"""Command line for the fabrication database: designs, assets and job links. Standard library only.
+"""Command line for the fabrication database: designs, assets, job links and workspace
+folders. Standard library only.
 
 Prints one JSON object on stdout (`export` prints CSV). Exit 0 done, 1 database or tool failure,
 2 bad input; an error is `{"error": ...}` on stderr.
@@ -14,6 +15,7 @@ import csv
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -29,6 +31,8 @@ PHOTOS_ID_RE = re.compile(
     r"[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}/L0/[0-9]{3}")
 CSV_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 EXT_RE = re.compile(r"^\.[a-z0-9]{1,8}$")
+STEM_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+WORKSPACE_EXTS = {"md", "txt", "png", "jpg", "csv", "json"}
 
 KIND_FOLDERS = {
     "reference": "reference-images", "idea_photo": "reference-images",
@@ -220,6 +224,32 @@ def cmd_asset_list(conn, a) -> dict:
         "SELECT * FROM asset WHERE design_id=? AND (? IS NULL OR kind=?) ORDER BY id",
         (a.design, a.kind, a.kind)).fetchall()
     return {"assets": [dict(r) for r in rows]}
+
+
+# ------------------------------------------------------------------ workspace folders
+
+def cmd_workspace(conn, a) -> dict:
+    """Print the next free file name for a design's kind folder. Creates no file and no row."""
+    _need(a, "design", "kind")
+    _check_design_id(a.design)
+    if a.kind not in KIND_FOLDERS:
+        raise FabError(f"unknown kind {a.kind!r}")
+    stem = a.stem if a.stem is not None else a.kind.replace("_", "-")
+    if not STEM_RE.fullmatch(stem):
+        raise FabError(f"stem {stem!r} must be lowercase words joined by single hyphens")
+    ext = a.ext if a.ext is not None else "md"
+    if ext not in WORKSPACE_EXTS:
+        raise FabError(f"ext {ext!r} must be one of {', '.join(sorted(WORKSPACE_EXTS))}")
+    _design_row(conn, a.design)
+    folder = _stage_folder(a.kind, a.design)
+    n = 1
+    while os.path.lexists(folder / f"{a.design}-{stem}-{n}.{ext}"):
+        n += 1
+    name = f"{a.design}-{stem}-{n}.{ext}"
+    root = fab_db.workspace().resolve()
+    return {"design_id": a.design, "kind": a.kind, "folder": str(folder),
+            "folder_relative": (folder.relative_to(root)).as_posix(), "name": name,
+            "path": str(folder / name), "relative_path": (folder / name).relative_to(root).as_posix()}
 
 
 # ------------------------------------------------------------------ designs
@@ -848,6 +878,10 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--design", required=True)
     d.add_argument("--kind", default=None)
     d.set_defaults(fn=cmd_asset_list)
+
+    d = top.add_parser("workspace")
+    _opts(d, "design", "kind", "stem", "ext")
+    d.set_defaults(fn=cmd_workspace)
 
     def add_cmd(group, name, fn, *, positional=(), opts=(), flags=()):
         sp = group.add_parser(name)
