@@ -63,7 +63,9 @@ def test_design_add_and_show(capsys):
     assert [d["design_id"] for d in listed["designs"]] == [DID]
 
 
-@pytest.mark.parametrize("bad", ["Dragon", "2026-12-07-Dragon", "2026-12-07-a/../b"])
+@pytest.mark.parametrize(
+    "bad", ["Dragon", "2026-12-07-Dragon", "2026-12-07-a/../b", f"{DID}\n"]
+)
 def test_design_id_rejected(capsys, bad):
     code, _, _ = run(capsys, "design", "add", "--id", bad, "--title", "T", "--kind", "toy")
     assert code == 2
@@ -122,6 +124,16 @@ def test_asset_copy_generates_name_and_never_moves_source(capsys, tmp_path):
     assert dest.read_bytes() == b"pic"
     row = ok(capsys, "asset", "list", "--design", DID)["assets"][0]
     assert row["path"] == f"reference-images/{DID}/{DID}-reference-1.jpg"
+
+
+def test_asset_copy_drops_extension_ending_in_newline(capsys, tmp_path):
+    add_design(capsys)
+    src = tmp_path / "elsewhere" / "photo.jpg\n"
+    src.parent.mkdir()
+    src.write_bytes(b"pic")
+    ok(capsys, "asset", "add", "--design", DID, "--kind", "reference", "--path", str(src), "--copy")
+    row = ok(capsys, "asset", "list", "--design", DID)["assets"][0]
+    assert row["path"] == f"reference-images/{DID}/{DID}-reference-1"
 
 
 def test_copy_never_overwrites_existing_file(capsys, tmp_path):
