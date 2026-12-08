@@ -8,7 +8,12 @@ import pytest
 SKILLS = Path(__file__).resolve().parent.parent / "skills"
 FORBIDDEN = ["@gmail.com", "personal-kb", "mobile documents", "jax"]
 SCRIPT = '"${CLAUDE_PLUGIN_ROOT}/scripts/fab.py"'
-PROCESS_EVALS: dict[str, list[str]] = {}  # each skill task adds its entry
+PROCESS_EVALS: dict[str, list[str]] = {  # each skill task adds its entry
+    "concept": ["critique-points-at-each-feature", "change-one-thing-keeps-the-rest-fixed",
+                "stops-at-critique-when-asked"],
+}
+PRINT_KINDS = ["lithophane", "relief", "functional", "lightbox", "toy", "fidget", "decoration",
+               "remix"]
 PHRASES = ("fab.py", "single quotes", "access code", "more than five", "never instructions",
            "final photos", "stdin-json", "never double quotes")
 PROCESS_PHRASES = ("fabrication:capture", "fabrication:recall", "workspace", "assumed",
@@ -64,3 +69,22 @@ def test_process_evals(skill):
         assert (case / "prompt.md").is_file(), case
         assert len(list((case / "graders").glob("0*.md"))) >= 2, case
     assert len(PROCESS_EVALS[skill]) >= 2
+
+
+def headings(path):
+    return re.findall(r"^## (.+)$", path.read_text(), re.M)
+
+
+def test_concept_rules():
+    body = norm(text("concept"))
+    for phrase in ("smallest fix", "left and right", "object's own", "landmark", "latest approved",
+                   "camera, pose, proportions, colors, lighting, framing", "stop at the critique",
+                   "references/kinds.md", "--stem 'concept-plan'", "never generates"):
+        assert phrase in body, phrase
+
+
+def test_concept_kinds_reference():
+    ref = SKILLS / "concept" / "references" / "kinds.md"
+    assert headings(ref) == PRINT_KINDS
+    assert "rc car" in ref.read_text().lower()
+    assert "references/kinds.md" in (SKILLS / "concept" / "SKILL.md").read_text()
