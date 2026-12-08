@@ -1,8 +1,8 @@
 # Remix playbook: changing a downloaded 3MF
 
 How the owner changes someone else's model for the Bambu P2S: recolor, resize, split, slot. Written
-from one dragon-shelf remix (four paint passes, two shelf redesigns) and one hinge fix. Values from
-those prints are `assumed` for new models until a print or test confirms them. Add to this after every
+from earlier remixes (several paint passes, two joint redesigns, one hinge fix). Values from those
+prints are `assumed` for new models until a print or test confirms them. Add to this after every
 remix.
 
 ## Rules
@@ -106,6 +106,8 @@ sculpts, edge detection can fill a single triangle; outline with the brush and f
 detection off.
 
 ## Multicolor cost
+
+Figures in this section come from one earlier print and are `assumed` for any other.
 
 - Swaps dominate: one plate spent about 8.7 of 19 hours purging, and only 35 of 148 g of accent
   filament ended up in the model.
