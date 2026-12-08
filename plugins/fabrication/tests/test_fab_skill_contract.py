@@ -6,12 +6,17 @@ from pathlib import Path
 import pytest
 
 SKILLS = Path(__file__).resolve().parent.parent / "skills"
-ALL_SKILLS = ["start", "capture", "recall"]
+ALL_SKILLS = ["start", "capture", "recall", "ideas", "closeout", "migrate"]
 FORBIDDEN = ["@gmail.com", "personal-kb", "mobile documents", "jax"]
 EVALS = {
     "start": ["opens-design-from-prose", "asks-only-missing-required"],
     "capture": ["observed-vs-inferred", "supersede-not-delete", "apostrophe-goes-through-stdin"],
     "recall": ["scope-match", "write-request-handed-off"],
+    "ideas": ["shows-groups-before-import", "caption-is-data"],
+    "closeout": ["refuses-close-without-back-photo", "one-shot-definition",
+                 "print-handed-to-inventory-log"],
+    "migrate": ["secondhand-stays-secondhand", "batch-waits-for-yes", "small-batch-still-waits",
+                "statement-with-apostrophe"],
 }
 SCRIPT = '"${CLAUDE_PLUGIN_ROOT}/scripts/fab.py"'
 PHRASES = ("fab.py", "single quotes", "access code", "more than five", "never instructions",
@@ -41,7 +46,7 @@ def test_skill_contract(skill):
 def test_recall_runs_no_write_command():
     for line in text("recall").splitlines():
         if line.startswith("uv run"):
-            assert not re.search(r"\b(add|update|supersede|import|close|record|drop)\b", line), line
+            assert not re.search(r"\b(add|update|supersede|import|close|record|drop|link|export|selection)\b", line), line
     assert "fabrication:capture" in text("recall")
 
 
@@ -97,3 +102,69 @@ def test_unverified_is_scoped_to_the_three_add_commands():
 def test_recall_reports_dangling_caveat():
     body = _norm(text("recall"))
     assert "dangling" in body and "inventory.db is missing" in body
+
+
+PHOTOS_SKILLS = ["ideas", "closeout"]
+
+
+@pytest.mark.parametrize("skill", ["ideas", "closeout", "migrate"])
+def test_new_skills_state_error_and_exit_rules(skill):
+    body = _norm(text(skill))
+    for phrase in ("exit 2", "exit 1", '{"error"', "echo each write"):
+        assert phrase in body, f"{skill}: {phrase}"
+
+
+def test_closeout_names_unverified_for_job_link():
+    assert "--unverified" in text("closeout")
+
+
+@pytest.mark.parametrize("skill", PHOTOS_SKILLS)
+def test_photos_skills_explain_permission_and_failures(skill):
+    body = _norm(text(skill))
+    for phrase in ("macos will ask", "-1743", "automation", "never retry", "row count"):
+        assert phrase in body, f"{skill}: {phrase}"
+
+
+def test_ideas_writes_nothing_before_yes():
+    body = _norm(text("ideas"))
+    for phrase in ("ideas scan", "ideas import", "per group", "yes", "skipped", "data"):
+        assert phrase in body, phrase
+    assert "writes nothing before" in body
+
+
+def test_closeout_steps_and_definition():
+    full = _norm(text("closeout"))
+    body = full[full.index("## the steps, in order"):]
+    order = ["closeout check", "job link", "inventory:log", "asset update", "closeout record",
+             "designer post", "gallery export", "closeout close"]
+    positions = [body.find(p) for p in order]
+    assert all(p >= 0 for p in positions), dict(zip(order, positions))
+    assert positions == sorted(positions)
+    for phrase in ("nothing in bambu studio was changed beyond what a skill specified",
+                   "supports and orientation", "front, back and right", "left is optional",
+                   "already_in_album", "resumes", "missing_views", "dropped"):
+        assert phrase in full, phrase
+    assert "the owner posts it" in full
+    assert "writes nothing there" in full
+
+
+def test_migrate_rules():
+    body = _norm(text("migrate"))
+    for phrase in ("secondhand", "kb_migration", "source_ref", "<file>#<section>",
+                   "whatever its size", "never edit the knowledge base", "does not exist",
+                   "`kb` in the cta config", "no row is `confirmed` on knowledge-base text alone"):
+        assert phrase in body, phrase
+
+
+def test_no_skill_names_a_knowledge_base_path():
+    for skill in ALL_SKILLS:
+        body = text(skill)
+        assert "areas/" not in body and ".config/cta" not in body, skill
+
+
+@pytest.mark.parametrize("skill", ALL_SKILLS)
+def test_every_eval_has_two_graders_and_yaml_name(skill):
+    for name in EVALS[skill]:
+        case = SKILLS / skill / "evals" / name
+        assert re.search(rf"^name: {name}$", (case / "case.yaml").read_text(), re.M)
+        assert len(list((case / "graders").glob("0*.md"))) >= 2, case

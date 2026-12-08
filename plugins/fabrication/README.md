@@ -4,6 +4,17 @@ The `fabrication` plugin keeps a local record of 3D-printing work: designs and t
 iterations, the photos taken of them, prints, assets, lessons and issues. The database is kept
 outside git. Skills are invoked as `/fabrication:<skill>`.
 
+## Skills
+
+| Skill | Does |
+|---|---|
+| `start` | Opens a design from the owner's prose, with its brief, files and the lessons that apply. |
+| `capture` | Records a lesson, issue, experiment or preset, keeping observed and inferred apart. |
+| `recall` | Read-only lookup of lessons, presets and issues. |
+| `ideas` | Scans the ideas album, shows the numbered groups, imports each confirmed group as a design. |
+| `closeout` | Links jobs, collects final photos, records the one-shot and hand-tools answers, exports the gallery set and closes the design. |
+| `migrate` | One-time import of knowledge-base facts and projects, in batches that wait for a yes. |
+
 ## Where things live
 
 - **Database.** `fab.db` lives in the fabrication folder. The folder is the first of these that is set:
