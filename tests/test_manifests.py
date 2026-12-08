@@ -212,7 +212,7 @@ def test_build_hooks_json_commands_exist_and_run_through_uv():
 def test_build_hook_matchers_and_timeouts():
     by_script = {Path(h["command"]).name.rstrip('"'): (g["matcher"], h["timeout"])
                  for _, g, h in _build_hook_entries()}
-    assert by_script["gate_guard.py"] == ("Bash|Write|Edit|MultiEdit", 15)
+    assert by_script["gate_guard.py"] == ("Bash|PowerShell|Write|Edit|MultiEdit", 15)
     assert by_script["compact_resume.py"] == ("compact", 10)
     assert "finding_guard.py" not in by_script
 
@@ -239,8 +239,14 @@ def test_wired_gate_guard_refuses_hook_bypass_in_gated_repo(tmp_path):
     assert run("git commit -m x", repo).returncode == 0
 
 
-def test_build_git_hooks_are_executable_uv_scripts():
+def test_build_git_hooks_are_executable_sh_launchers_of_a_uv_script():
     for name in ("pre-commit", "pre-merge-commit", "pre-applypatch"):
         path = BUILD_DIR / "hooks" / "git" / name
-        assert path.is_file() and os.access(path, os.X_OK), path
-        assert path.read_text().startswith("#!/usr/bin/env -S uv run --script\n"), path
+        assert path.is_file(), path
+        if os.name != "nt":
+            assert os.access(path, os.X_OK), path
+        text = path.read_text(encoding="utf-8")
+        assert text.startswith("#!/bin/sh\n"), path
+        assert 'exec uv run --script "$dir/_gate.py"' in text, path
+    gate = (BUILD_DIR / "hooks" / "git" / "_gate.py").read_text(encoding="utf-8")
+    assert gate.startswith("#!/usr/bin/env -S uv run --script\n")
