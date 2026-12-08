@@ -153,7 +153,7 @@ def _emit(text: str) -> None:
 def main() -> int:
     try:
         try:
-            data = json.loads(sys.stdin.read() or "{}")
+            data = json.loads(sys.stdin.buffer.read().decode("utf-8") or "{}")
             given = data.get("cwd") if isinstance(data, dict) else None
             cwd = Path(given) if isinstance(given, str) and given else Path.cwd()
         except (ValueError, OSError):

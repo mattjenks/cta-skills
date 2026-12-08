@@ -9,7 +9,6 @@ from pathlib import Path
 
 BUILD = Path(__file__).resolve().parent.parent
 HOOK = BUILD / "hooks" / "gate_guard.py"
-SUBPROCESS_FUNCS = {"run", "Popen", "check_output", "call", "check_call"}
 PATH_TEXT_FUNCS = {"read_text", "write_text"}
 
 
@@ -39,30 +38,53 @@ def _is_text_open(call: ast.Call, mode_index: int) -> bool:
     return True  # a dynamic mode is treated as text
 
 
-def _violations(path: Path) -> list[str]:
+def _is_utf8(node) -> bool:
+    return isinstance(node, ast.Constant) and node.value == "utf-8"
+
+
+def _bad_lines(source: str) -> list[int]:
     found = []
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    for node in ast.walk(tree):
+    for node in ast.walk(ast.parse(source)):
         if not isinstance(node, ast.Call):
             continue
         func = node.func
         name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
-        has_enc = _kw(node, "encoding") is not None
+        enc = _kw(node, "encoding")
+        has_enc = enc is not None and _is_utf8(enc.value)
+        # `io.open` takes the mode second, like the builtin; `Path.open` takes it first
+        builtin_open = name == "open" and (isinstance(func, ast.Name) or (
+            isinstance(func.value, ast.Name) and func.value.id == "io"))
+        text = _kw(node, "text") or _kw(node, "universal_newlines")
         bad = False
         if name in PATH_TEXT_FUNCS:
             bad = not has_enc
-        elif name == "open" and isinstance(func, ast.Name):
+        elif builtin_open:
             bad = _is_text_open(node, 1) and not has_enc
-        elif name == "open" and isinstance(func, ast.Attribute):
+        elif name == "open":
             bad = _is_text_open(node, 0) and not has_enc
         elif name == "fdopen":
             bad = _is_text_open(node, 1) and not has_enc
-        elif name in SUBPROCESS_FUNCS and isinstance(func, ast.Attribute):
-            text = _kw(node, "text") or _kw(node, "universal_newlines")
-            bad = bool(text and _is_true(text.value)) and not has_enc
+        elif text is not None and _is_true(text.value):
+            bad = not has_enc  # any call, attribute or bare name, that asks for text
+        elif enc is not None and not _is_utf8(enc.value):
+            bad = True
         if bad:
-            found.append(f"{path.relative_to(BUILD.parent.parent)}:{node.lineno}")
+            found.append(node.lineno)
     return found
+
+
+def _violations(path: Path) -> list[str]:
+    rel = path.relative_to(BUILD.parent.parent)
+    return [f"{rel}:{line}" for line in _bad_lines(path.read_text(encoding="utf-8"))]
+
+
+def test_checker_sees_bare_calls_and_non_utf8_encoding():
+    assert _bad_lines("run(a, text=True)\n") == [1]
+    assert _bad_lines("x.read_text(encoding=None)\n") == [1]
+    assert _bad_lines("subprocess.run(a, universal_newlines=True, encoding=enc)\n") == [1]
+    assert _bad_lines("io.open(p, 'rb')\nio.open(p, 'w')\n") == [2]
+    assert _bad_lines("p.open('w')\np.open('rb')\n") == [1]
+    assert _bad_lines("run(a, text=True, encoding='utf-8')\nx.read_text(encoding='utf-8')\n") == []
 
 
 def test_text_io_names_utf8():

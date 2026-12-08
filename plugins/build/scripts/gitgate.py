@@ -74,7 +74,7 @@ def hooks_dir() -> Path:
 
 
 def _git(repo: Path, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8",
                           stdin=subprocess.DEVNULL, env=git_env() if env is None else env)
 
 
@@ -317,7 +317,7 @@ def _previous_hook(top: Path, name: str) -> Path | None:
     else:
         # the hook's own environment: git may have set GIT_DIR for a separate git dir
         proc = subprocess.run(["git", "rev-parse", "--git-common-dir"], capture_output=True,
-                              text=True, encoding="utf-8", errors="replace", cwd=str(top), stdin=subprocess.DEVNULL)
+                              text=True, encoding="utf-8", cwd=str(top), stdin=subprocess.DEVNULL)
         if proc.returncode != 0:
             raise GateError("git rev-parse --git-common-dir failed")
         common = Path(proc.stdout.rstrip("\n"))
@@ -331,7 +331,7 @@ def _previous_hook(top: Path, name: str) -> Path | None:
 def hook_main(name: str, args: list[str]) -> int:
     """Entry point of the git hooks: CTA's check, then the hook the repo would have run."""
     try:
-        proc = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+        proc = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, encoding="utf-8",
                               stdin=subprocess.DEVNULL)
         if proc.returncode != 0:
             raise GateError("no work tree")

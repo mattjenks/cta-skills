@@ -843,3 +843,24 @@ def test_edit_away_from_preexisting_finding_commits(tmp_path, bins):
     result = git(repo, env, "commit", "-q", "-m", "x", check=False)
     assert result.returncode == 0, result.stderr
     assert "on unchanged lines" in result.stderr
+
+
+def test_hook_main_blocks_on_undecodable_toplevel(monkeypatch, capsys):
+    """A non-UTF-8 repo path must raise (and block), never become a U+FFFD path that is not gated."""
+    def fake_run(argv, *args, **kwargs):
+        if "--show-toplevel" not in argv:
+            if "--git-common-dir" in argv:
+                return subprocess.CompletedProcess(argv, 0, "/nonexistent/.git\n", "")
+            return subprocess.CompletedProcess(argv, 1, "", "")  # not opted in, nothing staged
+        raw = b"/repo/caf\xe9\n"
+        if kwargs.get("errors") == "replace":
+            stdout = raw.decode("utf-8", "replace")
+        elif kwargs.get("encoding") == "utf-8":
+            stdout = raw.decode("utf-8")  # strict: raises UnicodeDecodeError
+        else:
+            stdout = raw
+        return subprocess.CompletedProcess(argv, 0, stdout, "")
+
+    monkeypatch.setattr(gitgate.subprocess, "run", fake_run)
+    assert gitgate.hook_main("pre-commit", []) == 1
+    assert "cta commit gate error" in capsys.readouterr().err
