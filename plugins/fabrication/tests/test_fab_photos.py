@@ -27,7 +27,8 @@ def item(n, caption="", when="2026-12-01T10:00:00", filename=None, video=False):
 
 
 class FakePhotos:
-    def __init__(self, album=(), selection=(), zero=(), many=()):
+    def __init__(self, album=(), selection=(), zero=(), many=(), fail_call=None):
+        self.fail_call = fail_call
         self.album = list(album)
         self.sel = list(selection)
         self.zero = set(zero)
@@ -49,7 +50,7 @@ class FakePhotos:
             return None
         tmp = Path(tempfile.mkdtemp(dir=dest))
         out = tmp / "evil.JPG"
-        out.write_bytes(id.encode())
+        out.write_bytes(b"\xff\xd8\xff" + id.encode())
         return out
 
     def ensure_album(self, album):
@@ -59,6 +60,9 @@ class FakePhotos:
         return set(self.in_gallery)
 
     def import_to_album(self, album, files, keywords, descriptions):
+        if self.fail_call is not None and len(self.imported) + 1 == self.fail_call:
+            self.imported.append("failed")
+            raise fab_db.FabDbError("osascript exit 1: boom")
         self.imported.append({"album": album, "files": list(files), "keywords": keywords,
                               "descriptions": descriptions})
         return [pid(900 + len(self.imported) * 10 + i) for i in range(len(files))]
@@ -126,7 +130,7 @@ def test_osascript_command_keeps_values_in_argv(monkeypatch):
 
     def fake_run(cmd, **kw):
         seen["cmd"], seen["input"] = cmd, kw.get("input")
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="COUNT" + US + "0\n", stderr="")
 
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(fab_photos.subprocess, "run", fake_run)
@@ -164,12 +168,11 @@ def test_gallery_export_skips_already_exported(capsys, fake):
     assert first["imported"] == 3
     second = ok(capsys, "gallery", "export", DID)
     assert second["imported"] == 0
-    assert len(photos.imported) == 1
-    call = photos.imported[0]
-    assert call["album"] == "3D Print Gallery" and photos.ensured[0] == "3D Print Gallery"
-    assert call["keywords"] == [[DID, "final_photo", "front"], [DID, "final_photo", "back"],
-                                [DID, "final_photo", "right"]]
-    assert call["descriptions"][0] == "Dragon: final_photo front"
+    assert len(photos.imported) == 3 and all(len(c["files"]) == 1 for c in photos.imported)
+    assert photos.imported[0]["album"] == "3D Print Gallery" and photos.ensured[0] == "3D Print Gallery"
+    assert [c["keywords"] for c in photos.imported] == [[[DID, "final_photo", v]] for v in
+                                                         ("front", "back", "right")]
+    assert photos.imported[0]["descriptions"][0] == "Dragon: final_photo front"
     assert all(a["gallery_at"] for a in assets())
 
 
@@ -192,15 +195,121 @@ def test_export_names_are_generated(capsys, fake):
     assert [p.name for p in folder.iterdir()] == [f"{DID}-idea_photo-1.jpg"]
 
 
-def test_parsed_output_rejects_forged_rows(capsys):
-    good = US.join([pid(1), "a.jpg", "2026-12-01T10:00:00", "fine", "0"])
-    forged = US.join([pid(2), "b.jpg", "2026-12-01T10:00:00", "cap\n" + "FAKE-ID" + US + "x", "0"])
-    bad_id = US.join(["not-an-id", "c.jpg", "2026-12-01T10:00:00", "", "0"])
-    bad_date = US.join([pid(3), "d.jpg", "yesterday", "", "0"])
-    items = fab_photos.parse_items("\n".join([good, forged, bad_id, bad_date]))
-    assert [i.id for i in items] == [pid(1)]
-    assert items[0].caption == "fine" and items[0].is_video is False
-    assert "dropped" in capsys.readouterr().err
+def row(n, caption="", date="2026-12-01T10:00:00"):
+    return US.join([pid(n), f"{n}.jpg", date, caption, "0"])
+
+
+def listing(count, *rows):
+    return "\n".join([f"COUNT{US}{count}", *rows]) + "\n"
+
+
+def test_parse_items_accepts_correct_listing():
+    items = fab_photos.parse_items(listing(2, row(1, "fine"), row(2)))
+    assert [i.id for i in items] == [pid(1), pid(2)] and items[0].caption == "fine"
+    assert fab_photos.parse_items(listing(0)) == []
+
+
+def test_parse_items_rejects_forged_row():
+    # header says one item; its caption survived a CRLF and carried a fully valid second row
+    text = listing(1, US.join([pid(1), "1.jpg", "2026-12-01T10:00:00", "cap", "0"]), row(3))
+    with pytest.raises(fab_db.FabDbError) as exc:
+        fab_photos.parse_items(text)
+    assert "cap" not in str(exc.value) and pid(3) not in str(exc.value)
+
+
+def test_parse_items_rejects_bad_listings():
+    for text in ("", listing(1, row(1))[len(f"COUNT{US}1\n"):], listing(2, row(1)),
+                 listing(1, row(1), row(2)), listing(2, row(1), row(1)),
+                 listing(1, US.join(["not-an-id", "c.jpg", "2026-12-01T10:00:00", "", "0"])),
+                 listing(1, US.join([pid(3), "d.jpg", "yesterday", "", "0"])),
+                 f"COUNT{US}x\n", listing(1, row(1)) + "junk\n"):
+        with pytest.raises(fab_db.FabDbError) as exc:
+            fab_photos.parse_items(text)
+        assert "junk" not in str(exc.value)
+
+
+def test_photos_ids_reject_trailing_newline(capsys, fake):
+    fake(album=[item(1, "a")])
+    code, _, _ = run(capsys, *import_args(pid(1) + "\n"))
+    assert code == 2
+    with pytest.raises(FabError):
+        fab_photos.OsascriptPhotos().export_one(pid(1) + "\n", Path("/nonexistent"))
+    assert fab_photos.parse_ids(pid(1) + "\n" + pid(2)) == [pid(1), pid(2)]
+    assert not fab_photos.PHOTOS_ID_RE.fullmatch(pid(1) + "\n")
+    assert not fab_photos.PHOTOS_ID_RE.fullmatch(pid(1).replace("001", "\u0661\u0662\u0663"))
+    assert not fab.PHOTOS_ID_RE.fullmatch(pid(1) + "\n")
+
+
+def test_applescript_clean_is_delimiter_based():
+    assert "characters of t" not in fab_photos.ALBUM_ITEMS and "id of c" not in fab_photos.ALBUM_ITEMS
+    assert "text item delimiters" in fab_photos._HANDLERS and "grapheme" in fab_photos._HANDLERS.lower()
+    for script in (fab_photos.ALBUM_ITEMS, fab_photos.SELECTION):
+        assert "COUNT" in script
+
+
+def test_gallery_failure_keeps_earlier_stamps_and_rerun_resumes(capsys, fake):
+    ok(capsys, "design", "add", "--id", DID, "--title", "Dragon", "--kind", "toy")
+    ws = fab_db.workspace()
+    for n, view in enumerate(("front", "back", "right")):
+        (ws / f"f{n}.jpg").write_bytes(b"x%d" % n)
+        ok(capsys, "asset", "add", "--design", DID, "--kind", "final_photo", "--path", f"f{n}.jpg",
+           "--view", view)
+    photos = fake(fail_call=2)
+    code, _, err = run(capsys, "gallery", "export", DID)
+    assert code == 1
+    stamps = [a["gallery_at"] for a in assets()]
+    assert stamps[0] and not stamps[1] and not stamps[2]
+    photos.fail_call = None
+    out = ok(capsys, "gallery", "export", DID)
+    assert out["imported"] == 2
+    assert [c["files"][0].name for c in photos.imported[2:]] == ["f1.jpg", "f2.jpg"]
+    assert all(a["gallery_at"] for a in assets())
+
+
+def test_import_script_skips_duplicate_check_and_handles_empty():
+    script = fab_photos.IMPORT_TO_ALBUM
+    assert "skip check duplicates true" in script and "skip check duplicates false" not in script
+    assert "fab-import-empty" in script
+
+
+def test_import_empty_result_is_reported(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(fab_photos.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(
+        cmd, 1, stdout="", stderr="execution error: fab-import-empty (-2700)"))
+    with pytest.raises(fab_db.FabDbError, match="a.jpg"):
+        fab_photos.OsascriptPhotos().import_to_album("A", [Path("/tmp/a.jpg")], [["k"]], ["d"])
+
+
+def test_export_one_rejects_non_jpeg_and_cleans_stale(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    content = {"b": b"\xff\xd8\xffok"}
+
+    def fake_run(cmd, **kw):
+        (Path(cmd[3]) / "a.jpg").write_bytes(content["b"])
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(fab_photos.subprocess, "run", fake_run)
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    stale = dest / ".fab-export-old"
+    stale.mkdir()
+    (stale / "x").write_bytes(b"x")
+    keep = dest / "other"
+    keep.mkdir()
+    photos = fab_photos.OsascriptPhotos()
+    got = photos.export_one(pid(1), dest)
+    assert got is not None and got.parent.name.startswith(".fab-export-") and not stale.exists()
+    assert keep.exists()
+    content["b"] = b"GIF89a"
+    assert photos.export_one(pid(1), dest) is None
+    content["b"] = b""
+    assert photos.export_one(pid(1), dest) is None
+    assert [p.name for p in dest.iterdir()] == ["other"]
+
+
+def test_video_extensions_cover_common_formats():
+    for ext in (".3gp", ".mpg", ".mpeg", ".mts", ".m2ts", ".webm"):
+        assert f'"{ext}"' in fab_photos._HANDLERS
 
 
 def test_export_one_failure_continues(capsys, fake):
@@ -217,7 +326,7 @@ def test_export_one_contract(tmp_path, monkeypatch):
 
     def fake_run(cmd, **kw):
         for name in names["n"]:
-            (Path(cmd[3]) / name).write_bytes(b"x")
+            (Path(cmd[3]) / name).write_bytes(b"\xff\xd8\xffx")
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     monkeypatch.setattr(fab_photos.subprocess, "run", fake_run)
@@ -226,12 +335,12 @@ def test_export_one_contract(tmp_path, monkeypatch):
     photos = fab_photos.OsascriptPhotos()
     names["n"] = ["a.jpg"]
     one = photos.export_one(pid(1), dest)
-    assert one is not None and one.read_bytes() == b"x" and one.parent.parent == dest
+    assert one is not None and one.read_bytes() == b"\xff\xd8\xffx" and one.parent.parent == dest
     names["n"] = ["a.jpg", "a.mov"]
     assert photos.export_one(pid(1), dest) is None
     names["n"] = []
     assert photos.export_one(pid(1), dest) is None
-    assert [p for p in dest.iterdir()] == [one.parent]
+    assert list(dest.iterdir()) == []  # each call clears earlier export dirs
 
 
 def test_selection_export_failure_continues(capsys, fake):

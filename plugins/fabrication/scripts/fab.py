@@ -26,7 +26,7 @@ import fab_photos
 from fab_db import FabDbError, FabError
 
 PHOTOS_ID_RE = re.compile(
-    r"^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}/L0/\d{3}$")
+    r"[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}/L0/[0-9]{3}")
 CSV_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 EXT_RE = re.compile(r"^\.[a-z0-9]{1,8}$")
 
@@ -115,7 +115,7 @@ def add_asset(conn, design_id: str, kind: str, path: Path, *, view: str = "none"
     _design_row(conn, design_id)
     if kind not in KIND_FOLDERS:
         raise FabError(f"unknown asset kind {kind!r}")
-    if photos_id is not None and not PHOTOS_ID_RE.match(photos_id):
+    if photos_id is not None and not PHOTOS_ID_RE.fullmatch(photos_id):
         raise FabError("photos id is not a Photos local identifier")
     root = fab_db.workspace().resolve()
     given = Path(path).expanduser()
@@ -619,7 +619,7 @@ def _check_photo_ids(ids) -> list[str]:
     if not ids:
         raise FabError("--photo is required")
     for photo_id in ids:
-        if not PHOTOS_ID_RE.match(photo_id):
+        if not PHOTOS_ID_RE.fullmatch(photo_id):
             raise FabError("photo id is not a Photos local identifier")
     return list(dict.fromkeys(ids))
 
@@ -747,18 +747,20 @@ def cmd_gallery_export(conn, a) -> dict:
         "SELECT id, photos_id FROM asset WHERE design_id=?", (a.design_id,))}
     already = [e for e in todo if photo_ids.get(e["asset_id"]) in in_album]
     send = [e for e in todo if e not in already]
-    if send:
-        files = [fab_db.inside_workspace(e["path"]) for e in send]
-        for f in files:
-            if not f.is_file():
-                raise FabError(f"asset file is missing: {f.name}")
-        ids = photos.import_to_album(album, files, [e["keywords"] for e in send],
-                                     [e["description"] for e in send])
-        if len(ids) != len(send):
+    stamp = lambda: datetime.now().strftime("%Y-%m-%dT%H:%M:%S")  # noqa: E731
+    for e in already:
+        fab_db.write(conn, "asset", "update", {"gallery_at": stamp()}, e["asset_id"])
+    conn.commit()
+    files = [fab_db.inside_workspace(e["path"]) for e in send]
+    for f in files:
+        if not f.is_file():
+            raise FabError(f"asset file is missing: {f.name}")
+    for e, f in zip(send, files):  # one file per call, stamped at once: a rerun resumes after a failure
+        ids = photos.import_to_album(album, [f], [e["keywords"]], [e["description"]])
+        if len(ids) != 1:
             raise FabDbError("Photos imported a different number of items than were sent")
-    stamp = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
-    for e in todo:
-        fab_db.write(conn, "asset", "update", {"gallery_at": stamp}, e["asset_id"])
+        fab_db.write(conn, "asset", "update", {"gallery_at": stamp()}, e["asset_id"])
+        conn.commit()  # main() rolls back on error, so commit each stamp to keep it
     return {"imported": len(send), "already_exported": len(entries) - len(todo),
             "already_in_album": len(already), "album": album}
 
