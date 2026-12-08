@@ -2,8 +2,9 @@
 
 Names, values and source links only. Bambu Studio is the slicer. Preview is its view of the sliced result.
 Sources were read on 2026-12-08 through search results of the manufacturer's wiki; the full pages could not
-be opened, so every cell not confirmed there says "path not confirmed". Every value is `assumed` until a
-print confirms it.
+be opened, so every cell not confirmed there says "path not confirmed". Every field name, and every cell
+marked "(per search summary)", is as named in a search result: check it in the app before stating it as a
+path. Every value is `assumed` until a print confirms it.
 
 ## Sources (checked 2026-12-08)
 
