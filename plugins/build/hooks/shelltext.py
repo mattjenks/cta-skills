@@ -10,6 +10,8 @@ the guards stricter.
 
 from __future__ import annotations
 
+import re
+
 OPERATOR_CHARS = ";&|<>"
 
 
@@ -72,6 +74,34 @@ def variants(command: str) -> list[str]:
             if v not in seen:
                 seen.add(v)
                 out.append(v)
+    return out
+
+
+def slash_variant(text: str) -> str:
+    """`text` with every backslash read as a path separator."""
+    return text.replace("\\", "/")
+
+
+def powershell_variants(command: str) -> list[str]:
+    """Every spelling of a PowerShell command worth matching.
+
+    The raw command, the command with backtick escapes removed (`` `x `` reads as `x`, and a
+    backtick with the whitespace after it as a split word), each substitution body, all
+    quote-folded, and the `slash_variant` of each. Deduplicated, order kept.
+    """
+    raw = unify_newlines(command)
+    bases_ = [raw, re.sub(r"`(.)", r"\1", raw, flags=re.DOTALL), re.sub(r"`\s*", "", raw), raw.replace("`", "")]
+    texts = list(bases_)
+    for b in bases_:
+        texts += sorted(set(substitutions(b)), key=len)
+    out: list[str] = []
+    seen: set[str] = set()
+    for t in texts:
+        for v in (t, normalize(t)):
+            for w in (v, slash_variant(v)):
+                if w not in seen:
+                    seen.add(w)
+                    out.append(w)
     return out
 
 
