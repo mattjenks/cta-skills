@@ -351,17 +351,16 @@ def _config_changed(names: list[bytes]) -> list[Finding]:
 
 # ------------------------------------------------------------ scanner plumbing
 
+def _lookup(name: str, which):
+    """Look `name` up with `which`; only npm may resolve to a batch wrapper (npm.cmd)."""
+    which = which or platform_env.which
+    return which(name, allow_batch=True) if name == "npm" else which(name)
+
+
 def _resolve_tool(tool: str, name: str, which) -> str:
     """Absolute path of `name` from `which`; fails closed when it is not found. On Windows only
     .exe and .com programs run (npm alone may be a batch wrapper)."""
-    which = which or platform_env.which
-    if name == "npm":
-        try:
-            found = which(name, allow_batch=True)
-        except TypeError:  # an injected single-argument lookup
-            found = which(name)
-    else:
-        found = which(name)
+    found = _lookup(name, which)
     if not found:
         raise ScanError(tool, f"{name} is not installed")
     if (platform_env.system() == "windows" and name != "npm"
@@ -692,7 +691,7 @@ def _dependency_audit(root: Path, run, which, linked: list[str]) -> list[Finding
     if _has_project_table(root / "pyproject.toml"):
         found += _pip_audit_run(root, ["."], "pyproject.toml", run, which)
         covered.add("pyproject.toml")
-    if which("npm") and any(m in _NPM_LOCKS for m in manifests):
+    if _lookup("npm", which) and any(m in _NPM_LOCKS for m in manifests):
         found += _npm_audit(root, run, which)
         covered.update(m for m in manifests if m in _NPM_LOCKS)
     osv_reads = [m for m in manifests if os.path.basename(m) in _OSV_READS]

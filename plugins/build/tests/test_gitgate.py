@@ -281,7 +281,7 @@ def test_missing_scanner_blocks(tmp_path, bins):
     before = head(repo, env)
     result = git(repo, env, "commit", "-m", "x", check=False)
     assert result.returncode != 0
-    assert "install semgrep, gitleaks (brew install semgrep gitleaks)" in result.stderr
+    assert "cta commit gate: install semgrep, gitleaks (" in result.stderr
     assert head(repo, env) == before
 
 

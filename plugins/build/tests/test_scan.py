@@ -230,7 +230,7 @@ def test_full_scan_uses_osv_without_npm(tmp_path):
             "osv-scanner": cp(osv, 1),
         }
     )
-    out = scan.full_scan(repo, "main", run=run, which=lambda n: None if n == "npm" else "/b/" + n)
+    out = scan.full_scan(repo, "main", run=run, which=lambda n, allow_batch=False: None if n == "npm" else "/b/" + n)
     assert run.argv("npm") == []
     assert len(run.argv("osv-scanner")) == 1
     (dep,) = [f for f in out if f.tool == "osv-scanner"]
@@ -264,7 +264,7 @@ def test_full_scan_uses_npm_and_pip_audit(tmp_path):
             "osv-scanner": cp('{"results": []}', 0),
         }
     )
-    out = scan.full_scan(repo, "main", run=run, which=lambda n: "/bin/" + n)
+    out = scan.full_scan(repo, "main", run=run, which=lambda n, allow_batch=False: "/bin/" + n)
     tools = {f.tool: f for f in out}
     assert tools["npm"].severity == "critical" and tools["npm"].rule == "1096"
     assert tools["pip-audit"].rule == "PYSEC-1" and tools["pip-audit"].severity == "high"
@@ -340,7 +340,7 @@ def test_full_scan_scans_committed_tree_not_working_tree(tmp_path):
         return CLEAN
 
     run = FakeRun({"semgrep": semgrep, "gitleaks": gl("[]")})
-    scan.full_scan(repo, "main", run=run, which=lambda n: None if n in ("npm", "osv-scanner") else "/b/" + n)
+    scan.full_scan(repo, "main", run=run, which=lambda n, allow_batch=False: None if n in ("npm", "osv-scanner") else "/b/" + n)
     assert seen["app"] == "eval(x)\n"
     assert run.argv("pip-audit") == []  # manifest not committed -> not audited
 
@@ -442,7 +442,7 @@ def test_npm_one_finding_per_advisory(tmp_path):
         {"source": 1, "title": "t1"}, {"source": 2, "title": "t2"}, "b"]}}})
     run = FakeRun({"semgrep": CLEAN, "gitleaks": gl("[]"), "npm": cp(npm, 1),
                    "osv-scanner": cp('{"results": []}', 0)})
-    out = [f for f in scan.full_scan(repo, "main", run=run, which=lambda n: "/b/" + n)
+    out = [f for f in scan.full_scan(repo, "main", run=run, which=lambda n, allow_batch=False: "/b/" + n)
            if f.tool == "npm"]
     assert sorted(f.rule for f in out) == ["1", "2"] and len({f.id for f in out}) == 2
 
@@ -451,7 +451,7 @@ def test_osv_requires_results_key(tmp_path):
     repo, _ = full_repo(tmp_path, {"go.mod": "module x\n"})
     run = FakeRun({"semgrep": CLEAN, "gitleaks": gl("[]"), "osv-scanner": cp("{}", 0)})
     with pytest.raises(ScanError) as ei:
-        scan.full_scan(repo, "main", run=run, which=lambda n: "/b/" + n)
+        scan.full_scan(repo, "main", run=run, which=lambda n, allow_batch=False: "/b/" + n)
     assert ei.value.tool == "osv-scanner"
 
 
@@ -460,7 +460,7 @@ def test_pip_audit_skipped_dependency_is_info_finding(tmp_path):
     pipa = json.dumps({"dependencies": [
         {"name": "private", "skip_reason": "Dependency not found on PyPI"}]})
     run = FakeRun({"semgrep": CLEAN, "gitleaks": gl("[]"), "pip-audit": cp(pipa, 0)})
-    out = scan.full_scan(repo, "main", run=run, which=lambda n: None if n in ("npm", "osv-scanner") else "/b/" + n)
+    out = scan.full_scan(repo, "main", run=run, which=lambda n, allow_batch=False: None if n in ("npm", "osv-scanner") else "/b/" + n)
     (f,) = [f for f in out if f.tool == "pip-audit"]
     assert f.severity == "info" and "private" in f.message
 
@@ -468,14 +468,14 @@ def test_pip_audit_skipped_dependency_is_info_finding(tmp_path):
 def test_audit_only_when_manifest_exists(tmp_path):
     repo, _ = full_repo(tmp_path, {"app.py": "1\n", "app.js": "1\n", "main.go": "x\n"})
     run = FakeRun({"semgrep": CLEAN, "gitleaks": gl("[]")})  # any audit call would KeyError
-    assert scan.full_scan(repo, "main", run=run, which=lambda n: "/b/" + n) == []
+    assert scan.full_scan(repo, "main", run=run, which=lambda n, allow_batch=False: "/b/" + n) == []
 
 
 def test_manifest_present_and_tool_fails_raises(tmp_path):
     repo, _ = full_repo(tmp_path, {"requirements.txt": "x==1\n"})
     run = FakeRun({"semgrep": CLEAN, "gitleaks": gl("[]"), "pip-audit": cp("", 2, "resolver blew up")})
     with pytest.raises(ScanError) as ei:
-        scan.full_scan(repo, "main", run=run, which=lambda n: None if n in ("npm", "osv-scanner") else "/b/" + n)
+        scan.full_scan(repo, "main", run=run, which=lambda n, allow_batch=False: None if n in ("npm", "osv-scanner") else "/b/" + n)
     assert ei.value.tool == "pip-audit"
 
 
@@ -515,13 +515,13 @@ def test_nested_manifests_are_audited_or_reported(tmp_path):
     git(repo, "add", ".")
     git(repo, "commit", "-q", "-m", "m")
     run = audit_run()
-    out = scan.full_scan(repo, "main", run=run, which=lambda n: "/b/" + n)
+    out = scan.full_scan(repo, "main", run=run, which=lambda n, allow_batch=False: "/b/" + n)
     assert len(run.argv("osv-scanner")) == 1 and run.argv("osv-scanner")[0][-2:] == ["-r", "."]
     pip = run.argv("pip-audit")
     assert pip and "requirements/base.txt" in pip[0]  # nested requirements file audited
     assert not_audited(out) == ["legacy/setup.py", "svc/pyproject.toml"]
     # without osv-scanner nothing osv-only is silently clean
-    out = scan.full_scan(repo, "main", run=audit_run(), which=lambda n: None if n == "osv-scanner" else "/b/" + n)
+    out = scan.full_scan(repo, "main", run=audit_run(), which=lambda n, allow_batch=False: None if n == "osv-scanner" else "/b/" + n)
     assert not_audited(out) == ["Pipfile.lock", "go/go.mod", "legacy/setup.py",
                                 "svc/pyproject.toml", "web/package-lock.json"]
     assert all(f.severity == "high" for f in out if f.rule.startswith("audit."))
@@ -540,7 +540,7 @@ def test_subdirectory_repo_resolves_to_top_level(tmp_path):
         return CLEAN
 
     run = audit_run(semgrep=semgrep)
-    scan.full_scan(repo / "pkg", "main", run=run, which=lambda n: None if n in ("npm", "osv-scanner") else "/b/" + n)
+    scan.full_scan(repo / "pkg", "main", run=run, which=lambda n, allow_batch=False: None if n in ("npm", "osv-scanner") else "/b/" + n)
     assert "./sub.py" in seen["args"] and "./pkg/inner.py" in seen["args"]
     assert run.argv("pip-audit")  # root manifest audited though called from a subdir
     (repo / "x.py").write_text("1\n")
@@ -676,7 +676,7 @@ def test_null_results_is_scan_error(tmp_path):
     full, _ = full_repo(tmp_path / "f", {"go.mod": "module x\n"})
     with pytest.raises(ScanError) as ei:
         scan.full_scan(full, "main", run=audit_run(**{"osv-scanner": cp('{"results": null}', 0)}),
-                       which=lambda n: "/b/" + n)
+                       which=lambda n, allow_batch=False: "/b/" + n)
     assert ei.value.tool == "osv-scanner"
 
 
@@ -685,7 +685,7 @@ def test_npm_error_message_not_from_stdout(tmp_path):
     leaked = "token=" + SECRET
     npm = cp(json.dumps({"error": {"summary": leaked}}), 1)
     with pytest.raises(ScanError) as ei:
-        scan.full_scan(repo, "main", run=audit_run(npm=npm), which=lambda n: "/b/" + n)
+        scan.full_scan(repo, "main", run=audit_run(npm=npm), which=lambda n, allow_batch=False: "/b/" + n)
     assert SECRET not in str(ei.value) and "exit 1" in str(ei.value)
 
 
@@ -702,7 +702,7 @@ def test_gitleaks_never_uses_the_working_tree_as_source(tmp_path):
         Path(argv[argv.index("--report-path") + 1]).write_text("[]")
         return cp("", 0)
 
-    scan.full_scan(repo, "main", run=audit_run(gitleaks=leaks), which=lambda n: None if n in ("npm", "osv-scanner") else "/b/" + n)
+    scan.full_scan(repo, "main", run=audit_run(gitleaks=leaks), which=lambda n, allow_batch=False: None if n in ("npm", "osv-scanner") else "/b/" + n)
     (src, ignores, _b, has_a), = sources
     assert src != repo and not str(src).startswith(str(repo)) and ignores == []
     assert not has_a  # --no-checkout: no working tree files
@@ -722,12 +722,12 @@ def test_semgrep_disable_nosem():
 def test_pip_audit_dot_only_with_project_table(tmp_path):
     repo, _ = full_repo(tmp_path, {"pyproject.toml": "[tool.x]\na = 1\n"})
     run = audit_run()
-    out = scan.full_scan(repo, "main", run=run, which=lambda n: None if n in ("npm", "osv-scanner") else "/b/" + n)
+    out = scan.full_scan(repo, "main", run=run, which=lambda n, allow_batch=False: None if n in ("npm", "osv-scanner") else "/b/" + n)
     assert run.argv("pip-audit") == []
     assert not_audited(out) == ["pyproject.toml"]
     repo2, _ = full_repo(tmp_path / "two", {"pyproject.toml": "[project]\nname='x'\n"})
     run = audit_run()
-    out = scan.full_scan(repo2, "main", run=run, which=lambda n: None if n in ("npm", "osv-scanner") else "/b/" + n)
+    out = scan.full_scan(repo2, "main", run=run, which=lambda n, allow_batch=False: None if n in ("npm", "osv-scanner") else "/b/" + n)
     assert run.argv("pip-audit")[0][-1] == "."
     assert not_audited(out) == []
 
@@ -735,10 +735,10 @@ def test_pip_audit_dot_only_with_project_table(tmp_path):
 def test_lockfiles_not_covered_by_pip_audit(tmp_path):
     repo, _ = full_repo(tmp_path, {"pyproject.toml": "[tool.x]\n", "uv.lock": "v\n",
                                     "poetry.lock": "v\n", "pdm.lock": "v\n"})
-    out = scan.full_scan(repo, "main", run=audit_run(), which=lambda n: None if n == "osv-scanner" else "/b/" + n)
+    out = scan.full_scan(repo, "main", run=audit_run(), which=lambda n, allow_batch=False: None if n == "osv-scanner" else "/b/" + n)
     assert not_audited(out) == ["pdm.lock", "poetry.lock", "pyproject.toml", "uv.lock"]
     run = audit_run()
-    out = scan.full_scan(repo, "main", run=run, which=lambda n: "/b/" + n)
+    out = scan.full_scan(repo, "main", run=run, which=lambda n, allow_batch=False: "/b/" + n)
     assert not_audited(out) == [] and run.argv("pip-audit") == [] and len(run.argv("osv-scanner")) == 1
 
 
@@ -749,14 +749,14 @@ def test_unrecognised_manifests_are_reported_or_covered(tmp_path):
              "Requirements-Dev.TXT": "a==1\n", "requirements.in": "a\n", "sub": None}
     files.pop("sub")
     repo, _ = full_repo(tmp_path, files)
-    out = scan.full_scan(repo, "main", run=audit_run(), which=lambda n: "/b/" + n)
+    out = scan.full_scan(repo, "main", run=audit_run(), which=lambda n, allow_batch=False: "/b/" + n)
     # package.json/Gemfile/Pipfile have no lock; gradle has no lockfile; Cargo.toml/composer.json covered
     assert not_audited(out) == ["Gemfile", "Pipfile", "build.gradle", "build.gradle.kts", "package.json"]
     run = audit_run()
-    scan.full_scan(repo, "main", run=run, which=lambda n: "/b/" + n)
+    scan.full_scan(repo, "main", run=run, which=lambda n, allow_batch=False: "/b/" + n)
     assert any("Requirements-Dev.TXT" in a for a in run.argv("pip-audit")[0])  # case-insensitive
     # without osv-scanner the osv-only manifests are reported too
-    out = scan.full_scan(repo, "main", run=audit_run(), which=lambda n: None if n == "osv-scanner" else "/b/" + n)
+    out = scan.full_scan(repo, "main", run=audit_run(), which=lambda n, allow_batch=False: None if n == "osv-scanner" else "/b/" + n)
     assert {"Cargo.lock", "composer.lock", "pom.xml"} <= set(not_audited(out))
 
 
@@ -766,7 +766,7 @@ def test_symlinked_manifest_not_followed(tmp_path):
     git(repo, "add", ".")
     git(repo, "commit", "-q", "-m", "link")
     run = audit_run()
-    out = scan.full_scan(repo, "main", run=run, which=lambda n: "/b/" + n)
+    out = scan.full_scan(repo, "main", run=run, which=lambda n, allow_batch=False: "/b/" + n)
     assert run.argv("pip-audit") == []
     assert not_audited(out) == ["requirements.txt"]
 
@@ -789,7 +789,7 @@ def test_requirements_findings_name_their_file(tmp_path):
         return cp(json.dumps({"dependencies": [{"name": "x", "version": "1",
                   "vulns": [{"id": vid, "description": "d"}]}]}), 1)
 
-    out = scan.full_scan(repo, "main", run=audit_run(**{"pip-audit": pip}), which=lambda n: None if n in ("npm", "osv-scanner") else "/b/" + n)
+    out = scan.full_scan(repo, "main", run=audit_run(**{"pip-audit": pip}), which=lambda n, allow_batch=False: None if n in ("npm", "osv-scanner") else "/b/" + n)
     got = {(f.rule, f.path) for f in out if f.tool == "pip-audit"}
     assert got == {("V-requirements.txt", "requirements.txt"),
                    ("V-requirements-dev.txt", "requirements-dev.txt")}
@@ -853,7 +853,7 @@ def test_root_npm_lock_covers_only_listed_packages(tmp_path):
                                 "packages/a/package.json": "{}\n",
                                 "tools/unrelated/package.json": "{}\n",
                                 "web/package.json": "{}\n", "web/package-lock.json": "{}\n"})
-    out = scan.full_scan(repo, "main", run=audit_run(), which=lambda n: "/b/" + n)
+    out = scan.full_scan(repo, "main", run=audit_run(), which=lambda n, allow_batch=False: "/b/" + n)
     assert not_audited(out) == ["tools/unrelated/package.json"]
 
 
@@ -864,7 +864,7 @@ def test_root_uv_lock_covers_only_workspace_members(tmp_path):
                                 "libs/skip/pyproject.toml": "[project]\nname='skip'\n",
                                 "other/pyproject.toml": "[project]\nname='o'\n",
                                 "same/pyproject.toml": "[project]\n", "same/poetry.lock": "v\n"})
-    out = scan.full_scan(repo, "main", run=audit_run(), which=lambda n: "/b/" + n)
+    out = scan.full_scan(repo, "main", run=audit_run(), which=lambda n, allow_batch=False: "/b/" + n)
     assert not_audited(out) == ["libs/skip/pyproject.toml", "other/pyproject.toml"]
 
 
@@ -872,7 +872,7 @@ def test_root_lock_without_workspace_does_not_cover_nested(tmp_path):
     repo = lock_repo(tmp_path, {"uv.lock": "v\n", "pyproject.toml": "[project]\nname='r'\n",
                                 "sub/pyproject.toml": "[project]\nname='s'\n",
                                 "package-lock.json": "{}\n", "app/package.json": "{}\n"})
-    out = scan.full_scan(repo, "main", run=audit_run(), which=lambda n: "/b/" + n)
+    out = scan.full_scan(repo, "main", run=audit_run(), which=lambda n, allow_batch=False: "/b/" + n)
     assert not_audited(out) == ["app/package.json", "sub/pyproject.toml"]
 
 
@@ -903,7 +903,7 @@ def test_history_clone_is_shared_and_checkout_less(tmp_path):
     git(repo, "add", "b.txt")
     git(repo, "commit", "-q", "-m", "detached")  # reachable from no branch
     run = audit_run()
-    scan.full_scan(repo, "main", run=run, which=lambda n: None if n in ("npm", "osv-scanner") else "/b/" + n)
+    scan.full_scan(repo, "main", run=run, which=lambda n, allow_batch=False: None if n in ("npm", "osv-scanner") else "/b/" + n)
     (clone,) = [a for a, _ in run.calls if a[:2] == ["git", "clone"]]
     assert "--shared" in clone and "--no-checkout" in clone and "--no-local" not in clone
     assert "--template=" in clone
@@ -927,7 +927,7 @@ def test_git_environment_from_a_hook_is_ignored(tmp_path, monkeypatch):
         assert env is not None, argv
         assert not {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"} & set(env), argv
     run = audit_run()
-    scan.full_scan(repo2, "main", run=run, which=lambda n: None if n in ("npm", "osv-scanner") else "/b/" + n)
+    scan.full_scan(repo2, "main", run=run, which=lambda n, allow_batch=False: None if n in ("npm", "osv-scanner") else "/b/" + n)
     read_tree = [kw for a, kw in run.calls if "read-tree" in a]
     assert read_tree and read_tree[0]["env"]["GIT_INDEX_FILE"] != str(other / ".git" / "index")
     assert all(kw.get("env") is not None and "GIT_DIR" not in kw["env"] for _, kw in run.calls)
@@ -951,7 +951,7 @@ def test_utf16_ignore_file_is_classified_not_skipped_silently(tmp_path):
     (full / "d/.semgrepignore").write_bytes(body)
     git(full, "add", "-f", ".")
     git(full, "commit", "-q", "-m", "ignore")
-    out = scan.full_scan(full, "main", run=audit_run(), which=lambda n: None if n in ("npm", "osv-scanner") else "/b/" + n)
+    out = scan.full_scan(full, "main", run=audit_run(), which=lambda n, allow_batch=False: None if n in ("npm", "osv-scanner") else "/b/" + n)
     (f,) = [f for f in out if f.path == "d/.semgrepignore"]
     assert (f.rule, f.severity) == ("scan.skipped-binary:d/.semgrepignore", "high")
 
@@ -1002,10 +1002,10 @@ def test_run_uses_absolute_scanner_path(tmp_path):
         seen.append(list(argv))
         return cp("", 0)
 
-    scan._run("semgrep", ["semgrep", "--json"], tmp_path, run, which=lambda n: "/abs/semgrep")
+    scan._run("semgrep", ["semgrep", "--json"], tmp_path, run, which=lambda n, allow_batch=False: "/abs/semgrep")
     assert seen == [["/abs/semgrep", "--json"]]
     with pytest.raises(ScanError, match="semgrep is not installed"):
-        scan._run("semgrep", ["semgrep", "--json"], tmp_path, run, which=lambda n: None)
+        scan._run("semgrep", ["semgrep", "--json"], tmp_path, run, which=lambda n, allow_batch=False: None)
     assert len(seen) == 1
 
 
@@ -1021,8 +1021,33 @@ def test_run_allows_batch_only_for_npm(tmp_path):
     assert asked == [("npm", True), ("semgrep", False)]
 
 
+def test_dependency_audit_looks_npm_up_with_allow_batch(tmp_path):
+    repo, _ = full_repo(tmp_path, {"package-lock.json": "{}\n"})
+    calls = []
+
+    def which(name, allow_batch=False):
+        calls.append(name)
+        if name == "npm":
+            return "/b/npm" if allow_batch else None
+        return None if name == "osv-scanner" else "/b/" + name
+
+    run = audit_run()
+    scan.full_scan(repo, "main", run=run, which=which)
+    assert any(c[0][0] == "/b/npm" for c in run.calls)
+
+
+def test_resolve_tool_does_not_swallow_type_error(tmp_path):
+    def which(name, allow_batch=False):
+        if allow_batch:
+            raise TypeError("real bug")
+        return "/b/" + name
+
+    with pytest.raises(TypeError):
+        scan._resolve_tool("npm", "npm", which)
+
+
 def test_run_refuses_batch_scanner(tmp_path, monkeypatch):
     monkeypatch.setattr(platform_env, "system", lambda: "windows")
     with pytest.raises(ScanError, match="refusing batch wrapper"):
         scan._run("semgrep", ["semgrep"], tmp_path, lambda argv, **kw: cp("", 0),
-                  which=lambda n: "C:/x/semgrep.cmd")
+                  which=lambda n, allow_batch=False: "C:/x/semgrep.cmd")
