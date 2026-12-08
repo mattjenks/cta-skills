@@ -21,6 +21,8 @@ PROCESS_EVALS: dict[str, list[str]] = {  # each skill task adds its entry
                      "thin-database-stays-assumed", "connection-fault-no-access-code"],
     "calibrate": ["four-controls-kept-distinct", "no-invented-menu-path",
                   "records-against-printer-nozzle-preset"],
+    "fit": ["asks-for-measured-hardware", "coupon-before-full-print",
+            "lesson-names-orientation-and-hardware"],
 }
 PRINT_KINDS = ["lithophane", "relief", "functional", "lightbox", "toy", "fidget", "decoration",
                "remix"]
@@ -153,3 +155,19 @@ def test_calibrate_rules():
                    "printer, nozzle and filament preset", "path not confirmed",
                    "references/controls.md"):
         assert phrase in body, phrase
+
+
+def test_fit_rules():
+    body = norm(text("fit"))
+    for phrase in ("measured", "calipers", "coupon", "stepped", "per side", "orientation",
+                   "coupon file", "blender prep", "experiment", "lesson", "a trial replaces this",
+                   "references/clearances.md"):
+        assert phrase in body, phrase
+
+
+def test_all_seven_process_skills_exist_and_are_in_the_readme():
+    names = {"concept", "prep", "remix", "slice-review", "troubleshoot", "calibrate", "fit"}
+    assert set(PROCESS_EVALS) == names
+    readme = (SKILLS.parent / "README.md").read_text()
+    for name in names:
+        assert f"| `{name}` |" in readme, name
