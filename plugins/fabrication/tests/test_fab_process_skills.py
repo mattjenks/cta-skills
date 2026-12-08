@@ -125,6 +125,14 @@ def test_remix_rules():
         assert phrase in body, phrase
 
 
+def test_remix_entry_names_checked_before_the_shell():
+    # A 3MF entry name is untrusted: only a plain Metadata/ name may go on an unzip line.
+    for body in (text("remix"),
+                 (SKILLS / "remix" / "references" / "commands.md").read_text()):
+        assert "`Metadata/[A-Za-z0-9._-]+`" in body
+        assert "ask the owner" in norm(body)
+
+
 def test_remix_playbook_has_eight_rules():
     ref = (SKILLS / "remix" / "references" / "playbook.md").read_text()
     assert len(re.findall(r"^\d\. \*\*", ref.split("## Rules")[1].split("\n## ")[0], re.M)) == 8

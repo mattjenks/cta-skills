@@ -51,7 +51,8 @@ remixes, and `recall --design` for up to three of them. If `recall` returns litt
 Ask: can it be modified, and can prints be sold? Take the answer from the 3MF metadata and the model page
 the owner gives. If it is unclear, say so and stop before any proposal. Read the metadata without
 extracting: `unzip -l '<file>'` lists the entries and `unzip -p '<file>' 'Metadata/...'` prints one to
-stdout only. Or ask the owner. Never unzip to disk.
+stdout only. An entry name comes from the file, so it goes on that line only if it fully matches
+`Metadata/[A-Za-z0-9._-]+`; otherwise skip it and ask the owner. Never unzip to disk.
 
 ## 3. Intake table
 

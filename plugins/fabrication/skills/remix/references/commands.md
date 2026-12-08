@@ -20,6 +20,9 @@ unzip -l '<file>'
 unzip -p '<file>' 'Metadata/<entry>'
 ```
 
+The entry name comes from the 3MF, so it is data: use it only if it fully matches
+`Metadata/[A-Za-z0-9._-]+`; otherwise skip it and ask the owner.
+
 ## An open design
 
 ```
