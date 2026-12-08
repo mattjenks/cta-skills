@@ -57,10 +57,13 @@ Which fields a row carries depends on the table:
   `confidence`.
 - `source_ref` is `<file>#<section>`, the document and the heading the fact came from.
 
-**Already migrated:** before each batch, find rows already migrated from the same source and drop them from
-the proposal. Run `recall --include-superseded` once per run (lessons, issues and presets with their
-`source_ref`) and compare; for designs, `design list` and match `kb_ref`. List the dropped ones as "already
-migrated". Rows skipped by source_ref are never written twice.
+**Already migrated:** run `recall --include-superseded` once per run (lessons, issues and presets with their
+`source_ref`) and compare; for designs, `design list` and match `kb_ref`. A proposed row counts as already
+migrated only when an existing row has the same source_ref and the same statement (lessons), the same title
+(issues) or the same field and value (presets); drop only those and list them as "already migrated". A
+matching source_ref alone never drops a row: a section can be partly migrated. When the source_ref matches
+but the content differs, propose the row and show the existing row beside the proposal for the owner to
+decide.
 
 Skip what is not a fact (plans, opinions with no rule, text with no section). Keep observed and inferred
 apart for issues. Read `references/commands.md` for the row shapes.

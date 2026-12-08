@@ -175,7 +175,11 @@ def test_migrate_columns_per_table_and_dedupe():
     assert "issues carry only source_ref" in body
     assert "unconfirmed" in body
     assert "already migrated" in body
-    assert "skipped by source_ref" in body
+    assert "skipped by source_ref" not in body  # a source_ref match alone never drops a row
+    assert "same source_ref and the same statement" in body
+    assert "same source_ref and the same title" in body
+    assert "same source_ref and the same field and value" in body
+    assert "existing row beside the proposal" in body
     assert "recall --include-superseded" in body
     assert "design list" in body and "design show" in body
     assert "every row carries" not in body

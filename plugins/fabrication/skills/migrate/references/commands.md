@@ -19,7 +19,10 @@ Before each batch, list what is in the database with its source (JSON on stdout,
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" recall --include-superseded
 ```
 
-Drop proposed rows whose `source_ref` matches a lesson, issue or preset row; list them as already migrated.
+A proposed row is already migrated only when an existing row has the same source_ref and the same statement
+(lessons), the same source_ref and the same title (issues), or the same source_ref and the same field and
+value (presets); drop only those and list them as already migrated. Otherwise propose it; when the source_ref
+matches but the content differs, show the existing row beside the proposal for the owner to decide.
 For projects, `design list` returns each design's `kb_ref`, and `design show` on a proposed id says whether it
 exists (`design add` fails for an existing id).
 
