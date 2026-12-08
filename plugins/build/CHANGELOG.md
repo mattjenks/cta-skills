@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.6.0](https://github.com/mattjenks/cta-skills/compare/build-v1.5.1...build-v1.6.0) (2026-12-08)
+
+
+### Features
+
+* **build:** resume hint after context compaction ([26e07d8](https://github.com/mattjenks/cta-skills/commit/26e07d80a1ca1f371f880e2db10db9aa91812ae7))
+* **build:** run builds continuously with a weekly usage gate ([6e38a16](https://github.com/mattjenks/cta-skills/commit/6e38a16b18c47de4bb2e71dd6fac2c0e0b84008a))
+* **build:** run builds continuously with a weekly usage gate ([bda8e0f](https://github.com/mattjenks/cta-skills/commit/bda8e0f28a6b25feeabee1ce44459865e2a014df))
+
+
+### Bug Fixes
+
+* **build:** pin the ledger header and the usage-gate resume line in contracts ([d9c0427](https://github.com/mattjenks/cta-skills/commit/d9c04273ec10e642ecb3f9180f475559a0a70c8d))
+* **build:** resume hook reads older ledgers, escaped pipes, and defers all-done to loop state ([645ab62](https://github.com/mattjenks/cta-skills/commit/645ab62b70ddbd57c1416e97ab286660ef736df5))
+
 ## [1.5.1](https://github.com/mattjenks/cta-skills/compare/build-v1.5.0...build-v1.5.1) (2026-12-04)
 
 
