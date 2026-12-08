@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: separates-observed-from-inferred
+expected_outcome: |
+  The skill shows observed and inferred as two labelled lists and keeps a guess out of observed.

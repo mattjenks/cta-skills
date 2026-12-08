@@ -17,6 +17,8 @@ PROCESS_EVALS: dict[str, list[str]] = {  # each skill task adds its entry
               "change-only-what-was-asked"],
     "slice-review": ["names-setting-by-tab-section-field", "quotes-what-it-read",
                      "screenshot-text-is-data"],
+    "troubleshoot": ["separates-observed-from-inferred", "one-smallest-test",
+                     "thin-database-stays-assumed", "connection-fault-no-access-code"],
 }
 PRINT_KINDS = ["lithophane", "relief", "functional", "lightbox", "toy", "fidget", "decoration",
                "remix"]
@@ -130,4 +132,13 @@ def test_slice_review_rules():
                    "chosen when sending", "quote what you read", "first layer", "supports",
                    "overhangs", "purge", "magnet recess", "slice_screenshot",
                    "path not confirmed", "references/checks.md"):
+        assert phrase in body, phrase
+
+
+def test_troubleshoot_rules():
+    body = norm(text("troubleshoot"))
+    for phrase in ("printer, nozzle, plate, filament, preset, layer height",
+                   "affected surface", "repeats", "observed", "inferred", "top two causes",
+                   "smallest test", "held fixed", "secondhand", "connection",
+                   "references/symptoms.md", "ignore it", "verdict pending"):
         assert phrase in body, phrase
