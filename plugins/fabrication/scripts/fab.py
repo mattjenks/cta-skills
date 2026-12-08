@@ -525,6 +525,86 @@ def cmd_recall(conn, a) -> dict:
             "presets": got["preset"], "dangling": dangling}
 
 
+# ------------------------------------------------------------------ close-out
+
+GALLERY_ORDER = {"reference": 0, "idea_photo": 0, "concept": 1, "prototype_photo": 2, "final_photo": 3}
+
+
+def _gallery_set(conn, design: dict) -> list[dict]:
+    rows = conn.execute(
+        "SELECT id, path, kind, view, approved, version, gallery_at FROM asset WHERE design_id=? "
+        "AND kind IN ('reference','idea_photo','concept','prototype_photo','final_photo') ORDER BY id",
+        (design["design_id"],)).fetchall()
+    latest: dict[str, sqlite3.Row] = {}
+    for r in rows:  # the latest approved concept per view: highest version, then newest
+        if r["kind"] == "concept" and r["approved"]:
+            best = latest.get(r["view"])
+            if best is None or (r["version"], r["id"]) > (best["version"], best["id"]):
+                latest[r["view"]] = r
+    keep = [r for r in rows if r["kind"] != "concept" or latest.get(r["view"]) is r]
+    keep.sort(key=lambda r: (GALLERY_ORDER[r["kind"]], r["id"]))
+    out = []
+    for r in keep:
+        keywords = [design["design_id"], r["kind"]] + ([] if r["view"] == "none" else [r["view"]])
+        out.append({"asset_id": r["id"], "path": r["path"], "kind": r["kind"], "view": r["view"],
+                    "keywords": keywords, "description": f"{design['title']}: {r['kind']} {r['view']}",
+                    "exported": bool(r["gallery_at"])})
+    return out
+
+
+def _closeout_state(conn, design_id: str) -> dict:
+    design = _design_row(conn, design_id)
+    jobs = conn.execute("SELECT * FROM design_job WHERE design_id=? ORDER BY seq", (design_id,)).fetchall()
+    missing = fab_db.missing_views(conn, design_id)
+    ready = (not missing and bool(jobs) and design["one_shot"] is not None
+             and design["hand_tools"] is not None)
+    return {"design": design, "missing_views": missing, "jobs": [dict(j) for j in jobs],
+            "one_shot": design["one_shot"], "hand_tools": design["hand_tools"],
+            "gallery_set": _gallery_set(conn, design), "ready": ready}
+
+
+def cmd_closeout_check(conn, a) -> dict:
+    state = _closeout_state(conn, a.design_id)
+    del state["design"]
+    return state
+
+
+def _yes_no(name: str, value) -> int:
+    if value not in ("yes", "no"):
+        raise FabError(f"--{name} must be yes or no")
+    return 1 if value == "yes" else 0
+
+
+def cmd_closeout_record(conn, a) -> dict:
+    values = {"one_shot": _yes_no("one-shot", a.one_shot), "hand_tools": _yes_no("hand-tools", a.hand_tools)}
+    if a.note is not None:
+        values["one_shot_note"] = a.note
+    fab_db.write(conn, "design", "update", values, _design_row(conn, a.design_id)["id"])
+    design = _design_row(conn, a.design_id)
+    return {"design": design}
+
+
+def cmd_closeout_close(conn, a) -> dict:
+    state = _closeout_state(conn, a.design_id)
+    design = state["design"]
+    if design["status"] in ("dropped", "closed"):
+        raise FabError(f"design {a.design_id} is already {design['status']}")
+    problems = []
+    if state["missing_views"]:
+        problems.append("missing final photo views: " + ", ".join(state["missing_views"]))
+    if not state["jobs"]:
+        problems.append("no job linked: use job link")
+    if design["one_shot"] is None:
+        problems.append("no --one-shot answer: use closeout record")
+    if design["hand_tools"] is None:
+        problems.append("no --hand-tools answer: use closeout record")
+    if problems:
+        raise FabError("cannot close " + a.design_id + ": " + "; ".join(problems))
+    fab_db.write(conn, "design", "update", {
+        "status": "closed", "closed_at": datetime.now().strftime("%Y-%m-%dT%H:%M:%S")}, design["id"])
+    return {"design": _design_row(conn, a.design_id)}
+
+
 # ------------------------------------------------------------------ parser and main
 
 def _opts(p, *names, flags=()):
@@ -607,6 +687,16 @@ def build_parser() -> argparse.ArgumentParser:
     add_cmd(preset, "supersede", cmd_preset_supersede, positional=("id",), opts=("by",))
     add_cmd(preset, "list", cmd_preset_list, opts=scope + ("text",), flags=("include_superseded",))
     add_cmd(top, "recall", cmd_recall, opts=scope + ("text",), flags=("include_superseded",))
+
+    closeout = top.add_parser("closeout").add_subparsers(dest="sub", required=True)
+    for name, fn in (("check", cmd_closeout_check), ("close", cmd_closeout_close)):
+        d = closeout.add_parser(name)
+        d.add_argument("design_id")
+        d.set_defaults(fn=fn)
+    d = closeout.add_parser("record")
+    d.add_argument("design_id")
+    _opts(d, "one_shot", "hand_tools", "note")
+    d.set_defaults(fn=cmd_closeout_record)
 
     job = top.add_parser("job").add_subparsers(dest="sub", required=True)
     d = job.add_parser("link")
