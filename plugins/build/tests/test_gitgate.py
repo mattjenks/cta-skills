@@ -65,8 +65,8 @@ def _exe(path: Path, body: str) -> Path:
 def bins(tmp_path):
     tools = tmp_path / "toolbin"
     tools.mkdir()
-    for tool in ("uv", "git"):
-        (tools / tool).symlink_to(shutil.which(tool))
+    for tool in ("uv", "git"):  # Windows launches only names that carry .exe
+        (tools / (tool + (".exe" if sys.platform == "win32" else ""))).symlink_to(shutil.which(tool))
     # A login shell sources /etc/profile, and on macOS its path_helper rewrites PATH so
     # /opt/homebrew/bin (real semgrep/gitleaks) lands ahead of the fake scanners. Keep the
     # shell login but skip the profile files, so PATH is the same on every platform.

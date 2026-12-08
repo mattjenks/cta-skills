@@ -172,7 +172,7 @@ def test_slug_strips_only_md(tmp_path):
 def test_small_change_design_file_works_for_workspace_and_package(tmp_path):
     repo = make_repo(tmp_path / "repo")
     design = repo / "topic-design.md"
-    design.write_text("# Design\n\nStatus: approved — Small\n\nNo task headings here.\n")
+    design.write_text("# Design\n\nStatus: approved — Small\n\nNo task headings here.\n", encoding="utf-8")
     git(repo, "add", ".")
     git(repo, "commit", "-q", "-m", "design")
     base = git(repo, "rev-parse", "HEAD").strip()

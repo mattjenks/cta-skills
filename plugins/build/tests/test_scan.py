@@ -274,11 +274,11 @@ def test_full_scan_uses_npm_and_pip_audit(tmp_path):
             "osv-scanner": cp('{"results": []}', 0),
         }
     )
-    out = scan.full_scan(repo, "main", run=run, which=lambda n, allow_batch=False: "/bin/" + n)
+    out = scan.full_scan(repo, "main", run=run, which=lambda n, allow_batch=False: fake_path(n))
     tools = {f.tool: f for f in out}
     assert tools["npm"].severity == "critical" and tools["npm"].rule == "1096"
     assert tools["pip-audit"].rule == "PYSEC-1" and tools["pip-audit"].severity == "high"
-    assert run.argv("npm")[0][:3] == ["/bin/npm", "audit", "--json"]
+    assert run.argv("npm")[0][:3] == [fake_path("npm"), "audit", "--json"]
 
 
 def test_scanner_failure_is_not_no_findings(tmp_path):
@@ -624,6 +624,8 @@ def test_nested_ignore_files_removed_and_ignore_dir_is_error(tmp_path):
         scan.fast_scan(repo, run=FakeRun({"semgrep": CLEAN, "gitleaks": gl("[]")}))
 
 
+@pytest.mark.skipif(sys.platform == "win32",
+                    reason="Git for Windows records a symlink as a plain file (core.symlinks=false)")
 def test_skipped_binary_and_symlink_are_findings(tmp_path):
     repo = make_repo(tmp_path / "r", {"README.md": "x\n"})
     (repo / "img.png").write_bytes(b"\x89PNG\x00\x01")
@@ -772,6 +774,8 @@ def test_unrecognised_manifests_are_reported_or_covered(tmp_path):
     assert {"Cargo.lock", "composer.lock", "pom.xml"} <= set(not_audited(out))
 
 
+@pytest.mark.skipif(sys.platform == "win32",
+                    reason="Git for Windows records a symlink as a plain file (core.symlinks=false)")
 def test_symlinked_manifest_not_followed(tmp_path):
     repo, _ = full_repo(tmp_path, {"notes.md": "1\n"})
     (repo / "requirements.txt").symlink_to("/etc/hosts")
@@ -1014,8 +1018,8 @@ def test_run_uses_absolute_scanner_path(tmp_path):
         seen.append(list(argv))
         return cp("", 0)
 
-    scan._run("semgrep", ["semgrep", "--json"], tmp_path, run, which=lambda n, allow_batch=False: "/abs/semgrep")
-    assert seen == [["/abs/semgrep", "--json"]]
+    scan._run("semgrep", ["semgrep", "--json"], tmp_path, run, which=lambda n, allow_batch=False: fake_path("semgrep"))
+    assert seen == [[fake_path("semgrep"), "--json"]]
     with pytest.raises(ScanError, match="semgrep is not installed"):
         scan._run("semgrep", ["semgrep", "--json"], tmp_path, run, which=lambda n, allow_batch=False: None)
     assert len(seen) == 1
@@ -1026,7 +1030,7 @@ def test_run_allows_batch_only_for_npm(tmp_path):
 
     def which(name, allow_batch=False):
         asked.append((name, allow_batch))
-        return "/abs/" + name
+        return fake_path(name)
 
     scan._run("npm", ["npm", "audit"], tmp_path, lambda argv, **kw: cp("", 0), which=which)
     scan._run("semgrep", ["semgrep"], tmp_path, lambda argv, **kw: cp("", 0), which=which)
