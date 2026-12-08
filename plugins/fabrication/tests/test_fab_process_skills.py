@@ -11,6 +11,8 @@ SCRIPT = '"${CLAUDE_PLUGIN_ROOT}/scripts/fab.py"'
 PROCESS_EVALS: dict[str, list[str]] = {  # each skill task adds its entry
     "concept": ["critique-points-at-each-feature", "change-one-thing-keeps-the-rest-fixed",
                 "stops-at-critique-when-asked"],
+    "prep": ["checklist-follows-kind", "offers-single-color-test-copy",
+             "unverified-items-listed"],
 }
 PRINT_KINDS = ["lithophane", "relief", "functional", "lightbox", "toy", "fidget", "decoration",
                "remix"]
@@ -88,3 +90,16 @@ def test_concept_kinds_reference():
     assert headings(ref) == PRINT_KINDS
     assert "rc car" in ref.read_text().lower()
     assert "references/kinds.md" in (SKILLS / "concept" / "SKILL.md").read_text()
+
+
+def test_prep_rules():
+    body = norm(text("prep"))
+    for phrase in ("unverified", "single-color test copy",
+                   "dimensions, detail survival, support access and fit", "magnet recess",
+                   "fit features", "minimum wall", "references/kinds.md",
+                   "--stem 'prep-checklist'", "checked by owner"):
+        assert phrase in body, phrase
+
+
+def test_prep_kinds_reference():
+    assert headings(SKILLS / "prep" / "references" / "kinds.md") == PRINT_KINDS
