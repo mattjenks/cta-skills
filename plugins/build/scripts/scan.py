@@ -88,6 +88,7 @@ from __future__ import annotations
 import glob
 import json
 import os
+import posixpath
 import subprocess
 import tempfile
 import time
@@ -269,10 +270,15 @@ def _hide_ignore_files(dest: Path) -> None:
                     raise ScanError("gitleaks", f"cannot hide exported {fn}: {exc}") from None
 
 
+def _posix(rel: str) -> str:
+    """A repo-relative name always uses "/", as git does (os.path gives "\\" on Windows)."""
+    return rel.replace(os.sep, "/") if os.sep != "/" else rel
+
+
 def _unhide(path: str) -> str:
-    head, fn = os.path.split(path)
+    head, fn = posixpath.split(path)
     if fn.endswith(_HIDDEN) and fn[: -len(_HIDDEN)] in _IGNORE_FILES:
-        return os.path.join(head, fn[: -len(_HIDDEN)])
+        return posixpath.join(head, fn[: -len(_HIDDEN)])
     return path
 
 
@@ -300,7 +306,7 @@ def _remove_symlinks(root: Path) -> list[str]:
             full = os.path.join(dirpath, name)
             if os.path.islink(full):
                 os.unlink(full)
-                removed.append(os.path.relpath(full, root))
+                removed.append(_posix(os.path.relpath(full, root)))
     return sorted(removed)
 
 
@@ -407,9 +413,14 @@ def _json(tool: str, proc):
 
 
 def _clean_path(path: str, root: Path) -> str:
-    for base in (str(root), str(root.resolve())):
-        if path.startswith(base + "/"):
-            path = path[len(base) + 1:]
+    """A scanner's path made repo-relative with "/". On Windows the tools report "\\" paths, and the
+    temp root may show up in short (8.3) or long form, so both sides are compared case-folded."""
+    windows = os.sep == "\\"
+    path = _posix(path)
+    for base in (str(root), str(root.resolve()), os.path.realpath(root)):
+        base = _posix(base) + "/"
+        if (path.lower().startswith(base.lower()) if windows else path.startswith(base)):
+            path = path[len(base):]
             break
     while path.startswith("./"):
         path = path[2:]
@@ -544,7 +555,7 @@ def _manifests(root: Path) -> list[str]:
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames.sort()
         for fn in sorted(filenames):
-            rel = os.path.relpath(os.path.join(dirpath, fn), root)
+            rel = _posix(os.path.relpath(os.path.join(dirpath, fn), root))
             if _is_manifest(rel):
                 found.append(rel)
     return sorted(found)
@@ -617,7 +628,7 @@ def _ancestors(d: str) -> list[str]:
     """Strict ancestor directories of `d` ("" is the root), nearest first."""
     out = []
     while d:
-        d = os.path.dirname(d)
+        d = posixpath.dirname(d)
         out.append(d)
     return out
 
@@ -650,7 +661,7 @@ def _uv_workspace_has(root: Path, ws: str, member: str) -> bool:
         for pat in pats:
             if isinstance(pat, str) and not os.path.isabs(pat) and ".." not in pat.split("/"):
                 for h in glob.glob(pat, root_dir=root / ws if ws else root):
-                    hits.add(os.path.normpath(h))
+                    hits.add(_posix(os.path.normpath(h)))
         return hits
 
     return member in expand("members") - expand("exclude")
@@ -660,22 +671,22 @@ def _companion_covered(rel: str, covered: set[str], root: Path) -> bool:
     """A source manifest is covered by a covered lockfile in ITS OWN directory, or by a
     covered ancestor lock that actually lists its directory: an npm lock whose `packages`
     keys include it, or a uv.lock whose workspace root declares it a member."""
-    fn = os.path.basename(rel)
-    d = os.path.dirname(rel)
+    fn = posixpath.basename(rel)
+    d = posixpath.dirname(rel)
     if fn.lower().endswith(".in"):  # requirements.in: a covered requirements*.txt beside it
-        return any(_is_requirements(c) and os.path.dirname(c) == d for c in covered)
+        return any(_is_requirements(c) and posixpath.dirname(c) == d for c in covered)
     if fn not in _COMPANIONS:
         return False
-    if any(os.path.join(d, w) in covered for w in _COMPANIONS[fn]):
+    if any(posixpath.join(d, w) in covered for w in _COMPANIONS[fn]):
         return True
     for a in _ancestors(d):
-        member = os.path.relpath(d, a) if a else d
+        member = posixpath.relpath(d, a) if a else d
         if fn == "package.json":
-            if any(os.path.join(a, lk) in covered and _npm_lock_lists(root, os.path.join(a, lk), member)
+            if any(posixpath.join(a, lk) in covered and _npm_lock_lists(root, posixpath.join(a, lk), member)
                    for lk in _NPM_LOCKS):
                 return True
         elif fn == "pyproject.toml":
-            if os.path.join(a, "uv.lock") in covered and _uv_workspace_has(root, a, member):
+            if posixpath.join(a, "uv.lock") in covered and _uv_workspace_has(root, a, member):
                 return True
     return False
 
