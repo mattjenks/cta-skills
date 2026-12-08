@@ -117,7 +117,7 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" asset add --design '2026-
 A path that holds a single quote goes through stdin as the `path` key, with a quoted heredoc:
 
 ```
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" asset add --design '2026-12-08-small-dragon' --kind 'report' --stdin-json <<'FAB_EOF'
-{"path": "validation-reports/2026-12-08-small-dragon/2026-12-08-small-dragon-owner's-notes-1.md"}
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" asset add --design '2026-12-08-small-dragon' --kind 'slice_screenshot' --stdin-json <<'FAB_EOF'
+{"path": "/Users/example/Desktop/owner's slice.png", "copy": true}
 FAB_EOF
 ```
