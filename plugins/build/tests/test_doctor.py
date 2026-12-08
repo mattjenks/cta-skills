@@ -5,8 +5,6 @@ import sys
 
 import doctor
 
-ALL = {"git", "semgrep", "gitleaks", "gh", "osv-scanner", "pip-audit", "brew", "winget", "scoop", "choco"}
-
 
 def finder(missing=()):
     return lambda name: None if name in missing else f"/bin/{name}"
@@ -23,6 +21,7 @@ def test_report_all_found(monkeypatch):
     assert rep["system"] == "macos"
     assert rep["package_managers"] == ["brew"]
     assert all(t["found"] and t["path"] for t in rep["tools"])
+    assert all(t["install"] for t in rep["tools"])
     assert {t["name"]: t["required"] for t in rep["tools"]} == {
         "git": "always", "semgrep": "always", "gitleaks": "always",
         "gh": "pr", "osv-scanner": "manifests", "pip-audit": "manifests"}
@@ -36,6 +35,15 @@ def test_report_missing_required(monkeypatch):
     assert tool["found"] is False and tool["path"] is None
     assert tool["install"] == "brew install gitleaks"
     assert by_name(rep)["gh"]["found"] is False
+    assert all(t["install"] for t in rep["tools"])
+
+
+def test_install_never_empty_without_package_manager(monkeypatch):
+    for platform in ("darwin", "linux", "win32"):
+        monkeypatch.setattr(sys, "platform", platform)
+        rep = doctor.report(which=lambda name: None, git_config=lambda: "")
+        assert rep["package_managers"] == []
+        assert all(t["install"] for t in rep["tools"]), platform
 
 
 def test_longpaths_null_off_windows(monkeypatch):

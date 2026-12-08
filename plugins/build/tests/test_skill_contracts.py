@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+import platform_env
+
 SKILLS = Path(__file__).resolve().parent.parent / "skills"
 ALL_SKILLS = ["prime", "design", "plan", "implement", "validate", "secure", "review",
               "commit", "pr", "review-pr", "retro", "debug", "fix-issue", "loop", "doctor"]
@@ -899,7 +901,8 @@ def doctor_text() -> str:
 def test_doctor_quiet_and_all_set():
     body = doctor_text()
     assert "--quiet" in body and "doctor: all set" in body
-    assert re.search(r"quiet.{0,200}say nothing", body, re.I)
+    assert re.search(r"quiet mode.{0,200}print nothing at all", body, re.I)
+    assert re.search(r"Nothing missing and not quiet\b.{0,120}: print `doctor: all set`", body)
 
 
 def test_doctor_asks_once_before_installing():
@@ -927,7 +930,11 @@ def test_doctor_runs_only_allowlisted_installers():
 def test_doctor_stops_without_uv():
     body = doctor_text()
     assert "uv --version" in body
-    assert re.search(r"uv --version.{0,300}\*\*stop\*\*", body, re.I)
+    assert re.search(r"uv --version.{0,900}\*\*stop\*\*", body, re.I)
+    step = body[body.index("## 1. uv"):body.index("## 2.")]
+    assert platform_env._UV_SH in step and platform_env._UV_PS in step
+    assert re.search(r"macOS and Linux.{0,40}install\.sh", step) and re.search(r"Windows.{0,80}install\.ps1", step)
+    assert re.search(r"shown for the owner to run, never run by doctor", step)
 
 
 def test_doctor_offers_longpaths_on_windows():

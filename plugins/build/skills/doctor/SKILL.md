@@ -11,9 +11,11 @@ facts from `scripts/doctor.py`; it never guesses a package name and never fetche
 
 ## 1. uv
 
-Run `uv --version`. If it fails, show the uv installer for this system, from the `uv` row of
-`${CLAUDE_PLUGIN_ROOT}/scripts/platform_env.py` (macOS and Linux: the `install.sh` line; Windows: the
-`install.ps1` line), say the owner runs it, and **stop**. Doctor does not run the uv installer.
+Run `uv --version`. If it fails, show the uv installer for this system, say it is shown for the owner to run,
+never run by doctor, and **stop**:
+
+- macOS and Linux (`install.sh`): `curl -LsSf https://astral.sh/uv/install.sh | sh`
+- Windows (`install.ps1`): `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
 
 ## 2. Check
 
@@ -24,9 +26,9 @@ pip-audit).
 
 ## 3. Report
 
-- **Quiet mode** (argument `--quiet`, used by `/build:loop`): say nothing when nothing is missing. When
-  something is missing, go on to the table below.
-- Nothing missing (every tool found, and on Windows `longpaths` true): print `doctor: all set`.
+- **Quiet mode** (argument `--quiet`, used by `/build:loop`): print nothing at all when nothing is
+  missing. When something is missing, go on to the table below.
+- Nothing missing and not quiet (every tool found, and on Windows `longpaths` true): print `doctor: all set`.
 - Otherwise print a table of the missing tools: tool, why it is needed, command. Why: `always` tools gate every
   commit and build; `pr` is needed to open the pull request; `manifests` tools scan dependency manifests. The
   command is the tool's `install` field, verbatim.
