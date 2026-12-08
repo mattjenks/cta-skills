@@ -135,7 +135,8 @@ def read_state(top: Path) -> dict | None:
 def _same(a: str | None, b: str | Path | None) -> bool:
     if not a or not b:
         return False
-    return os.path.realpath(os.path.expanduser(a)) == os.path.realpath(str(b))
+    return (os.path.normcase(os.path.realpath(os.path.expanduser(a)))
+            == os.path.normcase(os.path.realpath(str(b))))
 
 
 # ------------------------------------------------------------------ install
@@ -350,7 +351,7 @@ def hook_main(name: str, args: list[str]) -> int:
     if hook is None:
         return 0
     try:
-        return subprocess.run([str(hook), *args]).returncode
+        return platform_env.run_hook(hook, args)
     except OSError as exc:
         print(f"cta commit gate: could not run {hook.name}: {type(exc).__name__}", file=sys.stderr)
         return 1
