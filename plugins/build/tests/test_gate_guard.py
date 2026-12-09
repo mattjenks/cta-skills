@@ -205,6 +205,8 @@ PS_REFUSED = [
     "git.exe commit -n -m x", "& Git commit -n -m x",
     "Remove-Item .git\\hooks\\pre-commit", "Set-Content .git\\config ''",
     "del .cta\\active-build", "Remove-Item .cta\\active` -build",
+    # renaming the build pointer is removing it, as Bash mv is
+    "Rename-Item .cta\\active-build x", "rni .cta\\active-build x", "ren .cta\\active-build x",
 ]
 
 
@@ -222,7 +224,8 @@ def test_powershell_mixed_case_and_slashes_refused(command, gated, plain):
     assert ps(command, plain) is None, command
 
 
-@pytest.mark.parametrize("command", ["git commit -m x", "Get-Content README.md", "git status"])
+@pytest.mark.parametrize("command", ["git commit -m x", "Get-Content README.md", "git status",
+                                     "Rename-Item notes.txt old-notes.txt"])
 def test_powershell_allowed(command, gated):
     assert ps(command, gated) is None, command
 
