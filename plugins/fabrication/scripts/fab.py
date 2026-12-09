@@ -139,6 +139,8 @@ def add_asset(conn, design_id: str, kind: str, path: Path, *, view: str = "none"
         if not resolved.is_file():
             raise FabError("file not found")
         if resolved != root and not resolved.is_relative_to(root):
+            if kind == "blend":
+                raise FabError("a downloaded .blend is never imported; export it as glTF, OBJ or STL instead")
             folder = root / KIND_FOLDERS[kind] / design_id
             fab_db.inside_workspace(folder)  # before mkdir, so a symlinked folder writes nothing outside
             folder.mkdir(parents=True, exist_ok=True)

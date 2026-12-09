@@ -219,7 +219,8 @@ def test_refine_contract():
                    "uvx mcp-for-blender install-addon", "never run it", "--rotate", "--cut-mm",
                    "paths on a command line", "^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$",
                    "never passed under its original name", "references/revisions.md",
-                   "references/defaults.md", "asset add", "never writes rows"):
+                   "references/defaults.md", "asset add", "never writes rows",
+                   "a downloaded .blend is never captured or opened"):
         assert phrase in body, phrase
 
 

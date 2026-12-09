@@ -16,7 +16,8 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design show '<id>'
 ## The steps
 
 `--input` is the file the previous step printed. The first step takes the mesh `fabrication:capture`
-registered (`.glb`, `.gltf`, `.obj`, `.stl` or `.blend`).
+registered (`.glb`, `.gltf`, `.obj` or `.stl`). A downloaded .blend is never captured or opened;
+ask for a glTF, OBJ or STL export instead.
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender repair --design '<id>' --input 'generated-meshes/<id>/<id>-mesh-1.glb'
