@@ -146,9 +146,14 @@ def spend(tool: str, params: dict, data: dict, fab_db, fab_meshy) -> None:
         except fab_db.FabError as exc:
             return str(exc)
         if row["budget_id"] is not None:
-            budget = conn.execute("SELECT session_id, requested_at FROM generation_budget WHERE id=?",
+            if row["tool"] not in fab_meshy.IMAGE_TOOLS:
+                return "meshes need their own approval: a budget covers image rounds only"
+            budget = conn.execute("SELECT session_id, requested_at, status FROM generation_budget WHERE id=?",
                                   (row["budget_id"],)).fetchone()
-            ref, stored, after = f"b{row['budget_id']}", budget and budget["session_id"], budget and budget["requested_at"]
+            if not budget or budget["status"] != "approved":
+                return (f"b{row['budget_id']} not approved in this session: the budget is "
+                        f"{budget['status'] if budget else 'missing'}, not approved")
+            ref, stored, after = f"b{row['budget_id']}", budget["session_id"], budget["requested_at"]
         else:
             ref, stored, after = f"q{row['id']}", row["session_id"], row["quoted_at"]
         if stored and stored == session_id and transcript_approves(transcript, session_id, ref, after):

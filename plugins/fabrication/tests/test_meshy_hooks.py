@@ -27,8 +27,10 @@ def run_hook(name, payload, *, raw=None, env=None):
                           env=env if env is not None else os.environ.copy(), timeout=60)
 
 
-def gate(tool, params, *, session=SESSION, transcript=None, prefix=PREFIXES[0]):
+def gate(tool, params, *, session=SESSION, transcript=None, prefix=PREFIXES[0], tool_use_id=None):
     payload = {"session_id": session, "tool_name": prefix + tool, "tool_input": params}
+    if tool_use_id is not None:
+        payload["tool_use_id"] = tool_use_id
     if transcript is not None:
         payload["transcript_path"] = str(transcript)
     return run_hook("meshy_gate.py", payload)
@@ -42,6 +44,12 @@ def stamp(offset_seconds=5.0):
 def entry(text="approve q1", *, session=SESSION, ts=None, sidechain=False, meta=False, content=None, kind="user"):
     return {"type": kind, "sessionId": session, "isSidechain": sidechain, "isMeta": meta,
             "timestamp": ts or stamp(), "message": {"role": "user", "content": text if content is None else content}}
+
+
+def use_entry(tool, params, *, tool_use_id="toolu_prev", ts=None, prefix=PREFIXES[0], session=SESSION):
+    block = {"type": "tool_use", "id": tool_use_id, "name": prefix + tool, "input": params}
+    return {"type": "assistant", "sessionId": session, "isSidechain": False, "timestamp": ts or stamp(6),
+            "message": {"role": "assistant", "content": [block]}}
 
 
 def write_transcript(tmp_path, entries):
@@ -244,6 +252,32 @@ def test_gate_budget_line_before_request_blocks(conn, tmp_path):
     budget_round(conn)
     r = gate("meshy_text_to_image", IMG, transcript=write_transcript(tmp_path, [entry("approve b1", ts=stamp(-3600))]))
     assert r.returncode == 2
+
+
+INS_ROW = ("INSERT INTO generation (design_id, tool, params_json, params_hash, credits, status, quoted_at, "
+           "approved_at, budget_id, session_id) VALUES (?,?,?,?,0,'approved',?,?,1,?)")
+
+
+def insert_budget_row(conn, tool, params):
+    now = stamp(0)
+    conn.execute(INS_ROW, (D, tool, "{}", fab_meshy.params_hash(params), now, now, SESSION))
+    conn.commit()
+
+
+def test_gate_budget_never_covers_a_mesh_tool(conn, tmp_path):
+    fab_meshy.request_budget(conn, D, 10)
+    fab_meshy.approve(conn, "b1", SESSION)
+    insert_budget_row(conn, "meshy_image_to_3d", MESH)
+    r = gate("meshy_image_to_3d", MESH, transcript=write_transcript(tmp_path, [entry("approve b1")]))
+    assert r.returncode == 2 and "own approval" in r.stderr
+
+
+def test_gate_budget_closed_blocks_image_row(conn, tmp_path):
+    budget_round(conn)
+    fab_meshy.close_budget(conn, 1)
+    insert_budget_row(conn, "meshy_text_to_image", IMG)
+    r = gate("meshy_text_to_image", IMG, transcript=write_transcript(tmp_path, [entry("approve b1")]))
+    assert r.returncode == 2 and "not approved" in r.stderr
 
 
 # ---------------------------------------------------------------- gate: spend tools
