@@ -280,6 +280,77 @@ def test_gate_budget_closed_blocks_image_row(conn, tmp_path):
     assert r.returncode == 2 and "not approved" in r.stderr
 
 
+def test_gate_approve_older_than_60_minutes_blocks(conn, tmp_path):
+    qid = approved(conn)
+    old = stamp(-3700)
+    conn.execute("UPDATE generation SET quoted_at=?, approved_at=? WHERE id=?",
+                 ("2026-01-01T00:00:00Z", stamp(0), qid))
+    conn.commit()
+    r = gate("meshy_image_to_3d", MESH, transcript=write_transcript(tmp_path, [entry(ts=old)]))
+    assert r.returncode == 2 and "expired" in r.stderr
+    assert status(conn, qid) == "approved"
+
+
+def test_gate_budget_approve_older_than_60_minutes_blocks(conn, tmp_path):
+    qid = budget_round(conn)
+    conn.execute("UPDATE generation_budget SET requested_at='2026-01-01T00:00:00Z' WHERE id=1")
+    conn.commit()
+    r = gate("meshy_text_to_image", IMG, transcript=write_transcript(tmp_path, [entry("approve b1", ts=stamp(-3700))]))
+    assert r.returncode == 2 and "expired" in r.stderr
+    assert status(conn, qid) == "approved"
+
+
+def test_gate_replay_after_status_reset_blocks(conn, tmp_path):
+    qid = approved(conn)
+    path = write_transcript(tmp_path, [entry(f"approve q{qid}")])
+    assert gate("meshy_image_to_3d", MESH, transcript=path, tool_use_id="toolu_first").returncode == 0
+    path = write_transcript(tmp_path, [entry(f"approve q{qid}"), use_entry("meshy_image_to_3d", MESH,
+                                                                            tool_use_id="toolu_first")])
+    conn.execute("UPDATE generation SET status='approved' WHERE id=?", (qid,))
+    conn.commit()
+    r = gate("meshy_image_to_3d", MESH, transcript=path, tool_use_id="toolu_second")
+    assert r.returncode == 2 and "already made" in r.stderr
+    assert status(conn, qid) == "approved"
+
+
+@pytest.mark.parametrize("prefix", PREFIXES)
+def test_gate_replay_seen_under_either_prefix(conn, tmp_path, prefix):
+    qid = approved(conn)
+    path = write_transcript(tmp_path, [entry(), use_entry("meshy_image_to_3d", {"ai_model": "latest",
+                                       "image_url": "https://example.com/a.png"}, prefix=prefix)])
+    r = gate("meshy_image_to_3d", MESH, transcript=path, tool_use_id="toolu_now")
+    assert r.returncode == 2 and status(conn, qid) == "approved"
+
+
+def test_gate_own_tool_use_id_is_not_a_replay(conn, tmp_path):
+    qid = approved(conn)
+    path = write_transcript(tmp_path, [entry(), use_entry("meshy_image_to_3d", MESH, tool_use_id="toolu_now")])
+    r = gate("meshy_image_to_3d", MESH, transcript=path, tool_use_id="toolu_now")
+    assert r.returncode == 0, r.stderr
+    assert status(conn, qid) == "spent"
+
+
+def test_gate_other_params_or_older_use_is_not_a_replay(conn, tmp_path):
+    qid = approved(conn)
+    path = write_transcript(tmp_path, [
+        use_entry("meshy_image_to_3d", MESH, ts=stamp(-30), tool_use_id="toolu_old"),  # before the approval
+        entry(),
+        use_entry("meshy_image_to_3d", {**MESH, "enable_pbr": True}, tool_use_id="toolu_other")])
+    r = gate("meshy_image_to_3d", MESH, transcript=path, tool_use_id="toolu_now")
+    assert r.returncode == 0, r.stderr
+    assert status(conn, qid) == "spent"
+
+
+def test_gate_budget_identical_round_twice_blocks_new_prompt_allowed(conn, tmp_path):
+    budget_round(conn)
+    mug = {"ai_model": "nano-banana", "prompt": "a mug"}
+    fab_meshy.quote(conn, D, "meshy_text_to_image", mug, budget_id=1)
+    base = [entry("approve b1")]
+    path = write_transcript(tmp_path, base + [use_entry("meshy_text_to_image", IMG, tool_use_id="toolu_a")])
+    assert gate("meshy_text_to_image", IMG, transcript=path, tool_use_id="toolu_b").returncode == 2
+    assert gate("meshy_text_to_image", mug, transcript=path, tool_use_id="toolu_b").returncode == 0
+
+
 # ---------------------------------------------------------------- gate: spend tools
 
 @pytest.mark.parametrize("prefix", PREFIXES)

@@ -20,7 +20,7 @@ import json
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 TOOL_RE = re.compile(r"^mcp__(?:plugin_fabrication_)?meshy__(meshy_[a-z0-9_]+)$")
@@ -29,10 +29,15 @@ REF_RE = re.compile(r"[qb][0-9]+", re.IGNORECASE)
 SAVE_EXTS = frozenset({".glb", ".stl", ".obj", ".png", ".jpg", ".webp"})
 SAVE_FOLDERS = ("generated-meshes", "concepts")
 CHUNK = 1 << 16
+WINDOW = timedelta(minutes=60)  # an approval is good for 60 minutes from the owner's typed line
 
 
 class Refuse(Exception):
     """A reason to block, shown on stderr."""
+
+
+def canonical(params: dict) -> str:
+    return json.dumps(params, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 def _parse_time(text) -> datetime | None:
@@ -76,11 +81,11 @@ def _typed_text(entry: dict) -> str | None:
     return None
 
 
-def transcript_approves(transcript_path: str, session_id: str, ref: str, after: str) -> bool:
-    """True when this session's transcript holds the owner's typed `approve ... <ref>` after `after`."""
+def approval_time(transcript_path: str, session_id: str, ref: str, after: str) -> datetime | None:
+    """When this session's transcript holds the owner's typed `approve ... <ref>` after `after`, else None."""
     floor = _parse_time(after)
     if floor is None or not session_id or not isinstance(transcript_path, str) or not transcript_path:
-        return False
+        return None
     ref = ref.lower()
     try:
         for raw in _reverse_lines(transcript_path):
@@ -93,7 +98,7 @@ def transcript_approves(transcript_path: str, session_id: str, ref: str, after: 
             when = _parse_time(entry.get("timestamp"))
             if when is not None and when <= floor:
                 if entry.get("type") in ("user", "assistant"):
-                    return False  # everything earlier is older than the quote
+                    return None  # everything earlier is older than the quote
                 continue
             if entry.get("sessionId") != session_id or when is None:
                 continue
@@ -102,7 +107,41 @@ def transcript_approves(transcript_path: str, session_id: str, ref: str, after: 
                 continue
             text = text.strip()
             if APPROVE_RE.fullmatch(text) and ref in {r.lower() for r in REF_RE.findall(text)}:
-                return True
+                return when
+    except OSError:
+        return None
+    return None
+
+
+def transcript_approves(transcript_path: str, session_id: str, ref: str, after: str) -> bool:
+    return approval_time(transcript_path, session_id, ref, after) is not None
+
+
+def already_called(transcript_path: str, tool: str, params: dict, since: datetime, own_id) -> bool:
+    """True when the transcript holds, after `since`, an assistant call of this Meshy tool with exactly these
+    parameters other than the current call (`own_id`): the approval was already used."""
+    wanted = canonical(params)
+    try:
+        for raw in _reverse_lines(transcript_path):
+            try:
+                entry = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(entry, dict):
+                continue
+            when = _parse_time(entry.get("timestamp"))
+            if when is not None and when <= since and entry.get("type") in ("user", "assistant"):
+                return False
+            message = entry.get("message")
+            content = message.get("content") if entry.get("type") == "assistant" and isinstance(message, dict) else None
+            for block in content if isinstance(content, list) else ():
+                if not (isinstance(block, dict) and block.get("type") == "tool_use"):
+                    continue
+                name = block.get("name")
+                match = TOOL_RE.match(name) if isinstance(name, str) else None
+                if (match and match.group(1) == tool and block.get("id") != own_id
+                        and isinstance(block.get("input"), dict) and canonical(block["input"]) == wanted):
+                    return True
     except OSError:
         return False
     return False
@@ -156,7 +195,13 @@ def spend(tool: str, params: dict, data: dict, fab_db, fab_meshy) -> None:
             ref, stored, after = f"b{row['budget_id']}", budget["session_id"], budget["requested_at"]
         else:
             ref, stored, after = f"q{row['id']}", row["session_id"], row["quoted_at"]
-        if stored and stored == session_id and transcript_approves(transcript, session_id, ref, after):
+        approved_at = (approval_time(transcript, session_id, ref, after)
+                       if stored and stored == session_id else None)
+        if approved_at is not None:
+            if datetime.now(timezone.utc) > approved_at + WINDOW:
+                return f"approval of {ref} expired: it lasts 60 minutes from the owner's 'approve {ref}'; ask again"
+            if already_called(transcript, tool, params, approved_at, data.get("tool_use_id")):
+                return f"{ref}: this exact call was already made after its approval; quote it again"
             return None
         return (f"{ref} not approved in this session: the owner's own typed message 'approve {ref}' was not "
                 "found in this session's transcript")
