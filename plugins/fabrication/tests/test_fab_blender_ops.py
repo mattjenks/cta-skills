@@ -230,3 +230,47 @@ def test_no_blend1_backups(capsys, design):
     ok(capsys, "blender", "size", "--design", DID, "--input", first["outputs"]["blend"], "--size-mm", "30")
     assert len(blends()) == 2
     assert list((ws() / "blender-projects" / DID).glob("*.blend1")) == []
+
+
+def l_prism_tris(length=30):
+    """An L in the x-z plane (slab 30 x 2.4, tower 3 x 5), extruded along y."""
+    prof = [(0, 0), (30, 0), (30, 2.4), (3, 2.4), (3, 5), (0, 5)]
+    tris = []
+    for a, b, c in ((0, 1, 2), (0, 2, 3), (0, 3, 4), (0, 4, 5)):
+        tris.append(tuple((prof[i][0], 0, prof[i][1]) for i in (a, c, b)))
+        tris.append(tuple((prof[i][0], length, prof[i][1]) for i in (a, b, c)))
+    for i in range(len(prof)):
+        (x0, z0), (x1, z1) = prof[i], prof[(i + 1) % len(prof)]
+        tris.append(((x0, 0, z0), (x1, 0, z1), (x1, length, z1)))
+        tris.append(((x0, 0, z0), (x1, length, z1), (x0, length, z0)))
+    return tris
+
+
+def test_recess_near_edge_refused(capsys, design):
+    first = repaired(capsys, "edge.stl", to_mesh(box_tris(0, 0, 0, 30, 30, 30)))
+    before = blends()
+    code, _, err = run(capsys, "blender", "recess", "--design", DID, "--input", first["outputs"]["blend"],
+                       "--x", "2", "--y", "15")
+    assert code == 2
+    assert "material around the recess" in err
+    assert blends() == before
+
+
+def test_recess_without_cover_refused(capsys, design):
+    first = repaired(capsys, "lshape.stl", to_mesh(l_prism_tris()))
+    assert first["metrics"]["manifold"] is True
+    before = blends()
+    code, _, err = run(capsys, "blender", "recess", "--design", DID, "--input", first["outputs"]["blend"],
+                       "--x", "15", "--y", "15")
+    assert code == 2
+    assert "material above the recess" in err
+    assert blends() == before
+
+
+def test_coupon_grows_with_steps(capsys, design):
+    sizes = {}
+    for steps in ("0.1", "0.1,0.2,0.3"):
+        out = ok(capsys, "blender", "coupon", "--design", DID, "--steps", steps)
+        lo, hi = fab_mesh.bounds(fab_mesh.read_stl(ws() / out["outputs"]["stl"]))
+        sizes[steps] = hi[0] - lo[0]
+    assert sizes["0.1,0.2,0.3"] - sizes["0.1"] > 2 * (6.2 + 3) - 1.0
