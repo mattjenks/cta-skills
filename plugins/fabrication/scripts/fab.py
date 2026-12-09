@@ -36,7 +36,7 @@ PHOTOS_ID_RE = re.compile(
 CSV_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 EXT_RE = re.compile(r"^\.[a-z0-9]{1,8}$")
 STEM_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-WORKSPACE_EXTS = {"md", "txt", "png", "jpg", "csv", "json"}
+WORKSPACE_EXTS = {"md", "txt", "png", "jpg", "csv", "json", "blend", "stl"}
 
 KIND_FOLDERS = {
     "reference": "reference-images", "idea_photo": "reference-images",

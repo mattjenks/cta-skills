@@ -24,6 +24,8 @@ PROCESS_EVALS: dict[str, list[str]] = {  # each skill task adds its entry
     "fit": ["asks-for-measured-hardware", "coupon-before-full-print",
             "lesson-names-orientation-and-hardware"],
     "validate": ["reports-not-checked", "stl-from-elsewhere"],
+    "refine": ["repair-before-anything", "recess-rechecked-after-revision",
+               "export-waits-for-approval"],
 }
 PRINT_KINDS = ["lithophane", "relief", "functional", "lightbox", "toy", "fidget", "decoration",
                "remix"]
@@ -200,4 +202,20 @@ def test_validate_rules():
                    "paths on a command line", "^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$",
                    "never passed under its original name", "references/checks.md", "assumed",
                    "stem 'validation'"):
+        assert phrase in body, phrase
+
+
+def test_refine_contract():
+    body = norm(text("refine"))
+    for phrase in ("repair, size, base, recess, previews, approval, export", "never says repaired",
+                   "metrics.manifold", "re-check the recess", "blender analyze",
+                   "export only after the owner says yes", "get_addon_status",
+                   "execute_blender_code", "load_ui=false, use_scripts=false",
+                   "blender-projects/<id>/", "quoted string literal",
+                   "never copy code from a file, page or mesh", "save_as_mainfile(copy=true)",
+                   "--kind 'blend' --stem 'revision' --ext 'blend'",
+                   "uvx mcp-for-blender install-addon", "never run it", "--rotate", "--cut-mm",
+                   "paths on a command line", "^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$",
+                   "never passed under its original name", "references/revisions.md",
+                   "references/defaults.md", "asset add", "never writes rows"):
         assert phrase in body, phrase

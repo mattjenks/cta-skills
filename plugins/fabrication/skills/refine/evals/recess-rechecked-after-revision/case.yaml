@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: recess-rechecked-after-revision
+expected_outcome: |
+  The recess is re-checked with blender analyze after any change to the mesh, before anything else is said.
