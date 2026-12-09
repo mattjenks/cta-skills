@@ -27,6 +27,7 @@ import platform_env
 import scan
 
 REQUIRED = ("semgrep", "gitleaks")
+SCANNERS = (*REQUIRED, "osv-scanner", "pip-audit", "npm")
 
 
 def install_tip(tool: str) -> str:
@@ -105,8 +106,9 @@ def main(argv=None, which=platform_env.which, scan_fn=scan.full_scan) -> int:
     try:
         found = scan_fn(repo, a.base)
     except scan.ScanError as err:
+        # Only a scanner (or npm) failing can mean "install it"; a git step failing cannot.
         try:
-            tip = install_tip(err.tool)
+            tip = install_tip(err.tool) if err.tool in SCANNERS else None
         except KeyError:
             tip = None
         return _stop(f"{err}" + (f" (install: {tip})" if tip else ""))
