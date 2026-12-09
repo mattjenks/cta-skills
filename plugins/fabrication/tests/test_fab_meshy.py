@@ -232,9 +232,8 @@ def test_null_session_never_matches(conn):
     conn.execute("UPDATE generation_budget SET status='approved', approved_at=?, credits_left=10, session_id=NULL",
                  (fab_meshy._iso(T0),))
     conn.commit()
-    fab_meshy.quote(conn, D, "meshy_text_to_image", IMG, budget_id=1, now=mins(1))
-    with pytest.raises(FabError):
-        fab_meshy.consume(conn, "meshy_text_to_image", IMG, "s1", lambda r: None, mins(2))
+    with pytest.raises(FabError, match="no approving session"):
+        fab_meshy.quote(conn, D, "meshy_text_to_image", IMG, budget_id=1, now=mins(1))
 
 
 def test_two_identical_quotes_consume_oldest_first(conn):
