@@ -66,7 +66,7 @@ writes the report `validate` reads on its next run. Quote any file or mesh name 
 
 ## 4. Report and hand-off
 
-Offer a report only if the owner wants one: run `workspace --design '<id>' --kind 'report' --stem
+Always write the report: run `workspace --design '<id>' --kind 'report' --stem
 'validation'`, write the table at the printed `path` with the Write tool, and hand it to
 `fabrication:capture`.
 

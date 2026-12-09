@@ -87,12 +87,12 @@ same STL. Lead with failures, and list `not_checked` as "Not checked automatical
 ## 5. Revisions in the live Blender
 
 If the owner wants a change no op offers, follow `references/revisions.md`. Without the live Blender,
-say why, show the install command for the owner to run, and offer the parameterised ops instead.
+say why, show the install command (`uvx mcp-for-blender install-addon`) for the owner to run, never run it, and offer the parameterised ops instead.
 
 ## 6. Report and hand-off
 
 List each file this run made with its kind: the `.blend` (`blend`), the STL (`stl`) and each preview
-(`preview`, with its view). Hand them to `fabrication:capture` as `asset add` in place, with the
+(`preview`, with its view) and the analyze JSON report (`report`). Hand them to `fabrication:capture` as `asset add` in place, with the
 approval the owner gave. This skill never writes rows.
 
 ## 7. Finish
