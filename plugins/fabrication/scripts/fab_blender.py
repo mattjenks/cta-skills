@@ -118,9 +118,12 @@ def run(payload: dict, timeout: int | None = None) -> dict:
         raise FabDbError(f"Blender timed out after {timeout} s") from None
     except (OSError, subprocess.SubprocessError) as exc:
         raise FabDbError(f"could not run Blender: {_clean(exc)}") from None
-    if proc.returncode != 0:
-        raise FabDbError(f"Blender exit {proc.returncode}: {_stderr_tail(proc.stderr)}"[:ERROR_MAX])
     result = _parse_result(proc.stdout, payload["nonce"], payload["op"])
+    if proc.returncode != 0:
+        reason = ""
+        if result is not None and result["ok"] is False and result.get("reason"):
+            reason = _clean(result["reason"])
+        raise FabDbError(f"Blender exit {proc.returncode}: {reason or _stderr_tail(proc.stderr)}"[:ERROR_MAX])
     if result is None:
         raise FabDbError(f"Blender gave no result line: {_stderr_tail(proc.stderr)}"[:ERROR_MAX])
     if "reason" in result:

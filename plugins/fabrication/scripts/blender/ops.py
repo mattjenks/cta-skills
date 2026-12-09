@@ -689,7 +689,9 @@ def main():
     except OpFailed as exc:
         result = {"ok": False, "op": op, "reason": str(exc), "metrics": {}}
     except Exception as exc:  # noqa: BLE001 - any failure is reported, then Blender exits 1
-        emit(nonce, {"ok": False, "op": op, "reason": f"{type(exc).__name__}: {exc}", "metrics": {}})
+        reason = clean(f"{type(exc).__name__}: {exc}")
+        print(reason, file=sys.stderr, flush=True)
+        emit(nonce, {"ok": False, "op": op, "reason": reason, "metrics": {}})
         sys.exit(1)
     emit(nonce, result)
 

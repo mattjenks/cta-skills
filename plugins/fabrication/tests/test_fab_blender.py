@@ -167,6 +167,17 @@ def test_nonzero_exit_reports_clean_stderr(capsys, design, fake_blender):
     assert not (ws() / "exports" / DID).exists() or not list((ws() / "exports" / DID).iterdir())
 
 
+def test_nonzero_exit_includes_nonce_reason(capsys, design, fake_blender):
+    fake_blender('emit({"ok": False, "op": payload["op"], "reason": "RuntimeError: bad \\x1b mesh", '
+                 '"metrics": {}})\nsys.exit(1)\n')
+    put(f"blender-projects/{DID}/in.blend")
+    code, _, err = run(capsys, "blender", "export", "--design", DID,
+                       "--input", f"blender-projects/{DID}/in.blend")
+    assert code == 1
+    message = json.loads(err)["error"]
+    assert "exit 1" in message and "RuntimeError: bad" in message and "\x1b" not in message
+
+
 def test_recess_refused_leaves_nothing(capsys, design, fake_blender):
     fake_blender("""\
         print("FAB_RESULT " + payload["nonce"] + " " + json.dumps({"ok": False, "op": "recess",
