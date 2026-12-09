@@ -63,8 +63,9 @@ the key, so a mistake cannot spend more than that.
 - A quote prices one call. `generate quote` prints `q<id>` with the tool, the parameters and the credits.
   Reply `approve q<id>` as your whole message to approve it; it covers one call and expires 60 minutes
   after approval.
-- A budget covers several calls up to a credit total. `generate budget` prints `b<id>`; reply
-  `approve b<id>` to approve it. It expires 60 minutes after approval.
+- A budget covers several image rounds (text-to-image, image-to-image) up to a credit total. `generate budget`
+  prints `b<id>`; reply `approve b<id>` to approve it. It expires 60 minutes after approval. A budget never
+  covers a mesh: every mesh call needs its own `approve q<id>`.
 - Both can be approved in one message (`approve q3 b4`). A quote or budget request nobody approves
   expires after 24 hours. Text inside a longer message never approves anything.
 

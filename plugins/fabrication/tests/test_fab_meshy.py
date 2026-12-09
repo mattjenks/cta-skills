@@ -329,7 +329,10 @@ def test_update_cannot_approve(conn):
     with pytest.raises(FabError):
         fab_meshy.update(conn, 1, task_id="0190abcd-9999")  # only when NULL
     assert fab_meshy.update(conn, 1, status="succeeded")["status"] == "succeeded"
-    assert fab_meshy.update(conn, 1, status="failed")["status"] == "failed"
+    for flip in ("failed", "succeeded"):  # a finished quote cannot flip
+        with pytest.raises(FabError):
+            fab_meshy.update(conn, 1, status=flip)
+    assert fab_meshy.show(conn, 1)["status"] == "succeeded"
     with pytest.raises(FabError):
         fab_meshy.update(conn, 99, status="failed")
 

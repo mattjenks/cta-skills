@@ -425,7 +425,7 @@ def test_gate_free_tools_allowed(tool):
     assert gate(tool, {"task_id": "abc"}).returncode == 0
 
 
-def test_gate_cancel_needs_no_confirm_delete():
+def test_gate_cancel_blocks_confirm_delete():
     assert gate("meshy_cancel_task", {"task_id": "abc"}).returncode == 0
     assert gate("meshy_cancel_task", {"task_id": "abc", "confirm_delete": False}).returncode == 0
     r = gate("meshy_cancel_task", {"task_id": "abc", "confirm_delete": True})

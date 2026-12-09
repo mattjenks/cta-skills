@@ -427,7 +427,7 @@ def update(conn, quote_id: int, *, status: str | None = None, task_id: str | Non
         if status is not None:
             if status not in ("succeeded", "failed"):
                 raise FabError("status can only be set to succeeded or failed")
-            if row["status"] not in SPEND_STATUSES:
+            if row["status"] != "spent":
                 raise FabError(f"q{quote_id} is {row['status']}: only a spent quote can be finished")
             new_status, finished = status, _iso(_utc(None))
         if task_id is not None:
