@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.4.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.3.1...fabrication-v0.4.0) (2026-12-09)
+
+
+### Features
+
+* **fabrication:** Blender ops for repair, size, base, recess, preview, export and coupon ([21a9adb](https://github.com/mattjenks/cta-skills/commit/21a9adb15982c6c8bee367d086b0c2f1fe242f3c))
+* **fabrication:** Blender prep, refine and validate skills ([34e2fbb](https://github.com/mattjenks/cta-skills/commit/34e2fbbaf829c971a75566119332ac3292df16d3))
+* **fabrication:** fit writes the coupon file; README rows ([63e8d09](https://github.com/mattjenks/cta-skills/commit/63e8d092cbdee41ddf6c6aa55dba256e9785093c))
+* **fabrication:** headless Blender runner and blender command ([03917bf](https://github.com/mattjenks/cta-skills/commit/03917bf26f42bdc5121f2528122a08926e0daacb))
+* **fabrication:** refine skill ([888200b](https://github.com/mattjenks/cta-skills/commit/888200bc2d386d9d9eec0bef8bc93eed3fcec7a8))
+* **fabrication:** STL reader and printability checks ([d7839f2](https://github.com/mattjenks/cta-skills/commit/d7839f2e3f0bf25e16cf19a435a41f6af31f1438))
+* **fabrication:** validate command and skill ([8088371](https://github.com/mattjenks/cta-skills/commit/808837161aef259f60cc5ed390520aec151fccea))
+
+
+### Bug Fixes
+
+* **fabrication:** check .mtl texture paths stay inside the input folder ([7fa527d](https://github.com/mattjenks/cta-skills/commit/7fa527d20eb73e945121c917b46d76b9b03e0a90))
+* **fabrication:** fit coupon eval case is one YAML document ([6d41e7f](https://github.com/mattjenks/cta-skills/commit/6d41e7ff912420424856ea28398641bec99bccc9))
+* **fabrication:** mtl number check no longer shadowed by validate's helper ([5bf9677](https://github.com/mattjenks/cta-skills/commit/5bf96772e66b68030fb80d55a61cacfddb375e98))
+* **fabrication:** mtl texture check covers spaced paths and oversized files ([cef2d3a](https://github.com/mattjenks/cta-skills/commit/cef2d3ab72cdb4525db1edd1cd1ec06e5e17e49a))
+* **fabrication:** never copy a downloaded .blend into the workspace ([44178a8](https://github.com/mattjenks/cta-skills/commit/44178a8b20c3351a49dda3477885561fc9351cdb))
+* **fabrication:** no .blend1 backups beside saved blends ([88bd9d7](https://github.com/mattjenks/cta-skills/commit/88bd9d7560e02b7452a80cd32f2876b081762f06))
+* **fabrication:** README, validate report and refine revision wording ([085f3aa](https://github.com/mattjenks/cta-skills/commit/085f3aa54844ed37066fb2dc50d6dc5e4e6c9d4d))
+* **fabrication:** real-Blender tests for recess refusals and coupon size ([e8a3171](https://github.com/mattjenks/cta-skills/commit/e8a31718e5c7474cc2e5e1fdb8e0c1b85d4fc618))
+* **fabrication:** refine analyzes the exported STL before validate ([7c87995](https://github.com/mattjenks/cta-skills/commit/7c87995cf78e320870089af836bd2c44128783cc))
+* **fabrication:** report the op's own reason when Blender exits nonzero ([36258dc](https://github.com/mattjenks/cta-skills/commit/36258dc7911c0e01f902c1efbe2243dfcf8677ea))
+
 ## [0.3.1](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.3.0...fabrication-v0.3.1) (2026-12-08)
 
 

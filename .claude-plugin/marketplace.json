@@ -31,7 +31,7 @@
     },
     {
       "name": "build",
-      "version": "1.7.0",
+      "version": "1.7.1",
       "displayName": "CTA Build",
       "source": "./plugins/build",
       "description": "Chief Technology Assistant build loop: plan-driven implementation, review and security gates, and knowledge-base write-back for the build stage.",
@@ -97,7 +97,7 @@
     },
     {
       "name": "fabrication",
-      "version": "0.3.1",
+      "version": "0.4.0",
       "displayName": "CTA Fabrication",
       "source": "./plugins/fabrication",
       "description": "Chief Technology Assistant fabrication: a local database for 3D-printing designs, prints, assets and lessons, kept outside git.",
