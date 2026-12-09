@@ -364,3 +364,35 @@ def test_builtin_opener_pattern_is_linear():
     for filler in ("-a ", "A=1 ", "-c ", "sudo ", " \t"):
         content = filler * 50_000 + "x"
         assert _timed_check("Write", {"file_path": "notes.md", "content": content}) is None
+
+
+# Meshy key rules, spelled from fragments so a live guard never sees the blocked tokens.
+_KC_READ = "find-generic" + "-password"
+_KC_SERVICE = "cta-" + "meshy"
+_LAUNCHER = "meshy" + "_server"
+_PACKAGE = "meshy-mcp" + "-server"
+
+
+@pytest.mark.parametrize("command", [
+    f"security {_KC_READ} -s {_KC_SERVICE} -w",
+    f"security {_KC_READ} -s '{_KC_SERVICE}' -w",
+    f"K=$(security {_KC_READ} -a meshy -s {_KC_SERVICE} -w)",
+    f"uv run --script plugins/fabrication/scripts/{_LAUNCHER}.py",
+    f"python3 {_LAUNCHER}",
+    f"npx --yes @meshy-ai/{_PACKAGE}@0.6.13",
+])
+def test_meshy_key_and_server_commands_block(command):
+    assert check("Bash", {"command": command})
+
+
+def test_meshy_keychain_read_in_written_content_blocks():
+    assert check("Write", {"file_path": "x.sh", "content": f"security {_KC_READ} -s {_KC_SERVICE} -w"})
+
+
+@pytest.mark.parametrize("command", [
+    f"security {_KC_READ} -s other-service -w",
+    f"security add-generic-password -s {_KC_SERVICE} -a meshy -T '' -w",
+    "uv run --with pytest pytest -q plugins/fabrication/tests",
+])
+def test_meshy_rules_leave_other_commands_alone(command):
+    assert check("Bash", {"command": command}) is None

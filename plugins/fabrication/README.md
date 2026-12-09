@@ -34,6 +34,44 @@ workspace (a report, or for `refine` its Blender, export, preview and analyze fi
   `CTA_FABRICATION_BLENDER`, then `[fabrication] blender` in the CTA config, then `blender` on `PATH`, then
   `/Applications/Blender.app/Contents/MacOS/Blender`. Output goes under the workspace, never over an input.
 - `validate` reads an STL and reports printability checks, listing what it did not check.
+- `generate` keeps the generation ledger: `quote` (a priced quote for one Meshy call), `budget` (a credit
+  allowance for a design), `close`, `list`, `show` and `update`. It never approves anything.
+
+## Meshy
+
+The plugin runs one Meshy MCP server of its own (`meshy`, tools named `mcp__plugin_fabrication_meshy__...`),
+pinned to version 0.6.13 of the server package. Keep only this one Meshy server; a second one would bypass
+the spend gate.
+
+**Prerequisites.** Node 18 or later (`brew install node`) and a Meshy account with API access.
+
+**The key.** Type it once into the macOS Keychain, in your own terminal. The command prompts for the key,
+so it never appears in the command line or shell history:
+
+```
+security add-generic-password -s cta-meshy -a meshy -T '' -w
+```
+
+`-T ''` trusts no application, so every read shows a Keychain dialog; allow it when the server starts. The
+key never goes in a shell profile, a service manager's environment, a chat or a file. The launcher reads it
+from the Keychain at server start and passes it only to the server. In Meshy, set a Monthly credit limit on
+the key, so a mistake cannot spend more than that.
+
+**Spending.** Every generation call needs an approval that matches it exactly:
+
+- A quote prices one call. `generate quote` prints `q<id>` with the tool, the parameters and the credits.
+  Reply `approve q<id>` as your whole message to approve it; it covers one call and expires 60 minutes
+  after approval.
+- A budget covers several calls up to a credit total. `generate budget` prints `b<id>`; reply
+  `approve b<id>` to approve it. It expires 60 minutes after approval.
+- Both can be approved in one message (`approve q3 b4`). A quote or budget request nobody approves
+  expires after 24 hours. Text inside a longer message never approves anything.
+
+Free calls (balance, usage, task status, downloads into the workspace) need no approval. Any paid call that
+cannot be quoted stays blocked. For the credit prices per tool and option, see `fab_meshy.py`.
+
+**Retention.** Meshy keeps generated assets for 3 days. Download what you want to keep into the workspace
+before then.
 
 ## Where things live
 
@@ -79,4 +117,6 @@ and nothing is written.
 
 ## Secrets
 
-The plugin never takes or stores a printer access code.
+The plugin never takes or stores a printer access code. The Meshy key lives only in the macOS Keychain
+(service `cta-meshy`); the plugin never prints, logs or writes it, and the core secrets guard blocks reading
+it from a shell or starting the server outside Claude Code. Setup is under Meshy above.

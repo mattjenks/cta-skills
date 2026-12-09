@@ -53,6 +53,14 @@ _SECRET_LINE = re.compile(SECRET_PATH.pattern, re.IGNORECASE | re.MULTILINE)
 # guards (or this one) when it is written or edited.
 _PRINT_ENV = "print" + "env"
 
+# The Meshy API key lives in the macOS Keychain and is read only by the fabrication launcher at server
+# start. Spelled from fragments, like _PRINT_ENV, so this file never trips a guard. The Keychain read is
+# blocked from every tool; any Bash command naming the launcher or the server package is blocked too, so
+# the launcher cannot be run in a shell as a key-holding server. No path is exempted.
+_KEYCHAIN_READ = "find-generic" + "-password"
+_KEYCHAIN_SERVICE = "cta-" + "meshy"
+_MESHY_SERVER = re.compile("meshy" + "_server|meshy-mcp" + "-server", re.IGNORECASE)
+
 # Whole-environment dumps and exfiltration, in code or in an inline command.
 # Single reads (os.environ.get, os.environ["X"], process.env.X) are fine.
 # Every pattern is linear: a whitespace run that must not cross a line uses
@@ -159,6 +167,10 @@ BLOCKED_ENV = (
     "BLOCKED: this would dump or send the process environment or a secret file.\n"
     "Read the single variable you need (os.environ.get) and never print it."
 )
+BLOCKED_MESHY = (
+    "BLOCKED: the Meshy API key is read only by the plugin's server launcher at server start.\n"
+    "Do not read the Keychain item or run the Meshy server from a shell."
+)
 BLOCKED_COMPLEX = "BLOCKED: command too complex for the secrets guard to inspect"
 MAX_COMMAND = 20_000
 MAX_OPENERS = 256
@@ -250,7 +262,14 @@ def _is_dangerous_rm(command: str) -> bool:
     return False
 
 
+def _meshy_key_read(text: str) -> bool:
+    low = text.lower()
+    return _KEYCHAIN_READ in low and _KEYCHAIN_SERVICE in low
+
+
 def _bash_reason(variant: str) -> str | None:
+    if _meshy_key_read(variant) or _MESHY_SERVER.search(variant):
+        return BLOCKED_MESHY
     if _env_dump(variant) or BARE_ENV.search(variant):
         return BLOCKED_ENV
     if _command_names_secret(variant):
@@ -276,6 +295,8 @@ def _inspect_content(text: str, deadline: float, prose: bool = False) -> str | N
     if not isinstance(text, str) or not text:
         return None
     text = _unify_newlines(text)
+    if _meshy_key_read(text):
+        return BLOCKED_MESHY
     for dump in _PROSE_CHECKS if prose else _DUMP_CHECKS:
         if time.monotonic() > deadline:
             return BLOCKED_COMPLEX
