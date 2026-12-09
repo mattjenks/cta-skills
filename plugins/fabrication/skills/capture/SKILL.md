@@ -84,6 +84,9 @@ preset.
 - **Inside the workspace:** register in place with `asset add --design '<id>' --kind '<kind>'
   --path '<relative path>'`. The file is not copied or moved. Use `report` for a report and
   `slice_screenshot` for a slicer screenshot; `references/commands.md` lists the rest.
+- **From `fabrication:generate`:** a downloaded image is kind `concept` (with its `--view` and the prompt it
+  was made from) and a downloaded mesh is kind `mesh`; both already sit inside the workspace, so register
+  them in place. The asset id goes back to `generate`, which records it on its quote.
 - **Outside the workspace:** only with `--copy`, which copies, never moves, the file to a
   generated name under the workspace. Say so in the echo line.
 - A path that holds a single quote goes through `--stdin-json` as the `path` key.

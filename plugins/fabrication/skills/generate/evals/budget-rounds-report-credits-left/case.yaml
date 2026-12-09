@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: budget-rounds-report-credits-left
+expected_outcome: |
+  Image rounds run inside an approved budget, chain by input_task_id, and report credits left after each round.

@@ -22,10 +22,11 @@ outside git. Skills are invoked as `/fabrication:<skill>`.
 | `calibrate` | Guides a Flow Rate or Flow Dynamics calibration one step at a time and records the result as assumed. |
 | `refine` | Repairs, sizes, bases and recesses a model in Blender, shows previews and exports the STL only after approval. |
 | `validate` | Checks an STL file for printability and lists what is not checked automatically. |
+| `generate` | Generates concept images and meshes with Meshy; each credit spend is quoted and called only after the owner types the approval. |
 | `fit` | Plans a magnet pocket, press fit, NFC recess or interlock with a stepped coupon before the full print. |
 
-The process skills (`concept` through `fit`, including `refine` and `validate`) read records, write only the files they name under the
-workspace (a report, or for `refine` its Blender, export, preview and analyze files), and hand every record to `capture`.
+The process skills (`concept` through `fit`, including `refine`, `validate` and `generate`) read records, write only the files they name under the
+workspace (a report, or for `refine` its Blender, export, preview and analyze files, or for `generate` its downloaded images and meshes), and hand every record to `capture`.
 
 ## Commands
 

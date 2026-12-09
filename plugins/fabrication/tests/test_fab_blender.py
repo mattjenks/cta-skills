@@ -269,6 +269,16 @@ def test_blend_under_generated_meshes_refused(op, capsys, design, fake_blender):
     assert code == 2 and "blender-projects" in err
 
 
+def test_repair_accepts_a_downloaded_glb(capsys, design, fake_blender):
+    fake_blender(OK_BODY)
+    rel = f"generated-meshes/{DID}/{DID}-mesh-1.glb"
+    source = put(rel)
+    gltf(source, glb=True)
+    out = ok(capsys, "blender", "repair", "--design", DID, "--input", rel)
+    assert out["op"] == "repair"
+    assert source.exists() and out["outputs"] == {"blend": f"blender-projects/{DID}/{DID}-repair-1.blend"}
+
+
 def test_design_checks(capsys, fake_blender):
     fake_blender(OK_BODY)
     code, _, err = run(capsys, "blender", "coupon", "--design", "../..")

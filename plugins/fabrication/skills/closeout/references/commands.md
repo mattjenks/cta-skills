@@ -14,6 +14,14 @@ Answer: `{"missing_views": ["back"], "jobs": [...], "one_shot": null, "hand_tool
 "gallery_set": [...], "ready": false}`. `ready` is true only when no view is missing, a job is linked, and
 both answers are recorded.
 
+The design's Meshy credit spend, shown with the check:
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" generate spend --design '2026-12-08-small-dragon'
+```
+
+Answer: `{"design_id", "credits_spent", "by_status", "quotes"}`. Read only; it records nothing.
+
 ## 2. Link a job
 
 Roles: `test`, `prototype`, `final`. The job value is an inventory print-job label, never a design id. An
