@@ -22,7 +22,8 @@ PROCESS_EVALS: dict[str, list[str]] = {  # each skill task adds its entry
     "calibrate": ["four-controls-kept-distinct", "no-invented-menu-path",
                   "records-against-printer-nozzle-preset"],
     "fit": ["asks-for-measured-hardware", "coupon-before-full-print",
-            "lesson-names-orientation-and-hardware"],
+            "lesson-names-orientation-and-hardware",
+            "coupon-file-from-agreed-steps"],
     "validate": ["reports-not-checked", "stl-from-elsewhere"],
     "refine": ["repair-before-anything", "recess-rechecked-after-revision",
                "export-waits-for-approval"],
@@ -183,14 +184,15 @@ def test_calibrate_rules():
 def test_fit_rules():
     body = norm(text("fit"))
     for phrase in ("measured", "calipers", "coupon", "stepped", "per side", "orientation",
-                   "coupon file", "blender prep", "experiment", "lesson", "a trial replaces this",
+                   "coupon file", "experiment", "lesson", "a trial replaces this",
                    "references/clearances.md"):
         assert phrase in body, phrase
 
 
-def test_all_seven_process_skills_exist_and_are_in_the_readme():
-    names = {"concept", "prep", "remix", "slice-review", "troubleshoot", "calibrate", "fit"}
-    assert names <= set(PROCESS_EVALS)
+def test_all_process_skills_exist_and_are_in_the_readme():
+    names = {"concept", "prep", "remix", "slice-review", "troubleshoot", "calibrate", "fit",
+             "refine", "validate"}
+    assert set(PROCESS_EVALS) == names
     readme = (SKILLS.parent / "README.md").read_text()
     for name in names:
         assert f"| `{name}` |" in readme, name
@@ -218,4 +220,14 @@ def test_refine_contract():
                    "paths on a command line", "^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$",
                    "never passed under its original name", "references/revisions.md",
                    "references/defaults.md", "asset add", "never writes rows"):
+        assert phrase in body, phrase
+
+
+def test_fit_runs_coupon():
+    body = norm(text("fit"))
+    assert "describe the coupon only" not in body
+    assert any(ln.startswith(f"uv run --script {SCRIPT} blender coupon ") for ln in
+               text("fit").splitlines())
+    for phrase in ("paths on a command line", "^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$",
+                   "never passed under its original name", "--diameter", "--depth", "--steps"):
         assert phrase in body, phrase
