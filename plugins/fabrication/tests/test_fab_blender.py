@@ -291,13 +291,17 @@ def gltf(path: Path, buffer_uri=None, image_uri=None, glb=False):
     lambda p: (p / "m.obj").write_text("mtllib /etc/x.mtl\nv 0 0 0\n"),
     lambda p: (p / "m.obj").write_text("mtllib ../x.mtl\nv 0 0 0\n"),
     lambda p: (p / "m.obj").write_text("mtllib ok.mtl /etc/x.mtl\nv 0 0 0\n"),
+    lambda p: (p / "m.obj").write_text("mtllib m.mtl\nv 0 0 0\n") and
+              (p / "m.mtl").write_text("newmtl a\nmap_Kd /abs/outside.png\n"),
+    lambda p: (p / "m.obj").write_text("mtllib m.mtl\nv 0 0 0\n") and
+              (p / "m.mtl").write_text("newmtl a\nbump -bm 1 ../outside.png\n"),
 ])
 def test_external_refs_refused(make, capsys, design, fake_blender):
     fake_blender(WRITE_BLEND)
     folder = ws() / "downloads"
     folder.mkdir()
     make(folder)
-    mesh = next(folder.iterdir())
+    mesh = next(p for p in sorted(folder.iterdir()) if p.suffix != ".mtl")
     code, _, err = run(capsys, "blender", "repair", "--design", DID,
                        "--input", mesh.relative_to(ws()).as_posix())
     assert code == 2, err
@@ -321,6 +325,8 @@ def test_symlinked_reference_refused(tmp_path, capsys, design, fake_blender):
     lambda p: gltf(p / "m.gltf", buffer_uri="m.bin", image_uri="tex/a.png"),
     lambda p: gltf(p / "m.glb", glb=True),
     lambda p: (p / "m.obj").write_text("mtllib m.mtl\nv 0 0 0\n"),
+    lambda p: (p / "m.obj").write_text("mtllib m.mtl\nv 0 0 0\n") and
+              (p / "m.mtl").write_text("newmtl a\nKd 1 1 1\nmap_Kd tex.png\nbump -bm 1 sub/b.png\n"),
 ])
 def test_clean_references_pass(make, capsys, design, fake_blender):
     fake_blender(WRITE_BLEND)

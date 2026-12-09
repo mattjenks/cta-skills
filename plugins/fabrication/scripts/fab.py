@@ -371,6 +371,34 @@ def _gltf_json(path: Path) -> dict:
     return doc
 
 
+MTL_MAX = 1 << 20
+MTL_TEXTURE_KEYS = ("map_", "bump", "disp", "decal", "refl")
+
+
+def _read_mtl(folder: Path, ref: str) -> str:
+    """The text of an in-folder .mtl (first MTL_MAX bytes), or '' when it is missing or outside."""
+    if ref.startswith(("/", "~")) or not _inside_folder(folder, ref):
+        return ""  # reported on its own as an outside mtllib
+    try:
+        target = (folder / unquote(ref)).resolve()
+        if not target.is_file():
+            return ""
+        with open(target, "rb") as fh:
+            return fh.read(MTL_MAX).decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def _mtl_textures(text: str) -> list[str]:
+    """The path on every texture line: the last whitespace-separated token, after any option flags."""
+    found = []
+    for raw in text.splitlines():
+        tokens = raw.split()
+        if len(tokens) >= 2 and tokens[0].lower().startswith(MTL_TEXTURE_KEYS):
+            found.append(tokens[-1])
+    return found
+
+
 def _check_external_refs(path: Path) -> None:
     """Refuse a glTF, GLB or OBJ that points outside its own folder, before Blender starts."""
     folder = path.parent.resolve()
@@ -397,6 +425,9 @@ def _check_external_refs(path: Path) -> None:
                     for ref in {value, *value.split()}:
                         if ref:
                             refs.append(("mtllib", ref))
+                            mtl = _read_mtl(folder, ref)
+                            for tex in _mtl_textures(mtl):
+                                refs.append(("mtl texture", tex))
     for kind, ref in refs:
         if ref.startswith(("/", "~")) or not _inside_folder(folder, ref):
             shown = "".join(c if " " <= c <= "~" else "?" for c in ref)[:80]
