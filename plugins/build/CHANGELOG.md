@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.7.1](https://github.com/mattjenks/cta-skills/compare/build-v1.7.0...build-v1.7.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **build:** guard refuses PowerShell renames of gate files ([f09c317](https://github.com/mattjenks/cta-skills/commit/f09c317a586d5c5fb9abf0f367a456d04393980b))
+* **build:** no install hint when a git step of the scan fails ([100fdf7](https://github.com/mattjenks/cta-skills/commit/100fdf73ca573bb9cf9b577e424b9a2d2f583607))
+* **build:** review follow-ups — git error hint, PowerShell rename guard ([5792733](https://github.com/mattjenks/cta-skills/commit/57927334c21381b66b740b246d3654a2c231d599))
+
 ## [1.7.0](https://github.com/mattjenks/cta-skills/compare/build-v1.6.0...build-v1.7.0) (2026-12-08)
 
 
