@@ -559,6 +559,12 @@ def test_transcript_ignores_garbage_lines(tmp_path):
     assert mod.transcript_approves(str(path), SESSION, "q4", "2026-12-09T12:00:00Z") is True
 
 
+def test_already_called_unreadable_transcript_refuses(tmp_path):
+    mod = load_gate()
+    since = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+    assert mod.already_called(str(tmp_path / "missing.jsonl"), "meshy_image_to_3d", MESH, since, "own") is True
+
+
 # ---------------------------------------------------------------- record hook
 
 def spent(conn, tool="meshy_image_to_3d", params=None):

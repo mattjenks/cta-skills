@@ -143,7 +143,7 @@ def already_called(transcript_path: str, tool: str, params: dict, since: datetim
                         and isinstance(block.get("input"), dict) and canonical(block["input"]) == wanted):
                     return True
     except OSError:
-        return False
+        return True
     return False
 
 
