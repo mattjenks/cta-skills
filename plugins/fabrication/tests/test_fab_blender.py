@@ -306,6 +306,10 @@ def gltf(path: Path, buffer_uri=None, image_uri=None, glb=False):
               (p / "m.mtl").write_text("newmtl a\nmap_Kd /abs/outside.png\n"),
     lambda p: (p / "m.obj").write_text("mtllib m.mtl\nv 0 0 0\n") and
               (p / "m.mtl").write_text("newmtl a\nbump -bm 1 ../outside.png\n"),
+    lambda p: (p / "m.obj").write_text("mtllib m.mtl\nv 0 0 0\n") and
+              (p / "m.mtl").write_text("newmtl a\nmap_Kd /abs/my dir/x.png\n"),
+    lambda p: (p / "m.obj").write_text("mtllib m.mtl\nv 0 0 0\n") and
+              (p / "m.mtl").write_bytes((b"# pad\n" * (fab.MTL_MAX // 6 + 1))[:fab.MTL_MAX + 1]),
 ])
 def test_external_refs_refused(make, capsys, design, fake_blender):
     fake_blender(WRITE_BLEND)

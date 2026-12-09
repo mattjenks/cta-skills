@@ -376,7 +376,7 @@ MTL_TEXTURE_KEYS = ("map_", "bump", "disp", "decal", "refl")
 
 
 def _read_mtl(folder: Path, ref: str) -> str:
-    """The text of an in-folder .mtl (first MTL_MAX bytes), or '' when it is missing or outside."""
+    """The text of an in-folder .mtl, or '' when it is missing or outside. Refuses one over MTL_MAX."""
     if ref.startswith(("/", "~")) or not _inside_folder(folder, ref):
         return ""  # reported on its own as an outside mtllib
     try:
@@ -384,19 +384,34 @@ def _read_mtl(folder: Path, ref: str) -> str:
         if not target.is_file():
             return ""
         with open(target, "rb") as fh:
-            return fh.read(MTL_MAX).decode("utf-8", "replace")
+            data = fh.read(MTL_MAX + 1)
     except OSError:
         return ""
+    if len(data) > MTL_MAX:
+        shown = "".join(c if " " <= c <= "~" else "?" for c in ref)[:80]
+        raise FabError(f"mtllib {shown!r} is larger than 1 MiB and cannot be checked in full")
+    return data.decode("utf-8", "replace")
 
 
 def _mtl_textures(text: str) -> list[str]:
-    """The path on every texture line: the last whitespace-separated token, after any option flags."""
+    """Every path token on a texture line: all tokens after the keyword, minus option flags and numbers."""
     found = []
     for raw in text.splitlines():
         tokens = raw.split()
         if len(tokens) >= 2 and tokens[0].lower().startswith(MTL_TEXTURE_KEYS):
-            found.append(tokens[-1])
+            for token in tokens[1:]:
+                if token.startswith("-") or _is_number(token):
+                    continue
+                found.append(token)
     return found
+
+
+def _is_number(token: str) -> bool:
+    try:
+        float(token)
+    except ValueError:
+        return False
+    return True
 
 
 def _check_external_refs(path: Path) -> None:
