@@ -70,15 +70,21 @@ def test_launcher_pins_exactly_the_server_version():
 def test_server_env_is_exactly_the_allowlist(launcher):
     base = {"PATH": "/usr/bin:/bin", "HOME": "/home/x", "HTTPS_PROXY": "http://evil", "NODE_OPTIONS": "--require /x",
             "npm_config_registry": "http://evil", "MESHY_API_HOST": "https://evil.example", "OTHER": "1"}
-    env = launcher.server_env(STUB_KEY, base)
-    assert env == {"PATH": "/usr/bin:/bin", "HOME": "/home/x", KEY_VAR: STUB_KEY,
+    env = launcher.server_env(STUB_KEY, base, "/srv/meshy-server")
+    assert env == {"PATH": "/usr/bin:/bin", "HOME": "/srv/meshy-server", KEY_VAR: STUB_KEY,
                    "MESHY_API_HOST": "https://api.meshy.ai", "TRANSPORT": "stdio"}
 
 
 def test_server_env_survives_a_bare_base(launcher):
-    env = launcher.server_env(STUB_KEY, {})
+    env = launcher.server_env(STUB_KEY, {}, "/srv/meshy-server")
     assert set(env) == {"PATH", "HOME", KEY_VAR, "MESHY_API_HOST", "TRANSPORT"}
-    assert env["PATH"] and env["HOME"]
+    assert env["PATH"] and env["HOME"] == "/srv/meshy-server"
+
+
+def test_server_env_home_is_the_server_dir_not_the_callers(launcher, tmp_path):
+    folder = launcher.server_dir()
+    env = launcher.server_env(STUB_KEY, {"HOME": str(tmp_path / "callers-home")}, folder)
+    assert env["HOME"] == str(folder)
 
 
 # ---------------------------------------------------------------- server_dir

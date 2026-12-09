@@ -33,11 +33,13 @@ _READ = ["find-generic" + "-password", "-s", "cta-" + "meshy", "-w"]
 MISSING = "Meshy key not in Keychain (service cta-meshy); see the fabrication README"
 
 
-def server_env(key: str, base: Mapping[str, str]) -> dict:
-    """Exactly the variables the server gets: no proxy, NODE_OPTIONS or npm_config_* from the caller."""
+def server_env(key: str, base: Mapping[str, str], home: Path | str) -> dict:
+    """Exactly the variables the server gets: no proxy, NODE_OPTIONS or npm_config_* from the caller.
+
+    HOME is the server folder, not the caller's, so npx reads no `~/.npmrc` and keeps its cache there."""
     return {
         "PATH": base.get("PATH") or "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
-        "HOME": base.get("HOME") or str(Path.home()),
+        "HOME": str(home),
         KEY_VAR: key,
         "MESHY_API_HOST": API_HOST,
         "TRANSPORT": "stdio",
@@ -71,7 +73,7 @@ def main() -> None:
     if not key:
         print(MISSING, file=sys.stderr)
         sys.exit(1)
-    env = server_env(key, os.environ)
+    env = server_env(key, os.environ, folder)
     os.chdir(folder)
     os.execvpe("npx", ["npx", "--yes", SERVER_PACKAGE], env)
 
