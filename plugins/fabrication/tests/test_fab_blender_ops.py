@@ -223,3 +223,10 @@ def test_same_input_same_mesh(capsys, design):
         stl = exported(capsys, first["outputs"]["blend"])
         digests.append(hashlib.sha256((ws() / stl).read_bytes()).hexdigest())
     assert digests[0] == digests[1]
+
+
+def test_no_blend1_backups(capsys, design):
+    first = repaired(capsys, "bk.stl", to_mesh(box_tris(0, 0, 0, 20, 15, 10)))
+    ok(capsys, "blender", "size", "--design", DID, "--input", first["outputs"]["blend"], "--size-mm", "30")
+    assert len(blends()) == 2
+    assert list((ws() / "blender-projects" / DID).glob("*.blend1")) == []

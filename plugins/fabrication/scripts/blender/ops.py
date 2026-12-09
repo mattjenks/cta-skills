@@ -152,6 +152,7 @@ def scrub_all():
 
 
 def save_blend(path):
+    bpy.context.preferences.filepaths.save_version = 0  # no .blend1 beside the reserved file
     bpy.ops.wm.save_as_mainfile(filepath=path, check_existing=False)
 
 
