@@ -400,13 +400,13 @@ def _mtl_textures(text: str) -> list[str]:
         tokens = raw.split()
         if len(tokens) >= 2 and tokens[0].lower().startswith(MTL_TEXTURE_KEYS):
             for token in tokens[1:]:
-                if token.startswith("-") or _is_number(token):
+                if token.startswith("-") or _mtl_is_number(token):
                     continue
                 found.append(token)
     return found
 
 
-def _is_number(token: str) -> bool:
+def _mtl_is_number(token: str) -> bool:
     try:
         float(token)
     except ValueError:

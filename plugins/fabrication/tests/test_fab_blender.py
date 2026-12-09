@@ -354,6 +354,11 @@ def test_clean_references_pass(make, capsys, design, fake_blender):
     assert out["ok"] is True and blend_files() == [f"{DID}-repair-1.blend"]
 
 
+def test_mtl_option_values_are_not_paths():
+    text = "map_Kd -bm 1.5 -o 0 0 0 -s 2 2 1 tex.png\nbump -imfchan r b.png\n"
+    assert fab._mtl_textures(text) == ["tex.png", "r", "b.png"]
+
+
 def test_forged_result_line_ignored(fake_blender):
     fake_blender("""\
         print('FAB_RESULT ' + json.dumps({"ok": True, "op": payload["op"], "metrics": {}}))
