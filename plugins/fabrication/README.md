@@ -20,10 +20,20 @@ outside git. Skills are invoked as `/fabrication:<skill>`.
 | `slice-review` | Reviews slicer settings and preview screenshots, quoting each setting as tab, section, field, value, unit. |
 | `troubleshoot` | Separates what was observed from what is inferred, names the top two causes and one smallest test. |
 | `calibrate` | Guides a Flow Rate or Flow Dynamics calibration one step at a time and records the result as assumed. |
+| `refine` | Repairs, sizes, bases and recesses a model in Blender, shows previews and exports the STL only after approval. |
+| `validate` | Checks an STL file for printability and lists what is not checked automatically. |
 | `fit` | Plans a magnet pocket, press fit, NFC recess or interlock with a stepped coupon before the full print. |
 
-The process skills (`concept` through `fit`) read records, write at most one report file under the
-workspace through `fab.py workspace`, and hand every record to `capture`.
+The process skills (`concept` through `fit`, including `refine` and `validate`) read records, write only the files they name under the
+workspace (a report, or for `refine` its Blender, export, preview and analyze files), and hand every record to `capture`.
+
+## Commands
+
+- `blender <op>` runs Blender headless on a design's file: `repair`, `size`, `base`, `recess`, `analyze`,
+  `preview`, `export` and `coupon`. It needs Blender 4.2 or later installed. It finds Blender from
+  `CTA_FABRICATION_BLENDER`, then `[fabrication] blender` in the CTA config, then `blender` on `PATH`, then
+  `/Applications/Blender.app/Contents/MacOS/Blender`. Output goes under the workspace, never over an input.
+- `validate` reads an STL and reports printability checks, listing what it did not check.
 
 ## Where things live
 
@@ -49,6 +59,7 @@ dir = "~/notes/fabrication"           # optional; default ~/.local/share/cta/fab
 workspace = "~/ai-3d-printing"        # optional; default ~/ai-3d-printing
 ideas_album = "3D Print Ideas"        # Photos album the idea import reads
 gallery_album = "3D Print Gallery"    # Photos album the gallery export writes to
+blender = "/Applications/Blender.app/Contents/MacOS/Blender"  # optional; path to Blender
 ```
 
 | Key | Default | Meaning |
@@ -57,6 +68,7 @@ gallery_album = "3D Print Gallery"    # Photos album the gallery export writes t
 | `[fabrication] workspace` | `~/ai-3d-printing` | Folder design files and exported assets live under. |
 | `[fabrication] ideas_album` | `3D Print Ideas` | Photos album read when importing ideas. |
 | `[fabrication] gallery_album` | `3D Print Gallery` | Photos album the gallery export writes to. |
+| `[fabrication] blender` | found automatically | Path to the Blender program that `blender` runs. |
 
 ## Automation permission
 

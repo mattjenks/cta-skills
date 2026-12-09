@@ -1,0 +1,699 @@
+"""The eight fabrication ops, run inside headless Blender: `blender -b ... --python ops.py -- <json>`.
+
+Uses only bpy, bmesh, mathutils and the standard library. Units: 1 Blender unit = 1 mm. Everything read
+from a file (names, extras, text, materials) is untrusted: repair scrubs it, so a saved .blend holds
+one mesh object named Model and no other author-chosen name. The result goes out as one stdout line,
+`FAB_RESULT <nonce> <json>`.
+"""
+import json
+import math
+import re
+import sys
+
+import bmesh
+import bpy
+from mathutils import Euler, Matrix, Vector
+from mathutils.bvhtree import BVHTree
+
+MODEL = "Model"
+JITTER = ((1.0e-4, 0.7e-4), (-0.6e-4, 1.1e-4), (0.3e-4, -1.3e-4))
+MAX_SAMPLES = 2000
+
+
+class OpFailed(Exception):
+    """An expected refusal: the result is ok: false with this reason."""
+
+
+def clean(text, limit=200):
+    return re.sub(r"[^\x20-\x7e]", " ", str(text))[:limit]
+
+
+# ------------------------------------------------------------------ scene helpers
+
+def clear_scene():
+    for obj in list(bpy.data.objects):
+        bpy.data.objects.remove(obj, do_unlink=True)
+    for mesh in list(bpy.data.meshes):
+        bpy.data.meshes.remove(mesh)
+
+
+def open_blend(path):
+    bpy.ops.wm.open_mainfile(filepath=path, load_ui=False, use_scripts=False)
+
+
+def import_file(path):
+    ext = path.lower().rsplit(".", 1)[-1]
+    clear_scene()
+    if ext == "stl":
+        bpy.ops.wm.stl_import(filepath=path, global_scale=1.0, use_scene_unit=False,
+                              forward_axis="Y", up_axis="Z")
+    elif ext == "obj":
+        bpy.ops.wm.obj_import(filepath=path, use_split_objects=True)
+    elif ext in ("glb", "gltf"):
+        kwargs = {}
+        if "import_pack_images" in bpy.ops.import_scene.gltf.get_rna_type().properties.keys():
+            kwargs["import_pack_images"] = False
+        bpy.ops.import_scene.gltf(filepath=path, **kwargs)
+    else:
+        raise OpFailed("unsupported input type")
+
+
+def link_orphans():
+    scene = bpy.context.scene
+    linked = set(scene.objects)
+    for obj in bpy.data.objects:
+        if obj not in linked:
+            scene.collection.objects.link(obj)
+    bpy.context.view_layer.update()
+
+
+def gather_bm():
+    """One bmesh of every mesh object, modifiers applied and transforms baked into world space."""
+    link_orphans()
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    bm = bmesh.new()
+    for obj in bpy.data.objects:
+        if obj.type != "MESH":
+            continue
+        mesh = bpy.data.meshes.new_from_object(obj.evaluated_get(depsgraph))
+        mesh.transform(obj.matrix_world)
+        bm.from_mesh(mesh)
+        bpy.data.meshes.remove(mesh)
+    return bm
+
+
+def get_model(p):
+    """Open the op's .blend; return its one mesh object, with its transform baked into the mesh."""
+    open_blend(p["input"])
+    link_orphans()
+    objs = [o for o in bpy.data.objects if o.type == "MESH"]
+    if len(objs) != 1:
+        raise OpFailed("the .blend must hold exactly one mesh object; run repair first")
+    obj = objs[0]
+    if obj.matrix_world != Matrix.Identity(4):
+        obj.data.transform(obj.matrix_world)
+        obj.parent = None
+        obj.matrix_world = Matrix.Identity(4)
+    return obj
+
+
+def edit_mesh(obj, fn):
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    try:
+        fn(bm)
+        bm.to_mesh(obj.data)
+    finally:
+        bm.free()
+    obj.data.update()
+
+
+def model_from_bm(bm):
+    """Replace the whole scene with one object `Model` holding the mesh of `bm`."""
+    scene = bpy.context.scene
+    scrub_all()
+    mesh = bpy.data.meshes.new(MODEL)
+    bm.to_mesh(mesh)
+    mesh.update()
+    obj = bpy.data.objects.new(MODEL, mesh)
+    scene.collection.objects.link(obj)
+    bpy.context.view_layer.objects.active = obj
+    bpy.context.view_layer.update()
+    return obj
+
+
+def scrub_all():
+    """Delete every datablock an author could have named, except the scene itself."""
+    scene = bpy.context.scene
+    for obj in list(bpy.data.objects):
+        bpy.data.objects.remove(obj, do_unlink=True)
+    for name in ("meshes", "materials", "images", "texts", "node_groups", "actions", "curves",
+                 "cameras", "lights", "armatures", "lattices", "metaballs", "particles", "textures",
+                 "grease_pencils", "fonts", "shape_keys", "collections", "worlds"):
+        coll = getattr(bpy.data, name, None)
+        if coll is None:
+            continue
+        for item in list(coll):
+            try:
+                coll.remove(item)
+            except Exception:
+                pass
+    for other in list(bpy.data.scenes):
+        if other != scene:
+            bpy.data.scenes.remove(other)
+    scene.name = "Scene"
+    scene.world = None
+    for key in list(scene.keys()):
+        del scene[key]
+    scene.animation_data_clear()
+    for mesh in list(bpy.data.meshes):
+        if mesh.users == 0:
+            bpy.data.meshes.remove(mesh)
+
+
+def save_blend(path):
+    bpy.context.preferences.filepaths.save_version = 0  # no .blend1 beside the reserved file
+    bpy.ops.wm.save_as_mainfile(filepath=path, check_existing=False)
+
+
+# ------------------------------------------------------------------ metrics
+
+def islands(bm):
+    """Faces grouped by shared vertices: a list of face lists."""
+    bm.verts.index_update()
+    parent = list(range(len(bm.verts)))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    for face in bm.faces:
+        first = find(face.verts[0].index)
+        for vert in face.verts[1:]:
+            other = find(vert.index)
+            if other != first:
+                parent[other] = first
+    groups = {}
+    for face in bm.faces:
+        groups.setdefault(find(face.verts[0].index), []).append(face)
+    return list(groups.values())
+
+
+def metrics_bm(bm, names):
+    boundary = sum(1 for e in bm.edges if len(e.link_faces) == 1)
+    non_manifold = sum(1 for e in bm.edges if len(e.link_faces) > 2)
+    if bm.verts:
+        xs, ys, zs = zip(*(v.co for v in bm.verts))
+        size = [max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs)]
+    else:
+        size = [0.0, 0.0, 0.0]
+    return {"faces": len(bm.faces), "non_manifold_edges": non_manifold, "boundary_edges": boundary,
+            "loose_parts": len(islands(bm)), "size_mm": [round(s, 6) for s in size],
+            "manifold": non_manifold == 0 and boundary == 0, "object_names": list(names)}
+
+
+def metrics(obj):
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.transform(obj.matrix_world)
+    try:
+        return metrics_bm(bm, [o.name for o in bpy.data.objects])
+    finally:
+        bm.free()
+
+
+def bm_bounds(bm):
+    xs, ys, zs = zip(*(v.co for v in bm.verts))
+    return (min(xs), min(ys), min(zs)), (max(xs), max(ys), max(zs))
+
+
+def contact_faces(bm):
+    z0 = bm_bounds(bm)[0][2]
+    for face in bm.faces:
+        if all(v.co.z - z0 <= 0.01 for v in face.verts) and face.normal.z < -0.99:
+            yield face
+
+
+# ------------------------------------------------------------------ bmesh cleanup
+
+def delete_loose(bm):
+    edges = [e for e in bm.edges if not e.link_faces]
+    if edges:
+        bmesh.ops.delete(bm, geom=edges, context="EDGES")
+    verts = [v for v in bm.verts if not v.link_edges]
+    if verts:
+        bmesh.ops.delete(bm, geom=verts, context="VERTS")
+
+
+def fill_holes(bm):
+    edges = [e for e in bm.edges if len(e.link_faces) == 1]
+    if edges:
+        bmesh.ops.holes_fill(bm, edges=edges, sides=0)
+
+
+def finish_mesh(bm):
+    bmesh.ops.triangulate(bm, faces=bm.faces[:])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    bm.normal_update()
+
+
+# ------------------------------------------------------------------ probes (BVH parity)
+
+def build_bvh(bm):
+    work = bm.copy()
+    bmesh.ops.triangulate(work, faces=work.faces[:])
+    verts = [v.co.copy() for v in work.verts]
+    work.verts.index_update()
+    polys = [[v.index for v in f.verts] for f in work.faces]
+    work.free()
+    return BVHTree.FromPolygons(verts, polys)
+
+
+def crossings(tree, point):
+    origin = Vector(point)
+    direction = Vector((0.0, 0.0, 1.0))
+    count = 0
+    for _ in range(1000):
+        hit = tree.ray_cast(origin, direction)
+        if hit[0] is None:
+            break
+        count += 1
+        origin = hit[0] + direction * 1.0e-3  # float32 coordinates: a smaller step can re-hit
+    return count
+
+
+def is_inside(tree, point):
+    x, y, z = point
+    votes = sum(crossings(tree, (x + dx, y + dy, z)) % 2 for dx, dy in JITTER)
+    return votes >= 2
+
+
+def ring_points(x, y, diameter, margin):
+    r = diameter / 2 + margin / 2
+    return [(x + r * math.cos(math.radians(22.5 + 45 * k)),
+             y + r * math.sin(math.radians(22.5 + 45 * k))) for k in range(8)]
+
+
+def pocket_points(x, y, diameter):
+    return [(x, y)] + [(x + 0.35 * diameter * math.cos(k * math.pi / 2),
+                        y + 0.35 * diameter * math.sin(k * math.pi / 2)) for k in range(4)]
+
+
+def footprint_centre(bm):
+    sx = sy = total = 0.0
+    for face in contact_faces(bm):
+        centre = face.calc_center_median()
+        area = face.calc_area()
+        sx += area * centre.x
+        sy += area * centre.y
+        total += area
+    if total == 0:
+        lo, hi = bm_bounds(bm)
+        return (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2
+    return sx / total, sy / total
+
+
+def recess_probe(bm, tree, diameter, depth, x, y, margin, cover):
+    z0 = bm_bounds(bm)[0][2]
+    mid = z0 + depth / 2
+    empty = not any(is_inside(tree, (px, py, mid)) for px, py in pocket_points(x, y, diameter))
+    ring_solid = all(is_inside(tree, (px, py, mid)) for px, py in ring_points(x, y, diameter, margin))
+    cover_solid = is_inside(tree, (x, y, z0 + depth + cover / 2))
+    ok = empty and ring_solid and cover_solid
+    return {"verdict": "pass" if ok else "fail", "empty": empty, "ring_solid": ring_solid,
+            "cover_solid": cover_solid, "x": x, "y": y}
+
+
+# ------------------------------------------------------------------ booleans
+
+def boolean(target, cutter, operation):
+    """Apply an EXACT boolean of `cutter` to `target` and replace target's mesh with the result."""
+    mod = target.modifiers.new("fab_bool", "BOOLEAN")
+    mod.operation = operation
+    mod.solver = "EXACT"
+    mod.object = cutter
+    if hasattr(mod, "use_self"):
+        mod.use_self = True
+    bpy.context.view_layer.update()
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    result = bpy.data.meshes.new_from_object(target.evaluated_get(depsgraph))
+    target.modifiers.remove(mod)
+    bm = bmesh.new()
+    bm.from_mesh(result)
+    bm.to_mesh(target.data)
+    bm.free()
+    bpy.data.meshes.remove(result)
+    target.data.update()
+
+
+def temp_object(name, bm):
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def drop_object(obj):
+    mesh = obj.data
+    bpy.data.objects.remove(obj, do_unlink=True)
+    if mesh.users == 0:
+        bpy.data.meshes.remove(mesh)
+
+
+def cylinder_bm(x, y, z_bottom, z_top, diameter):
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=64, radius1=diameter / 2,
+                          radius2=diameter / 2, depth=z_top - z_bottom,
+                          matrix=Matrix.Translation((x, y, (z_top + z_bottom) / 2)))
+    return bm
+
+
+# ------------------------------------------------------------------ ops
+
+def op_repair(p):
+    path = p["input"]
+    if path.lower().endswith(".blend"):
+        open_blend(path)
+    else:
+        import_file(path)
+    if len(bpy.data.libraries):
+        raise OpFailed("the file links other .blend files; refusing to keep them")
+    bm = gather_bm()
+    if not bm.faces:
+        bm.free()
+        raise OpFailed("the file has no mesh faces")
+    try:
+        before = metrics_bm(bm, [o.name for o in bpy.data.objects])
+        bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=1.0e-4)
+        delete_loose(bm)
+        groups = islands(bm)
+        total = len(bm.faces)
+        removed = 0
+        if len(groups) > 1:
+            biggest = max(groups, key=len)
+            tiny = [g for g in groups if g is not biggest and len(g) < 0.005 * total]
+            removed = len(tiny)
+            faces = [f for g in tiny for f in g]
+            if faces:
+                bmesh.ops.delete(bm, geom=faces, context="FACES")
+                delete_loose(bm)
+        fill_holes(bm)
+        finish_mesh(bm)
+        obj = model_from_bm(bm)
+    finally:
+        bm.free()
+    obj.data.name = MODEL
+    after = metrics(obj)
+    save_blend(p["outputs"]["blend"])
+    before.pop("object_names", None)
+    after["metrics_before"] = before
+    after["islands_removed"] = removed
+    return {"metrics": after, "metrics_before": before, "islands_removed": removed}
+
+
+def op_size(p):
+    obj = get_model(p)
+    axis = p["params"].get("axis", "longest")
+    size = metrics(obj)["size_mm"]
+    current = max(size) if axis == "longest" else size["xyz".index(axis)]
+    if current <= 1e-9:
+        raise OpFailed("the model has no size along that axis")
+    factor = p["params"]["size_mm"] / current
+    obj.data.transform(Matrix.Scale(factor, 4))
+    obj.data.update()
+    save_blend(p["outputs"]["blend"])
+    return {"metrics": metrics(obj)}
+
+
+def op_base(p):
+    obj = get_model(p)
+    rotate = Euler([math.radians(a) for a in p["params"].get("rotate", [0, 0, 0])], "XYZ")
+    cut = float(p["params"].get("cut_mm", 0.4))
+    state = {}
+
+    def work(bm):
+        bm.transform(rotate.to_matrix().to_4x4())
+        z0 = bm_bounds(bm)[0][2]
+        if cut > 1e-9:
+            plane = z0 + cut
+            geom = bm.verts[:] + bm.edges[:] + bm.faces[:]
+            bmesh.ops.bisect_plane(bm, geom=geom, dist=1.0e-7, plane_co=(0, 0, plane),
+                                   plane_no=(0, 0, 1), clear_inner=True, clear_outer=False)
+            delete_loose(bm)
+            for v in bm.verts:
+                if abs(v.co.z - plane) < 1.0e-5:
+                    v.co.z = plane
+            fill_holes(bm)
+        finish_mesh(bm)
+        lo, hi = bm_bounds(bm)
+        bm.transform(Matrix.Translation(((-(lo[0] + hi[0]) / 2), -(lo[1] + hi[1]) / 2, -lo[2])))
+        for v in bm.verts:
+            if abs(v.co.z) < 1.0e-5:
+                v.co.z = 0.0
+        bm.normal_update()
+        state["contact"] = sum(f.calc_area() for f in contact_faces(bm))
+
+    edit_mesh(obj, work)
+    save_blend(p["outputs"]["blend"])
+    result = metrics(obj)
+    result["contact_mm2"] = state["contact"]
+    return {"metrics": result}
+
+
+def op_recess(p):
+    prm = p["params"]
+    diameter, depth = float(prm["diameter"]), float(prm["depth"])
+    margin, cover = float(prm["margin"]), float(prm["cover"])
+    obj = get_model(p)
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    try:
+        bm.normal_update()
+        lo, hi = bm_bounds(bm)
+        height = hi[2] - lo[2]
+        if prm.get("x") is not None and prm.get("y") is not None:
+            x, y = float(prm["x"]), float(prm["y"])
+        else:
+            x, y = footprint_centre(bm)
+        if height < depth + cover:
+            raise OpFailed(f"part is {height:.1f} mm tall; recess needs {depth + cover:.1f} mm")
+        tree = build_bvh(bm)
+        z0 = lo[2]
+        mid = z0 + depth / 2
+        if not all(is_inside(tree, (px, py, mid)) for px, py in ring_points(x, y, diameter, margin)):
+            raise OpFailed(f"less than {margin:g} mm of material around the recess")
+        if not is_inside(tree, (x, y, z0 + depth + cover / 2)):
+            raise OpFailed(f"less than {cover:g} mm of material above the recess")
+    finally:
+        bm.free()
+    cutter = temp_object("fab_cutter", cylinder_bm(x, y, z0 - 0.1, z0 + depth, diameter))
+    try:
+        boolean(obj, cutter, "DIFFERENCE")
+    finally:
+        drop_object(cutter)
+    edit_mesh(obj, finish_mesh)
+    save_blend(p["outputs"]["blend"])
+    result = metrics(obj)
+    result["recess"] = {"x": x, "y": y, "diameter": diameter, "depth": depth}
+    return {"metrics": result}
+
+
+def island_volume(faces):
+    total = 0.0
+    for f in faces:
+        a, b, c = (v.co for v in f.verts[:3])
+        total += a.dot(b.cross(c)) / 6.0
+    return abs(total)
+
+
+def op_analyze(p):
+    prm = p["params"]
+    path = p["input"]
+    if path.lower().endswith(".blend"):
+        open_blend(path)
+    else:
+        import_file(path)
+    names = [o.name for o in bpy.data.objects]
+    bm = gather_bm()
+    try:
+        if not bm.faces:
+            raise OpFailed("the file has no mesh faces")
+        result = metrics_bm(bm, names)
+        work = bm.copy()
+        bmesh.ops.triangulate(work, faces=work.faces[:])
+        bmesh.ops.recalc_face_normals(work, faces=work.faces[:])
+        work.normal_update()
+        tree = build_bvh(work)
+        faces = work.faces
+        count = min(MAX_SAMPLES, len(faces))
+        walls = []
+        for i in range(count):
+            face = faces[i * len(faces) // count]
+            normal = face.normal
+            origin = face.calc_center_median() - normal * 1.0e-4
+            hit = tree.ray_cast(origin, -normal)
+            if hit[0] is not None:
+                walls.append(hit[3])
+        min_wall = float(prm.get("min_wall", 0.8))
+        result["min_wall_mm"] = round(min(walls), 6) if walls else None
+        result["thin_share"] = (sum(1 for w in walls if w < min_wall) / len(walls)) if walls else 0.0
+        result["fragile_parts"] = sum(1 for g in islands(work) if island_volume(g) < 1.0)
+        if prm.get("diameter") is not None:
+            diameter, depth = float(prm["diameter"]), float(prm["depth"])
+            if prm.get("x") is not None and prm.get("y") is not None:
+                x, y = float(prm["x"]), float(prm["y"])
+            else:
+                x, y = footprint_centre(work)
+            result["recess"] = recess_probe(work, tree, diameter, depth, x, y,
+                                            float(prm["margin"]), float(prm["cover"]))
+        work.free()
+    finally:
+        bm.free()
+    return {"metrics": result}
+
+
+VIEWS = {  # name -> (camera euler in radians, direction the camera looks)
+    "front": ((math.pi / 2, 0, 0), (0, 1, 0)),
+    "back": ((math.pi / 2, 0, math.pi), (0, -1, 0)),
+    "right": ((math.pi / 2, 0, math.pi / 2), (-1, 0, 0)),
+    "underside": ((math.pi, 0, 0), (0, 0, 1)),
+}
+
+
+def op_preview(p):
+    obj = get_model(p)
+    scene = bpy.context.scene
+    scene.render.engine = "BLENDER_WORKBENCH"
+    scene.render.resolution_x = 1024
+    scene.render.resolution_y = 1024
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.use_file_extension = False
+    scene.render.film_transparent = False
+    shading = scene.display.shading
+    shading.light = "STUDIO"
+    shading.color_type = "SINGLE"
+    shading.single_color = (0.75, 0.75, 0.78)
+    corners = [Vector(c) for c in obj.bound_box]
+    lo = Vector((min(c.x for c in corners), min(c.y for c in corners), min(c.z for c in corners)))
+    hi = Vector((max(c.x for c in corners), max(c.y for c in corners), max(c.z for c in corners)))
+    centre = (lo + hi) / 2
+    radius = (hi - lo).length / 2 or 1.0
+    cam_data = bpy.data.cameras.new("fab_camera")
+    cam_data.type = "ORTHO"
+    cam_data.clip_start = 0.1
+    cam_data.clip_end = radius * 10 + 100
+    cam = bpy.data.objects.new("fab_camera", cam_data)
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+    for name, (euler, look) in VIEWS.items():
+        cam.rotation_euler = euler
+        direction = Vector(look)
+        cam.location = centre - direction * (radius * 3 + 10)
+        bpy.context.view_layer.update()
+        right = cam.matrix_world.to_3x3() @ Vector((1, 0, 0))
+        up = cam.matrix_world.to_3x3() @ Vector((0, 1, 0))
+        width = max(abs((c - centre).dot(right)) for c in corners) * 2
+        height = max(abs((c - centre).dot(up)) for c in corners) * 2
+        cam_data.ortho_scale = max(width, height, 1.0) * 1.15
+        scene.render.filepath = p["outputs"][name]
+        bpy.ops.render.render(write_still=True)
+    return {"metrics": metrics(obj)}
+
+
+def op_export(p):
+    obj = get_model(p)
+    bpy.ops.wm.stl_export(filepath=p["outputs"]["stl"], ascii_format=False,
+                          export_selected_objects=False, global_scale=1.0, use_scene_unit=False,
+                          apply_modifiers=True, forward_axis="Y", up_axis="Z")
+    return {"metrics": metrics(obj)}
+
+
+def text_object(label, size):
+    curve = bpy.data.curves.new("fab_text", "FONT")
+    curve.body = label
+    curve.size = size
+    curve.extrude = 0.35
+    obj = bpy.data.objects.new("fab_text", curve)
+    bpy.context.scene.collection.objects.link(obj)
+    bpy.context.view_layer.update()
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    mesh = bpy.data.meshes.new_from_object(obj.evaluated_get(depsgraph))
+    bpy.data.objects.remove(obj, do_unlink=True)
+    bpy.data.curves.remove(curve)
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bpy.data.meshes.remove(mesh)
+    return bm
+
+
+def op_coupon(p):
+    prm = p["params"]
+    diameter, depth = float(prm["diameter"]), float(prm["depth"])
+    steps = [float(s) for s in prm["steps"]]
+    margin, gap = 3.0, 3.0
+    thick = depth + 1.0
+    clear_scene()
+    texts = []
+    for step in steps:
+        bm = text_object(f"{step:.2f}", 3.0)
+        lo, hi = bm_bounds(bm)
+        texts.append((bm, lo, hi))
+    text_h = max(hi[1] - lo[1] for _, lo, hi in texts)
+    diameters = [diameter + 2 * s for s in steps]
+    max_d = max(diameters)
+    pocket_y = margin + text_h + gap + max_d / 2
+    plate_y = pocket_y + max_d / 2 + margin
+    cursor = margin
+    cutters = bmesh.new()
+    text_all = bmesh.new()
+    for (tbm, lo, hi), d in zip(texts, diameters):
+        slot = max(d, hi[0] - lo[0])
+        cx = cursor + slot / 2
+        tbm.transform(Matrix.Translation((cx - (lo[0] + hi[0]) / 2, margin - lo[1],
+                                          thick + 0.25)))
+        mesh = bpy.data.meshes.new("fab_text_tmp")
+        tbm.to_mesh(mesh)
+        tbm.free()
+        text_all.from_mesh(mesh)
+        bpy.data.meshes.remove(mesh)
+        cyl = cylinder_bm(cx, pocket_y, 1.0, thick + 0.1, d)
+        mesh = bpy.data.meshes.new("fab_cyl_tmp")
+        cyl.to_mesh(mesh)
+        cyl.free()
+        cutters.from_mesh(mesh)
+        bpy.data.meshes.remove(mesh)
+        cursor += slot + gap
+    plate_x = cursor - gap + margin
+    plate_bm = bmesh.new()
+    bmesh.ops.create_cube(plate_bm, size=1.0, matrix=Matrix.Translation((plate_x / 2, plate_y / 2, thick / 2))
+                          @ Matrix.Diagonal((plate_x, plate_y, thick, 1.0)))
+    plate = temp_object(MODEL, plate_bm)
+    plate_bm.free()
+    cut_obj = temp_object("fab_cutters", cutters)
+    cutters.free()
+    boolean(plate, cut_obj, "DIFFERENCE")
+    drop_object(cut_obj)
+    text_obj = temp_object("fab_texts", text_all)
+    text_all.free()
+    boolean(plate, text_obj, "UNION")
+    drop_object(text_obj)
+    plate.data.name = MODEL
+    edit_mesh(plate, finish_mesh)
+    bpy.ops.wm.stl_export(filepath=p["outputs"]["stl"], ascii_format=False,
+                          export_selected_objects=False, global_scale=1.0, use_scene_unit=False,
+                          apply_modifiers=True, forward_axis="Y", up_axis="Z")
+    return {"metrics": metrics(plate)}
+
+
+OPS = {name[3:]: fn for name, fn in globals().items() if name.startswith("op_")}
+
+
+# ------------------------------------------------------------------ entry
+
+def emit(nonce, result):
+    if "reason" in result:
+        result["reason"] = clean(result["reason"])
+    print(f"FAB_RESULT {nonce} " + json.dumps(result), flush=True)
+
+
+def main():
+    payload = json.loads(sys.argv[sys.argv.index("--") + 1])
+    op, nonce = payload["op"], payload["nonce"]
+    try:
+        out = OPS[op](payload)
+        result = {"ok": True, "op": op, **out}
+    except OpFailed as exc:
+        result = {"ok": False, "op": op, "reason": str(exc), "metrics": {}}
+    except Exception as exc:  # noqa: BLE001 - any failure is reported, then Blender exits 1
+        reason = clean(f"{type(exc).__name__}: {exc}")
+        print(reason, file=sys.stderr, flush=True)
+        emit(nonce, {"ok": False, "op": op, "reason": reason, "metrics": {}})
+        sys.exit(1)
+    emit(nonce, result)
+
+
+main()

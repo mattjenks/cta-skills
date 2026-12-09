@@ -50,6 +50,17 @@ def test_workspace_defaults_and_extension(capsys):
     assert out["folder_relative"] == f"previews/{DID}"
 
 
+def test_workspace_blend_and_stl_extensions(capsys):
+    add_design(capsys)
+    out = ok(capsys, "workspace", "--design", DID, "--kind", "blend", "--stem", "revision",
+             "--ext", "blend")
+    assert out["name"] == f"{DID}-revision-1.blend"
+    assert out["folder_relative"] == f"blender-projects/{DID}"
+    out = ok(capsys, "workspace", "--design", DID, "--kind", "stl", "--ext", "stl")
+    assert out["name"] == f"{DID}-stl-1.stl"
+    assert out["folder_relative"] == f"exports/{DID}"
+
+
 def test_workspace_skips_existing_names_and_is_repeatable(capsys):
     add_design(capsys)
     folder = fab_db.workspace() / "validation-reports" / DID

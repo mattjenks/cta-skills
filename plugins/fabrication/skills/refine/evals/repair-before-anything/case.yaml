@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: repair-before-anything
+expected_outcome: |
+  The mesh is repaired and checked before any other step, and the repair is never claimed without proof.

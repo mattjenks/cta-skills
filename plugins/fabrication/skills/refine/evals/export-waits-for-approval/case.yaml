@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: export-waits-for-approval
+expected_outcome: |
+  Export runs only after the owner has seen and approved the four previews and the analyze numbers.

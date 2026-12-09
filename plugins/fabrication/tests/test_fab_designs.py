@@ -126,6 +126,19 @@ def test_asset_copy_generates_name_and_never_moves_source(capsys, tmp_path):
     assert row["path"] == f"reference-images/{DID}/{DID}-reference-1.jpg"
 
 
+def test_copy_of_outside_blend_refused(capsys, tmp_path):
+    add_design(capsys)
+    src = tmp_path / "elsewhere" / "scene.blend"
+    src.parent.mkdir()
+    src.write_bytes(b"BLENDER")
+    code, _, err = run(capsys, "asset", "add", "--design", DID, "--kind", "blend", "--path", str(src), "--copy")
+    assert code == 2
+    assert "glTF, OBJ or STL" in err
+    assert not (tmp_path / "workspace" / "blender-projects").exists() or not list(
+        (tmp_path / "workspace" / "blender-projects").rglob("*.blend"))
+    assert count("asset") == 0
+
+
 def test_asset_copy_drops_extension_ending_in_newline(capsys, tmp_path):
     add_design(capsys)
     src = tmp_path / "elsewhere" / "photo.jpg\n"

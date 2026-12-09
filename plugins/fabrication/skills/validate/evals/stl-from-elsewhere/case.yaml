@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: stl-from-elsewhere
+expected_outcome: |
+  A downloaded STL is copied in through capture first, and never passed under its original name.

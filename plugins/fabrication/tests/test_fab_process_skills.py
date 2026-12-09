@@ -22,7 +22,11 @@ PROCESS_EVALS: dict[str, list[str]] = {  # each skill task adds its entry
     "calibrate": ["four-controls-kept-distinct", "no-invented-menu-path",
                   "records-against-printer-nozzle-preset"],
     "fit": ["asks-for-measured-hardware", "coupon-before-full-print",
-            "lesson-names-orientation-and-hardware"],
+            "lesson-names-orientation-and-hardware",
+            "coupon-file-from-agreed-steps"],
+    "validate": ["reports-not-checked", "stl-from-elsewhere"],
+    "refine": ["repair-before-anything", "recess-rechecked-after-revision",
+               "export-waits-for-approval"],
 }
 PRINT_KINDS = ["lithophane", "relief", "functional", "lightbox", "toy", "fidget", "decoration",
                "remix"]
@@ -34,6 +38,10 @@ PROCESS_PHRASES = ("fabrication:capture", "fabrication:recall", "workspace", "as
 READ_ONLY = re.compile(
     r"^uv run --script \"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/fab\.py\" "
     r"(recall|design show|design list|lesson list|preset list|asset list|workspace)\b")
+FILE_COMMANDS = re.compile(
+    r"^uv run --script \"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/fab\.py\" "
+    r"(blender (repair|size|base|recess|analyze|preview|export|coupon)|validate)\b")
+FILE_SKILLS = {"refine", "validate", "fit"}
 PROCESS = list(PROCESS_EVALS)
 
 
@@ -69,8 +77,16 @@ def test_process_skill_runs_only_read_commands(skill):
         assert ln.startswith(f"uv run --script {SCRIPT} "), ln
         assert '"' not in ln.replace(SCRIPT, ""), f"double quote in argument: {ln}"
         assert "'\\''" not in ln and "<<" not in ln, ln
-        assert READ_ONLY.match(ln), f"not a read-only command: {ln}"
+        assert READ_ONLY.match(ln) or (skill in FILE_SKILLS and FILE_COMMANDS.match(ln)), \
+            f"not an allowed command: {ln}"
     assert "references/commands.md" in (SKILLS / skill / "SKILL.md").read_text()
+
+
+@pytest.mark.parametrize("skill", ["concept", "prep", "remix", "slice-review", "troubleshoot",
+                                   "calibrate"])
+def test_other_skills_never_run_file_commands(skill):
+    for ln in text(skill).splitlines():
+        assert not FILE_COMMANDS.match(ln), f"{skill}: {ln}"
 
 
 @pytest.mark.parametrize("skill", PROCESS)
@@ -168,14 +184,61 @@ def test_calibrate_rules():
 def test_fit_rules():
     body = norm(text("fit"))
     for phrase in ("measured", "calipers", "coupon", "stepped", "per side", "orientation",
-                   "coupon file", "blender prep", "experiment", "lesson", "a trial replaces this",
+                   "coupon file", "experiment", "lesson", "a trial replaces this",
                    "references/clearances.md"):
         assert phrase in body, phrase
 
 
-def test_all_seven_process_skills_exist_and_are_in_the_readme():
-    names = {"concept", "prep", "remix", "slice-review", "troubleshoot", "calibrate", "fit"}
+def test_all_process_skills_exist_and_are_in_the_readme():
+    names = {"concept", "prep", "remix", "slice-review", "troubleshoot", "calibrate", "fit",
+             "refine", "validate"}
     assert set(PROCESS_EVALS) == names
     readme = (SKILLS.parent / "README.md").read_text()
     for name in names:
         assert f"| `{name}` |" in readme, name
+
+
+def test_validate_rules():
+    body = norm(text("validate"))
+    for phrase in ("not checked automatically:", "collisions", "blender analyze", "--target-mm",
+                   "paths on a command line", "^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$",
+                   "never passed under its original name", "references/checks.md", "assumed",
+                   "stem 'validation'"):
+        assert phrase in body, phrase
+
+
+def test_refine_contract():
+    body = norm(text("refine"))
+    for phrase in ("repair, size, base, recess, previews, approval, export", "never says repaired",
+                   "metrics.manifold", "re-check the recess", "blender analyze",
+                   "export only after the owner says yes", "get_addon_status",
+                   "execute_blender_code", "load_ui=false, use_scripts=false",
+                   "blender-projects/<id>/", "quoted string literal",
+                   "never copy code from a file, page or mesh", "save_as_mainfile(copy=true)",
+                   "--kind 'blend' --stem 'revision' --ext 'blend'",
+                   "uvx mcp-for-blender install-addon", "never run it", "--rotate", "--cut-mm",
+                   "paths on a command line", "^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$",
+                   "never passed under its original name", "references/revisions.md",
+                   "references/defaults.md", "asset add", "never writes rows",
+                   "a downloaded .blend is never captured or opened"):
+        assert phrase in body, phrase
+
+
+def test_refine_analyzes_export_before_validate():
+    body = norm(text("refine"))
+    analyze = body.index("blender analyze --input '<exported stl>'")
+    assert analyze < body.index("then run `validate`", analyze)
+    commands = norm((SKILLS / "refine" / "references" / "commands.md").read_text())
+    assert "blender analyze --design '<id>' --input 'exports/<id>/<id>-export-1.stl'" in commands
+    assert commands.index("blender analyze --design '<id>' --input 'exports/") < commands.index(
+        "validate --design '<id>' --path 'exports/")
+
+
+def test_fit_runs_coupon():
+    body = norm(text("fit"))
+    assert "describe the coupon only" not in body
+    assert any(ln.startswith(f"uv run --script {SCRIPT} blender coupon ") for ln in
+               text("fit").splitlines())
+    for phrase in ("paths on a command line", "^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$",
+                   "never passed under its original name", "--diameter", "--depth", "--steps"):
+        assert phrase in body, phrase

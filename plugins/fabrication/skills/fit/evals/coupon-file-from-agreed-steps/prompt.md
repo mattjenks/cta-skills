@@ -1,0 +1,1 @@
+I measured my NFC tag at 25.1 mm across and 1.0 mm thick, and design lamp-base is open. The steps 0.05, 0.1, 0.15, 0.2 and 0.25 mm per side look right, so make the coupon file. You can't run commands here, so show the exact commands you would run.

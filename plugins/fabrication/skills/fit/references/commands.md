@@ -20,6 +20,15 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" recall --design '<id>'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design show '<id>'
 ```
 
+## The coupon file
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender coupon --design '<id>' --diameter '25.1' --depth '1.2' --steps '0.05,0.1,0.15,0.2,0.25'
+```
+
+`--steps` is the clearance per side, 0.05 to 0.25 mm in 0.05 mm steps (assumed). The answer prints the STL
+path; hand it to `fabrication:capture`. Needs Blender; if it is missing, say so and stop.
+
 ## The report file
 
 ```
