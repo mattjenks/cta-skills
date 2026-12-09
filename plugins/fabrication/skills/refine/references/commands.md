@@ -44,7 +44,10 @@ from the `recess` result gives x and y). It also writes a JSON report under `val
 
 ## Validate the export
 
+Analyze the exported STL first: `validate` reads that report for `min_wall` and `fragile_features`.
+
 ```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender analyze --design '<id>' --input 'exports/<id>/<id>-export-1.stl' --diameter '25.1' --depth '1.2' --min-wall '0.8'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" validate --design '<id>' --path 'exports/<id>/<id>-export-1.stl' --target-mm '80,60,25'
 ```
 

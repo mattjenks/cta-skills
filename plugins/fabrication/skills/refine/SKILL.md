@@ -80,8 +80,9 @@ recess numbers and read `metrics.recess.verdict`. A `fail` means the recess is n
 
 Show the four previews and the analyze numbers (`min_wall_mm`, `thin_share`, `fragile_parts`, recess
 verdict). Export only after the owner says yes to both; a yes to one step is not a yes to the next. Then
-run `blender export` on the approved `.blend`, and `validate` on the STL it printed. Lead with failures,
-and list `not_checked` as "Not checked automatically:".
+run `blender export` on the approved `.blend`. Then run `blender analyze --input '<exported stl>'` on the
+STL it printed, with the recess numbers, so the report has `min_wall` and `fragile_features`; then run `validate` on that
+same STL. Lead with failures, and list `not_checked` as "Not checked automatically:".
 
 ## 5. Revisions in the live Blender
 

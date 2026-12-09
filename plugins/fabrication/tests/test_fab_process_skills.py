@@ -224,6 +224,16 @@ def test_refine_contract():
         assert phrase in body, phrase
 
 
+def test_refine_analyzes_export_before_validate():
+    body = norm(text("refine"))
+    analyze = body.index("blender analyze --input '<exported stl>'")
+    assert analyze < body.index("then run `validate`", analyze)
+    commands = norm((SKILLS / "refine" / "references" / "commands.md").read_text())
+    assert "blender analyze --design '<id>' --input 'exports/<id>/<id>-export-1.stl'" in commands
+    assert commands.index("blender analyze --design '<id>' --input 'exports/") < commands.index(
+        "validate --design '<id>' --path 'exports/")
+
+
 def test_fit_runs_coupon():
     body = norm(text("fit"))
     assert "describe the coupon only" not in body
