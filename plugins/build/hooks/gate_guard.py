@@ -95,7 +95,8 @@ _PS_VERBS = (r"Remove-Item|Move-Item|Copy-Item|Rename-Item|Set-Content|Add-Conte
 _PS_WRITE = re.compile(_WRITE.pattern + r"|(?<![\w./-])(?:" + _PS_VERBS + r")(?![\w.-])",
                        re.IGNORECASE)
 _PS_REMOVE = re.compile(
-    _REMOVE.pattern + r"|(?<![\w./-])(?:Remove-Item|Move-Item|ri|del|erase|rd|rmdir|mi|move)(?![\w.-])",
+    _REMOVE.pattern
+    + r"|(?<![\w./-])(?:Remove-Item|Move-Item|Rename-Item|ri|del|erase|rd|rmdir|mi|move|rni|ren)(?![\w.-])",
     re.IGNORECASE)
 _PS_GIT_CONFIG = re.compile(_GIT_CONFIG.pattern, re.IGNORECASE)
 _PS_GIT_HOOKS = re.compile(_GIT_HOOKS.pattern, re.IGNORECASE)

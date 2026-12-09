@@ -87,6 +87,20 @@ def test_scan_error_stops_and_writes_nothing(repo, tmp_path, capsys):
     assert "uv tool install pip-audit" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("tool", ["git", "unknown-tool"])
+def test_non_scanner_error_gets_no_install_hint(repo, tmp_path, capsys, tool):
+    # A failed clone, fetch or rev-parse is not a missing install: the message names no installer.
+    def boom(repo, base, **kw):
+        raise scan.ScanError(tool, "fetch failed")
+
+    out = tmp_path / "s.json"
+    rc = secure.main(["scan", "--repo", str(repo), "--base", "main", "--out", str(out)],
+                     which=lambda n: "/x", scan_fn=boom)
+    err = capsys.readouterr().err
+    assert rc == 3 and not out.exists()
+    assert "fetch failed" in err and "install:" not in err
+
+
 def run_scan(repo, out, found, capsys=None):
     return secure.main(["scan", "--repo", str(repo), "--base", "main", "--out", str(out)],
                        which=lambda n: "/x", scan_fn=fake_scan(found))
