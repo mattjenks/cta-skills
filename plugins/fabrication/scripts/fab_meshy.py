@@ -73,11 +73,14 @@ PATH_KEYS = ("reference_file_paths", "file_path", "file_paths")
 _TEXT_TO_IMAGE = {"nano-banana": 3, "nano-banana-2": 6, "nano-banana-2-lite": 3, "nano-banana-2-1": 4,
                   "nano-banana-pro": 9, "gpt-image-2": 9, "gpt-image-2-5-flare": 9, "gpt-image-2-5-sunburst": 9}
 _IMAGE_TO_IMAGE = {**_TEXT_TO_IMAGE, "gpt-image-2": 12, "gpt-image-2-5-flare": 12, "gpt-image-2-5-sunburst": 12}
-_TEXT_TO_3D = {"latest": 20, "meshy-6-lite": 5}
-_IMAGE_TO_3D_TEXTURED = {"latest": 30, "meshy-6-lite": 15}
-_IMAGE_TO_3D_PLAIN = {"latest": 20, "meshy-6-lite": 5}
+_TEXT_TO_3D = {"latest": 20, "meshy-7.1": 20, "meshy-6": 20, "meshy-6-lite": 5}
+_IMAGE_TO_3D_TEXTURED = {"latest": 30, "meshy-7.1": 30, "meshy-6": 30, "meshy-6-lite": 15}
+_IMAGE_TO_3D_PLAIN = {"latest": 20, "meshy-7.1": 20, "meshy-6": 20, "meshy-6-lite": 5}
 _GEOMETRY_EXTRA = {None: 0, "standard": 0, "2k": 5, "4k": 5}
-_TEXTURE_EXTRA = {None: 0, "2k": 0, "4k": 5, "8k": 5}
+_TEXTURE_EXTRA = {None: 0, "2k": 0, "4k": 0, "8k": 5}
+# Texture model is the same price whichever; the allowed values differ per tool.
+_TEXTURE_MODELS = {"meshy_image_to_3d": frozenset({"meshy-7", "meshy-n1", "meshy-6-lite"}),
+                   "meshy_multi_image_to_3d": frozenset({"meshy-7", "meshy-n1"})}
 
 
 # ---------------------------------------------------------------- small helpers
@@ -169,8 +172,9 @@ def price(tool: str, params: dict) -> int:
         return _lookup(table, params.get("ai_model"), "ai_model")
     if params.get("model_type") not in (None, "standard"):
         raise FabError(f"unpriced model_type: {params['model_type']!r}")
-    if "texture_model" in params:
-        raise FabError("unpriced texture_model: omit it")
+    if "texture_model" in params and not (isinstance(params["texture_model"], str)
+                                          and params["texture_model"] in _TEXTURE_MODELS.get(tool, ())):
+        raise FabError(f"unpriced texture_model: {params['texture_model']!r}")
     model = params.get("ai_model", "latest")
     extra = _lookup(_GEOMETRY_EXTRA, params.get("geometry_resolution"), "geometry_resolution")
     if tool == "meshy_text_to_3d":

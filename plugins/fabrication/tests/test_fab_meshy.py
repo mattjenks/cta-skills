@@ -390,3 +390,53 @@ def test_tool_sets():
     assert len(fab_meshy.GENERATION_TOOLS) == 5
     assert not fab_meshy.GENERATION_TOOLS & fab_meshy.FREE_TOOLS
     assert "meshy_download_model" in fab_meshy.FREE_TOOLS
+
+
+# ---------------------------------------------------------------- fix round 1
+
+IMG3D = (("meshy_image_to_3d", {"image_url": "https://e.com/a.png"}),
+         ("meshy_multi_image_to_3d", {"image_urls": ["https://e.com/a.png"]}))
+
+
+def test_texture_resolution_prices():
+    for tool, img in IMG3D:
+        for res, want in (("2k", 30), ("4k", 30), ("8k", 35)):
+            assert fab_meshy.price(tool, {**img, "ai_model": "latest", "texture_resolution": res}) == want
+    with pytest.raises(FabError):
+        fab_meshy.price("meshy_image_to_3d", {"image_url": "https://e.com/a.png", "texture_resolution": "16k"})
+
+
+def test_meshy_6_and_7_1_priced_like_latest():
+    for model in ("meshy-6", "meshy-7.1"):
+        assert fab_meshy.price("meshy_text_to_3d", {"prompt": "x", "ai_model": model}) == 20
+        assert fab_meshy.price("meshy_text_to_3d", {"prompt": "x", "ai_model": model,
+                                                    "geometry_resolution": "2k"}) == 25
+        for tool, img in IMG3D:
+            p = {**img, "ai_model": model}
+            assert fab_meshy.price(tool, p) == 30
+            assert fab_meshy.price(tool, {**p, "should_texture": False}) == 20
+            assert fab_meshy.price(tool, {**p, "texture_resolution": "8k"}) == 35
+            assert fab_meshy.price(tool, {**p, "geometry_resolution": "4k"}) == 35
+    for model in ("meshy-7", "meshy-t2", "meshy-t2.5"):
+        with pytest.raises(FabError):
+            fab_meshy.price("meshy_text_to_3d", {"prompt": "x", "ai_model": model})
+    with pytest.raises(FabError):
+        fab_meshy.price("meshy_image_to_3d", {"image_url": "https://e.com/a.png", "ai_model": "meshy-t2.5"})
+
+
+def test_gpt_image_2_5_text_to_image_is_9():
+    for model in ("gpt-image-2-5-flare", "gpt-image-2-5-sunburst"):
+        assert fab_meshy.price("meshy_text_to_image", {"ai_model": model, "prompt": "x"}) == 9
+
+
+def test_texture_model_does_not_change_price():
+    for tool, img in IMG3D:
+        base = fab_meshy.price(tool, {**img, "ai_model": "latest"})
+        for tm in ("meshy-6-lite", "meshy-7", "meshy-n1"):
+            if tool == "meshy_multi_image_to_3d" and tm == "meshy-6-lite":
+                with pytest.raises(FabError):  # the server has no lite texture model for multi-image
+                    fab_meshy.price(tool, {**img, "ai_model": "latest", "texture_model": tm})
+                continue
+            assert fab_meshy.price(tool, {**img, "ai_model": "latest", "texture_model": tm}) == base
+    with pytest.raises(FabError):
+        fab_meshy.price("meshy_image_to_3d", {"image_url": "https://e.com/a.png", "texture_model": "bogus"})
