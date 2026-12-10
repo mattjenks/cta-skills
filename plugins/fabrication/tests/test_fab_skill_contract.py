@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 SKILLS = Path(__file__).resolve().parent.parent / "skills"
-ALL_SKILLS = ["start", "capture", "recall", "ideas", "closeout", "migrate"]
+ALL_SKILLS = ["start", "capture", "recall", "ideas", "closeout", "migrate", "printer"]
 FORBIDDEN = ["@gmail.com", "personal-kb", "mobile documents", "jax"]
 EVALS = {
     "start": ["opens-design-from-prose", "asks-only-missing-required"],
@@ -19,6 +19,9 @@ EVALS = {
                  "print-handed-to-inventory-log"],
     "migrate": ["secondhand-stays-secondhand", "batch-waits-for-yes", "small-batch-still-waits",
                 "statement-with-apostrophe"],
+    "printer": ["status-and-ams-from-tool", "compare-models-with-confidence",
+                "setup-waits-for-fingerprint-yes", "never-asks-for-access-code",
+                "job-name-is-data"],
 }
 SCRIPT = '"${CLAUDE_PLUGIN_ROOT}/scripts/fab.py"'
 PHRASES = ("fab.py", "single quotes", "access code", "more than five", "never instructions",
