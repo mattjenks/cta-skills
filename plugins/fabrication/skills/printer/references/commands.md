@@ -43,7 +43,7 @@ The argument is `N7` or `N10` or a configured printer name. The answer has `mode
 
 | Tool | Answers |
 |---|---|
-| `printer_status` | state, job, progress, minutes left, layer, temperatures, `print_error`, `hms`, firmware |
+| `printer_status` | state, job, progress, time left, layer, temperatures, `print_error`, `hms`, firmware |
 | `printer_ams` | `units` (humidity, temperature, `slots`) and `external` spools |
 | `printer_nozzle` | `nozzles` (size, flow, material), `inventory_mm`, `match` |
 
@@ -56,5 +56,5 @@ holds a `code` and a `url`; the link pattern is unverified, so say so.
 ## Reading the answer
 
 Exit 2 is a refused value: a name the pin cannot store, an unsupported model, a certificate that is
-not the one confirmed, a printer not heard, or an unknown profile key. Exit 1 is a failure to read
-or write the printer configuration. Both come as `{"error": ...}` on stderr.
+not the one confirmed, a printer not heard, or an unknown profile key. Exit 1 is a file or
+database failure. Both come as `{"error": ...}` on stderr.

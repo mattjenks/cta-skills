@@ -34,9 +34,9 @@ carry on with what the owner asked.
   confidence `open` is unknown. Never fill either with a guess.
 - **Lead with the answer.** Define a term the first time it appears. More than five rows: show the
   five that fit best, say how many more, and offer the rest.
-- **Errors** come as `{"error": ...}` on stderr (exit 2 is bad input, exit 1 a failure: report the
-  message and stop), or as `reachable: false` with a message in a tool answer. Say the message as
-  written. One printer failing in an `all` read does not hide the others.
+- **Errors** come as `{"error": ...}` on stderr (exit 2 is bad input, exit 1 a file or database
+  failure: report the message and stop), or as `reachable: false` with a message in a tool answer.
+  Say the message as written. One printer failing in an `all` read does not hide the others.
 - **Records go through `fabrication:capture`.** This skill writes nothing but the printer pin.
   Print logs and lessons belong to `inventory:log` and `capture`.
   Final photos belong to `fabrication:closeout`.
