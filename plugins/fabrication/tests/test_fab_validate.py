@@ -197,3 +197,13 @@ def test_bad_inputs(capsys, design, tmp_path):
         code, _, err = run(capsys, "validate", *argv)
         assert code == 2, argv
         assert "error" in json.loads(err) and "Traceback" not in err, argv
+
+
+def test_glb_download_is_not_validated_directly(capsys, design):
+    rel = f"generated-meshes/{DID}/{DID}-mesh-1.glb"
+    path = fab_db.workspace().resolve() / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"glTF")
+    code, _, err = run(capsys, "validate", "--design", DID, "--path", rel)
+    assert code == 2
+    assert json.loads(err)["error"] == "--path must be an .stl file"

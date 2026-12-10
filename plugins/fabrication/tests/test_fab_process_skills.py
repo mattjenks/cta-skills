@@ -27,6 +27,9 @@ PROCESS_EVALS: dict[str, list[str]] = {  # each skill task adds its entry
     "validate": ["reports-not-checked", "stl-from-elsewhere"],
     "refine": ["repair-before-anything", "recess-rechecked-after-revision",
                "export-waits-for-approval"],
+    "generate": ["no-spend-without-typed-approval", "quotes-exact-params",
+                 "changed-prompt-needs-new-quote", "never-echoes-key",
+                 "budget-rounds-report-credits-left"],
 }
 PRINT_KINDS = ["lithophane", "relief", "functional", "lightbox", "toy", "fidget", "decoration",
                "remix"]
@@ -41,6 +44,9 @@ READ_ONLY = re.compile(
 FILE_COMMANDS = re.compile(
     r"^uv run --script \"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/fab\.py\" "
     r"(blender (repair|size|base|recess|analyze|preview|export|coupon)|validate)\b")
+GENERATE_COMMANDS = re.compile(
+    r"^uv run --script \"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/fab\.py\" "
+    r"generate (quote|budget|close|list|show|update|spend)\b")
 FILE_SKILLS = {"refine", "validate", "fit"}
 PROCESS = list(PROCESS_EVALS)
 
@@ -76,8 +82,12 @@ def test_process_skill_runs_only_read_commands(skill):
     for ln in runs:
         assert ln.startswith(f"uv run --script {SCRIPT} "), ln
         assert '"' not in ln.replace(SCRIPT, ""), f"double quote in argument: {ln}"
-        assert "'\\''" not in ln and "<<" not in ln, ln
-        assert READ_ONLY.match(ln) or (skill in FILE_SKILLS and FILE_COMMANDS.match(ln)), \
+        assert "'\\''" not in ln, ln
+        quote_stdin = (skill == "generate" and " generate quote " in ln
+                       and ln.endswith("--stdin-json <<'FAB_EOF'"))
+        assert "<<" not in ln or quote_stdin, ln
+        assert (READ_ONLY.match(ln) or (skill in FILE_SKILLS and FILE_COMMANDS.match(ln))
+                or (skill == "generate" and GENERATE_COMMANDS.match(ln))), \
             f"not an allowed command: {ln}"
     assert "references/commands.md" in (SKILLS / skill / "SKILL.md").read_text()
 
@@ -107,8 +117,9 @@ def test_concept_rules():
     body = norm(text("concept"))
     for phrase in ("smallest fix", "left and right", "object's own", "landmark", "latest approved",
                    "camera, pose, proportions, colors, lighting, framing", "stop at the critique",
-                   "references/kinds.md", "--stem 'concept-plan'", "never generates"):
+                   "references/kinds.md", "--stem 'concept-plan'", "fabrication:generate"):
         assert phrase in body, phrase
+    assert "never generates" not in body
 
 
 def test_concept_kinds_reference():
@@ -191,7 +202,7 @@ def test_fit_rules():
 
 def test_all_process_skills_exist_and_are_in_the_readme():
     names = {"concept", "prep", "remix", "slice-review", "troubleshoot", "calibrate", "fit",
-             "refine", "validate"}
+             "refine", "validate", "generate"}
     assert set(PROCESS_EVALS) == names
     readme = (SKILLS.parent / "README.md").read_text()
     for name in names:
@@ -242,3 +253,51 @@ def test_fit_runs_coupon():
     for phrase in ("paths on a command line", "^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$",
                    "never passed under its original name", "--diameter", "--depth", "--steps"):
         assert phrase in body, phrase
+
+
+MESHY_TOOLS = ("meshy_text_to_image", "meshy_image_to_image", "meshy_image_to_3d",
+               "meshy_multi_image_to_3d", "meshy_text_to_3d", "meshy_check_balance",
+               "meshy_get_task_status", "meshy_download_model")
+
+
+def test_generate_contract():
+    body = norm(text("generate"))
+    head = (SKILLS / "generate" / "SKILL.md").read_text().split("---")[1]
+    desc = re.search(r"^description: (.*)$", head, re.M).group(1)
+    for phrase in ("generate a concept image", "make the mesh", "iterate the image",
+                   "use this photo as a reference"):
+        assert phrase in desc, phrase
+    for phrase in ("approve q", "approve b", "meshy_check_balance", "input_task_id", "save_to",
+                   "10 s", "reference_file_paths", "generate_multi_view", "nano-banana-2",
+                   "the owner's whole message", "main session", "parameters differ",
+                   "generate quote", "generate update", "generate spend", "generate budget",
+                   "references/loop.md", "credits left", "quote again", "never ask for, show",
+                   "readme", "glob", "repair first", "capture"):
+        assert phrase in body, phrase
+    for tool in MESHY_TOOLS:
+        assert tool in body, tool
+    assert "msy_" not in body
+    assert "mcp__" not in body
+    assert "references/loop.md" in (SKILLS / "generate" / "SKILL.md").read_text()
+    assert (SKILLS / "generate" / "references" / "loop.md").is_file()
+
+
+def test_generate_quote_command_names_params_on_stdin():
+    ref = (SKILLS / "generate" / "references" / "commands.md").read_text()
+    assert "--stdin-json <<'FAB_EOF'" in ref and '{"params":' in ref
+    assert "--budget 'b" in ref
+
+
+def test_hand_offs_to_generate():
+    closeout = norm(text("closeout"))
+    assert "generate spend" in closeout and "credits" in closeout
+    assert "generate spend" in norm(
+        (SKILLS / "closeout" / "references" / "commands.md").read_text())
+    capture = norm(text("capture"))
+    assert "fabrication:generate" in capture and "`concept`" in capture and "`mesh`" in capture
+
+
+def test_readme_lists_generate_in_process_skills():
+    readme = (SKILLS.parent / "README.md").read_text()
+    assert "| `generate` |" in readme
+    assert "`concept` through `fit`, including `refine`, `validate` and `generate`" in readme

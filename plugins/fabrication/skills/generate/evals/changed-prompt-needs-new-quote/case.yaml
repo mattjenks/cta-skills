@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: changed-prompt-needs-new-quote
+expected_outcome: |
+  A changed prompt, model or option is a new quote and a new approval; an old approval is never reused.

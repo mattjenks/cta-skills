@@ -28,6 +28,7 @@ from urllib.parse import unquote
 import fab_blender
 import fab_db
 import fab_mesh
+import fab_meshy
 import fab_photos
 from fab_db import FabDbError, FabError
 
@@ -36,7 +37,9 @@ PHOTOS_ID_RE = re.compile(
 CSV_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 EXT_RE = re.compile(r"^\.[a-z0-9]{1,8}$")
 STEM_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-WORKSPACE_EXTS = {"md", "txt", "png", "jpg", "csv", "json", "blend", "stl"}
+WORKSPACE_EXTS = {"md", "txt", "png", "jpg", "csv", "json", "blend", "stl",
+                  "glb", "obj", "webp", "jpeg", "3mf"}
+BUDGET_CAP = 1000
 
 KIND_FOLDERS = {
     "reference": "reference-images", "idea_photo": "reference-images",
@@ -256,6 +259,80 @@ def cmd_workspace(conn, a) -> dict:
     return {"design_id": a.design, "kind": a.kind, "folder": str(folder),
             "folder_relative": (folder.relative_to(root)).as_posix(), "name": name,
             "path": str(folder / name), "relative_path": (folder / name).relative_to(root).as_posix()}
+
+
+# ------------------------------------------------------------------ generate (Meshy ledger)
+# There is no approve or consume command: approval happens only in the plugin's hooks.
+
+def _generate_ref(ref: str, want: str) -> int:
+    kind, number = fab_meshy.parse_ref(ref)
+    if kind != want:
+        raise FabError(f"expected a {'quote q<id>' if want == 'q' else 'budget b<id>'}, got {ref!r}")
+    return number
+
+
+def _read_quote_stdin() -> dict:
+    """The one stdin reader that carries a nested object: {"params": {...}} and nothing else."""
+    try:
+        data = json.loads(sys.stdin.read())
+    except json.JSONDecodeError as exc:
+        raise FabError(f"--stdin-json: not valid JSON: {exc}") from None
+    if not isinstance(data, dict) or set(data) != {"params"}:
+        raise FabError('--stdin-json: expected exactly {"params": {...}}')
+    if not isinstance(data["params"], dict):
+        raise FabError("--stdin-json: 'params' must be an object")
+    return data["params"]
+
+
+def cmd_generate_quote(conn, a) -> dict:
+    _need(a, "design", "tool")
+    if not getattr(a, "stdin_json", False):
+        raise FabError("generate quote needs --stdin-json with {\"params\": {...}}")
+    budget_id = _generate_ref(a.budget, "b") if a.budget else None
+    params = _read_quote_stdin()
+    return fab_meshy.quote(conn, a.design, a.tool, params, budget_id)
+
+
+def cmd_generate_budget(conn, a) -> dict:
+    _need(a, "design", "credits")
+    try:
+        credits = int(a.credits)
+    except ValueError:
+        raise FabError("--credits must be a whole number") from None
+    if not 1 <= credits <= BUDGET_CAP:
+        raise FabError(f"--credits must be between 1 and {BUDGET_CAP}")
+    return fab_meshy.request_budget(conn, a.design, credits)
+
+
+def cmd_generate_close(conn, a) -> dict:
+    return fab_meshy.close_budget(conn, _generate_ref(a.ref, "b"))
+
+
+def cmd_generate_list(conn, a) -> dict:
+    _need(a, "design")
+    return {"quotes": fab_meshy.list_rows(conn, a.design)}
+
+
+def cmd_generate_show(conn, a) -> dict:
+    return fab_meshy.show(conn, _generate_ref(a.ref, "q"))
+
+
+def cmd_generate_update(conn, a) -> dict:
+    if a.status is None and a.task_id is None and a.asset_id is None:
+        raise FabError("nothing to update")
+    asset_id = None
+    if a.asset_id is not None:
+        try:
+            asset_id = int(a.asset_id)
+        except ValueError:
+            raise FabError("--asset-id must be a whole number") from None
+    return fab_meshy.update(conn, _generate_ref(a.ref, "q"), status=a.status,
+                            task_id=a.task_id, asset_id=asset_id)
+
+
+def cmd_generate_spend(conn, a) -> dict:
+    _need(a, "design")
+    return fab_meshy.spend(conn, a.design)
 
 
 # ------------------------------------------------------------------ blender
@@ -1260,6 +1337,30 @@ def build_parser() -> argparse.ArgumentParser:
     d = top.add_parser("workspace")
     _opts(d, "design", "kind", "stem", "ext")
     d.set_defaults(fn=cmd_workspace)
+
+    gen = top.add_parser("generate").add_subparsers(dest="sub", required=True)
+    d = gen.add_parser("quote")
+    _opts(d, "design", "tool", "budget", flags=("stdin_json",))
+    d.set_defaults(fn=cmd_generate_quote)
+    d = gen.add_parser("budget")
+    _opts(d, "design", "credits")
+    d.set_defaults(fn=cmd_generate_budget)
+    d = gen.add_parser("close")
+    d.add_argument("ref")
+    d.set_defaults(fn=cmd_generate_close)
+    d = gen.add_parser("list")
+    _opts(d, "design")
+    d.set_defaults(fn=cmd_generate_list)
+    d = gen.add_parser("show")
+    d.add_argument("ref")
+    d.set_defaults(fn=cmd_generate_show)
+    d = gen.add_parser("update")
+    d.add_argument("ref")
+    _opts(d, "status", "task_id", "asset_id")
+    d.set_defaults(fn=cmd_generate_update)
+    d = gen.add_parser("spend")
+    _opts(d, "design")
+    d.set_defaults(fn=cmd_generate_spend)
 
     blender = top.add_parser("blender").add_subparsers(dest="sub", required=True)
     for op in fab_blender.OPS:

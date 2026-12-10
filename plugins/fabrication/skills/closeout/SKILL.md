@@ -45,7 +45,8 @@ Security, Automation, and rerun that step.
    `--status` and `--kind`, so match the name against the titles yourself) and confirm the id with the owner
    before continuing.
 1. **Check.** Run `closeout check`. It returns `missing_views`, `jobs`, `one_shot`, `hand_tools`,
-   `gallery_set` and `ready`. Tell the owner what is missing in one line. A dropped or closed design cannot be
+   `gallery_set` and `ready`. Tell the owner what is missing in one line. Also run `generate spend` and show the
+   design's Meshy credit spend (`credits_spent`) in one line. A dropped or closed design cannot be
    closed: say so and stop.
 2. **Link jobs.** For each print of this design run `job link` with its role (`test`, `prototype`, `final`).
    A print that is not in inventory yet fails to resolve: do not guess a label. Hand it to `inventory:log`,
