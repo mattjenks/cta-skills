@@ -58,7 +58,6 @@ _PRINT_ENV = "print" + "env"
 # blocked from every tool; any Bash command naming the launcher or the server package is blocked too, so
 # the launcher cannot be run in a shell as a key-holding server. No path is exempted.
 _KEYCHAIN_READ = "find-generic" + "-password"
-_KEYCHAIN_SERVICE = "cta-" + "meshy"
 _KEYCHAIN_SERVICES = ("cta-" + "meshy", "cta-" + "printer")
 # Printer access codes (one Keychain item per printer, account = the printer's name) are read only by the
 # fabrication plugin's printer server. The account is a well-known name, so beyond the service the guard
@@ -67,7 +66,7 @@ _KEYCHAIN_SERVICES = ("cta-" + "meshy", "cta-" + "printer")
 _PRINTER_SERVER = re.compile("printer" + "_server", re.IGNORECASE)
 _KEYCHAIN_PRINT_VERBS = ("find-generic" + "-password", "find-internet" + "-password")
 _KEYCHAIN_DUMP = "dump-" + "keychain"
-_SEGMENT_SPLIT = re.compile(r"[;&|()`]+")
+_TOKEN_SPLIT = re.compile(r"[\s,'\"\[\]();|&<>`=\\]+")
 _MESHY_SERVER = re.compile("meshy" + "_server|meshy-mcp" + "-server", re.IGNORECASE)
 
 # Whole-environment dumps and exfiltration, in code or in an inline command.
@@ -286,30 +285,19 @@ def _keychain_service_reason(text: str) -> str | None:
     return None
 
 
-def _prints_secret(segment: str) -> bool:
-    """A password read carrying -w or -g (also inside a cluster such as -gw), or a keychain dump."""
-    low = segment.lower()
-    if _KEYCHAIN_DUMP in low:
+def _keychain_print_read(text: str) -> bool:
+    """H1: a password read carrying -w or -g (also inside a cluster such as -gw), or a keychain dump.
+
+    The whole text is tokenised at once (a Bash command or a whole written file), so redirections,
+    quoted punctuation, list syntax and line breaks between the verb and the flag do not hide it. A
+    file holding the verb and an unrelated -w is over-blocked on purpose."""
+    tokens = [t for t in _TOKEN_SPLIT.split(text.lower()) if t]
+    if any(t.endswith(_KEYCHAIN_DUMP) for t in tokens):
         return True
-    tokens = low.split()
     if not any(t.endswith(_KEYCHAIN_PRINT_VERBS) for t in tokens):
         return False
-    for tok in tokens:
-        if tok.startswith("-") and not tok.startswith("--") and ("w" in tok[1:] or "g" in tok[1:]):
-            return True
-    return False
-
-
-def _keychain_print_read(text: str, by_line: bool) -> bool:
-    """H1: the rule above, per command segment. Written content also splits at each line, after
-    joining backslash continuations; a Bash command is not split at newlines (its backslashes are
-    already folded away)."""
-    if by_line:
-        text = text.replace("\\\n", " ")
-        segments = (seg for line in text.split("\n") for seg in _SEGMENT_SPLIT.split(line))
-    else:
-        segments = iter(_SEGMENT_SPLIT.split(text))
-    return any(_prints_secret(seg) for seg in segments)
+    return any(t.startswith("-") and not t.startswith("--") and ("w" in t[1:] or "g" in t[1:])
+               for t in tokens)
 
 
 def _bash_reason(variant: str) -> str | None:
@@ -320,7 +308,7 @@ def _bash_reason(variant: str) -> str | None:
         return BLOCKED_MESHY
     if _PRINTER_SERVER.search(variant):
         return BLOCKED_PRINTER
-    if _keychain_print_read(variant, False):
+    if _keychain_print_read(variant):
         return BLOCKED_SECRET
     if _env_dump(variant) or BARE_ENV.search(variant):
         return BLOCKED_ENV
@@ -350,7 +338,7 @@ def _inspect_content(text: str, deadline: float, prose: bool = False) -> str | N
     reason = _keychain_service_reason(text)
     if reason:
         return reason
-    if _keychain_print_read(text, True):
+    if _keychain_print_read(text):
         return BLOCKED_SECRET
     for dump in _PROSE_CHECKS if prose else _DUMP_CHECKS:
         if time.monotonic() > deadline:
