@@ -455,3 +455,36 @@ def test_add_generic_password_with_w_stays_allowed_in_content():
     content = f"security add-generic-password -s {_P_SERVICE} -a Vulcan -T '' -U -w\n"
     assert check("Write", {"file_path": "setup.sh", "content": content}) is None
     assert check("Bash", {"command": f"security add-generic-password -a Vulcan -w"}) is None
+
+
+# Round 1 bypasses: redirections, quoted punctuation, Python lists and multi-line text between verb and -w.
+_V = _KC_READ
+_PYLIST = f"subprocess.run(['security', '{_V}', '-a', 'Vulcan', '-w'])"
+
+
+@pytest.mark.parametrize("command", [
+    f"security {_V} -a Vulcan 2>&1 -w",
+    f"security {_V} -a Vulcan &>/dev/null -w",
+    f"security {_V} -a Vulcan -j 'x;y' -w",
+    f"cat > x.sh <<'EOF'\nsecurity {_V} -a Vulcan 2>&1 -w\nEOF",
+    f"python3 -c \"{_PYLIST}\"",
+    f"args=(security\n{_V}\n-a\nVulcan\n-w)",
+    f"security {_V} -a Vulcan \\\n  -g",
+])
+def test_keychain_read_bypasses_block_in_bash(command):
+    assert check("Bash", {"command": command})
+
+
+@pytest.mark.parametrize("content", [
+    f"#!/bin/sh\nsecurity {_V} -a Vulcan 2>&1 -w\n",
+    f"import subprocess\n{_PYLIST}\n",
+    f"import subprocess\nsubprocess.run(['security', '{_V}',\n    '-a', 'Vulcan', '-w'])\n",
+    f"cmd = ['security',\n'{_V}', '-a',\n'Vulcan',\n'-gw']\n",
+])
+def test_keychain_read_bypasses_block_in_content(content):
+    assert check("Write", {"file_path": "x.py", "content": content})
+
+
+def test_round1_allow_cases_still_pass():
+    assert check("Bash", {"command": "uv run --script plugins/fabrication/scripts/fab.py printer list"}) is None
+    assert check("Write", {"file_path": "setup.sh", "content": "security add-generic-password -a V -w\n"}) is None
