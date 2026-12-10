@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.0](https://github.com/mattjenks/cta-skills/compare/core-v0.9.0...core-v0.10.0) (2026-12-10)
+
+
+### Features
+
+* **fabrication:** generate concept images and meshes with Meshy, gated by owner approval ([da19cd9](https://github.com/mattjenks/cta-skills/commit/da19cd929b52c03e2bfd6efd2b2c4b2e41ee5041))
+* **fabrication:** Meshy server launcher with Keychain key and pinned version ([5c8af35](https://github.com/mattjenks/cta-skills/commit/5c8af359c51bcc7479c9ba7cbea4e0fc19e7fa58))
+
 ## [0.9.0](https://github.com/mattjenks/cta-skills/compare/core-v0.8.0...core-v0.9.0) (2026-12-04)
 
 

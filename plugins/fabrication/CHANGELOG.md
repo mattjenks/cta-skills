@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.5.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.4.0...fabrication-v0.5.0) (2026-12-10)
+
+
+### Features
+
+* **fabrication:** generate concept images and meshes with Meshy, gated by owner approval ([da19cd9](https://github.com/mattjenks/cta-skills/commit/da19cd929b52c03e2bfd6efd2b2c4b2e41ee5041))
+* **fabrication:** generate quote, budget and ledger commands ([be22b6b](https://github.com/mattjenks/cta-skills/commit/be22b6bbe13920636f11e3873d7d948552ad4381))
+* **fabrication:** generate skill for Meshy images and meshes ([1b80dc5](https://github.com/mattjenks/cta-skills/commit/1b80dc5598b53e9bfd645fb38d5a1b37d01c56df))
+* **fabrication:** generation ledger, pricing and quote checks ([84386bb](https://github.com/mattjenks/cta-skills/commit/84386bbf2bb846d041b71d48d4078753d5410c6d))
+* **fabrication:** meshy approval, spend gate and task hooks ([95ae572](https://github.com/mattjenks/cta-skills/commit/95ae572b5d57514ad42e468df2937eeae9bea2cd))
+* **fabrication:** Meshy server launcher with Keychain key and pinned version ([5c8af35](https://github.com/mattjenks/cta-skills/commit/5c8af359c51bcc7479c9ba7cbea4e0fc19e7fa58))
+
+
+### Bug Fixes
+
+* **fabrication:** finished quotes cannot flip status; rename cancel test; README says budgets cover images only ([2381bc4](https://github.com/mattjenks/cta-skills/commit/2381bc4acb137e6e6746cb28a0fe59543db2d106))
+* **fabrication:** gate measures the 60-minute window from the approve line and refuses replays ([ab65932](https://github.com/mattjenks/cta-skills/commit/ab65932ae76d75494915d0fee0a5179c581e70ff))
+* **fabrication:** gate refuses mesh tools and closed budgets on a budget-drawn row ([2745f43](https://github.com/mattjenks/cta-skills/commit/2745f431e0338058326db578592db5ee2e9aa737))
+* **fabrication:** gate refuses when the transcript cannot be read for the replay check ([3125912](https://github.com/mattjenks/cta-skills/commit/3125912354789812317d6857462aaf6bbf855f8e))
+* **fabrication:** Meshy server runs with HOME set to its own folder ([d0bd213](https://github.com/mattjenks/cta-skills/commit/d0bd213890650169c7d9ace8ec036f44ebb8caed))
+* **fabrication:** task 1 pricing per server docs (4k texture, meshy-6/7.1, texture_model) ([cc82aa2](https://github.com/mattjenks/cta-skills/commit/cc82aa230dbe427eb03946366802d0adcb6ca40f))
+
 ## [0.4.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.3.1...fabrication-v0.4.0) (2026-12-09)
 
 
