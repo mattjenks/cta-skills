@@ -1,7 +1,7 @@
 {
   "name": "fabrication",
   "displayName": "CTA Fabrication",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Chief Technology Assistant fabrication: a local database for 3D-printing designs, prints, assets and lessons, kept outside git.",
   "author": {
     "name": "Matt Jenks",

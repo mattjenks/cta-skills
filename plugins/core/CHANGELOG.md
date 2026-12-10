@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.11.0](https://github.com/mattjenks/cta-skills/compare/core-v0.10.0...core-v0.11.0) (2026-12-10)
+
+
+### Features
+
+* **fabrication:** read-only printer MCP server; guard blocks its key ([ea354f9](https://github.com/mattjenks/cta-skills/commit/ea354f96a61b5eabeb0320af9bf57dbaa3a5126a))
+* **fabrication:** read-only printer status, AMS and nozzle for the P2S and H3C ([39245d7](https://github.com/mattjenks/cta-skills/commit/39245d7bfb8098b8f730738477097d5b67ad15c8))
+
+
+### Bug Fixes
+
+* **core:** guard tokenises the whole text for keychain secret reads ([5e984f3](https://github.com/mattjenks/cta-skills/commit/5e984f35019807b6e316b6a1fa16a3d375c49cc0))
+
 ## [0.10.0](https://github.com/mattjenks/cta-skills/compare/core-v0.9.0...core-v0.10.0) (2026-12-10)
 
 
