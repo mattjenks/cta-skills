@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.6.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.5.0...fabrication-v0.6.0) (2026-12-10)
+
+
+### Features
+
+* **fabrication:** parse printer status, AMS and nozzles ([0e9ad6d](https://github.com/mattjenks/cta-skills/commit/0e9ad6d1f49cf37ee46de42453c190e7d451e30c))
+* **fabrication:** printer setup commands and capability profiles ([219324b](https://github.com/mattjenks/cta-skills/commit/219324b05fdff7e4a1c21b2b92373711de14c4b5))
+* **fabrication:** printer skill and README ([aa6fdf9](https://github.com/mattjenks/cta-skills/commit/aa6fdf9f55294d3e60c9bab18d92d7972ece8921))
+* **fabrication:** read-only printer client with pinned TLS ([af56cb0](https://github.com/mattjenks/cta-skills/commit/af56cb0a176aea91e23aa1299f3d5f4fb45a45a7))
+* **fabrication:** read-only printer MCP server; guard blocks its key ([ea354f9](https://github.com/mattjenks/cta-skills/commit/ea354f96a61b5eabeb0320af9bf57dbaa3a5126a))
+* **fabrication:** read-only printer status, AMS and nozzle for the P2S and H3C ([39245d7](https://github.com/mattjenks/cta-skills/commit/39245d7bfb8098b8f730738477097d5b67ad15c8))
+
+
+### Bug Fixes
+
+* **fabrication:** take name_ok from the raw DevName before cleaning ([f189e3e](https://github.com/mattjenks/cta-skills/commit/f189e3eb285636e8e0a97730e4ad6760943e9f76))
+
 ## [0.5.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.4.0...fabrication-v0.5.0) (2026-12-10)
 
 
