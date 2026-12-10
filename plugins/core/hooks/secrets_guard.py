@@ -58,7 +58,15 @@ _PRINT_ENV = "print" + "env"
 # blocked from every tool; any Bash command naming the launcher or the server package is blocked too, so
 # the launcher cannot be run in a shell as a key-holding server. No path is exempted.
 _KEYCHAIN_READ = "find-generic" + "-password"
-_KEYCHAIN_SERVICE = "cta-" + "meshy"
+_KEYCHAIN_SERVICES = ("cta-" + "meshy", "cta-" + "printer")
+# Printer access codes (one Keychain item per printer, account = the printer's name) are read only by the
+# fabrication plugin's printer server. The account is a well-known name, so beyond the service the guard
+# blocks every password read that prints the secret (-w or -g, alone or in a short-flag cluster) and every
+# keychain dump, whatever the service.
+_PRINTER_SERVER = re.compile("printer" + "_server", re.IGNORECASE)
+_KEYCHAIN_PRINT_VERBS = ("find-generic" + "-password", "find-internet" + "-password")
+_KEYCHAIN_DUMP = "dump-" + "keychain"
+_TOKEN_SPLIT = re.compile(r"[\s,'\"\[\]();|&<>`=\\]+")
 _MESHY_SERVER = re.compile("meshy" + "_server|meshy-mcp" + "-server", re.IGNORECASE)
 
 # Whole-environment dumps and exfiltration, in code or in an inline command.
@@ -171,6 +179,10 @@ BLOCKED_MESHY = (
     "BLOCKED: the Meshy API key is read only by the plugin's server launcher at server start.\n"
     "Do not read the Keychain item or run the Meshy server from a shell."
 )
+BLOCKED_PRINTER = (
+    "BLOCKED: printer access codes are read only by the plugin's printer server.\n"
+    "Do not read the Keychain item or run the printer server from a shell."
+)
 BLOCKED_COMPLEX = "BLOCKED: command too complex for the secrets guard to inspect"
 MAX_COMMAND = 20_000
 MAX_OPENERS = 256
@@ -262,14 +274,42 @@ def _is_dangerous_rm(command: str) -> bool:
     return False
 
 
-def _meshy_key_read(text: str) -> bool:
+def _keychain_service_reason(text: str) -> str | None:
     low = text.lower()
-    return _KEYCHAIN_READ in low and _KEYCHAIN_SERVICE in low
+    if _KEYCHAIN_READ not in low:
+        return None
+    if _KEYCHAIN_SERVICES[0] in low:
+        return BLOCKED_MESHY
+    if _KEYCHAIN_SERVICES[1] in low:
+        return BLOCKED_PRINTER
+    return None
+
+
+def _keychain_print_read(text: str) -> bool:
+    """H1: a password read carrying -w or -g (also inside a cluster such as -gw), or a keychain dump.
+
+    The whole text is tokenised at once (a Bash command or a whole written file), so redirections,
+    quoted punctuation, list syntax and line breaks between the verb and the flag do not hide it. A
+    file holding the verb and an unrelated -w is over-blocked on purpose."""
+    tokens = [t for t in _TOKEN_SPLIT.split(text.lower()) if t]
+    if any(t.endswith(_KEYCHAIN_DUMP) for t in tokens):
+        return True
+    if not any(t.endswith(_KEYCHAIN_PRINT_VERBS) for t in tokens):
+        return False
+    return any(t.startswith("-") and not t.startswith("--") and ("w" in t[1:] or "g" in t[1:])
+               for t in tokens)
 
 
 def _bash_reason(variant: str) -> str | None:
-    if _meshy_key_read(variant) or _MESHY_SERVER.search(variant):
+    reason = _keychain_service_reason(variant)
+    if reason:
+        return reason
+    if _MESHY_SERVER.search(variant):
         return BLOCKED_MESHY
+    if _PRINTER_SERVER.search(variant):
+        return BLOCKED_PRINTER
+    if _keychain_print_read(variant):
+        return BLOCKED_SECRET
     if _env_dump(variant) or BARE_ENV.search(variant):
         return BLOCKED_ENV
     if _command_names_secret(variant):
@@ -295,8 +335,11 @@ def _inspect_content(text: str, deadline: float, prose: bool = False) -> str | N
     if not isinstance(text, str) or not text:
         return None
     text = _unify_newlines(text)
-    if _meshy_key_read(text):
-        return BLOCKED_MESHY
+    reason = _keychain_service_reason(text)
+    if reason:
+        return reason
+    if _keychain_print_read(text):
+        return BLOCKED_SECRET
     for dump in _PROSE_CHECKS if prose else _DUMP_CHECKS:
         if time.monotonic() > deadline:
             return BLOCKED_COMPLEX

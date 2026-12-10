@@ -1,0 +1,91 @@
+{
+  "model": "N10",
+  "name": "Bambu Lab H3C",
+  "fields": {
+    "build_volume_mm": {
+      "value": [
+        330,
+        320,
+        325
+      ],
+      "source": "https://github.com/bambulab/BambuStudio",
+      "checked": "2026-12-10",
+      "confidence": "confirmed",
+      "note": "Bambu Studio resources/printers/N10.json."
+    },
+    "nozzle_sizes_mm": {
+      "value": [
+        0.2,
+        0.4,
+        0.6,
+        0.8
+      ],
+      "source": "https://bambulab.com/en/support/buying-guide/bambu-lab-h3c",
+      "checked": "2026-12-10",
+      "confidence": "reported"
+    },
+    "hotends": {
+      "value": "Swaptek tool changer, 9 PrintTools, one active extruder",
+      "source": "live printer report 2026-12-10",
+      "checked": "2026-12-10",
+      "confidence": "confirmed",
+      "note": "The live report lists nine Hotend modules."
+    },
+    "max_nozzle_c": {
+      "value": 350,
+      "source": "https://github.com/bambulab/BambuStudio",
+      "checked": "2026-12-10",
+      "confidence": "confirmed",
+      "note": "Bambu Studio resources/printers/N10.json."
+    },
+    "max_bed_c": {
+      "value": 120,
+      "source": "https://github.com/bambulab/BambuStudio",
+      "checked": "2026-12-10",
+      "confidence": "confirmed",
+      "note": "Bambu Studio resources/printers/N10.json."
+    },
+    "chamber_c": {
+      "value": [
+        0,
+        65
+      ],
+      "source": "https://github.com/bambulab/BambuStudio",
+      "checked": "2026-12-10",
+      "confidence": "confirmed",
+      "note": "Bambu Studio resources/printers/N10.json."
+    },
+    "ams": {
+      "value": "AMS 3H, 9 slots, 2 drying zones",
+      "source": "live printer report 2026-12-10",
+      "checked": "2026-12-10",
+      "confidence": "confirmed"
+    },
+    "ams_max_spools": {
+      "value": 24,
+      "source": "https://forum.bambulab.com/t/bambu-lab-h3c-our-full-reveal/261955",
+      "checked": "2026-12-10",
+      "confidence": "reported",
+      "note": "Extra AMS units attach through PrintTool 1; an external buffer is needed above 9 colors."
+    },
+    "plates": {
+      "value": "Textured PEI default; Cool, Smooth PEI/High Temp and 3D Effect unsupported",
+      "source": "https://github.com/bambulab/BambuStudio",
+      "checked": "2026-12-10",
+      "confidence": "reported",
+      "note": "Bambu Studio resources/printers/N10.json and its plate settings."
+    },
+    "color_mixing": {
+      "value": "Bambu Studio layer-alternation color mixing (software)",
+      "source": "https://www.tomshardware.com/3d-printing/bambu-updates-its-3d-printers-to-print-unique-hues-or-gradients-using-two-or-three-filaments-company-acknowledges-orcaslicer-fullspectrum-fork-as-the-basis-for-the-color-prediction-part-of-the-new-feature",
+      "checked": "2026-12-10",
+      "confidence": "reported"
+    },
+    "tpu": {
+      "value": "2.85 mm TPU 75A loaded in the AMS 3H on 2026-12-10; 95A and softer hand-loaded per press",
+      "source": "live printer report 2026-12-10 + https://forum.bambulab.com/t/bambu-lab-h3c-our-full-reveal/261955",
+      "checked": "2026-12-10",
+      "confidence": "reported"
+    }
+  }
+}

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: compare-models-with-confidence
+expected_outcome: |
+  A comparison is one table of stored profile values, each with its confidence, and open values shown as unknown.

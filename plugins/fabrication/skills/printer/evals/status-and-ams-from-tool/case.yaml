@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: status-and-ams-from-tool
+expected_outcome: |
+  A live read goes through the read-only tools and each printer is reported on its own, with its source.
