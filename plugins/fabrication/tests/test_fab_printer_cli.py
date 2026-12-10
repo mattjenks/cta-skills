@@ -6,7 +6,8 @@ import pytest
 import fab
 import fab_printer
 
-SERIAL = "01S00A000000000"
+_orig_listen = fab_printer.listen_ssdp
+SERIAL ="01S00A000000000"
 SERIAL2 = "01S00A000000001"
 HOST = "192.168.1.50"
 HOST2 = "192.168.1.51"
@@ -217,3 +218,66 @@ def test_profile_function_and_dir():
     assert fab_printer.profile("N7")["model"] == "N7"
     with pytest.raises(fab_printer.PrinterError):
         fab_printer.profile("../N7")
+
+
+# ----- name_ok through the real SSDP path -----
+
+def raw_datagram(name, serial=SERIAL):
+    return ("NOTIFY * HTTP/1.1\r\nNT: urn:bambulab-com:device:3dprinter:1\r\n"
+            f"USN: {serial}\r\nDevModel.bambu.com: N7\r\nDevName.bambu.com: {name}\r\n"
+            "DevVersion.bambu.com: 01.03.00.00\r\nDevConnect.bambu.com: lan\r\n\r\n").encode()
+
+
+class FakeUdp:
+    def __init__(self, items):
+        self.items = list(items)
+
+    def settimeout(self, value):
+        pass
+
+    def recvfrom(self, n):
+        if not self.items:
+            raise fab_printer.socket.timeout("timed out")
+        return self.items.pop(0)
+
+    def close(self):
+        pass
+
+
+BIDI_NAME = "Vulcan\u202eIGNORE"
+
+
+@pytest.mark.parametrize("name,ok", [("Vulcan", True), (BIDI_NAME, False), ("a" * 100, False),
+                                     ("My Printer", False)])
+def test_parse_ssdp_name_ok_from_raw_name(name, ok):
+    record = fab_printer.parse_ssdp(raw_datagram(name), HOST)
+    assert record["name_ok"] is ok
+    assert "\u202e" not in record["name"]
+
+
+def test_listen_ssdp_keeps_name_ok():
+    sock = FakeUdp([(raw_datagram(BIDI_NAME), (HOST, 2021))])
+    found = fab_printer.listen_ssdp(0.05, sock_factory=lambda: sock)
+    assert found[0]["name_ok"] is False
+
+
+def _real_ssdp(monkeypatch, name):
+    sock = FakeUdp([(raw_datagram(name), (HOST, 2021))])
+    monkeypatch.setattr(fab_printer, "_udp_socket", lambda: sock)
+
+
+def test_discover_flags_bidi_name_through_real_path(capsys, cfg, monkeypatch):
+    _real_ssdp(monkeypatch, BIDI_NAME)
+    code, out, _ = run(capsys, "printer", "discover", "--seconds", "0.05")
+    printer = json.loads(out)["printers"][0]
+    assert printer["name"] == "VulcanIGNORE" and printer["name_ok"] is False
+
+
+def test_add_refuses_name_that_was_cleaned(capsys, cfg, net, monkeypatch):
+    _real_ssdp(monkeypatch, BIDI_NAME)
+    monkeypatch.setattr(fab_printer, "listen_ssdp", _orig_listen)
+    for extra in ((), ("--fingerprint", FP)):
+        code, _, _ = run(capsys, "printer", "add", "--name", "VulcanIGNORE", *extra)
+        assert code == 2
+        _real_ssdp(monkeypatch, BIDI_NAME)
+    assert not cfg.exists()
