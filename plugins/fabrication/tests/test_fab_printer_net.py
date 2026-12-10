@@ -260,7 +260,7 @@ def test_moved_host_retries_and_updates_config():
     result = fab_printer.read_state(entry(), CODE, connect=connect, ssdp=ssdp)
     assert result["print"] == full["print"]
     assert connect.calls == [HOST, NEW_HOST]
-    assert seen == [6.0]
+    assert seen == [fab_printer.LISTEN_SECONDS]
     assert fab_printer.load_config()["Vulcan"]["host"] == NEW_HOST
 
 
@@ -481,3 +481,8 @@ def test_remove_entry():
     assert fab_printer.remove_entry("vulcan") is True
     assert fab_printer.load_config() == {}
     assert fab_printer.remove_entry("vulcan") is False
+
+
+def test_listen_window_outlasts_a_slow_announcer():
+    # A live P2S was missed by a 6 s window right after discovery heard it in 15 s.
+    assert fab_printer.LISTEN_SECONDS >= 15.0

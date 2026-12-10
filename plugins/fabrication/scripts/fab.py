@@ -291,7 +291,7 @@ def cmd_printer_discover(conn, a) -> dict:
 
 def _heard_printer(name: str) -> dict:
     wanted = name.lower()
-    found = [r for r in fab_printer.listen_ssdp(6.0)
+    found = [r for r in fab_printer.listen_ssdp(fab_printer.LISTEN_SECONDS)
              if isinstance(r.get("name"), str) and r["name"].lower() == wanted]
     if not found:
         raise fab_printer.PrinterError(f"no printer named {name} was heard on the network")
@@ -1463,7 +1463,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     pr = top.add_parser("printer").add_subparsers(dest="sub", required=True)
     d = pr.add_parser("discover")
-    d.add_argument("--seconds", type=float, default=15.0)
+    d.add_argument("--seconds", type=float, default=fab_printer.LISTEN_SECONDS)
     d.set_defaults(fn=cmd_printer_discover)
     d = pr.add_parser("add")
     d.add_argument("--name", required=True)
