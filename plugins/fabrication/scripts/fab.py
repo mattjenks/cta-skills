@@ -264,7 +264,7 @@ def cmd_workspace(conn, a) -> dict:
 
 # ------------------------------------------------------------------ printer (setup, no access code)
 
-_PRINTER_NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
+_PRINTER_NAME_RE = fab_printer.NAME_RE
 _PRINTER_MODEL_RE = re.compile(r"[A-Z0-9]{1,8}")
 _PRINTER_ISSUER_RE = re.compile(r"BBL Device CA (N7|N10)(-V\d+)?")
 _FINGERPRINT_RE = re.compile(r"[0-9a-f]{64}")
@@ -283,7 +283,8 @@ def cmd_printer_discover(conn, a) -> dict:
             "firmware": fab_printer.clean_text(r.get("firmware")),
             "mode": fab_printer.clean_text(r.get("mode")),
             "pinned": r.get("serial") in pinned,
-            "name_ok": isinstance(raw_name, str) and bool(_PRINTER_NAME_RE.fullmatch(raw_name)),
+            "name_ok": r["name_ok"] if "name_ok" in r else (
+                isinstance(raw_name, str) and bool(_PRINTER_NAME_RE.fullmatch(raw_name))),
         })
     return {"printers": out}
 
@@ -313,7 +314,7 @@ def cmd_printer_add(conn, a) -> dict:
             raise fab_printer.PrinterError("--fingerprint must be 64 lowercase hex characters")
     heard = _heard_printer(a.name)
     name, model = heard.get("name"), heard.get("model")
-    if not _PRINTER_NAME_RE.fullmatch(name):
+    if heard.get("name_ok") is False or not _PRINTER_NAME_RE.fullmatch(name):
         raise fab_printer.PrinterError("the printer name has characters a pin cannot store: rename it")
     if not isinstance(model, str) or model not in ("N7", "N10"):
         raise fab_printer.PrinterError(f"{name} is not a supported model")

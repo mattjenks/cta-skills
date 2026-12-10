@@ -283,6 +283,7 @@ PUSHALL = {"pushing": {"sequence_id": "0", "command": "pushall", "version": 1, "
 GET_VERSION = {"info": {"sequence_id": "1", "command": "get_version"}}
 
 _FIELD_RE = re.compile(r"[A-Za-z0-9._:-]{1,64}")
+NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _ISSUER_RE = re.compile(r"[A-Za-z0-9 .-]{1,64}")
 _ENTRY_FIELDS = ("name", "model", "serial", "host", "fingerprint", "issuer", "pinned_at")
 
@@ -412,8 +413,9 @@ def parse_ssdp(datagram: bytes, addr: str) -> dict | None:
     serial = headers.get("usn", "")
     if not _FIELD_RE.fullmatch(serial):
         return None
+    raw_name = headers.get("devname.bambu.com", "")
     return {"serial": serial, "host": str(ip), "model": _text(headers.get("devmodel.bambu.com")),
-            "name": _text(headers.get("devname.bambu.com")),
+            "name": _text(raw_name), "name_ok": bool(NAME_RE.fullmatch(raw_name)),
             "firmware": _text(headers.get("devversion.bambu.com")),
             "mode": _text(headers.get("devconnect.bambu.com"))}
 

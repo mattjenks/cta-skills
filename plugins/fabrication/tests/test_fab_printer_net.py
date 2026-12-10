@@ -368,7 +368,7 @@ def datagram(location="192.168.1.50", nt="urn:bambulab-com:device:3dprinter:1", 
 def test_parse_ssdp_uses_source_address_not_location():
     parsed = fab_printer.parse_ssdp(datagram(location="8.8.8.8"), "192.168.1.50")
     assert parsed == {"serial": SERIAL, "host": "192.168.1.50", "model": "N7", "name": "Vulcan",
-                      "firmware": "01.03.00.00", "mode": "cloud"}
+                      "name_ok": True, "firmware": "01.03.00.00", "mode": "cloud"}
 
 
 @pytest.mark.parametrize("addr", ["127.0.0.1", "8.8.8.8", "169.254.1.1", "0.0.0.0", "::1",
