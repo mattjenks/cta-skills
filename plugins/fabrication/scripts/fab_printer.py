@@ -375,6 +375,23 @@ def remove_entry(name: str) -> bool:
     return True
 
 
+# ----- capability profiles -----
+
+PROFILES_DIR = Path(__file__).resolve().parent.parent / "profiles"
+_MODEL_KEY_RE = re.compile(r"N\d{1,3}")
+
+
+def profile(model: str) -> dict:
+    """The capability profile for a model key such as N7; never a path built from free text."""
+    if not isinstance(model, str) or not _MODEL_KEY_RE.fullmatch(model):
+        raise PrinterError("profile takes a model such as N7 or N10, or a configured printer name")
+    path = PROFILES_DIR / f"{model}.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise PrinterError(f"no capability profile for {model}") from None
+
+
 # ----- SSDP discovery -----
 
 def parse_ssdp(datagram: bytes, addr: str) -> dict | None:

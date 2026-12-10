@@ -1,0 +1,93 @@
+{
+  "model": "N7",
+  "name": "Bambu Lab P2S",
+  "fields": {
+    "build_volume_mm": {
+      "value": [
+        256,
+        256,
+        256
+      ],
+      "source": "https://blog.bambulab.com/the-icon-redefined-meet-the-p2s-a-completely-reengineered-version-of-the-ultra-productive-p1-series",
+      "checked": "2026-12-10",
+      "confidence": "confirmed"
+    },
+    "nozzle_sizes_mm": {
+      "value": [
+        0.2,
+        0.4,
+        0.6,
+        0.8
+      ],
+      "source": "https://blog.bambulab.com/the-icon-redefined-meet-the-p2s-a-completely-reengineered-version-of-the-ultra-productive-p1-series",
+      "checked": "2026-12-10",
+      "confidence": "confirmed"
+    },
+    "hotends": {
+      "value": "1, quick-swap",
+      "source": "https://blog.bambulab.com/the-icon-redefined-meet-the-p2s-a-completely-reengineered-version-of-the-ultra-productive-p1-series",
+      "checked": "2026-12-10",
+      "confidence": "confirmed"
+    },
+    "max_nozzle_c": {
+      "value": 300,
+      "source": "https://blog.bambulab.com/the-icon-redefined-meet-the-p2s-a-completely-reengineered-version-of-the-ultra-productive-p1-series",
+      "checked": "2026-12-10",
+      "confidence": "confirmed"
+    },
+    "max_bed_c": {
+      "value": 110,
+      "source": "https://blog.bambulab.com/the-icon-redefined-meet-the-p2s-a-completely-reengineered-version-of-the-ultra-productive-p1-series",
+      "checked": "2026-12-10",
+      "confidence": "confirmed"
+    },
+    "chamber": {
+      "value": "enclosed, unheated",
+      "source": "https://github.com/bambulab/BambuStudio",
+      "checked": "2026-12-10",
+      "confidence": "confirmed",
+      "note": "Bambu Studio resources/printers/N7.json: support_chamber_temp_edit is false."
+    },
+    "ams": {
+      "value": "AMS 2 Pro, 4 slots",
+      "source": "live printer report 2026-12-10",
+      "checked": "2026-12-10",
+      "confidence": "confirmed"
+    },
+    "ams_max_units": {
+      "value": null,
+      "source": "live printer report 2026-12-10",
+      "checked": "2026-12-10",
+      "confidence": "open",
+      "note": "How many AMS units one P2S can chain is not yet confirmed."
+    },
+    "ams_ht": {
+      "value": null,
+      "source": "live printer report 2026-12-10",
+      "checked": "2026-12-10",
+      "confidence": "open",
+      "note": "Whether an AMS HT works with the P2S is not yet confirmed."
+    },
+    "plates": {
+      "value": "Textured PEI default; Cool Plate and 3D Effect unsupported",
+      "source": "https://github.com/bambulab/BambuStudio",
+      "checked": "2026-12-10",
+      "confidence": "reported",
+      "note": "Bambu Studio resources/printers/N7.json and its plate settings."
+    },
+    "color_mixing": {
+      "value": null,
+      "source": "live printer report 2026-12-10",
+      "checked": "2026-12-10",
+      "confidence": "open",
+      "note": "Whether the P2S supports layer-alternation color mixing is not yet confirmed."
+    },
+    "tpu": {
+      "value": null,
+      "source": "live printer report 2026-12-10",
+      "checked": "2026-12-10",
+      "confidence": "open",
+      "note": "Which TPU grades the P2S feeds well, and whether from the AMS, is not yet confirmed."
+    }
+  }
+}

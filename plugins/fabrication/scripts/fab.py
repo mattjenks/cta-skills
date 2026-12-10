@@ -21,7 +21,7 @@ import re
 import shutil
 import sqlite3
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -30,6 +30,7 @@ import fab_db
 import fab_mesh
 import fab_meshy
 import fab_photos
+import fab_printer
 from fab_db import FabDbError, FabError
 
 PHOTOS_ID_RE = re.compile(
@@ -259,6 +260,103 @@ def cmd_workspace(conn, a) -> dict:
     return {"design_id": a.design, "kind": a.kind, "folder": str(folder),
             "folder_relative": (folder.relative_to(root)).as_posix(), "name": name,
             "path": str(folder / name), "relative_path": (folder / name).relative_to(root).as_posix()}
+
+
+# ------------------------------------------------------------------ printer (setup, no access code)
+
+_PRINTER_NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
+_PRINTER_MODEL_RE = re.compile(r"[A-Z0-9]{1,8}")
+_PRINTER_ISSUER_RE = re.compile(r"BBL Device CA (N7|N10)(-V\d+)?")
+_FINGERPRINT_RE = re.compile(r"[0-9a-f]{64}")
+_PROFILE_KEY_RE = re.compile(r"N\d{1,3}")
+
+
+def cmd_printer_discover(conn, a) -> dict:
+    pinned = {e["serial"] for e in fab_printer.load_config().values()}
+    out = []
+    for r in fab_printer.listen_ssdp(a.seconds):
+        raw_name = r.get("name")
+        model = r.get("model")
+        out.append({
+            "name": fab_printer.clean_text(raw_name),
+            "model": model if isinstance(model, str) and _PRINTER_MODEL_RE.fullmatch(model) else None,
+            "firmware": fab_printer.clean_text(r.get("firmware")),
+            "mode": fab_printer.clean_text(r.get("mode")),
+            "pinned": r.get("serial") in pinned,
+            "name_ok": isinstance(raw_name, str) and bool(_PRINTER_NAME_RE.fullmatch(raw_name)),
+        })
+    return {"printers": out}
+
+
+def _heard_printer(name: str) -> dict:
+    wanted = name.lower()
+    found = [r for r in fab_printer.listen_ssdp(6.0)
+             if isinstance(r.get("name"), str) and r["name"].lower() == wanted]
+    if not found:
+        raise fab_printer.PrinterError(f"no printer named {name} was heard on the network")
+    if len(found) > 1:
+        raise fab_printer.PrinterError(
+            f"more than one printer broadcasts the name {name}: rename one on its screen")
+    hosts = found[0].get("hosts") or [found[0].get("host")]
+    found[0]["hosts"] = hosts
+    if len(hosts) != 1 or not hosts[0]:
+        raise fab_printer.PrinterError(
+            f"{name} was heard from more than one address: check the network, then retry")
+    return found[0]
+
+
+def cmd_printer_add(conn, a) -> dict:
+    wanted = None
+    if a.fingerprint is not None:
+        wanted = a.fingerprint.lower()
+        if not _FINGERPRINT_RE.fullmatch(wanted):
+            raise fab_printer.PrinterError("--fingerprint must be 64 lowercase hex characters")
+    heard = _heard_printer(a.name)
+    name, model = heard.get("name"), heard.get("model")
+    if not _PRINTER_NAME_RE.fullmatch(name):
+        raise fab_printer.PrinterError("the printer name has characters a pin cannot store: rename it")
+    if not isinstance(model, str) or model not in ("N7", "N10"):
+        raise fab_printer.PrinterError(f"{name} is not a supported model")
+    host = heard["hosts"][0]
+    sock, info = fab_printer.handshake(host)
+    sock.close()
+    issuer = info.get("issuer") or ""
+    match = _PRINTER_ISSUER_RE.fullmatch(issuer)
+    if not match or match.group(1) != model:
+        raise fab_printer.PrinterError(f"the certificate of {name} does not match model {model}")
+    fingerprint = info["fingerprint"]
+    if wanted is None:
+        return {"name": name, "model": model, "issuer": issuer, "fingerprint": fingerprint,
+                "confirm": f"run again with --fingerprint {fingerprint} to save"}
+    if wanted != fingerprint:
+        raise fab_printer.PrinterError(
+            f"the certificate of {name} is not the one you confirmed: nothing saved")
+    fab_printer.save_entry({
+        "name": name, "model": model, "serial": heard["serial"], "host": host,
+        "fingerprint": fingerprint, "issuer": issuer,
+        "pinned_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
+    return {"saved": name}
+
+
+def cmd_printer_list(conn, a) -> dict:
+    return {"printers": [{"name": e["name"], "model": e["model"], "pinned_at": e["pinned_at"]}
+                         for e in fab_printer.load_config().values()]}
+
+
+def cmd_printer_remove(conn, a) -> dict:
+    return {"removed": fab_printer.remove_entry(a.name)}
+
+
+def cmd_printer_profile(conn, a) -> dict:
+    key = a.target
+    if not _PROFILE_KEY_RE.fullmatch(key):
+        entry = fab_printer.find_entry(key)
+        if entry is None:
+            raise fab_printer.PrinterError("profile takes N7, N10 or a configured printer name")
+        key = entry["model"]
+    if not _PROFILE_KEY_RE.fullmatch(key):
+        raise fab_printer.PrinterError("the configured model has no capability profile")
+    return fab_printer.profile(key)
 
 
 # ------------------------------------------------------------------ generate (Meshy ledger)
@@ -1362,6 +1460,22 @@ def build_parser() -> argparse.ArgumentParser:
     _opts(d, "design")
     d.set_defaults(fn=cmd_generate_spend)
 
+    pr = top.add_parser("printer").add_subparsers(dest="sub", required=True)
+    d = pr.add_parser("discover")
+    d.add_argument("--seconds", type=float, default=15.0)
+    d.set_defaults(fn=cmd_printer_discover)
+    d = pr.add_parser("add")
+    d.add_argument("--name", required=True)
+    d.add_argument("--fingerprint")
+    d.set_defaults(fn=cmd_printer_add)
+    pr.add_parser("list").set_defaults(fn=cmd_printer_list)
+    d = pr.add_parser("remove")
+    d.add_argument("--name", required=True)
+    d.set_defaults(fn=cmd_printer_remove)
+    d = pr.add_parser("profile")
+    d.add_argument("target")
+    d.set_defaults(fn=cmd_printer_profile)
+
     blender = top.add_parser("blender").add_subparsers(dest="sub", required=True)
     for op in fab_blender.OPS:
         d = blender.add_parser(op)
@@ -1442,6 +1556,11 @@ def main(argv: list[str] | None = None) -> int:
         result = args.fn(conn, args)
         conn.commit()
     except FabError as exc:
+        if conn is not None:
+            conn.rollback()
+        print(json.dumps({"error": str(exc)}), file=sys.stderr)
+        return 2
+    except fab_printer.PrinterError as exc:
         if conn is not None:
             conn.rollback()
         print(json.dumps({"error": str(exc)}), file=sys.stderr)
