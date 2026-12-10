@@ -325,7 +325,7 @@ def test_handshake_retries_once_capped_at_tls12(monkeypatch):
     raw = FakeTls(version="TLSv1.2")
     attempts = []
 
-    def wrap(sock, host, max12):
+    def wrap(sock, max12):
         attempts.append(max12)
         if not max12:
             raise ssl.SSLError("handshake failure")
@@ -341,7 +341,7 @@ def test_handshake_retries_once_capped_at_tls12(monkeypatch):
 def test_handshake_gives_up_with_a_safe_error(monkeypatch):
     monkeypatch.setattr(fab_printer.socket, "create_connection", lambda *a, **k: FakeTls())
     monkeypatch.setattr(fab_printer, "_wrap",
-                        lambda s, h, m: (_ for _ in ()).throw(ssl.SSLError(f"bad {HOST}")))
+                        lambda s, m: (_ for _ in ()).throw(ssl.SSLError(f"bad {HOST}")))
     with pytest.raises(fab_printer.PrinterError) as exc:
         fab_printer.handshake(HOST)
     assert HOST not in str(exc.value)
