@@ -389,10 +389,69 @@ def test_meshy_keychain_read_in_written_content_blocks():
     assert check("Write", {"file_path": "x.sh", "content": f"security {_KC_READ} -s {_KC_SERVICE} -w"})
 
 
+# Printer access code and the H1 rule: any password read with -w or -g, whatever the service.
+_P_SERVICE = "cta-" + "printer"
+_KC_INTERNET = "find-internet" + "-password"
+_KC_DUMP = "dump-" + "keychain"
+_P_SERVER = "printer" + "_server"
+
+
 @pytest.mark.parametrize("command", [
-    f"security {_KC_READ} -s other-service -w",
     f"security add-generic-password -s {_KC_SERVICE} -a meshy -T '' -w",
+    f"security add-generic-password -s {_P_SERVICE} -a Vulcan -T '' -U -w",
     "uv run --with pytest pytest -q plugins/fabrication/tests",
+    "ls plugins/fabrication/scripts",
+    f"uv run --script plugins/fabrication/scripts/fab.py printer list",
 ])
 def test_meshy_rules_leave_other_commands_alone(command):
     assert check("Bash", {"command": command}) is None
+
+
+@pytest.mark.parametrize("command", [
+    f"security {_KC_READ} -s {_P_SERVICE} -a Vulcan",
+    f"security {_KC_READ} -s {_P_SERVICE} -a Vulcan -w",
+    f"security {_KC_READ} -a Vulcan -w",
+    f"security {_KC_READ} -l {_P_SERVICE} -w",
+    f"security {_KC_READ} -w",
+    f"security {_KC_READ} -g -s whatever",
+    f"security {_KC_READ} -gw -s whatever",
+    f"security {_KC_READ} -s other-service -w",
+    f"security {_KC_INTERNET} -s example.com -w",
+    f"security {_KC_INTERNET} -g -s example.com",
+    f"security {_KC_DUMP}",
+    f"security {_KC_DUMP} -d login.keychain",
+    f"K=$(security {_KC_READ} -a Vulcan -w)",
+    f"security {_KC_READ} -a Vulcan \\\n  -w",
+])
+def test_keychain_reads_block_in_bash(command):
+    assert check("Bash", {"command": command})
+
+
+def test_printer_service_block_names_the_printer_server():
+    import secrets_guard
+    reason = check("Bash", {"command": f"security {_KC_READ} -s {_P_SERVICE} -a Vulcan"})
+    assert reason == secrets_guard.BLOCKED_PRINTER
+    assert check("Bash", {"command": f"uv run --script plugins/fabrication/scripts/{_P_SERVER}.py"}) \
+        == secrets_guard.BLOCKED_PRINTER
+    assert check("Bash", {"command": f"cat plugins/fabrication/scripts/{_P_SERVER}.py"}) \
+        == secrets_guard.BLOCKED_PRINTER
+    assert check("Bash", {"command": f"security {_KC_READ} -a Vulcan -w"}) == secrets_guard.BLOCKED_SECRET
+    assert check("Bash", {"command": f"security {_KC_READ} -s {_KC_SERVICE} -w"}) == secrets_guard.BLOCKED_MESHY
+
+
+@pytest.mark.parametrize("content", [
+    f"#!/bin/sh\nsecurity {_KC_READ} -a Vulcan -w\n",
+    f"#!/bin/sh\nsecurity {_KC_READ} -s {_P_SERVICE} -a Vulcan\n",
+    f"security {_KC_READ} -s other -gw\n",
+    f"security {_KC_DUMP}\n",
+    f"security {_KC_READ} -a Vulcan \\\n -w\n",
+])
+def test_keychain_reads_block_in_written_content(content):
+    assert check("Write", {"file_path": "x.sh", "content": content})
+    assert check("Edit", {"file_path": "x.sh", "new_string": content})
+
+
+def test_add_generic_password_with_w_stays_allowed_in_content():
+    content = f"security add-generic-password -s {_P_SERVICE} -a Vulcan -T '' -U -w\n"
+    assert check("Write", {"file_path": "setup.sh", "content": content}) is None
+    assert check("Bash", {"command": f"security add-generic-password -a Vulcan -w"}) is None

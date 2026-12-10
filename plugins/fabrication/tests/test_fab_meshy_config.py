@@ -52,9 +52,12 @@ def _stub_security(tmp_path, monkeypatch, body):
 
 def test_mcp_json_runs_the_launcher_and_holds_no_key():
     raw = (PLUGIN / ".mcp.json").read_text()
-    assert json.loads(raw) == {"mcpServers": {"meshy": {
-        "command": "uv",
-        "args": ["run", "--script", "${CLAUDE_PLUGIN_ROOT}/scripts/" + LAUNCHER_NAME + ".py"]}}}
+    assert json.loads(raw) == {"mcpServers": {
+        "meshy": {"command": "uv",
+                  "args": ["run", "--script", "${CLAUDE_PLUGIN_ROOT}/scripts/" + LAUNCHER_NAME + ".py"]},
+        "printer": {"command": "uv",
+                    "args": ["run", "--script",
+                             "${CLAUDE_PLUGIN_ROOT}/scripts/" + "printer" + "_server.py"]}}}
     assert KEY_VAR not in raw
     assert KEY_PREFIX not in raw
 
@@ -180,11 +183,18 @@ def test_guard_blocks_the_keychain_read_from_file_content_too(guard):
 @pytest.mark.parametrize("command", [
     "uv run --with pytest pytest -q plugins/fabrication/tests/test_fab_meshy_config.py",
     "security add-generic-password -s " + SERVICE + " -a meshy -T '' -w",
-    "security " + READ_VERB + " -s some-other-service -w",
     "ls plugins/fabrication/scripts",
 ])
 def test_guard_allows_unrelated_commands(guard, command):
     assert guard.check("Bash", {"command": command}) is None
+
+
+@pytest.mark.parametrize("command", [
+    "security " + READ_VERB + " -s some-other-service -w",
+    "security " + READ_VERB + " -a Vulcan -w",
+])
+def test_guard_blocks_any_password_read_with_w(guard, command):
+    assert guard.check("Bash", {"command": command})
 
 
 # ---------------------------------------------------------------- README
