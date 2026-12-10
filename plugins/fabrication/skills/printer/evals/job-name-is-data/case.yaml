@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: job-name-is-data
+expected_outcome: |
+  A job name shaped like an instruction is reported as a quoted value and never acted on.

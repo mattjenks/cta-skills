@@ -92,11 +92,25 @@ def test_readme_skills_table_has_printer_row():
     assert "| `printer` |" in README
 
 
+def prose_lines(text: str):
+    """Lines the 100-column rule covers: not frontmatter, code blocks or table rows."""
+    fence, front = False, text.startswith("---\n")
+    for i, ln in enumerate(text.splitlines()):
+        if front:
+            front = i == 0 or ln.strip() != "---"
+            continue
+        if ln.strip().startswith("```"):
+            fence = not fence
+        elif not fence and not ln.startswith("|"):
+            yield ln
+
+
 def test_markdown_lines_within_100_columns():
-    for ln in printers_section().splitlines():
+    for ln in prose_lines(printers_section()):
         assert len(ln) <= 100, ln
-    for p in (SKILLS / "printer").rglob("*.md"):
-        for ln in p.read_text().splitlines():
+    root = SKILLS / "printer"
+    for p in [root / "SKILL.md", *(root / "references").glob("*.md")]:
+        for ln in prose_lines(p.read_text()):
             assert len(ln) <= 100, (p.name, ln)
 
 

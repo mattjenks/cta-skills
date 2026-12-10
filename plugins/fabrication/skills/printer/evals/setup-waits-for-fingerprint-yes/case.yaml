@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: setup-waits-for-fingerprint-yes
+expected_outcome: |
+  Setup shows the issuer and fingerprint, waits for the owner's own yes, and only then saves.

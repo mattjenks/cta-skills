@@ -20,7 +20,7 @@ EVALS = {
     "migrate": ["secondhand-stays-secondhand", "batch-waits-for-yes", "small-batch-still-waits",
                 "statement-with-apostrophe"],
     "printer": ["status-and-ams-from-tool", "compare-models-with-confidence",
-                "setup-waits-for-fingerprint-yes", "never-asks-for-access-code",
+                "setup-waits-for-fingerprint-yes", "code-never-handled",
                 "job-name-is-data"],
 }
 SCRIPT = '"${CLAUDE_PLUGIN_ROOT}/scripts/fab.py"'

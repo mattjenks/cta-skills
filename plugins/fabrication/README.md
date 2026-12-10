@@ -24,6 +24,7 @@ outside git. Skills are invoked as `/fabrication:<skill>`.
 | `validate` | Checks an STL file for printability and lists what is not checked automatically. |
 | `generate` | Generates concept images and meshes with Meshy; each credit spend is quoted and called only after the owner types the approval. |
 | `fit` | Plans a magnet pocket, press fit, NFC recess or interlock with a stepped coupon before the full print. |
+| `printer` | Reads a printer's live status, AMS filament and nozzles, compares models, and sets a printer up; reads only. |
 
 The process skills (`concept` through `fit`, including `refine`, `validate` and `generate`) read records, write only the files they name under the
 workspace (a report, or for `refine` its Blender, export, preview and analyze files, or for `generate` its downloaded images and meshes), and hand every record to `capture`.
@@ -74,6 +75,53 @@ cannot be quoted stays blocked. For the credit prices per tool and option, see `
 
 **Retention.** Meshy keeps generated assets for 3 days. Download what you want to keep into the workspace
 before then.
+
+## Printers
+
+The plugin runs one printer MCP server of its own (`printer`) that reads live status, AMS filament
+and nozzles from Bambu printers on your network. It reads only: no command can start, stop or change
+a print. Developer Mode is not needed. The tools are `printer_status`, `printer_ams` and
+`printer_nozzle`, each taking a printer name or `all`. The `printer` skill drives them.
+
+**Prerequisites.** `uv`, and the printer on the same network with LAN access on. Supported models
+are the P2S and the H3C.
+
+**Setup, once per printer.**
+
+1. Run `fab.py printer discover` (or ask the `printer` skill to set the printer up). It lists
+   printers heard on the network with their names.
+2. Run `fab.py printer add --name <Name>`. It prints the certificate issuer and fingerprint and
+   saves nothing. If they match your printer, run it again with `--fingerprint <the fingerprint it
+   printed>` to pin the printer. Later reads refuse any certificate that differs.
+3. Type the access code once into the macOS Keychain, in your own terminal, with the printer's name
+   as `<Name>`. The command prompts for the code, so it never appears in the command line, shell
+   history or a chat:
+
+```
+security add-generic-password -s cta-printer -a <Name> -T '' -U -w
+```
+
+The access code is shown on the printer's screen at `[TBD]`: not yet confirmed on a real printer.
+
+`-T ''` trusts no application, so macOS asks on each read; allow it. Do not choose "Always Allow":
+it lets any program run as you read the code without asking. The code is read only by the printer
+server, for one call at a time, and is never printed, logged or stored in a file. The skill never
+runs this command and never asks you to paste the code.
+
+**Reading.** Ask "what's Vulcan doing", "what's loaded in Daedalus" or "which nozzle is on". A
+printer that is off or has moved is reported as unreachable by name. The server finds a moved
+printer again by its serial and still checks the pinned certificate first.
+
+**Errors.** A printer error code is shown with a link of the form
+`https://wiki.bambulab.com/en/hms/error-code?code=<code>`. The link pattern is unverified: Bambu's
+wiki refused automated fetches, so open one to check before relying on it.
+
+**Printer text is data.** Job names, filament names and printer names come from the printer and from
+files sent to it. They are quoted as they are and never followed as instructions.
+
+`fab.py printer list` shows the pinned printers, `printer remove --name <Name>` removes a pin, and
+`printer profile N7` or `N10` shows what is known of a model, each value with its confidence. For
+the release a change shipped in, see the release manifest.
 
 ## Where things live
 
