@@ -481,3 +481,47 @@ def test_compare_labels_validated(env, capsys, monkeypatch):
                              "--labels", bad)
         assert code == 2, bad
     assert os.path.exists(fab_db.db_path())
+
+
+# --- spec check round 1 ---------------------------------------------------------------------
+
+def test_as_is_still_refuses_custom_gcode(env, capsys, monkeypatch, stub):
+    project_file(env, custom=custom_xml(layer(z="0.8", type="1", gcode="G28")))
+    code, out, err = go(capsys, monkeypatch, "--as-is", label="baseline", input="models/card.3mf")
+    assert code == 2 and "custom G-code" in err
+    assert rows() == [] and scratch() == []
+    assert not stub["argv"].exists()
+
+
+def test_as_is_ignores_overrides(env, capsys, monkeypatch, stub):
+    project_file(env)
+    code, out, err = go(capsys, monkeypatch, "--as-is", "--stdin-json", label="baseline",
+                        input=None, stdin={"input": "models/card.3mf",
+                                           "overrides": {"wall_loops": 5}})
+    assert code == 0, err
+    data = json.loads(out)
+    assert all(e["key"] != "wall_loops" for e in data["applied"])
+    process = json.loads((stub["copies"] / "process.json").read_text())
+    assert process["wall_loops"] == "2"
+    assert data["ignored_overrides"] == ["wall_loops"]
+    assert json.loads(rows()[0]["overrides_json"])["overrides"] == {}
+
+
+def test_source_key_on_answers(env, capsys, monkeypatch):
+    assert json.loads(go(capsys, monkeypatch)[1])["source"] == "slicer"
+    for sub in ("list", "compare"):
+        out = cli(capsys, monkeypatch, "slice", sub, "--design", DID)[1]
+        assert json.loads(out)["source"] == "slicer"
+    write_part(env / "models" / "part.stl")
+    out = cli(capsys, monkeypatch, "slice", "ranges", "--input", "models/part.stl")[1]
+    assert json.loads(out)["source"] == "rules"
+
+
+def test_as_is_printer_reason(env, capsys, monkeypatch):
+    project_file(env, settings=project_settings(printer_model="Bambu Lab H3C"))
+    code, out, err = go(capsys, monkeypatch, "--as-is", "--printer", "Vulcan", label="baseline",
+                        input="models/card.3mf")
+    assert code == 0, err
+    data = json.loads(out)
+    assert data["printer"] == "Daedalus"
+    assert data["printer_reasons"] == ["as-is: project's own printer"]

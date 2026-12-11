@@ -1662,7 +1662,10 @@ def _plan_slice(a, data: dict, design: dict, project: dict | None, rules: dict) 
     preset = rules["printers"][name]["preset"]
     if as_is:
         preset = fab_slice.baseline_printer(project, preset)
-        name = next((n for n, p in rules["printers"].items() if p["preset"] == preset), name)
+        own = next((n for n, p in rules["printers"].items() if p["preset"] == preset), name)
+        if own != name:
+            reasons = ["as-is: project's own printer"]
+        name = own
     priority = design["priority"] or "balanced"
     if as_is and project and project["printer"] == preset and project["process"]:
         process_name = project["process"]
@@ -1759,7 +1762,7 @@ def cmd_slice_run(conn, a) -> dict:
             "filament_changes, layers, warnings_json, slicer_version, status) "
             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'ok')",
             (a.design, label, _relative(source), _sha256(source), name, model,
-             json.dumps(stored), json.dumps({"overrides": data.get("overrides") or {},
+             json.dumps(stored), json.dumps({"overrides": {} if run["as_is"] else data.get("overrides") or {},
                                              "ranges": data.get("ranges") or [],
                                              "applied": run["applied"]}),
              output, _sha256(target), sum(p["seconds"] for p in plates),
@@ -1771,7 +1774,9 @@ def cmd_slice_run(conn, a) -> dict:
                "output": output, "result": {k: v for k, v in result.items() if k != "output"},
                "checks": checked["checks"], "verdict": checked["verdict"],
                "applied": run["applied"], "kept": plan["kept"], "dropped": run["dropped"],
-               "substituted": plan["substituted"], "warnings": warnings}
+               "substituted": plan["substituted"], "warnings": warnings, "source": "slicer"}
+        if run["as_is"] and data.get("overrides"):
+            out["ignored_overrides"] = list(data["overrides"])
         if isinstance(data.get("ams"), dict):
             colours = result["filament_colours"]
             out["ams_match"] = fab_slice.match_ams(
@@ -1799,7 +1804,8 @@ def cmd_slice_ranges(conn, a) -> dict:
             base = height if 0 < height <= 1 else base
         except ValueError:
             pass
-    return {"ranges": fab_slice.propose_ranges(path, layer, base), "layer": layer, "base": base}
+    return {"ranges": fab_slice.propose_ranges(path, layer, base), "layer": layer, "base": base,
+            "source": "rules"}
 
 
 def cmd_slice_list(conn, a) -> dict:
@@ -1814,7 +1820,7 @@ def cmd_slice_list(conn, a) -> dict:
                     "model": r["model"], "status": r["status"], "output": r["output_path"],
                     "seconds": r["seconds"], "grams": round(grams, 2),
                     "created_at": r["created_at"]})
-    return {"slices": out}
+    return {"slices": out, "source": "slicer"}
 
 
 def cmd_slice_compare(conn, a) -> dict:
@@ -1832,7 +1838,7 @@ def cmd_slice_compare(conn, a) -> dict:
         (a.design, None if labels is None else json.dumps(labels),
          json.dumps(labels or []))).fetchall()
     results = {r["label"]: _row_result(dict(r)) for r in found}
-    return {"rows": fab_slice.compare(results)}
+    return {"rows": fab_slice.compare(results), "source": "slicer"}
 
 
 def cmd_slice_check(conn, a) -> dict:
