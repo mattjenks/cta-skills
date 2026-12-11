@@ -270,6 +270,39 @@ def test_receive_all_in_shipment(db, events_dir, capsys, logi):
     assert run(capsys, "unit", "receive", "--all-in-shipment", "b" * 32)[0] == 2
 
 
+def test_receive_reports_shipment_complete_only_when_every_unit_is_received(db, events_dir, capsys, logi):
+    label = _order(db)
+    uid = logi.add()
+    for unit in _units(db):
+        _link(db, unit["id"], uid)
+    code, out, _ = run(capsys, "unit", "receive", f"{label}:1:1")
+    assert code == 0 and out["shipments_complete"] == []
+    code, out, _ = run(capsys, "unit", "receive", f"{label}:1:2")
+    assert code == 0 and out["shipments_complete"] == [uid]
+
+
+def test_receive_skips_a_shipment_logistics_already_received(db, events_dir, capsys, logi):
+    label = _order(db, qty=1)
+    uid = logi.add(status="delivered", received_at="2026-11-22T10:00:00")
+    _link(db, _units(db)[0]["id"], uid)
+    code, out, _ = run(capsys, "unit", "receive", f"{label}:1:1")
+    assert code == 0 and out["shipments_complete"] == []
+
+
+def test_receive_never_reports_an_outbound_or_return_shipment(db, events_dir, capsys, logi):
+    label = _order(db, qty=1)
+    uid = logi.add(direction="out")
+    _link(db, _units(db)[0]["id"], uid)
+    assert run(capsys, "unit", "receive", f"{label}:1:1")[1]["shipments_complete"] == []
+
+
+def test_receive_without_logistics_reports_no_shipments(db, events_dir, capsys):
+    label = _order(db, qty=1)
+    _link(db, _units(db)[0]["id"], "a" * 32)
+    code, out, _ = run(capsys, "unit", "receive", f"{label}:1:1")
+    assert code == 0 and out["shipments_complete"] == []
+
+
 def test_unit_report_damaged(db, events_dir, capsys):
     label = _order(db)
     code, out, _ = run(capsys, "unit", "report", f"{label}:1:2", "--status", "DAMAGED", "--detail", "dented box")

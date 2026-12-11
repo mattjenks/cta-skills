@@ -24,6 +24,9 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" unit receive 'example-sto
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/inv.py" unit receive 'example-store-EX-1001:1:3' --at '2026-12-02T14:30:00'
 ```
 
+The JSON's `shipments_complete` lists the inbound shipment uids whose linked units are now all received and
+that logistics has not marked received. Each one is closed with `/logistics:receive` (SKILL.md section 3).
+
 A filament unit gets the next free spool number by itself; the JSON lists it under `spools`. Give
 `--spool-label` only when the owner named one, and only for a single unit:
 

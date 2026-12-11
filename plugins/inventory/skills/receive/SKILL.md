@@ -52,6 +52,12 @@ linked to the shipment, so list those first, because email set some of the links
 `unit receive` with the confirmed refs. Use `--at` only when the owner gave a time other than now. A filament
 unit is numbered automatically; the JSON names the labels under `spools`.
 
+**A received item is a delivered one.** The JSON lists under `shipments_complete` each inbound shipment whose
+linked items are now all received. For each uid there, run `/logistics:receive` with that shipment uid, without
+asking: the owner's word that the items arrived already covers it. Pass `--at` when you passed it here. Pass a
+condition only when the owner gave one. Logistics not installed: the list is empty and nothing more runs. Echo
+one line per shipment closed.
+
 ## 4. Damaged, missing or wrong
 
 Units that arrived broken, never came, or were the wrong item are not received. `unit report --status

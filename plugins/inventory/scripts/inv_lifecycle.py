@@ -77,12 +77,14 @@ def load_shipments(logi) -> dict[str, dict] | None:
         return {}
     try:
         rows = logi.execute("SELECT uid, status, exception_kind, delivered_at, last_event_at, direction, "
-                            "carrier, tracking_number, package_index, package_count, eta FROM shipment").fetchall()
+                            "carrier, tracking_number, package_index, package_count, eta, received_at "
+                            "FROM shipment").fetchall()
     except sqlite3.Error:
         return None
     return {r[0]: {"uid": r[0], "status": r[1], "exception_kind": r[2], "delivered_at": r[3],
                    "last_event_at": r[4], "direction": r[5], "carrier": r[6],
-                   "tracking_number": r[7], "package_index": r[8], "package_count": r[9], "eta": r[10]}
+                   "tracking_number": r[7], "package_index": r[8], "package_count": r[9], "eta": r[10],
+                   "received_at": r[11]}
             for r in rows}
 
 
@@ -255,8 +257,40 @@ def cmd_receive(conn, a) -> dict:
     detail = (a.detail or "").replace("'", "").strip() or None
     if channel == "photo" and not detail:
         raise InvError("--via photo needs --detail")
-    return _owner_event(conn, "confirm", refs, at=a.at, spool_label=a.spool_label, detail=detail,
-                        channel=channel)
+    result = _owner_event(conn, "confirm", refs, at=a.at, spool_label=a.spool_label, detail=detail,
+                          channel=channel)
+    result["shipments_complete"] = complete_shipments(conn, result.get("units", []))
+    return result
+
+
+def complete_shipments(conn, unit_uids: list) -> list:
+    """Inbound shipments, linked to these units, whose every linked unit is now RECEIVED and which logistics
+    has not marked received yet. A received item is a delivered one, so the receive skill closes each of these
+    with `logistics:receive`. Read-only: inventory never writes the logistics database."""
+    if not unit_uids:
+        return []
+    marks = ",".join("?" * len(unit_uids))
+    uids = [r[0] for r in conn.execute(
+        "SELECT DISTINCT s.shipment_uid FROM unit_shipment s JOIN unit u ON u.id = s.unit_id "
+        f"WHERE s.role='inbound' AND u.uid IN ({marks}) ORDER BY s.shipment_uid", list(unit_uids))]
+    if not uids:
+        return []
+    logi = inv_intake._logistics_conn()
+    try:
+        shipments = load_shipments(logi) or {}
+    finally:
+        if logi is not None:
+            logi.close()
+    done = []
+    for uid in uids:
+        ship = shipments.get(uid)
+        if ship is None or ship["direction"] != "in" or ship.get("received_at"):
+            continue
+        units = [r[0] for r in conn.execute(
+            "SELECT unit_id FROM unit_shipment WHERE shipment_uid=? AND role='inbound'", (uid,))]
+        if all(unit_status(conn, u, shipments)["status"] == "RECEIVED" for u in units):
+            done.append(uid)
+    return done
 
 
 def cmd_report(conn, a) -> dict:
