@@ -688,3 +688,20 @@ def test_designer_brim_is_kept(base_process):
     base_process["brim_type"] = "no_brim"
     out, entries = fab_slice.apply_intent(base_process, {"kept": ["brim_type"]}, rules)
     assert out["brim_type"] == "no_brim" and "brim_type" not in applied(entries)
+
+
+# --- untrusted key names are cleaned (review round 1, M3) ------------------------------------
+
+def test_dropped_and_kept_names_are_cleaned_and_capped(profiles, tmp_path):
+    bad = "evil\u202ekey" + "x" * 200
+    project = make_project(tmp_path, **{bad: "1"}, different_settings_to_system=[
+        f"sparse_infill_density;{bad}", "", ""])
+    out = fab_slice.retarget(project, "P2S", "0.24mm Standard @BBL P2S")
+    (name,) = out["dropped"]
+    assert "\u202e" not in name and name.startswith("evilkey") and len(name) <= 80
+    project = make_project(tmp_path, sparse_infill_density="8\u202e%" + "9" * 300)
+    out = fab_slice.retarget(project, "P2S", "0.24mm Standard @BBL P2S")
+    value = out["kept"]["sparse_infill_density"]
+    assert "\u202e" not in value and len(value) <= 200
+    # the slicer still gets the designer's exact value
+    assert out["process"]["sparse_infill_density"].startswith("8\u202e%")

@@ -466,15 +466,22 @@ def retarget(project: dict | None, printer: str, process: str,
     dropped: list[str] = []
 
     def drop(key: str) -> None:
+        key = clean_text(key, 80)
         if key not in dropped:
             dropped.append(key)
+
+    def show(value: object) -> object:
+        if isinstance(value, str):
+            return clean_text(value, 200)
+        return [show(v) for v in value] if isinstance(value, list) else value
 
     for key in proc_keys:
         if (FORBIDDEN_KEY(key) or key in _RESERVED_KEYS or key not in flat_process
                 or key not in settings):
             drop(key)
         else:
-            flat_process[key] = kept[key] = settings[key]
+            flat_process[key] = settings[key]
+            kept[clean_text(key, 80)] = show(settings[key])
     for key in machine_keys:
         drop(key)
 
@@ -494,7 +501,7 @@ def retarget(project: dict | None, printer: str, process: str,
             if isinstance(value, list):
                 value = [value[i]] if i < len(value) else value[:1]
             flat[key] = value
-            kept[key if i == 0 else f"{key}@{i + 1}"] = value
+            kept[clean_text(key if i == 0 else f"{key}@{i + 1}", 80)] = show(value)
         colour = colours[i] if i < len(colours) else None
         if isinstance(colour, str) and _COLOUR_RE.fullmatch(colour):
             flat["filament_colour"] = [colour]
