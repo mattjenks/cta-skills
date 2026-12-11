@@ -698,6 +698,30 @@ def _strict_colour(value: object) -> str | None:
     return value if isinstance(value, str) and _COLOUR_RE.fullmatch(value) else None
 
 
+def _ints(text: object) -> list[int]:
+    out = []
+    for part in str(text or "").replace(",", " ").split():
+        if not part.isdigit():
+            return []
+        out.append(int(part))
+    return out
+
+
+def _layer_lists(plate: ET.Element) -> list[dict]:
+    """`layer_filament_list` entries of one plate: which filaments print in which layer ranges."""
+    out = []
+    for elem in plate.iter("layer_filament_list"):
+        filaments = _ints(elem.get("filament_list"))
+        ranges = []
+        for part in str(elem.get("layer_ranges") or "").split(","):
+            pair = _ints(part)
+            if len(pair) == 2:
+                ranges.append(pair)
+        if filaments and ranges:
+            out.append({"filaments": filaments, "layers": ranges})
+    return out
+
+
 def _export_entries(path: Path) -> tuple[dict[int, dict], dict]:
     """slice_info per-plate metadata and project settings from the exported 3MF."""
     try:
@@ -712,6 +736,7 @@ def _export_entries(path: Path) -> tuple[dict[int, dict], dict]:
             root = _parse_xml("slice_info.config", _read_entry(zf, info, True))
             for plate in root.findall("plate"):
                 meta = {m.get("key"): m.get("value") for m in plate.findall("metadata")}
+                meta["layer_filament_lists"] = _layer_lists(plate)
                 try:
                     plates[int(meta.get("index", ""))] = meta
                 except ValueError:
@@ -762,6 +787,7 @@ def parse_result(outdir: Path, name: str) -> dict:
             "support_used": extra.get("support_used") == "true",
             "outside": extra.get("outside") == "true",
             "warning": clean_text(plate.get("warning_message"), 300) or "",
+            "layer_filament_lists": extra.get("layer_filament_lists") or [],
         })
     colours = settings.get("filament_colour")
     return {
@@ -774,6 +800,357 @@ def parse_result(outdir: Path, name: str) -> dict:
         "output": str(output),
         "source": "slicer",
     }
+
+
+# --- checks on a slice ---------------------------------------------------------------------
+
+PURGE_SHARE_WARN = 0.25
+GRAMS_OVER_BASELINE = 1.25
+TEMP_SPREAD_WARN = 30.0
+COLOUR_MATCH_DISTANCE = 60.0
+
+
+def _unwrap(value: object) -> object:
+    return value[0] if isinstance(value, list) and len(value) == 1 else value
+
+
+def _empty(value: object) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return value.strip() == ""
+    if isinstance(value, list):
+        return all(_empty(v) for v in value)
+    return False
+
+
+def _load_output(path: object) -> tuple[dict | None, list[dict], list[str]]:
+    """The sliced 3MF's settings and custom entries, and every unsafe thing found in it."""
+    problems: list[str] = []
+    try:
+        zf = zipfile.ZipFile(str(path))
+    except (OSError, zipfile.BadZipFile):
+        return None, [], ["the sliced 3MF cannot be read"]
+    settings, custom = None, []
+    with zf:
+        try:
+            by_name = _check_archive(zf)
+        except SliceError as e:
+            return None, [], [str(e)]
+
+        def entry(name: str, xml: bool) -> bytes | None:
+            info = by_name.get("Metadata/" + name)
+            return None if info is None else _read_entry(zf, info, xml)
+
+        for step in ("settings", "custom", "model_settings", "ranges"):
+            try:
+                if step == "settings":
+                    data = entry("project_settings.config", False)
+                    loaded = json.loads(data) if data is not None else None
+                    if not isinstance(loaded, dict):
+                        raise SliceError("the sliced project_settings.config is missing")
+                    settings = loaded
+                elif step == "custom":
+                    data = entry("custom_gcode_per_layer.xml", True)
+                    if data is not None:
+                        custom = _parse_custom(_parse_xml("custom_gcode_per_layer.xml", data))
+                elif step == "model_settings":
+                    data = entry("model_settings.config", True)
+                    if data is not None:
+                        _check_model_settings(_parse_xml("model_settings.config", data))
+                else:
+                    data = entry("layer_config_ranges.xml", True)
+                    if data is not None:
+                        _check_ranges(_parse_xml("layer_config_ranges.xml", data))
+            except ValueError:
+                problems.append("the sliced project_settings.config is not valid JSON")
+            except SliceError as e:
+                problems.append(str(e))
+    return settings, custom, problems
+
+
+def _gcode_problems(settings: dict, custom: list[dict], reference: object) -> list[str]:
+    if not isinstance(reference, dict):
+        return ["no reference settings to compare the G-code against"]
+    machine = reference.get("machine") if isinstance(reference.get("machine"), dict) else {}
+    process = reference.get("process") if isinstance(reference.get("process"), dict) else {}
+    filaments = [f for f in reference.get("filaments") or [] if isinstance(f, dict)]
+    bad: list[str] = []
+    for key, value in settings.items():
+        if not isinstance(key, str) or "gcode" not in key.lower():
+            continue
+        if key in machine:
+            ok = _unwrap(value) == _unwrap(machine[key])
+        elif key in process:
+            ok = _unwrap(value) == _unwrap(process[key])
+        elif any(key in f for f in filaments):
+            values = value if isinstance(value, list) else [value]
+            ok = all(
+                (_unwrap(v) == _unwrap(filaments[i][key])) if i < len(filaments)
+                and key in filaments[i] else _empty(v) for i, v in enumerate(values))
+        else:
+            ok = _empty(value)
+        if not ok:
+            bad.append(f"{clean_text(key, 80)} differs from the preset")
+    if _post_process_set(settings.get("post_process")):
+        bad.append("post_process is set")
+    try:
+        refuse_custom_gcode({"custom_gcode": custom}, machine)
+    except SliceError as e:
+        bad.append(str(e))
+    return bad
+
+
+def _total(plates: list[dict], key: str) -> float:
+    return sum(_seconds(p.get(key)) for p in plates)
+
+
+def _grams(plates: list[dict]) -> float:
+    return sum(_seconds(g) for p in plates for g in p.get("grams") or [])
+
+
+def _numbers(value: object) -> list[float]:
+    values = value if isinstance(value, list) else [value]
+    out = []
+    for v in values:
+        n = _number(v)
+        if n is not None and math.isfinite(n):
+            out.append(n)
+    return out
+
+
+def _same_setting(stored: object, sliced: object) -> bool:
+    want = str(stored).strip()
+    values = sliced if isinstance(sliced, list) else [sliced]
+    for value in values:
+        have = str(value).strip()
+        if have == want:
+            return True
+        a, b = _number(have), _number(want)
+        if a is not None and b is not None and a == b:
+            return True
+    return False
+
+
+def _verdict(entries: dict[str, dict]) -> str:
+    verdicts = {c["verdict"] for c in entries.values()}
+    return "fail" if "fail" in verdicts else "warn" if "warn" in verdicts else "pass"
+
+
+def _entry(verdict: str, detail: str) -> dict:
+    return {"verdict": verdict, "detail": detail}
+
+
+def check(result: dict, expected: dict, presets: list[dict] | None) -> dict:
+    """Check one slice against what was asked for. Pure: reads only `result["output"]`."""
+    plates = [p for p in result.get("plates") or [] if isinstance(p, dict)]
+    settings, custom, problems = _load_output(result.get("output"))
+    sliced = settings or {}
+    checks: dict[str, dict] = {}
+
+    asked = [str(t).upper() for t in expected.get("types") or []]
+    got = [str(t).upper() for t in result.get("filament_types") or []]
+    if not asked:
+        checks["material"] = _entry("pass", "no material was requested")
+    elif got[:len(asked)] != asked:
+        checks["material"] = _entry(
+            "fail", f"asked for {', '.join(asked)} but the slice uses {', '.join(got) or 'none'}")
+    else:
+        checks["material"] = _entry("pass", f"the slice uses {', '.join(got)}")
+
+    brim = _unwrap(sliced.get("brim_type"))
+    skirt = _number(_unwrap(sliced.get("skirt_loops")))
+    if (isinstance(brim, str) and brim not in ("", "no_brim")) or (skirt or 0) > 0:
+        checks["first_layer"] = _entry("pass", "a brim or skirt holds the first layer")
+    else:
+        checks["first_layer"] = _entry("warn", "no brim or skirt is set; the first layer may lift")
+
+    used = any(p.get("support_used") for p in plates)
+    want = expected.get("supports")
+    notes: list[str] = []
+    if want is True and not used:
+        notes.append("supports were expected but the slice uses none")
+    elif want is False and used:
+        notes.append("the slice uses supports that were not expected")
+    if used and expected.get("magnet_recess"):
+        notes.append("supports are used and the design has a magnet recess: "
+                     "look at the recess in Preview")
+    checks["supports"] = _entry("warn", "; ".join(notes)) if notes else _entry(
+        "pass", "supports used" if used else "no supports")
+
+    seconds, grams = _total(plates, "seconds"), _grams(plates)
+    notes, level = [], "pass"
+    if seconds <= 0 or grams <= 0:
+        level = "fail"
+        notes.append("the slice has no time or no filament estimate")
+    baseline = expected.get("baseline")
+    if level == "pass" and isinstance(baseline, dict):
+        base_plates = [p for p in baseline.get("plates") or [] if isinstance(p, dict)]
+        base_s, base_g = _total(base_plates, "seconds"), _grams(base_plates)
+        if expected.get("priority") == "speed" and base_s > 0 and seconds >= base_s:
+            notes.append(f"speed priority is not faster than the baseline "
+                         f"({seconds:g} s against {base_s:g} s)")
+        if base_g > 0 and grams > base_g * GRAMS_OVER_BASELINE:
+            notes.append(f"grams are over 25% above the baseline ({grams:g} g against "
+                         f"{base_g:g} g)")
+        if notes:
+            level = "warn"
+    checks["estimate"] = _entry(level, "; ".join(notes) if notes else
+                                f"{seconds:g} s and {grams:g} g")
+
+    bad = list(problems)
+    if settings is not None:
+        bad += _gcode_problems(settings, custom, expected.get("reference"))
+    checks["gcode_safety"] = _entry("fail", "; ".join(bad)) if bad else _entry(
+        "pass", "G-code matches the presets")
+
+    purge = (_total(plates, "flush_seconds") + _total(plates, "tower_seconds"))
+    share = purge / seconds if seconds > 0 else 0.0
+    checks["purge_share"] = _entry(
+        "warn" if share > PURGE_SHARE_WARN else "pass",
+        f"{share * 100:.0f}% of the time goes to flush and tower")
+
+    temps = _numbers(sliced.get("nozzle_temperature"))
+    if temps and max(temps) - min(temps) > TEMP_SPREAD_WARN:
+        checks["mixed_temps"] = _entry(
+            "warn", f"nozzle temperatures run from {min(temps):g} to {max(temps):g} C")
+    else:
+        checks["mixed_temps"] = _entry("pass", "nozzle temperatures are close")
+
+    checks["outside"] = _entry(
+        "fail" if any(p.get("outside") for p in plates) else "pass",
+        "a part is outside the plate" if any(p.get("outside") for p in plates)
+        else "everything is on the plate")
+
+    texts = [clean_text(p.get("warning"), 300) for p in plates if p.get("warning")]
+    texts += [clean_text(w, 300) for w in result.get("warnings") or []]
+    checks["slicer_warning"] = _entry("warn", "; ".join(texts)) if texts else _entry(
+        "pass", "the slicer gave no warnings")
+
+    drift = []
+    for row in presets or []:
+        field = row.get("field")
+        if (row.get("superseded_by") is not None or not isinstance(field, str)
+                or field not in sliced):
+            continue
+        if not _same_setting(row.get("value"), sliced[field]):
+            have = _unwrap(sliced[field])
+            drift.append(f"{clean_text(field, 80)}: stored {clean_text(row.get('value'), 80)}, "
+                         f"sliced {clean_text(have, 80)}")
+    checks["drift"] = _entry("warn", "; ".join(drift)) if drift else _entry(
+        "pass", "the slice matches the stored presets")
+    return {"checks": checks, "verdict": _verdict(checks)}
+
+
+# --- AMS match and printer choice ----------------------------------------------------------
+
+def _rgb(colour: object) -> tuple[int, int, int] | None:
+    if not isinstance(colour, str) or not _COLOUR_RE.fullmatch(colour):
+        return None
+    return int(colour[1:3], 16), int(colour[3:5], 16), int(colour[5:7], 16)
+
+
+def match_ams(job: list[dict], ams: dict) -> list[dict]:
+    """A slot for each job filament: a loaded one of the same type and near colour, else a load.
+
+    Only AMS unit slots are used. An `empty` slot or one with no material is free, never a match.
+    """
+    slots = []
+    for unit in ams.get("units") or []:
+        for raw in unit.get("slots") or []:
+            slots.append({"label": f"{unit.get('id')}-{raw.get('slot')}", "raw": raw})
+    free = [s for s in slots if s["raw"].get("status") == "empty"
+            or not s["raw"].get("material")]
+    loaded = [s for s in slots if s not in free]
+    wanted = []
+    for item in job:
+        colour = item.get("colour") if _rgb(item.get("colour")) else None
+        wanted.append({"type": clean_text(item.get("type"), 40) or "", "colour": colour})
+    pairs = []
+    for j, item in enumerate(wanted):
+        for k, slot in enumerate(loaded):
+            have, now = _rgb(slot["raw"].get("color")), _rgb(item["colour"])
+            if (have is None or now is None or str(slot["raw"].get("material")).upper()
+                    != item["type"].upper()):
+                continue
+            distance = math.dist(have, now)
+            if distance < COLOUR_MATCH_DISTANCE:
+                pairs.append((distance, j, k))
+    taken_job: dict[int, int] = {}
+    taken_slot: set[int] = set()
+    for _distance, j, k in sorted(pairs):
+        if j not in taken_job and k not in taken_slot:
+            taken_job[j] = k
+            taken_slot.add(k)
+    spare = list(free)
+    out = []
+    for j, item in enumerate(wanted):
+        shown = item["colour"] or "unknown colour"
+        if j in taken_job:
+            slot = loaded[taken_job[j]]
+            confidence = clean_text(slot["raw"].get("confidence"), 20)
+            out.append({"slot": slot["label"], "status": "loaded", "confidence": confidence,
+                        "colour": item["colour"],
+                        "detail": f"{item['type']} {shown} is in {slot['label']}"})
+        elif spare:
+            slot = spare.pop(0)
+            out.append({"slot": slot["label"], "status": "load", "confidence": None,
+                        "colour": item["colour"],
+                        "detail": f"load {item['type']} {shown} into {slot['label']}"})
+        else:
+            out.append({"slot": None, "status": "load", "confidence": None,
+                        "colour": item["colour"],
+                        "detail": f"load {item['type']} {shown} into a free slot"})
+    return out
+
+
+def choose_printer(needs: dict, rules: dict) -> dict:
+    """Vulcan unless the job needs more filaments, a listed material or more room."""
+    choice, printers = rules["choice"], rules["printers"]
+    reasons = []
+    filaments = needs.get("filaments") or 0
+    if filaments > choice["max_filaments"]:
+        reasons.append(f"{filaments} filaments is more than the {choice['max_filaments']} "
+                       f"slots on {choice['default']}")
+    special = {m.upper() for m in choice["materials"]}
+    for kind in needs.get("types") or []:
+        if str(kind).upper() in special:
+            reasons.append(f"{str(kind).upper()} needs {choice['alternate']}")
+            break
+    size = [v for v in needs.get("size_mm") or [] if _is_number(v)]
+    if any(v > choice["max_axis_mm"] for v in size):
+        reasons.append(f"a part is longer than {choice['max_axis_mm']} mm in one axis")
+    if reasons:
+        name = choice["alternate"]
+    else:
+        name = choice["default"]
+        reasons.append(f"nothing needs more than {choice['default']}: "
+                       f"{printers[name]['reason']}")
+    return {"printer": name, "model": printers[name]["model"], "reasons": reasons}
+
+
+def compare(results: dict[str, dict]) -> list[dict]:
+    """One summary row per labelled slice result."""
+    rows = []
+    for label, result in results.items():
+        plates = [p for p in result.get("plates") or [] if isinstance(p, dict)]
+        seconds = _total(plates, "seconds")
+        purge = _total(plates, "flush_seconds") + _total(plates, "tower_seconds")
+        layers = [p["layers"] for p in plates if isinstance(p.get("layers"), int)]
+        rows.append({
+            "label": label, "seconds": seconds, "grams": round(_grams(plates), 2),
+            "filament_changes": int(_total(plates, "filament_changes")),
+            "purge_share": round(purge / seconds, 4) if seconds > 0 else 0.0,
+            "layers": sum(layers) if layers else None,
+        })
+    return rows
+
+
+def alternation(result: dict) -> list[dict]:
+    """Where materials alternate: layer ranges and the filaments printing in them."""
+    return [{"layers": e["layers"], "filaments": e["filaments"]}
+            for p in result.get("plates") or [] if isinstance(p, dict)
+            for e in p.get("layer_filament_lists") or []]
 
 
 # --- height ranges -------------------------------------------------------------------------
