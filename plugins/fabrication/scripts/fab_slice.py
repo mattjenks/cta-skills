@@ -143,12 +143,35 @@ def _too_large(name: str) -> SliceError:
     return SliceError(f"{clean_text(name, 120)} is too large to read")
 
 
+class _Entries(dict):
+    """Archive entries by name. Lookups ignore case, as Bambu's readers do."""
+
+    def _key(self, name):
+        if name in dict.keys(self):
+            return name
+        if isinstance(name, str):
+            folded = name.casefold()
+            for have in dict.keys(self):
+                if have.casefold() == folded:
+                    return have
+        return name
+
+    def get(self, name, default=None):
+        return dict.get(self, self._key(name), default)
+
+    def __contains__(self, name):
+        return dict.__contains__(self, self._key(name))
+
+    def __getitem__(self, name):
+        return dict.__getitem__(self, self._key(name))
+
+
 def _check_archive(zf: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
     infos = zf.infolist()
     if len(infos) > MAX_ENTRIES:
         raise SliceError("3MF has too many entries")
     seen: set[str] = set()
-    by_name: dict[str, zipfile.ZipInfo] = {}
+    by_name = _Entries()
     for info in infos:
         name = info.filename
         folded = name.casefold()
@@ -201,9 +224,13 @@ def _read_entry(zf: zipfile.ZipFile, info: zipfile.ZipInfo, xml: bool) -> bytes:
 
 def _parse_xml(name: str, data: bytes) -> ET.Element:
     try:
-        return ET.fromstring(data)
+        root = ET.fromstring(data)
     except ET.ParseError as e:
         raise SliceError(f"{name} is not valid XML") from e
+    for elem in root.iter():  # Bambu's readers ignore XML namespaces, so Jax does too
+        if isinstance(elem.tag, str):
+            elem.tag = elem.tag.rsplit("}", 1)[-1]
+    return root
 
 
 def _count_triangles(zf: zipfile.ZipFile, info: zipfile.ZipInfo, budget: list[int],
@@ -348,7 +375,7 @@ def read_project(path: Path) -> dict | None:
         "settings": settings, "changed": changed, "objects": objects, "plates": plates,
         "printer": _printer_of(settings),
         "process": clean_text(settings.get("print_settings_id")) or "",
-        "custom_gcode": custom, "ranges": "Metadata/layer_config_ranges.xml" in by_name,
+        "custom_gcode": custom, "ranges": _RANGES_ENTRY in by_name,
     }
 
 
@@ -1381,7 +1408,7 @@ def write_ranges(src_3mf: Path, dst_3mf: Path, ranges: list[dict]) -> Path:
                 _parse_xml("model_settings.config", _read_entry(zf, info, True)))
         if not objects:
             raise SliceError("the 3MF has no objects to set ranges on")
-        keep = [i for i in zf.infolist() if i.filename != _RANGES_ENTRY]
+        keep = [i for i in zf.infolist() if i.filename.casefold() != _RANGES_ENTRY.casefold()]
         if sum(i.file_size for i in keep) > MAX_COPY_BYTES:
             raise _too_large(src.name)
         payload = _ranges_xml([o["id"] for o in objects], checked)

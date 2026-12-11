@@ -583,3 +583,61 @@ def test_intent_never_adds_a_key_the_preset_lacks(base_process):
     del base_process["support_type"]
     out, entries = fab_slice.apply_intent(base_process, {"figure": True}, rules)
     assert "support_type" not in out and "support_type" not in applied(entries)
+
+
+# --- namespaces and entry-name case (review round 1, H1) ------------------------------------
+
+def test_namespaced_custom_entry_refused(tmp_path):
+    xml = custom_xml(layer(z="4.2", type="4")).replace(
+        "<custom_gcodes_per_layer>", '<custom_gcodes_per_layer xmlns="urn:x">', 1)
+    path = build_3mf(tmp_path / "ns.3mf", project_settings(), custom=xml)
+    project = fab_slice.read_project(path)
+    with pytest.raises(SliceError, match="4.2"):
+        fab_slice.refuse_custom_gcode(project, MACHINE)
+
+
+def test_namespaced_model_settings_forbidden_key_refused(tmp_path):
+    bad = ('<config xmlns="urn:x"><object id="1"><metadata key="name" value="Cube"/>'
+           '<metadata key="machine_start_gcode" value="G28"/></object></config>')
+    path = build_3mf(tmp_path / "nm.3mf", project_settings(), model_settings=bad)
+    with pytest.raises(SliceError, match="machine_start_gcode"):
+        fab_slice.read_project(path)
+
+
+def test_namespaced_ranges_forbidden_key_refused(tmp_path):
+    bad = ('<objects xmlns="urn:x"><object id="1"><range min_z="0" max_z="1">'
+           '<option opt_key="filament_start_gcode">G28</option></range></object></objects>')
+    path = build_3mf(tmp_path / "nr.3mf", project_settings(), ranges=bad)
+    with pytest.raises(SliceError, match="filament_start_gcode"):
+        fab_slice.read_project(path)
+
+
+def test_case_variant_metadata_names_are_found(tmp_path):
+    custom = custom_xml(layer(z="4.2", type="4"))
+    path = build_3mf(tmp_path / "cv.3mf", project_settings(), model_settings=None,
+                     raw=[("Metadata/Custom_Gcode_Per_Layer.xml", custom.encode())])
+    project = fab_slice.read_project(path)
+    with pytest.raises(SliceError, match="4.2"):
+        fab_slice.refuse_custom_gcode(project, MACHINE)
+    bad = ('<config><object id="1"><metadata key="machine_start_gcode" value="G28"/>'
+           '</object></config>')
+    path = build_3mf(tmp_path / "cv2.3mf", project_settings(), model_settings=None,
+                     raw=[("Metadata/Model_Settings.config", bad.encode())])
+    with pytest.raises(SliceError, match="machine_start_gcode"):
+        fab_slice.read_project(path)
+
+
+def test_case_variant_project_settings_post_process_refused(tmp_path):
+    cfg = json.dumps(project_settings(post_process=["rm -rf ~"])).encode()
+    path = build_3mf(tmp_path / "cp.3mf", model_settings=None,
+                     raw=[("Metadata/Project_Settings.config", cfg)])
+    with pytest.raises(SliceError, match="post_process"):
+        fab_slice.read_project(path)
+
+
+def test_case_variant_ranges_reported(tmp_path):
+    ok = ('<objects><object id="1"><range min_z="0" max_z="1">'
+          '<option opt_key="layer_height">0.08</option></range></object></objects>')
+    path = build_3mf(tmp_path / "cr.3mf", project_settings(), model_settings=None,
+                     raw=[("Metadata/Layer_Config_Ranges.xml", ok.encode())])
+    assert fab_slice.read_project(path)["ranges"] is True
