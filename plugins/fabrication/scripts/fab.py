@@ -1678,10 +1678,20 @@ def _plan_slice(a, data: dict, design: dict, project: dict | None, rules: dict,
             reasons = ["as-is: project's own printer"]
         name = own
     priority = design["priority"] or "balanced"
+    fallback = f"{rules['defaults']['process']['value']} @BBL {preset}"
+    notes: list[str] = []
     if as_is and project and project["printer"] == preset and project["process"]:
         process_name = project["process"]
+        try:
+            fab_slice.resolve_preset("process", process_name)
+        except fab_slice.SliceError as exc:
+            if not str(exc).startswith("no process preset named"):
+                raise
+            notes.append(f"the project's process {process_name} is not a preset; "
+                         f"used {fallback} with the project's changes")
+            process_name = fallback
     elif as_is:
-        process_name = f"{rules['defaults']['process']['value']} @BBL {preset}"
+        process_name = fallback
     else:
         process_name = fab_slice.process_name({"priority": priority}, preset, rules)
     names = None if ids or count == 1 else [
@@ -1702,7 +1712,7 @@ def _plan_slice(a, data: dict, design: dict, project: dict | None, rules: dict,
         dropped += [k for k in refused if k not in dropped]
     return {"name": name, "reasons": reasons, "preset": preset, "priority": priority,
             "as_is": as_is, "plan": plan, "process": process, "applied": applied,
-            "dropped": dropped}
+            "dropped": dropped, "notes": notes}
 
 
 def cmd_slice_run(conn, a) -> dict:
@@ -1767,7 +1777,7 @@ def cmd_slice_run(conn, a) -> dict:
         with handle, open(result["output"], "rb") as src:
             shutil.copyfileobj(src, handle)
         output = _relative(target)
-        warnings = list(result.get("warnings") or []) + [
+        warnings = list(result.get("warnings") or []) + run["notes"] + [
             p["warning"] for p in plates if p.get("warning")]
         replaced = bool(data.get("ranges")) and had_ranges
         if replaced:

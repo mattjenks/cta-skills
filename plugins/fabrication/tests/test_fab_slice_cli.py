@@ -176,6 +176,20 @@ def test_as_is_applies_no_rules(env, capsys, monkeypatch, stub):
     assert json.loads(out)["applied"]
 
 
+def test_as_is_falls_back_when_the_designers_process_is_not_a_preset(env, capsys, monkeypatch,
+                                                                    stub):
+    settings = project_settings(print_settings_id="My Tuned Process")
+    project_file(env, settings=settings)
+    code, out, err = go(capsys, monkeypatch, "--as-is", label="baseline", input="models/card.3mf")
+    assert code == 0, err
+    data = json.loads(out)
+    process = json.loads((stub["copies"] / "process.json").read_text())
+    assert process["name"] == "0.20mm Standard @BBL P2S"
+    assert process["sparse_infill_density"] == "8%"  # the designer's changes still apply
+    assert any("My Tuned Process" in w and "0.20mm Standard @BBL P2S" in w
+               for w in data["warnings"])
+
+
 def test_failed_slice_writes_no_row(env, capsys, monkeypatch):
     monkeypatch.setenv("STUB_MODE", "fail")
     code, out, err = go(capsys, monkeypatch)
