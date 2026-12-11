@@ -12,7 +12,9 @@ estimated delivery and the destination city and state. Leave out street addresse
 - **FedEx.** The status banner ("On the way", "Out for delivery", "Delivered"), the latest scan with city and state
   and time, the delivery date or window, and the destination city and state in the summary. In the built-in
   browser FedEx often redirects to a `system-error` page saying it can't find the tracking number. That is FedEx
-  refusing the browser, not an answer: the row is blocked there and gets its try in Chrome.
+  refusing the browser, not an answer: the row is blocked there and gets its try in Chrome, where the page loads.
+  In Chrome, `get_page_text` can leave out the "Delivered" banner and show only the date and time with "Signed for
+  by": that is a delivery at that time. Check the screenshot when the status word is missing.
 - **USPS.** The status headline, the tracking history list (newest first, each with city, state and time), the
   expected delivery date, and the destination city and state.
 
