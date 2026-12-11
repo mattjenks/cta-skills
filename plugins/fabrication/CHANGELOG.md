@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.1](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.6.0...fabrication-v0.6.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **fabrication:** 1-based AMS zone slots and a 15 s printer listen window ([e0db051](https://github.com/mattjenks/cta-skills/commit/e0db051b818b94e91816c8fc0d03ac03101fb3c8))
+* **fabrication:** 1-based AMS zone slots and a 15 s printer listen window ([11aa6a3](https://github.com/mattjenks/cta-skills/commit/11aa6a37e45e7d79bc6ad6162e03ad04fd7bc62a))
+
 ## [0.6.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.5.0...fabrication-v0.6.0) (2026-12-10)
 
 
