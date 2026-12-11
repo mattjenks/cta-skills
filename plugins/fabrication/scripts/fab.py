@@ -1538,7 +1538,7 @@ def _owner_overrides(process: dict, overrides: dict) -> tuple[dict, list[dict], 
             continue
         text = ("1" if value else "0") if isinstance(value, bool) else (
             f"{value:g}" if isinstance(value, float) else str(value))
-        out[key] = [text] if isinstance(out[key], list) else text
+        out[key] = [text] * len(out[key]) if isinstance(out[key], list) else text
         applied.append({"key": key, "value": text, "reason": "asked for by the owner",
                         "source": "owner"})
     return out, applied, dropped

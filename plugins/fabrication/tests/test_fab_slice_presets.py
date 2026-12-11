@@ -28,8 +28,8 @@ def profiles(tmp_path, monkeypatch):
         "retraction_length": ["0.8"]})
     write_json(root / "process" / "fdm_process_common.json", {
         "name": "fdm_process_common", "wall_loops": "2", "sparse_infill_density": "15%",
-        "sparse_infill_pattern": "crosshatch", "outer_wall_speed": "200",
-        "inner_wall_speed": "300", "ironing_type": "no ironing", "enable_support": "0",
+        "sparse_infill_pattern": "crosshatch", "outer_wall_speed": ["200", "200", "200"],
+        "inner_wall_speed": ["300", "300", "300"], "ironing_type": "no ironing", "enable_support": "0",
         "support_type": "normal(auto)", "support_on_build_plate_only": "0",
         "brim_type": "auto_brim", "curr_bed_type": "Textured PEI Plate",
         "seam_position": "aligned", "wall_generator": "classic", "layer_height": "0.2",
@@ -542,12 +542,12 @@ def test_designer_values_kept_unless_stricter(base_process):
 def test_quality_slows_outer_wall_only(base_process):
     rules = fab_slice.load_rules()
     out, entries = fab_slice.apply_intent(base_process, {"priority": "quality"}, rules)
-    assert out["outer_wall_speed"] == "160"
-    assert out["inner_wall_speed"] == "300"
+    assert out["outer_wall_speed"] == ["160", "160", "160"]
+    assert out["inner_wall_speed"] == ["300", "300", "300"]
     assert applied(entries)["outer_wall_speed"]["reason"]
     for priority in ("balanced", "speed"):
         out, entries = fab_slice.apply_intent(base_process, {"priority": priority}, rules)
-        assert out["outer_wall_speed"] == "200"
+        assert out["outer_wall_speed"] == ["200", "200", "200"]
         assert "outer_wall_speed" not in applied(entries)
 
 
@@ -641,3 +641,26 @@ def test_case_variant_ranges_reported(tmp_path):
     path = build_3mf(tmp_path / "cr.3mf", project_settings(), model_settings=None,
                      raw=[("Metadata/Layer_Config_Ranges.xml", ok.encode())])
     assert fab_slice.read_project(path)["ranges"] is True
+
+
+# --- list-valued settings (review round 1, H2) ----------------------------------------------
+
+def test_quality_scales_every_element_of_a_list(base_process):
+    rules = fab_slice.load_rules()
+    base_process["outer_wall_speed"] = ["200", "150", "100"]
+    out, entries = fab_slice.apply_intent(base_process, {"priority": "quality"}, rules)
+    assert out["outer_wall_speed"] == ["160", "120", "80"]
+    assert applied(entries)["outer_wall_speed"]["reason"]
+    base_process["outer_wall_speed"] = "200"  # a scalar still works
+    out, _ = fab_slice.apply_intent(base_process, {"priority": "quality"}, rules)
+    assert out["outer_wall_speed"] == "160"
+
+
+def test_purpose_rules_handle_list_values(base_process):
+    rules = fab_slice.load_rules()
+    base_process["wall_loops"] = ["2", "2"]
+    base_process["sparse_infill_density"] = ["40%", "40%"]
+    out, entries = fab_slice.apply_intent(base_process, {"purpose": "load_bearing"}, rules)
+    assert out["wall_loops"] == ["4", "4"]  # raised, shape kept
+    assert out["sparse_infill_density"] == ["40%", "40%"]  # stronger designer value kept
+    assert "sparse_infill_density" not in applied(entries)

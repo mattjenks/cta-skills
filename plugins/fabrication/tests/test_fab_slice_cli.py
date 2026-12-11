@@ -245,6 +245,16 @@ def test_override_gcode_key_dropped(env, capsys, monkeypatch, stub):
     assert any(e["key"] == "wall_loops" and e["source"] == "owner" for e in data["applied"])
 
 
+def test_override_of_list_valued_key_fills_every_element(env, capsys, monkeypatch, stub):
+    code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None, stdin={
+        "input": "models/dragon.stl", "overrides": {"outer_wall_speed": 150}})
+    assert code == 0, err
+    process = json.loads((stub["copies"] / "process.json").read_text())
+    assert process["outer_wall_speed"] == ["150", "150", "150"]
+    entry = next(e for e in json.loads(out)["applied"] if e["key"] == "outer_wall_speed")
+    assert entry["source"] == "owner" and entry["value"] == "150"
+
+
 def test_custom_gcode_project_exit_2_no_row(env, capsys, monkeypatch, stub):
     project_file(env, custom=custom_xml(layer(z="0.8", type="1", gcode="G28")))
     code, out, err = go(capsys, monkeypatch, input="models/card.3mf")

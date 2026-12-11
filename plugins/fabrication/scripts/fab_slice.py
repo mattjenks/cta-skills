@@ -531,6 +531,21 @@ def _format(number: float) -> str:
     return f"{round(number, 1):g}"
 
 
+def _shaped(old: object, value: object) -> object:
+    """`value` in the shape of `old`: a list is refilled to its length, a scalar stays text."""
+    if isinstance(old, list):
+        if isinstance(value, list):
+            return [str(v) for v in value]
+        return [str(value)] * len(old)
+    return str(value) if not isinstance(value, list) else str(value[0])
+
+
+def _shown(value: object) -> str:
+    items = value if isinstance(value, list) else [value]
+    texts = [str(v) for v in items]
+    return texts[0] if len(set(texts)) == 1 else ",".join(texts)
+
+
 def apply_intent(process: dict, intent: dict, rules: dict) -> tuple[dict, list[dict]]:
     """Apply the owner's intent to a flat process. Returns the new process and what was applied.
 
@@ -541,12 +556,13 @@ def apply_intent(process: dict, intent: dict, rules: dict) -> tuple[dict, list[d
     entries: list[dict] = []
     kept = set(intent.get("kept") or [])
 
-    def put(key: str, value: str, reason: str, force: bool = False) -> None:
+    def put(key: str, value: object, reason: str, force: bool = False) -> None:
         if key not in out or FORBIDDEN_KEY(key) or (key in kept and not force):
             return
-        out[key] = value
+        out[key] = _shaped(out[key], value)
         entries[:] = [e for e in entries if e["key"] != key]
-        entries.append({"key": key, "value": value, "reason": reason, "source": "rules"})
+        entries.append({"key": key, "value": _shown(out[key]), "reason": reason,
+                        "source": "rules"})
 
     priority = intent.get("priority") or "balanced"
     layer = rules["priority"].get(priority)
@@ -558,7 +574,8 @@ def apply_intent(process: dict, intent: dict, rules: dict) -> tuple[dict, list[d
         put(key, rules["defaults"][key]["value"], rules["defaults"][key]["reason"])
     purpose = rules["purpose"].get(intent.get("purpose") or "")
     for key, value in (purpose or {}).get("settings", {}).items():
-        want, have = _number(value), _number(out.get(key))
+        have_all = _numbers(out.get(key))
+        want, have = _number(value), max(have_all) if have_all else None
         if want is not None and have is not None:
             if want < have:
                 continue  # never lower a wall count or an infill density
@@ -569,10 +586,15 @@ def apply_intent(process: dict, intent: dict, rules: dict) -> tuple[dict, list[d
             put(key, value, purpose["reason"])
     speed = rules["speed"]
     if priority == "quality" and "outer_wall_speed" not in kept:
-        have = _number(out.get("outer_wall_speed"))
-        if have is not None and "outer_wall_speed" in out:
-            put("outer_wall_speed", _format(have * speed["quality_outer_wall_factor"]),
-                speed["reason"])
+        current = out.get("outer_wall_speed")
+        have_all = _numbers(current)
+        if have_all and len(have_all) == (len(current) if isinstance(current, list) else 1):
+            factor = speed["quality_outer_wall_factor"]
+            scaled = [_format(n * factor) for n in have_all]
+            if isinstance(out["outer_wall_speed"], list):
+                put("outer_wall_speed", scaled, speed["reason"])
+            else:
+                put("outer_wall_speed", scaled[0], speed["reason"])
     if intent.get("figure"):
         figure = rules["supports"]["figure"]
         for key, value in figure["settings"].items():
