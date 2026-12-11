@@ -454,6 +454,13 @@ def _diff_entries(settings: dict) -> tuple[list[str], list[list[str]], list[str]
     return process, filaments, machine
 
 
+# Process keys the system presets leave out, kept from a designer only with one of these values.
+_PRESET_OPTIONAL = {
+    "brim_type": frozenset({"auto_brim", "brim_ears", "painted", "outer_only", "inner_only",
+                            "outer_and_inner", "no_brim"}),
+}
+
+
 def retarget(project: dict | None, printer: str, process: str,
              filaments: list[str] | None = None) -> dict:
     """The system presets for `printer` plus the project's safe changes (see Global Constraints)."""
@@ -486,6 +493,10 @@ def retarget(project: dict | None, printer: str, process: str,
         return [show(v) for v in value] if isinstance(value, list) else value
 
     for key in proc_keys:
+        if key in _PRESET_OPTIONAL and settings.get(key) in _PRESET_OPTIONAL[key]:
+            flat_process[key] = settings[key]  # valid process key that presets leave out
+            kept[key] = settings[key]
+            continue
         if (FORBIDDEN_KEY(key) or key in _RESERVED_KEYS or key not in flat_process
                 or key not in settings):
             drop(key)
@@ -602,8 +613,8 @@ def apply_intent(process: dict, intent: dict, rules: dict) -> tuple[dict, list[d
         if want is not None and have is not None:
             if want < have:
                 continue  # never lower a wall count or an infill density
-            if key in kept and want == have:
-                continue
+            if key in kept and (want == have or intent.get("purpose") == "decorative"):
+                continue  # a decorative part keeps the designer's value
             put(key, value, purpose["reason"], force=True)
         else:
             put(key, value, purpose["reason"])

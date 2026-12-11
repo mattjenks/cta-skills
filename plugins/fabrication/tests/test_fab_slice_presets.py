@@ -702,6 +702,38 @@ def test_designer_brim_is_kept(base_process):
     assert out["brim_type"] == "no_brim" and "brim_type" not in applied(entries)
 
 
+def test_retarget_keeps_designer_brim_the_preset_lacks(profiles, tmp_path):
+    project = make_project(tmp_path, brim_type="outer_only", different_settings_to_system=[
+        "sparse_infill_density;brim_type", "", ""])
+    out = fab_slice.retarget(project, "P2S", "0.20mm Standard @BBL P2S")
+    assert out["process"]["brim_type"] == "outer_only"
+    assert out["kept"]["brim_type"] == "outer_only" and "brim_type" not in out["dropped"]
+
+
+def test_retarget_drops_an_unknown_brim_value(profiles, tmp_path):
+    project = make_project(tmp_path, brim_type="G28", different_settings_to_system=[
+        "sparse_infill_density;brim_type", "", ""])
+    out = fab_slice.retarget(project, "P2S", "0.20mm Standard @BBL P2S")
+    assert "brim_type" not in out["process"] and "brim_type" in out["dropped"]
+
+
+def test_decorative_keeps_designer_infill(base_process):
+    rules = fab_slice.load_rules()
+    base_process["sparse_infill_density"] = "8%"
+    intent = {"purpose": "decorative", "kept": ["sparse_infill_density"]}
+    out, entries = fab_slice.apply_intent(base_process, intent, rules)
+    assert out["sparse_infill_density"] == "8%"
+    assert "sparse_infill_density" not in applied(entries)
+
+
+def test_load_bearing_still_raises_designer_walls(base_process):
+    rules = fab_slice.load_rules()
+    base_process["wall_loops"] = "2"
+    intent = {"purpose": "load_bearing", "kept": ["wall_loops"]}
+    out, entries = fab_slice.apply_intent(base_process, intent, rules)
+    assert out["wall_loops"] == "4" and applied(entries)["wall_loops"]["reason"]
+
+
 # --- untrusted key names are cleaned (review round 1, M3) ------------------------------------
 
 def test_dropped_and_kept_names_are_cleaned_and_capped(profiles, tmp_path):
