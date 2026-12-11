@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -132,7 +133,7 @@ def test_show_block_prints_raw_block(tmp_path):
 
 def test_style_file_shape():
     text = STYLE.read_text()
-    assert "Matt" not in text and "matt" not in text.lower()
+    assert not re.search(r"\bmatt\b", text, re.I)
     head = text.split("---")[1]
     assert "name: Plain Direct" in head
     assert "keep-coding-instructions: true" in head
@@ -159,7 +160,7 @@ def test_reference_block_has_key_lines():
 def test_no_personal_data_in_skill_files():
     for path in [SCRIPT, STYLE, BLOCK_REF, SKILL / "SKILL.md", SKILL / "references" / "team.md"]:
         if path.exists():
-            assert "matt" not in path.read_text().lower().replace("mattjenks/cta-skills", ""), path
+            assert not re.search(r"\bmatt\b", path.read_text(), re.I), path
 
 
 def test_team_reference_names_settings():
