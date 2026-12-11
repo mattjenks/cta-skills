@@ -21,7 +21,7 @@ EVALS = {
     ],
     "monitor": ["store-filter-table", "refresh-request-delegates"],
     "refresh": ["blocked-page-keeps-status", "no-browser-says-none", "destination-filled-once",
-                "collector-never-requests-access"],
+                "collector-never-requests-access", "slow-page-is-not-blocked"],
     "receive": ["damaged-delivery", "unknown-number-asks"],
     "ship": ["refuses-label-purchase", "outbound-recorded", "outbound-with-destination"],
     "return": ["return-against-order", "no-payment-entry"],

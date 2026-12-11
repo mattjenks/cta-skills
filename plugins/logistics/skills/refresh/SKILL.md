@@ -33,9 +33,13 @@ ToolSearch if deferred, and `tabs_context` is the probe), then Claude in Chrome 
 `tabs_context_mcp`). With neither, `browser` is `none`: write nothing, go to section 5 and say so in one line.
 
 The built-in browser may ask for site access. As a collector never pass `attestation` and never call
-`request_access`: a refusal on the first page means try Chrome, on a later page it marks that row `--blocked`. If Chrome is also
-missing or refuses, `browser` is `none`. From
-chat, `request_access` is allowed because the owner is present.
+`request_access`: a refusal on the first page means try Chrome. If Chrome is also missing or refuses, `browser`
+is `none`. From chat, `request_access` is allowed because the owner is present.
+
+**A row blocked in the built-in browser gets one try in Chrome** before it is marked `--blocked`. Carriers refuse
+the built-in browser more often than the owner's own Chrome (FedEx answers it with a false "can't find that
+tracking number"). No Chrome, or Chrome blocks too: the row is `--blocked`. `--browser` stays the browser that
+opened the first page.
 
 ## 2. Read the board
 
@@ -44,9 +48,11 @@ for `--since` is the `now` value of that reply, never a time you guess. Rows wit
 
 ## 3. Refresh each row
 
-Navigate the one tab to the row's `url` only. Read it with `read_page`; when that shows no tracking panel, take a
-screenshot (`computer`, action `"screenshot"`) and read the image. In Chrome use `get_page_text` or `read_page`.
-`references/carriers.md` has each carrier's page.
+Navigate the one tab to the row's `url` only. Carrier pages load in stages, so **wait before you read**: `computer`
+with action `"wait"` and `duration` 3, then read with `read_page` (or `get_page_text`). No tracking panel yet: wait
+3 seconds and read again, up to five reads. Still none: take a screenshot (`computer`, action `"screenshot"`) and
+read the image. Only then is the page blocked. A security or loading screen (UPS shows "Powered and protected by")
+is not a block on the first read; it is a page still loading. `references/carriers.md` has each carrier's page.
 
 - Write `event add '<number>' --status ... --location '<City, ST>' --at ... --eta ... --source 'carrier_page'`
   only when the page shows a status, location or ETA different from the row. `--location` is the city and
@@ -55,8 +61,10 @@ screenshot (`computer`, action `"screenshot"`) and read the image. In Chrome use
 - When the page shows a destination city and state and the row's `destination_city` and `destination_state` are
   both null, run `shipment update '<number>' --destination-city '<city>' --destination-state '<ST>'`. Never
   overwrite a stored one, and never a street address.
-- A page that blocks, asks for a login or a check, or fails keeps the last status. Remember its number for
-  `--blocked`, say "kept the last status from N days ago" using `age_hours`, and move on.
+- A page that blocks, asks for a login or a check, or fails after the waits keeps the last status. Try it once in
+  Chrome (section 1). Still blocked: remember its number for `--blocked`, say "kept the last status from N days
+  ago" using `age_hours`, and move on.
+- A "not found" answer for a number that already has carrier events is a block, never a status. Do not write it.
 
 ## 4. Close the tabs
 

@@ -439,11 +439,46 @@ def test_refresh_none_with_no_rows_still_says_so(tmp_path, capsys):
     assert "no browser, 0 of 0 rows kept their last status" in problems_of(md)
 
 
-def test_refresh_half_blocked_is_quiet_more_than_half_is_not(tmp_path, capsys):
-    _, _, md = render(tmp_path, capsys, refresh_doc=refresh_doc("builtin", ("blocked",) * 5 + ("refreshed",) * 5))
-    assert "Carrier refresh" not in md
-    _, _, md = render(tmp_path, capsys, refresh_doc=refresh_doc("builtin", ("blocked",) * 6 + ("refreshed",) * 4))
-    assert "Carrier refresh: 6 of 10 rows blocked, kept their last status" in problems_of(md)
+def test_refresh_any_blocked_row_is_a_problem_naming_it(tmp_path, capsys):
+    # One carrier that always blocks (1 of 2 rows) must not go quiet, as FedEx did for days.
+    _, html, _ = render(tmp_path, capsys, refresh_doc=refresh_doc("builtin", ("refreshed", "blocked")))
+    assert "Carrier refresh: 1 of 2 rows blocked, kept their last status (UPS N1)" in html
+
+
+def test_refresh_problem_lists_at_most_five_rows(tmp_path, capsys):
+    _, _, md = render(tmp_path, capsys, refresh_doc=refresh_doc("builtin", ("blocked",) * 7))
+    line = next(x for x in problems_of(md).splitlines() if "Carrier refresh" in x)
+    assert "7 of 7 rows blocked" in line and "N4" in line and "N5" not in line and "and 2 more" in line
+
+
+def test_blocked_row_says_not_refreshed(tmp_path, capsys):
+    stale = row(uid="u1", flags=["late", "stale"], age_hours=96, eta="2026-12-07")
+    fresh = row(uid="u0", tracking_number="9400100000000000000000", url=None)
+    _, html, md = render(tmp_path, capsys, board_doc=board(en_route=[fresh, stale]),
+                         refresh_doc=refresh_doc("builtin", ("refreshed", "blocked")))
+    assert "2026-12-07 (late, stale 4d, not refreshed)" in html and html.count("not refreshed") == 1
+    assert md.count("not refreshed") == 1
+
+
+def test_no_browser_marks_every_linked_row(tmp_path, capsys):
+    _, html, _ = render(tmp_path, capsys, refresh_doc=refresh_doc("none", ()))
+    assert "2026-12-03 (not refreshed)" in html
+
+
+def test_refreshed_row_is_not_marked(tmp_path, capsys):
+    _, _, md = render(tmp_path, capsys, refresh_doc=refresh_doc("builtin", ("refreshed", "refreshed")))
+    assert "not refreshed" not in md
+
+
+def test_never_read_row_says_not_yet_read(tmp_path, capsys):
+    unread = row(status="unknown", location=None, eta=None, last_event_at=None, age_hours=None)
+    _, html, md = render(tmp_path, capsys, board_doc=board(en_route=[unread]))
+    assert "not yet read" in html and "not yet read" in md
+
+
+def test_read_row_with_no_location_stays_blank(tmp_path, capsys):
+    _, _, md = render(tmp_path, capsys, board_doc=board(en_route=[row(location=None)]))
+    assert "not yet read" not in md
 
 
 def test_refresh_all_good_adds_nothing(tmp_path, capsys):
