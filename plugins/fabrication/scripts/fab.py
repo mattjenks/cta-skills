@@ -1713,6 +1713,7 @@ def cmd_slice_run(conn, a) -> dict:
     source = _slice_input(a, data)
     rules = fab_slice.load_rules()
     project = fab_slice.read_project(source) if source.suffix.lower() == ".3mf" else None
+    had_ranges = fab_slice.has_ranges(source)
     run = _plan_slice(a, data, design, project, rules, source)
     plan, name, preset = run["plan"], run["name"], run["preset"]
     model = rules["printers"][name]["model"]
@@ -1768,6 +1769,9 @@ def cmd_slice_run(conn, a) -> dict:
         output = _relative(target)
         warnings = list(result.get("warnings") or []) + [
             p["warning"] for p in plates if p.get("warning")]
+        replaced = bool(data.get("ranges")) and had_ranges
+        if replaced:
+            warnings.append("the input's existing height ranges were replaced by the new ranges")
         layers = [p["layers"] for p in plates if isinstance(p.get("layers"), int)]
         cur = conn.execute(
             "INSERT INTO slice (design_id, label, source_path, source_sha256, printer, model, "
@@ -1788,6 +1792,8 @@ def cmd_slice_run(conn, a) -> dict:
                "checks": checked["checks"], "verdict": checked["verdict"],
                "applied": run["applied"], "kept": plan["kept"], "dropped": run["dropped"],
                "substituted": plan["substituted"], "warnings": warnings, "source": "slicer"}
+        if data.get("ranges"):
+            out["ranges_replaced"] = replaced
         if run["as_is"] and data.get("overrides"):
             out["ignored_overrides"] = list(data["overrides"])
         if isinstance(data.get("ams"), dict):
@@ -1818,7 +1824,7 @@ def cmd_slice_ranges(conn, a) -> dict:
         except ValueError:
             pass
     return {"ranges": fab_slice.propose_ranges(path, layer, base), "layer": layer, "base": base,
-            "source": "rules"}
+            "existing": fab_slice.has_ranges(path), "source": "rules"}
 
 
 def cmd_slice_list(conn, a) -> dict:

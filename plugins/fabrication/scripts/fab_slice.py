@@ -1382,6 +1382,17 @@ def propose_ranges(model_path: Path, layer: float, base: float,
              "reason": reason} for lo, hi in _merge(bands, MIN_BAND_MM) if hi > lo]
 
 
+def has_ranges(path: Path) -> bool:
+    """True when a 3MF already carries height ranges (`layer_config_ranges.xml`)."""
+    if Path(path).suffix.lower() != ".3mf":
+        return False
+    try:
+        with zipfile.ZipFile(path) as zf:
+            return _RANGES_ENTRY in _check_archive(zf)
+    except (OSError, zipfile.BadZipFile) as e:
+        raise SliceError(f"{clean_text(Path(path).name, 80)} is not a readable 3MF") from e
+
+
 def _is_number(value: object) -> bool:
     return (not isinstance(value, bool) and isinstance(value, (int, float))
             and math.isfinite(value))

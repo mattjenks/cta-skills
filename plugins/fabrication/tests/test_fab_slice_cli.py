@@ -435,6 +435,41 @@ def test_ranges_writes_nothing(env, capsys, monkeypatch):
     assert rows() == [] and scratch() == []
 
 
+OLD_RANGES = ('<objects><object id="1"><range min_z="0" max_z="1">'
+              '<option opt_key="layer_height">0.08</option></range></object></objects>')
+NEW_RANGE = {"min_z": 0, "max_z": 2, "layer_height": 0.12}
+
+
+def test_run_says_when_existing_ranges_were_replaced(env, capsys, monkeypatch, stub):
+    project_file(env, ranges=OLD_RANGES)
+    code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None, stdin={
+        "input": "models/card.3mf", "ranges": [NEW_RANGE]})
+    assert code == 0, err
+    data = json.loads(out)
+    assert data["ranges_replaced"] is True
+    assert any("replaced" in w and "range" in w for w in data["warnings"])
+    project_file(env, name="plain.3mf")
+    data = json.loads(go(capsys, monkeypatch, "--stdin-json", input=None, stdin={
+        "input": "models/plain.3mf", "ranges": [NEW_RANGE]})[1])
+    assert data["ranges_replaced"] is False
+    assert not any("replaced" in w for w in data["warnings"])
+
+
+def test_ranges_reports_existing_ranges(env, capsys, monkeypatch):
+    mesh = (b'<model><resources><object id="1"><mesh><vertices>'
+            b'<vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/>'
+            b'<vertex x="0" y="10" z="2"/></vertices><triangles>'
+            b'<triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources></model>')
+    project_file(env, ranges=OLD_RANGES, model=mesh)
+    project_file(env, name="plain.3mf", model=mesh)
+    write_part(env / "models" / "part.stl")
+    for name, want in (("card.3mf", True), ("plain.3mf", False), ("part.stl", False)):
+        code, out, err = cli(capsys, monkeypatch, "slice", "ranges", "--input",
+                             f"models/{name}", "--layer", "0.12")
+        assert code == 0, err
+        assert json.loads(out)["existing"] is want
+
+
 def test_ranges_input_outside_workspace(env, capsys, monkeypatch):
     code, out, err = cli(capsys, monkeypatch, "slice", "ranges", "--input", "/etc/hosts")
     assert code == 2 and "outside the workspace" in err
