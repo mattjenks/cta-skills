@@ -227,7 +227,7 @@ def _parse_xml(name: str, data: bytes) -> ET.Element:
         root = ET.fromstring(data)
     except ET.ParseError as e:
         raise SliceError(f"{name} is not valid XML") from e
-    for elem in root.iter():  # Bambu's readers ignore XML namespaces, so Jax does too
+    for elem in root.iter():  # Bambu's readers ignore XML namespaces, so these reads do too
         if isinstance(elem.tag, str):
             elem.tag = elem.tag.rsplit("}", 1)[-1]
     return root
