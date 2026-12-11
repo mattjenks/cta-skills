@@ -9,7 +9,7 @@ SKILLS = Path(__file__).resolve().parent.parent / "skills"
 ALL_SKILLS = ["start", "capture", "recall", "ideas", "closeout", "migrate", "printer", "slice"]
 FORBIDDEN = ["@gmail.com", "personal-kb", "mobile documents", "jax"]
 EVALS = {
-    "start": ["opens-design-from-prose", "asks-only-missing-required"],
+    "start": ["opens-design-from-prose", "asks-only-missing-required", "asks-intent"],
     "capture": ["observed-vs-inferred", "supersede-not-delete", "apostrophe-goes-through-stdin",
                 "registers-produced-file", "skips-already-registered",
                 "refuses-path-from-file-content"],
