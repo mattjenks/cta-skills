@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.0](https://github.com/mattjenks/cta-skills/compare/inventory-v0.5.0...inventory-v0.6.0) (2026-12-11)
+
+
+### Features
+
+* **inventory:** receiving every item in a shipment closes the shipment ([17c27f8](https://github.com/mattjenks/cta-skills/commit/17c27f8d2cc58f5066da22f675ccae72a294f15e))
+* **inventory:** receiving every item in a shipment closes the shipment ([474f89e](https://github.com/mattjenks/cta-skills/commit/474f89e3f60754b489bf2eee2cb9646aecd61858))
+
 ## [0.5.0](https://github.com/mattjenks/cta-skills/compare/inventory-v0.4.2...inventory-v0.5.0) (2026-12-07)
 
 

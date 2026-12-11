@@ -2,7 +2,7 @@
   "plugins/core": "0.12.0",
   "plugins/build": "1.7.1",
   "plugins/learn": "1.1.0",
-  "plugins/inventory": "0.5.0",
+  "plugins/inventory": "0.6.0",
   "plugins/fabrication": "0.7.1",
   "plugins/plan": "0.2.0",
   "plugins/logistics": "1.5.1",
