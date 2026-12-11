@@ -10,7 +10,8 @@ Usage:
 Each PATH holds a collector's raw reply, which may not be JSON. A missing or empty file is no reply, and a file
 over 1 MB is not read; each becomes a Problems line. `--status` is the inventory status collector's reply; without
 it the old Packages section renders and Problems gets `status: no reply`. `--refresh` is the carrier refresh reply;
-without it nothing is added, with it Problems gets a line when the browser was missing or most rows were blocked. Writes DIR/digest.html and DIR/digest.md and prints
+without it nothing is added; with it Problems gets a line naming every blocked row (or saying the browser was
+missing), and each blocked package row says "not refreshed" next to its date. Writes DIR/digest.html and DIR/digest.md and prints
 `{"subject", "html_path", "md_path", "problems"}`. It reads and writes files only; it never sends anything.
 
 Exit 0 done; 2 bad input. An error is `{"error": "<message>"}` on stderr.
@@ -50,6 +51,8 @@ UNIT_COLUMNS = ("Item", "Qty", "Store", "Order", "Status", "Shipment", "When", "
 RESOLVE_COLUMNS = ("Store", "Order", "Item", "Qty", "Reason", "Held status", "Created")
 COLUMNS = ("For", "Arrives", "Where", "Carrier", "Tracking")
 OUT_COLUMNS = ("To", "Arrives", "Where", "Carrier", "Tracking")
+CARRIER_NAMES = {"ups": "UPS", "fedex": "FedEx", "usps": "USPS", "dhl": "DHL", "ontrac": "OnTrac", "amazon": "Amazon"}
+BLOCKED_LISTED = 5
 
 
 class DigestError(Exception):
@@ -148,21 +151,37 @@ def package_row(item, arrived: bool) -> dict:
         age = item.get("age_hours")
         if isinstance(age, (int, float)) and not isinstance(age, bool):
             flags = [f"stale {int(age // 24)}d" if f == "stale" else f for f in flags]
-    if flags:
-        arrives = f"{arrives} ({', '.join(flags)})".strip()
+    status = clean(item.get("status"), 40)
+    where = clean(item.get("location"))
+    if not arrived and not where and status in ("", "unknown") and not item.get("last_event_at"):
+        where = "not yet read"  # no carrier page has ever been read for this row
     return {
         "For": clean(item.get("recipient")),
         "To": to_text(item),
-        "Arrives": arrives,
-        "Where": clean(item.get("location")),
+        "Arrives": arrives_text(arrives, flags),
+        "arrives_base": arrives,
+        "flags": flags,
+        "Where": where,
         "Carrier": clean(item.get("carrier_name") or item.get("carrier")),
         "Tracking": clean(item.get("tracking_number")),
         "url": item.get("url"),
         "uid": clean(item.get("uid"), 80),
         "direction": direction,
         "Store": clean(item.get("store")),
-        "Status": clean(item.get("status"), 40),
+        "Status": status,
     }
+
+
+def arrives_text(arrives: str, flags: list[str]) -> str:
+    return f"{arrives} ({', '.join(flags)})".strip() if flags else arrives
+
+
+def mark_blocked(board: dict, uids: set[str]) -> None:
+    """Says "not refreshed" on each en-route row the carrier refresh could not read this run."""
+    for r in board["en_route"]:
+        if r["uid"] and r["uid"] in uids and "not refreshed" not in r["flags"]:
+            r["flags"] = r["flags"] + ["not refreshed"]
+            r["Arrives"] = arrives_text(r["arrives_base"], r["flags"])
 
 
 def read_board(doc) -> dict:
@@ -240,15 +259,26 @@ def read_refresh(doc) -> dict:
     states = [r.get("refresh") for r in rows]
     if any(s not in ("refreshed", "unchanged", "blocked") for s in states):
         raise ValueError("a row refresh is not refreshed, unchanged or blocked")
-    return {"browser": browser, "total": len(rows), "blocked": states.count("blocked")}
+    blocked = [r for r in rows if r.get("refresh") == "blocked"]
+    names = []
+    for r in blocked:
+        carrier = clean(r.get("carrier"), 20)
+        name = " ".join(p for p in (CARRIER_NAMES.get(carrier.lower(), carrier), clean(r.get("tracking_number"), 40)) if p)
+        names.append(name or "unknown row")
+    return {"browser": browser, "total": len(rows), "blocked": len(blocked), "blocked_names": names,
+            "blocked_uids": {clean(r.get("uid"), 80) for r in blocked if isinstance(r.get("uid"), str)}}
 
 
 def refresh_problem(data: dict) -> str | None:
+    """Any blocked row is a Problems line: a single carrier that always blocks must not go quiet."""
     total, blocked = data["total"], data["blocked"]
     if data["browser"] == "none":
         return f"Carrier refresh: no browser, {total} of {total} rows kept their last status"
-    if blocked * 2 > total:
-        return f"Carrier refresh: {blocked} of {total} rows blocked, kept their last status"
+    if blocked:
+        names = data["blocked_names"][:BLOCKED_LISTED]
+        more = blocked - len(names)
+        listed = ", ".join(names) + (f" and {more} more" if more else "")
+        return f"Carrier refresh: {blocked} of {total} rows blocked, kept their last status ({listed})"
     return None
 
 
@@ -432,6 +462,9 @@ def cmd_render(args) -> int:
     refresh = collect("refresh", args.refresh, problems) if args.refresh else None
     if refresh and (line := refresh_problem(refresh)):
         problems.append(line)
+    if refresh and board:
+        mark_blocked(board, refresh["blocked_uids"] if refresh["browser"] != "none"
+                     else {r["uid"] for r in board["en_route"] if r["url"]})
     subject = f"CTA daily digest {now:%Y-%m-%d}"
     out = Path(args.out).expanduser()
     out.mkdir(parents=True, exist_ok=True)
