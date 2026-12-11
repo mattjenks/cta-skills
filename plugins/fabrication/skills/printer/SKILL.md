@@ -87,5 +87,7 @@ Keychain item.
 
 ## 4. Finish
 
+To slice a model for a printer, hand over to `fabrication:slice`; it reads AMS data from here.
+
 End a read with what was not reported (`null` or `open`), and a one-line `source`. After setup, say
 the printer is pinned and that reads need the owner to allow a Keychain dialog.

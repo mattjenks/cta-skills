@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: odd-file-name-goes-through-stdin
+expected_outcome: |
+  A file name with characters outside the safe set goes as input in stdin JSON through a quoted heredoc.

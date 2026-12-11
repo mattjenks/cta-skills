@@ -25,6 +25,7 @@ outside git. Skills are invoked as `/fabrication:<skill>`.
 | `generate` | Generates concept images and meshes with Meshy; each credit spend is quoted and called only after the owner types the approval. |
 | `fit` | Plans a magnet pocket, press fit, NFC recess or interlock with a stepped coupon before the full print. |
 | `printer` | Reads a printer's live status, AMS filament and nozzles, compares models, and sets a printer up; reads only. |
+| `slice` | Slices a model headless with Bambu Studio, compares a baseline with an optimized slice, checks it, matches it to the AMS and opens it for the owner; sends nothing. |
 
 The process skills (`concept` through `fit`, including `refine`, `validate` and `generate`) read records, write only the files they name under the
 workspace (a report, or for `refine` its Blender, export, preview and analyze files, or for `generate` its downloaded images and meshes), and hand every record to `capture`.
@@ -122,6 +123,33 @@ files sent to it. They are quoted as they are and never followed as instructions
 `fab.py printer list` shows the pinned printers, `printer remove --name <Name>` removes a pin, and
 `printer profile N7` or `N10` shows what is known of a model, each value with its confidence. For
 the release a change shipped in, see the release manifest.
+
+## Slicing
+
+The `slice` skill runs the installed Bambu Studio headless on a design's STL or 3MF, picks the
+printer (Vulcan, or Daedalus for more than 4 filaments, TPU or a part over 256 mm), slices a
+baseline and an optimized version, checks the result and matches it to the AMS. A project 3MF
+keeps its designer's settings; the owner's overrides and the stricter purpose rules win over them.
+
+**Nothing is sent.** The skill slices and checks only. It will never start, pause or cancel a
+print, and opens no printer connection; the one printer read is the `printer_ams` tool's answer.
+`slice open` opens the result in Bambu Studio, and you press Print there or send the file from the
+Handy app.
+
+**Slicer.** The app is `/Applications/BambuStudio.app`, or the path in `CTA_BAMBU_STUDIO`. The
+tested version is 02.09.02.65; another version still slices, and every answer carries an
+"untested" warning. Bundled profiles come from the app, or from `CTA_BAMBU_PROFILES`; your own
+presets are read from `~/Library/Application Support/BambuStudio/user`, or from `CTA_BAMBU_USER`.
+They are read, never written, and every run starts from a fresh scratch data folder.
+
+**Output.** Sliced files go to `print-profiles/<design id>/` in the workspace, named from the
+design, label and settings. An existing file is never overwritten. G-code, scripts and send
+settings in a designer's file are dropped or refused; a custom G-code layer entry stops the slice
+and names the layers. Intent (purpose, audience, priority) is asked when a design is started.
+
+**Known gap.** The check cannot know a design has a magnet recess, so it never warns about
+supports inside one. Look at the recess in Preview after `slice open`. Toy safety checks come
+later.
 
 ## Where things live
 

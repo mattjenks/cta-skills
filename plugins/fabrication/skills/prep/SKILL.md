@@ -73,6 +73,8 @@ doubtful item as an issue, with what was observed and what was inferred kept sep
 
 ## 6. Finish
 
+When the checklist is done, offer `fabrication:slice` to slice the model.
+
 When a design is open, check `design show`. If it lacks a required view (`front`, `back`, `right`; `left` is
 optional), end with: "Final photos are still missing: <views>." Offer `fabrication:recall` to read a stored
 row back.
