@@ -17,8 +17,8 @@ from test_fab_slice_run import STUB, TESTED, write_part
 
 DID = "2026-12-07-test-dragon"
 
-# The shared stub, plus: copy the flat files it was given, add extra project keys, add a model
-# settings entry to the export and log every input it slices.
+# The shared stub (which writes the plate gcode_file metadata and the flag defaults a real export
+# carries), plus: copy the flat files it was given, add extra project keys and log every input.
 STUB_CLI = (
     STUB
     .replace(
@@ -34,12 +34,7 @@ STUB_CLI = (
         'mode = os.environ.get("STUB_MODE", "ok")')
     .replace('"print_settings_id": "0.16mm Optimal @BBL P2S",',
              '"print_settings_id": "0.16mm Optimal @BBL P2S", '
-             '**json.loads(os.environ.get("STUB_EXTRA", "{}")),')
-    .replace('    zf.writestr("Metadata/plate_1.gcode", "G1 X1\\n")',
-             '    zf.writestr("Metadata/plate_1.gcode", "G1 X1\\n")\n'
-             '    if os.environ.get("STUB_MODEL_SETTINGS"):\n'
-             '        zf.writestr("Metadata/model_settings.config", '
-             'os.environ["STUB_MODEL_SETTINGS"])'))
+             '**json.loads(os.environ.get("STUB_EXTRA", "{}")),'))
 
 
 for _needle in ("STUB_COPY_DIR", "STUB_LOG", "STUB_EXTRA", "STUB_MODEL_SETTINGS"):

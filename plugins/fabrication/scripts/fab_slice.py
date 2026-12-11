@@ -983,6 +983,16 @@ def _load_output(path: object) -> tuple[dict | None, list[dict], list[str]]:
     return settings, custom, problems
 
 
+_FLAG_VALUE = re.compile(r"[A-Za-z0-9_.-]{0,32}")
+
+
+def _flag_ok(value: object) -> bool:
+    """A flag or enum is a short plain scalar, or a list of them: never G-code text."""
+    if isinstance(value, list):
+        return all(isinstance(v, str) and _FLAG_VALUE.fullmatch(v) is not None for v in value)
+    return isinstance(value, str) and _FLAG_VALUE.fullmatch(value) is not None
+
+
 def _gcode_problems(settings: dict, custom: list[dict], reference: object) -> list[str]:
     if not isinstance(reference, dict):
         return ["no reference settings to compare the G-code against"]
@@ -992,6 +1002,11 @@ def _gcode_problems(settings: dict, custom: list[dict], reference: object) -> li
     bad: list[str] = []
     for key, value in settings.items():
         if not isinstance(key, str) or "gcode" not in key.lower():
+            continue
+        if not key.lower().endswith("gcode"):
+            # gcode_flavor, gcode_add_line_number, ...: a flag or enum, not a text body
+            if not _flag_ok(value):
+                bad.append(f"{clean_text(key, 80)} is not a plain flag value")
             continue
         if key in machine:
             ok = _unwrap(value) == _unwrap(machine[key])

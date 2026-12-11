@@ -488,3 +488,34 @@ def test_gcode_safety_fails_on_a_foreign_gcode_file(tmp_path, value):
 def test_gcode_safety_fails_on_gcode_file_outside_a_plate_value_rule(tmp_path):
     other = '<config><object id="1"><metadata key="gcode_file_x" value="Metadata/plate_1.gcode"/></object></config>'
     assert verdict(run(tmp_path, model_settings=other), "gcode_safety") == "fail"
+
+
+@pytest.mark.parametrize("key", ["gcode_add_line_number", "gcode_flavor", "gcode_comments"])
+def test_gcode_safety_fails_on_a_flag_key_holding_gcode(tmp_path, key):
+    for value in ("G28\nG1 Z0", ["G28\nG1 Z0"], "x" * 33, "a b", {"a": "b"}):
+        answer = run(tmp_path, name="f.3mf", settings=settings(**{key: value}))
+        assert verdict(answer, "gcode_safety") == "fail", value
+        assert key in answer["checks"]["gcode_safety"]["detail"]
+
+
+def test_gcode_safety_flag_keys_accept_short_scalars_and_lists(tmp_path):
+    answer = run(tmp_path, settings=settings(gcode_flavor=["marlin2"], gcode_comments="0",
+                                             gcode_label_objects=""))
+    assert verdict(answer, "gcode_safety") == "pass"
+
+
+@pytest.mark.parametrize("key", ["Template_Custom_GCode", "time_lapse_gcode"])
+def test_gcode_safety_text_keys_stay_exact(tmp_path, key):
+    assert verdict(run(tmp_path, settings=settings(**{key: "G28"})), "gcode_safety") == "fail"
+    assert verdict(run(tmp_path, name="e.3mf", settings=settings(**{key: ""})),
+                   "gcode_safety") == "pass"
+
+
+def test_gcode_safety_passes_on_a_real_shaped_export(tmp_path):
+    answer = run(tmp_path, settings=settings(**FLAG_DEFAULTS),
+                 model_settings=PLATE_GCODE % "Metadata/plate_1.gcode")
+    assert verdict(answer, "gcode_safety") == "pass", answer["checks"]["gcode_safety"]
+    empty = run(tmp_path, name="e.3mf", model_settings=PLATE_GCODE % "")
+    assert verdict(empty, "gcode_safety") == "pass"
+
+

@@ -67,11 +67,17 @@ slice_info = ('<?xml version="1.0" encoding="UTF-8"?><config><plate>'
               'layer_ranges="0 0,3 3"/></layer_filament_lists></plate></config>')
 project = {"printer_settings_id": "Bambu Lab P2S 0.4 nozzle" + os.environ.get("STUB_SUFFIX", ""),
            "print_settings_id": "0.16mm Optimal @BBL P2S",
-           "filament_type": ["PLA", "PETG"], "filament_colour": ["#000000", "red"]}
+           "filament_type": ["PLA", "PETG"], "filament_colour": ["#000000", "red"],
+           "gcode_add_line_number": "0", "gcode_comments": "0", "gcode_label_objects": "1",
+           "gcode_flavor": "marlin"}
+plate_meta = ('<config><plate><metadata key="plater_id" value="1"/>'
+              '<metadata key="gcode_file" value="Metadata/plate_1.gcode"/></plate></config>')
 with zipfile.ZipFile(os.path.join(outdir, bare), "w") as zf:
     zf.writestr("Metadata/slice_info.config", slice_info)
     zf.writestr("Metadata/project_settings.config", json.dumps(project))
     zf.writestr("Metadata/plate_1.gcode", "G1 X1\\n")
+    zf.writestr("Metadata/model_settings.config",
+                os.environ.get("STUB_MODEL_SETTINGS", plate_meta))
 '''
 
 
