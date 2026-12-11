@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "core",
-      "version": "0.11.0",
+      "version": "0.12.0",
       "displayName": "CTA Core",
       "source": "./plugins/core",
       "description": "Chief Technology Assistant: a prescriptive, Claude Code-specific system of skills and hooks for the plan, build, deploy, monitor, learn loop.",
@@ -97,7 +97,7 @@
     },
     {
       "name": "fabrication",
-      "version": "0.7.0",
+      "version": "0.7.1",
       "displayName": "CTA Fabrication",
       "source": "./plugins/fabrication",
       "description": "Chief Technology Assistant fabrication: a local database for 3D-printing designs, prints, assets and lessons, kept outside git.",

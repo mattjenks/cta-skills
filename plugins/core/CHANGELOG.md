@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.12.0](https://github.com/mattjenks/cta-skills/compare/core-v0.11.0...core-v0.12.0) (2026-12-11)
+
+
+### Features
+
+* **core:** add personalize skill and Plain Direct output style ([1ed1655](https://github.com/mattjenks/cta-skills/commit/1ed1655b3ee7fa5669ef71d9bd4817f2850b6fcd))
+* **core:** add personalize skill and Plain Direct output style ([49ed22a](https://github.com/mattjenks/cta-skills/commit/49ed22ac622c353f57971b9d894ed39aaf5b8254))
+
+
+### Bug Fixes
+
+* **core:** honor CLAUDE_CONFIG_DIR in personalize apply ([7cc0945](https://github.com/mattjenks/cta-skills/commit/7cc0945b763d203601ba192c187ae22fc35c6344))
+* **core:** remove the unused show-block subcommand ([8aeb0c4](https://github.com/mattjenks/cta-skills/commit/8aeb0c4ca01a87eeaa763a782128ac63af6cbd64))
+
 ## [0.11.0](https://github.com/mattjenks/cta-skills/compare/core-v0.10.0...core-v0.11.0) (2026-12-10)
 
 
