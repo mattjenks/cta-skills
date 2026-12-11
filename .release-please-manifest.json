@@ -3,8 +3,8 @@
   "plugins/build": "1.7.1",
   "plugins/learn": "1.1.0",
   "plugins/inventory": "0.5.0",
-  "plugins/fabrication": "0.6.1",
+  "plugins/fabrication": "0.7.0",
   "plugins/plan": "0.2.0",
-  "plugins/logistics": "1.5.0",
-  "plugins/monitor": "0.7.1"
+  "plugins/logistics": "1.5.1",
+  "plugins/monitor": "0.7.2"
 }

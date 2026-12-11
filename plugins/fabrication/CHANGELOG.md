@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.7.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.6.1...fabrication-v0.7.0) (2026-12-11)
+
+
+### Features
+
+* **fabrication:** design intent and command-line slicing ([017b77b](https://github.com/mattjenks/cta-skills/commit/017b77bbe182956b2f17412078f48a5a2e49f1b5))
+* **fabrication:** design intent fields and slice table ([e9cc283](https://github.com/mattjenks/cta-skills/commit/e9cc283a0d4ddeb0a2546e48b5a980f57d6c9a14))
+* **fabrication:** fab.py slice commands ([5353870](https://github.com/mattjenks/cta-skills/commit/5353870116d30ad54a67f26fcbac2795f2989dc4))
+* **fabrication:** slice checks, AMS match and printer choice ([8f64e8e](https://github.com/mattjenks/cta-skills/commit/8f64e8ea1d2106fbdcad077ec2533c18473869c3))
+* **fabrication:** slice skill and intent at start ([1a79d8f](https://github.com/mattjenks/cta-skills/commit/1a79d8f0c64b9d884ff5b1b07533867ed7d99f4d))
+* **fabrication:** slicer presets, retarget and intent rules ([001ed54](https://github.com/mattjenks/cta-skills/commit/001ed54076a62324bbe2c7a4e52ebfaa60506d10))
+* **fabrication:** slicer runner, result parsing and height ranges ([453d781](https://github.com/mattjenks/cta-skills/commit/453d7812a1585de0fd05816b2fb1a7c6ded98cb9))
+
+
+### Bug Fixes
+
+* **fabrication:** add the start intent eval and align the grader ([d8333d6](https://github.com/mattjenks/cta-skills/commit/d8333d6d019cc2831fa81f4dd1589db0adfc394b))
+* **fabrication:** allow the plate gcode_file path Bambu Studio writes ([fb0b759](https://github.com/mattjenks/cta-skills/commit/fb0b7595b90c5f7e2705e0154d555406dec2dc75))
+* **fabrication:** apply speed rule and overrides to list-valued settings ([e1ddb84](https://github.com/mattjenks/cta-skills/commit/e1ddb845e16f2e359462896f1ca0f25c3556d950))
+* **fabrication:** check a project's bed type against the fixed list ([a472a79](https://github.com/mattjenks/cta-skills/commit/a472a79e197e519dd619305ac0f4b95cb0c27d9b))
+* **fabrication:** choose the printer with the part's size ([6324945](https://github.com/mattjenks/cta-skills/commit/632494508a5998ac999e13474339a560fa74fb26))
+* **fabrication:** clean dropped and kept setting names and values ([0ccd6bf](https://github.com/mattjenks/cta-skills/commit/0ccd6bf035dcd73ef8640d8844334ebed0995271))
+* **fabrication:** drop the assistant name from a code comment ([a906bb7](https://github.com/mattjenks/cta-skills/commit/a906bb78b204e962ee00ca0fb9682faf7aea8e0d))
+* **fabrication:** fall back to the default process when the project's is not a preset ([3ff8a2e](https://github.com/mattjenks/cta-skills/commit/3ff8a2e299d4cb5bb9857aef7386af42bea6abdf))
+* **fabrication:** keep one element when a list setting is empty ([282c11a](https://github.com/mattjenks/cta-skills/commit/282c11a22236c4e67a43de345ea3f7df50337d99))
+* **fabrication:** pass the bed to the slicer and add a brim the preset lacks ([3d0e261](https://github.com/mattjenks/cta-skills/commit/3d0e261b1bddae7a69ccd6df047e5281057bd3bd))
+* **fabrication:** read 3MF metadata ignoring namespaces and name case ([585e60f](https://github.com/mattjenks/cta-skills/commit/585e60fc4cae229cb73843b130f876b07ba1e63c))
+* **fabrication:** say when existing height ranges are replaced ([ba691ef](https://github.com/mattjenks/cta-skills/commit/ba691ef9dc6fd4b059e4aebbe2f2aab910b12bf2))
+* **fabrication:** slice CLI spec check round 1 ([1841434](https://github.com/mattjenks/cta-skills/commit/1841434c18dc1a84b41fca090085a620f5ed07c9))
+* **fabrication:** slice reference says a slicer failure exits 2 ([803aa19](https://github.com/mattjenks/cta-skills/commit/803aa190694bc332ea6c09b6b6ff0795bea42956))
+* **fabrication:** treat gcode flags and enums as values, not G-code text ([c99ce7e](https://github.com/mattjenks/cta-skills/commit/c99ce7e3da46b3a6a55a6440a35953325fea91ea))
+
 ## [0.6.1](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.6.0...fabrication-v0.6.1) (2026-12-11)
 
 
