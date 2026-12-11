@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.1](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.7.0...fabrication-v0.7.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **fabrication:** keep the designer's brim and decorative infill ([4a68f30](https://github.com/mattjenks/cta-skills/commit/4a68f30fe0e2acba2c93455bc647bae4ea911fd8))
+* **fabrication:** keep the designer's brim and decorative infill ([bfb4c6f](https://github.com/mattjenks/cta-skills/commit/bfb4c6f3b887df6e0185ea0d26ed79586fc25bd0))
+
 ## [0.7.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.6.1...fabrication-v0.7.0) (2026-12-11)
 
 
