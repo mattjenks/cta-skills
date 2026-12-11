@@ -200,7 +200,8 @@ def _zone(raw: dict) -> dict:
         "id": _int(raw.get("zone_id")),
         "humidity_index": _int(raw.get("humidity")),
         "temp_c": _float(raw.get("temp")),
-        "slots": [n for n in (_int(s) for s in _list(raw.get("zone_slots"))) if n is not None],
+        # zone_slots are 0-based tray ids; number them like the unit's slots (tray id + 1).
+        "slots": [n + 1 for n in (_int(s) for s in _list(raw.get("zone_slots"))) if n is not None],
     }
 
 
@@ -429,6 +430,11 @@ def _udp_socket():
     return sock
 
 
+# How long to listen for one printer's announcement. A P2S was missed by 6 s right after
+# discovery heard it within its default 15 s.
+LISTEN_SECONDS = 15.0
+
+
 def listen_ssdp(seconds: float, *, sock_factory=None) -> list[dict]:
     """Printers heard for `seconds`, one per serial; `hosts` lists every address it came from."""
     sock = (sock_factory or _udp_socket)()
@@ -627,7 +633,7 @@ def _merge(into: dict, delta: dict) -> dict:
 # ----- read-only session -----
 
 def _moved_host(entry: dict, name: str, ssdp) -> str:
-    heard = [r for r in ssdp(6.0) if r.get("serial") == entry["serial"]]
+    heard = [r for r in ssdp(LISTEN_SECONDS) if r.get("serial") == entry["serial"]]
     hosts = sorted({h for r in heard for h in (r.get("hosts") or [r.get("host")]) if h})
     if not hosts:
         raise PrinterError(f"no answer from {name}")

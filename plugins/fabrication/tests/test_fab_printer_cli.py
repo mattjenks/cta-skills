@@ -45,6 +45,7 @@ def net(monkeypatch):
     state = {"heard": [broadcast()], "fp": FP, "issuer": "BBL Device CA N7", "socks": []}
 
     def fake_listen(seconds, **kw):
+        state.setdefault("windows", []).append(seconds)
         return state["heard"]
 
     def fake_handshake(host, **kw):
@@ -281,3 +282,9 @@ def test_add_refuses_name_that_was_cleaned(capsys, cfg, net, monkeypatch):
         assert code == 2
         _real_ssdp(monkeypatch, BIDI_NAME)
     assert not cfg.exists()
+
+
+def test_add_listens_for_the_full_window(capsys, cfg, net):
+    code, _, _ = run(capsys, "printer", "add", "--name", "Vulcan")
+    assert code == 0
+    assert net["windows"] == [fab_printer.LISTEN_SECONDS]

@@ -156,7 +156,10 @@ def test_h3c_ams(h3c):
     assert all(s["status"] != "empty" for s in unit["slots"])
     zones = unit["zones"]
     assert len(zones) == 2
-    assert [z["slots"] for z in zones] == [[5, 7], [0, 1, 2, 3, 4, 6, 8]]
+    # zone_slots are 0-based tray ids; reported as the same 1-based numbers as unit["slots"]
+    assert [z["slots"] for z in zones] == [[6, 8], [1, 2, 3, 4, 5, 7, 9]]
+    numbers = {s["slot"] for s in unit["slots"]}
+    assert all(n in numbers for z in zones for n in z["slots"])
     assert zones[0]["id"] == 0
     assert zones[0]["humidity_index"] == 3
     assert zones[0]["temp_c"] == 24.2
