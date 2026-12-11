@@ -1730,7 +1730,12 @@ def cmd_slice_run(conn, a) -> dict:
     flat = {"machine": plan["machine"], "process": run["process"], "filaments": plan["filaments"]}
     beds = [e["value"] for e in run["applied"] if e["key"] == "curr_bed_type"]
     bed = beds[-1] if beds else flat["process"].get("curr_bed_type")
-    bed = bed if isinstance(bed, str) else None
+    if bed is not None and bed not in rules["beds"]:
+        shown = fab_slice.clean_text(bed, 40) if isinstance(bed, str) else "a non-text value"
+        run["notes"].append(f"the project's bed type {shown} is not one of the known plates; "
+                            f"the slicer's default is used")
+        flat["process"].pop("curr_bed_type", None)
+        bed = None
     kinds = [_filament_type(f) for f in flat["filaments"]]
     supports = True if data.get("figure") and not run["as_is"] else (
         False if str(flat["process"].get("enable_support")) == "0" else None)

@@ -6,6 +6,7 @@ import plistlib
 import subprocess
 import sys
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -638,3 +639,28 @@ def test_as_is_printer_reason(env, capsys, monkeypatch):
     data = json.loads(out)
     assert data["printer"] == "Daedalus"
     assert data["printer_reasons"] == ["as-is: project's own printer"]
+
+
+def test_as_is_project_bed_is_checked_against_the_fixed_list(env, capsys, monkeypatch, stub):
+    common = Path(os.environ["CTA_BAMBU_PROFILES"]) / "process" / "fdm_process_common.json"
+    base = json.loads(common.read_text())
+    common.write_text(json.dumps({**base, "curr_bed_type": "Textured PEI Plate"}))
+    settings = project_settings(
+        curr_bed_type="Cool Plate",
+        different_settings_to_system=["sparse_infill_density;curr_bed_type", "", ""])
+    project_file(env, settings=settings)
+    code, out, err = go(capsys, monkeypatch, "--as-is", label="baseline", input="models/card.3mf")
+    assert code == 0, err
+    argv = slicer_argv(stub)
+    assert argv[argv.index("--curr-bed-type") + 1] == "Cool Plate"
+    for bad in ("Glass Plate", "--evil; rm", "a\nb"):
+        settings = project_settings(
+            curr_bed_type=bad,
+            different_settings_to_system=["sparse_infill_density;curr_bed_type", "", ""])
+        project_file(env, settings=settings)
+        code, out, err = go(capsys, monkeypatch, "--as-is", label="b" + str(len(bad)),
+                            input="models/card.3mf")
+        assert code == 0, err
+        argv = slicer_argv(stub)
+        assert bad not in argv
+        assert any("curr_bed_type" in w or "bed" in w for w in json.loads(out)["warnings"])
