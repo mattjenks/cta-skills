@@ -35,11 +35,15 @@ STUB_CLI = (
     .replace('"print_settings_id": "0.16mm Optimal @BBL P2S",',
              '"print_settings_id": "0.16mm Optimal @BBL P2S", '
              '**json.loads(os.environ.get("STUB_EXTRA", "{}")),')
-    .replace('    zf.writestr("Metadata/plate_1.gcode", "G1 X1\\\\n")',
-             '    zf.writestr("Metadata/plate_1.gcode", "G1 X1\\\\n")\n'
+    .replace('    zf.writestr("Metadata/plate_1.gcode", "G1 X1\\n")',
+             '    zf.writestr("Metadata/plate_1.gcode", "G1 X1\\n")\n'
              '    if os.environ.get("STUB_MODEL_SETTINGS"):\n'
              '        zf.writestr("Metadata/model_settings.config", '
              'os.environ["STUB_MODEL_SETTINGS"])'))
+
+
+for _needle in ("STUB_COPY_DIR", "STUB_LOG", "STUB_EXTRA", "STUB_MODEL_SETTINGS"):
+    assert _needle in STUB_CLI, _needle
 
 
 @pytest.fixture
@@ -332,7 +336,7 @@ def test_run_picks_printer_when_not_given(env, capsys, monkeypatch):
 
 def test_run_ams_match_in_output(env, capsys, monkeypatch):
     ams = {"units": [{"id": 0, "slots": [
-        {"slot": 0, "status": "loaded", "material": "PLA", "color": "#FFFFFF"}]}]}
+        {"slot": 0, "status": "loaded", "material": "PLA", "color": "#000000"}]}]}
     code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None,
                         stdin={"input": "models/dragon.stl", "ams": ams})
     assert code == 0, err
@@ -370,14 +374,15 @@ def test_ranges_input_outside_workspace(env, capsys, monkeypatch):
 def test_match_ams_from_stdin(env, capsys, monkeypatch):
     go(capsys, monkeypatch)
     ams = {"units": [{"id": 0, "slots": [
-        {"slot": 0, "status": "loaded", "material": "PLA", "color": "#FFFFFF",
+        {"slot": 0, "status": "loaded", "material": "PLA", "color": "#000000",
          "confidence": "high"},
         {"slot": 1, "status": "empty"}]}]}
     code, out, err = cli(capsys, monkeypatch, "slice", "match-ams", "--design", DID,
                          "--label", "optimized", "--stdin-json", stdin={"ams": ams})
     assert code == 0, err
-    (match,) = json.loads(out)["matches"]
-    assert match["slot"] == "0-0" and match["status"] == "loaded"
+    first, second = json.loads(out)["matches"]
+    assert first["slot"] == "0-0" and first["status"] == "loaded"
+    assert second["slot"] == "0-1" and second["status"] == "load"  # PETG: never a guess
     code, out, err = cli(capsys, monkeypatch, "slice", "match-ams", "--design", DID,
                          "--label", "optimized", "--stdin-json", stdin={"ams": []})
     assert code == 2
