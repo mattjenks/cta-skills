@@ -254,10 +254,20 @@ def _has_control(text: str) -> bool:
     return any(unicodedata.category(c) in _CONTROL_CATEGORIES for c in text)
 
 
+_PLATE_GCODE_FILE = re.compile(r"Metadata/plate_[0-9]+\.gcode")
+
+
+def _plate_gcode_file(elem: ET.Element) -> bool:
+    """Bambu Studio records each sliced plate's G-code path; only that exact shape is allowed."""
+    value = elem.get("value", "")
+    return elem.get("key") == "gcode_file" and (
+        value == "" or _PLATE_GCODE_FILE.fullmatch(value) is not None)
+
+
 def _check_model_settings(root: ET.Element) -> tuple[list[dict], int]:
     for elem in root.iter("metadata"):
         key = elem.get("key", "")
-        if FORBIDDEN_KEY(key):
+        if FORBIDDEN_KEY(key) and not _plate_gcode_file(elem):
             raise SliceError(f"model_settings.config has a forbidden key: {clean_text(key)}")
         if key in ("name", "plater_name") and _has_control(elem.get("value", "")):
             raise SliceError("an object or plate name has a control character")

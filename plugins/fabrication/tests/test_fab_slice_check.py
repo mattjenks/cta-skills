@@ -458,3 +458,33 @@ def test_parse_result_carries_layer_filament_lists(tmp_path):
     parsed = fab_slice.parse_result(tmp_path, "s.3mf")
     assert fab_slice.alternation(parsed) == [
         {"layers": [[0, 0], [3, 3]], "filaments": [0, 1, 3]}]
+
+
+# --- real-shaped exports -------------------------------------------------------------------
+
+PLATE_GCODE = ('<config><object id="1"><metadata key="name" value="Cube"/></object>'
+               '<plate><metadata key="plater_id" value="1"/>'
+               '<metadata key="gcode_file" value="%s"/></plate></config>')
+FLAG_DEFAULTS = {"gcode_add_line_number": "0", "gcode_comments": "0",
+                 "gcode_label_objects": "1", "gcode_flavor": "marlin"}
+
+
+def test_gcode_safety_passes_on_a_plate_gcode_file_export(tmp_path):
+    answer = run(tmp_path, model_settings=PLATE_GCODE % "Metadata/plate_1.gcode")
+    assert verdict(answer, "gcode_safety") == "pass", answer["checks"]["gcode_safety"]
+    empty = run(tmp_path, name="e.3mf", model_settings=PLATE_GCODE % "")
+    assert verdict(empty, "gcode_safety") == "pass"
+
+
+@pytest.mark.parametrize("value", ["G28", "Metadata/plate_1.gcode\nG28", "../plate_1.gcode",
+                                   "Metadata/other/plate_1.gcode", "Metadata/plate_x.gcode",
+                                   "/etc/plate_1.gcode", "Metadata/plate_1.gcode.sh"])
+def test_gcode_safety_fails_on_a_foreign_gcode_file(tmp_path, value):
+    answer = run(tmp_path, model_settings=PLATE_GCODE % value.replace("\n", "&#10;"))
+    assert verdict(answer, "gcode_safety") == "fail"
+    assert "gcode_file" in answer["checks"]["gcode_safety"]["detail"]
+
+
+def test_gcode_safety_fails_on_gcode_file_outside_a_plate_value_rule(tmp_path):
+    other = '<config><object id="1"><metadata key="gcode_file_x" value="Metadata/plate_1.gcode"/></object></config>'
+    assert verdict(run(tmp_path, model_settings=other), "gcode_safety") == "fail"

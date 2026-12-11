@@ -179,6 +179,18 @@ def test_read_project_lists_changed_keys(tmp_path):
     assert project["settings"]["sparse_infill_density"] == "8%"
 
 
+def test_read_project_accepts_plate_gcode_file_metadata(tmp_path):
+    plate = ('<config><object id="1"><metadata key="name" value="Cube"/></object><plate>'
+             '<metadata key="gcode_file" value="%s"/></plate></config>')
+    for value in ("Metadata/plate_1.gcode", ""):
+        path = build_3mf(tmp_path / "p.3mf", project_settings(), model_settings=plate % value)
+        assert fab_slice.read_project(path)["plates"] == 1
+    for value in ("G28", "Metadata/x/plate_1.gcode", "elsewhere.gcode"):
+        path = build_3mf(tmp_path / "q.3mf", project_settings(), model_settings=plate % value)
+        with pytest.raises(fab_slice.SliceError, match="gcode_file"):
+            fab_slice.read_project(path)
+
+
 def test_read_project_printer_variants(tmp_path):
     h3c = build_3mf(tmp_path / "h.3mf", project_settings(printer_model="Bambu Lab H3C"))
     a1 = build_3mf(tmp_path / "a.3mf", project_settings(printer_model="Bambu Lab A1 mini"))
