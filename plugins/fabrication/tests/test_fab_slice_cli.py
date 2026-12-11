@@ -1,0 +1,666 @@
+import hashlib
+import io
+import json
+import os
+import plistlib
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+import pytest
+
+import fab
+import fab_db
+from test_fab_slice_presets import (MODEL_SETTINGS, build_3mf, custom_xml, layer,  # noqa: F401
+                                    profiles, project_settings)
+from test_fab_slice_run import STUB, TESTED, write_part
+
+DID = "2026-12-07-test-dragon"
+
+# The shared stub (which writes the plate gcode_file metadata and the flag defaults a real export
+# carries), plus: copy the flat files it was given, add extra project keys and log every input.
+STUB_CLI = (
+    STUB
+    .replace(
+        'mode = os.environ.get("STUB_MODE", "ok")',
+        'copy_dir = os.environ.get("STUB_COPY_DIR")\n'
+        'if copy_dir:\n'
+        '    import shutil\n'
+        '    for flag in ("--load-settings", "--load-filaments"):\n'
+        '        for p in after(flag).split(";"):\n'
+        '            shutil.copy(p, os.path.join(copy_dir, os.path.basename(p)))\n'
+        'if os.environ.get("STUB_LOG"):\n'
+        '    open(os.environ["STUB_LOG"], "a").write(argv[-1] + "\\n")\n'
+        'mode = os.environ.get("STUB_MODE", "ok")')
+    .replace('"print_settings_id": "0.16mm Optimal @BBL P2S",',
+             '"print_settings_id": "0.16mm Optimal @BBL P2S", '
+             '**json.loads(os.environ.get("STUB_EXTRA", "{}")),'))
+
+
+for _needle in ("STUB_COPY_DIR", "STUB_LOG", "STUB_EXTRA", "STUB_MODEL_SETTINGS"):
+    assert _needle in STUB_CLI, _needle
+
+
+@pytest.fixture
+def stub(tmp_path, monkeypatch):
+    app = tmp_path / "bin" / "Fake.app"
+    exe = app / "Contents" / "MacOS" / "BambuStudio"
+    exe.parent.mkdir(parents=True)
+    exe.write_text(STUB_CLI % {"python": sys.executable})
+    exe.chmod(0o755)
+    (app / "Contents" / "Info.plist").write_bytes(
+        plistlib.dumps({"CFBundleShortVersionString": TESTED}))
+    copies = tmp_path / "copies"
+    copies.mkdir()
+    monkeypatch.setenv("CTA_BAMBU_STUDIO", str(app))
+    monkeypatch.setenv("STUB_ARGV_FILE", str(tmp_path / "argv.json"))
+    monkeypatch.setenv("STUB_COPY_DIR", str(copies))
+    monkeypatch.setenv("STUB_LOG", str(tmp_path / "log.txt"))
+    return {"app": app, "argv": tmp_path / "argv.json", "copies": copies,
+            "log": tmp_path / "log.txt"}
+
+
+def cli(capsys, monkeypatch, *argv, stdin=None):
+    if stdin is not None:
+        monkeypatch.setattr(sys, "stdin", io.StringIO(
+            stdin if isinstance(stdin, str) else json.dumps(stdin)))
+    code = fab.main(list(argv))
+    cap = capsys.readouterr()
+    return code, cap.out, cap.err
+
+
+@pytest.fixture
+def env(profiles, stub, capsys):  # noqa: F811
+    ws = fab_db.workspace()
+    (ws / "models").mkdir()
+    (ws / "models" / "dragon.stl").write_bytes(b"solid x\nendsolid x\n")
+    code = fab.main(["design", "add", "--id", DID, "--title", "Test Dragon", "--kind", "toy"])
+    capsys.readouterr()
+    assert code == 0
+    return ws
+
+
+def rows():
+    conn = fab_db.connect()
+    try:
+        return [dict(r) for r in conn.execute("SELECT * FROM slice ORDER BY id")]
+    finally:
+        conn.close()
+
+
+def scratch():
+    folder = fab_db.fab_dir() / "slice-runs"
+    return sorted(folder.iterdir()) if folder.exists() else []
+
+
+def go(capsys, monkeypatch, *extra, label="optimized", input="models/dragon.stl", stdin=None):
+    argv = ["slice", "run", "--design", DID, "--label", label]
+    if input:
+        argv += ["--input", input]
+    return cli(capsys, monkeypatch, *argv, *extra, stdin=stdin)
+
+
+def project_file(ws, name="card.3mf", **kw):
+    return build_3mf(ws / "models" / name, settings=kw.pop("settings", project_settings()), **kw)
+
+
+# --- run ------------------------------------------------------------------------------------
+
+def test_run_records_row_and_names_file(env, capsys, monkeypatch):
+    code, out, err = go(capsys, monkeypatch, "--printer", "Vulcan")
+    assert code == 0, err
+    data = json.loads(out)
+    assert data["output"] == f"print-profiles/{DID}/{DID}_optimized_p2s.3mf"
+    target = env / data["output"]
+    assert zipfile.is_zipfile(target)
+    (row,) = rows()
+    assert row["status"] == "ok" and row["label"] == "optimized"
+    assert (row["printer"], row["model"]) == ("Vulcan", "N7")
+    assert row["output_path"] == data["output"]
+    assert row["output_sha256"] == hashlib.sha256(target.read_bytes()).hexdigest()
+    assert row["seconds"] == 49116 and row["slicer_version"] == TESTED
+    for key in ("result", "checks", "applied", "kept", "dropped", "substituted"):
+        assert key in data
+    assert data["checks"]["gcode_safety"]["verdict"] == "pass"
+    assert any(e["key"] == "process" for e in data["applied"])
+
+
+def test_run_never_overwrites(env, capsys, monkeypatch):
+    first = json.loads(go(capsys, monkeypatch)[1])["output"]
+    second = json.loads(go(capsys, monkeypatch)[1])["output"]
+    assert first.endswith("_optimized_p2s.3mf")
+    assert second.endswith("_optimized_p2s-2.3mf")
+    assert (env / first).exists() and (env / second).exists()
+    assert len(rows()) == 2
+
+
+def test_run_input_outside_workspace_exit_2(env, capsys, monkeypatch, tmp_path):
+    outside = tmp_path / "elsewhere.stl"
+    outside.write_bytes(b"x")
+    code, out, err = go(capsys, monkeypatch, input=str(outside))
+    assert code == 2 and "outside the workspace" in err
+    assert rows() == [] and scratch() == []
+
+
+def test_bad_token_exit_2(env, capsys, monkeypatch):
+    for bad in ("Bad Label", "a_b", "-a", "a'b", "x" * 41):
+        code, out, err = go(capsys, monkeypatch, label=bad)
+        assert code == 2, bad
+    code, out, err = go(capsys, monkeypatch, "--stdin-json", label="fine", input=None,
+                        stdin={"input": "models/dragon.stl", "tokens": ["ok", "No Good"]})
+    assert code == 2 and "token" in err
+    assert rows() == []
+
+
+def test_as_is_applies_no_rules(env, capsys, monkeypatch, stub):
+    project_file(env)
+    fab.main(["design", "update", DID, "--priority", "speed"])
+    capsys.readouterr()
+    code, out, err = go(capsys, monkeypatch, "--as-is", label="baseline", input="models/card.3mf")
+    assert code == 0, err
+    data = json.loads(out)
+    assert data["applied"] == []
+    assert data["kept"]["sparse_infill_density"] == "8%"
+    process = json.loads((stub["copies"] / "process.json").read_text())
+    assert process["name"] == "0.20mm Standard @BBL P2S"
+    assert process["sparse_infill_density"] == "8%"
+    code, out, err = go(capsys, monkeypatch, label="optimized", input="models/card.3mf")
+    assert code == 0, err
+    process = json.loads((stub["copies"] / "process.json").read_text())
+    assert process["name"] == "0.24mm Standard @BBL P2S"
+    assert json.loads(out)["applied"]
+
+
+def test_as_is_falls_back_when_the_designers_process_is_not_a_preset(env, capsys, monkeypatch,
+                                                                    stub):
+    settings = project_settings(print_settings_id="My Tuned Process")
+    project_file(env, settings=settings)
+    code, out, err = go(capsys, monkeypatch, "--as-is", label="baseline", input="models/card.3mf")
+    assert code == 0, err
+    data = json.loads(out)
+    process = json.loads((stub["copies"] / "process.json").read_text())
+    assert process["name"] == "0.20mm Standard @BBL P2S"
+    assert process["sparse_infill_density"] == "8%"  # the designer's changes still apply
+    assert any("My Tuned Process" in w and "0.20mm Standard @BBL P2S" in w
+               for w in data["warnings"])
+
+
+def test_failed_slice_writes_no_row(env, capsys, monkeypatch):
+    monkeypatch.setenv("STUB_MODE", "fail")
+    code, out, err = go(capsys, monkeypatch)
+    assert code == 2 and "slicer failed" in err
+    assert rows() == []
+    assert not list((env / "print-profiles").rglob("*.3mf"))
+    assert scratch() == []
+
+
+def test_gcode_in_output_keeps_no_file_and_no_row(env, capsys, monkeypatch):
+    monkeypatch.setenv("STUB_EXTRA", json.dumps({"machine_start_gcode": "G28 ; evil"}))
+    code, out, err = go(capsys, monkeypatch)
+    assert code == 2 and "machine_start_gcode" in err
+    assert rows() == []
+    assert not list((env / "print-profiles").rglob("*.3mf"))
+    assert scratch() == []
+
+
+def test_scratch_removed(env, capsys, monkeypatch):
+    code, out, err = go(capsys, monkeypatch)
+    assert code == 0, err
+    assert scratch() == []
+    monkeypatch.setenv("STUB_MODE", "noresult")
+    code, out, err = go(capsys, monkeypatch)
+    assert code == 2
+    assert scratch() == []
+
+
+def test_run_scratch_is_private(env, capsys, monkeypatch, stub):
+    seen = {}
+    real = subprocess.run
+
+    def spy(argv, **kw):
+        folder = fab_db.fab_dir() / "slice-runs"
+        seen["modes"] = [p.stat().st_mode & 0o777 for p in folder.iterdir()]
+        return real(argv, **kw)
+
+    monkeypatch.setattr(subprocess, "run", spy)
+    code, out, err = go(capsys, monkeypatch)
+    assert code == 0, err
+    assert seen["modes"] == [0o700]
+
+
+def test_as_is_loads_settings_for_project(env, capsys, monkeypatch, stub):
+    project_file(env)
+    code, out, err = go(capsys, monkeypatch, "--as-is", label="baseline", input="models/card.3mf")
+    assert code == 0, err
+    argv = json.loads(stub["argv"].read_text())["argv"]
+    assert "--load-settings" in argv and "--load-filaments" in argv
+    assert sorted(p.name for p in stub["copies"].iterdir()) == [
+        "filament-1.json", "machine.json", "process.json"]
+
+
+def test_override_gcode_key_dropped(env, capsys, monkeypatch, stub):
+    code, out, err = go(
+        capsys, monkeypatch, "--stdin-json", input=None,
+        stdin={"input": "models/dragon.stl",
+               "overrides": {"machine_start_gcode": "G28", "wall_loops": 5,
+                             "not_a_real_key": "1"}})
+    assert code == 0, err
+    data = json.loads(out)
+    assert "machine_start_gcode" in data["dropped"] and "not_a_real_key" in data["dropped"]
+    for flat in stub["copies"].iterdir():
+        assert "G28" not in flat.read_text()
+    process = json.loads((stub["copies"] / "process.json").read_text())
+    assert process["wall_loops"] == "5"
+    assert any(e["key"] == "wall_loops" and e["source"] == "owner" for e in data["applied"])
+
+
+def test_override_of_list_valued_key_fills_every_element(env, capsys, monkeypatch, stub):
+    code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None, stdin={
+        "input": "models/dragon.stl", "overrides": {"outer_wall_speed": 150}})
+    assert code == 0, err
+    process = json.loads((stub["copies"] / "process.json").read_text())
+    assert process["outer_wall_speed"] == ["150", "150", "150"]
+    entry = next(e for e in json.loads(out)["applied"] if e["key"] == "outer_wall_speed")
+    assert entry["source"] == "owner" and entry["value"] == "150"
+
+
+def slicer_argv(stub):
+    return json.loads(stub["argv"].read_text())["argv"]
+
+
+def test_bed_default_reaches_the_slicer_and_brim_the_process(env, capsys, monkeypatch, stub):
+    code, out, err = go(capsys, monkeypatch)
+    assert code == 0, err
+    argv = slicer_argv(stub)
+    assert argv[argv.index("--curr-bed-type") + 1] == "Textured PEI Plate"
+    process = json.loads((stub["copies"] / "process.json").read_text())
+    assert process["brim_type"] == "auto_brim" and "curr_bed_type" not in process
+
+
+def test_owner_bed_override_from_the_fixed_list(env, capsys, monkeypatch, stub):
+    code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None, stdin={
+        "input": "models/dragon.stl", "overrides": {"curr_bed_type": "Cool Plate"}})
+    assert code == 0, err
+    argv = slicer_argv(stub)
+    assert argv[argv.index("--curr-bed-type") + 1] == "Cool Plate"
+    data = json.loads(out)
+    beds = [e for e in data["applied"] if e["key"] == "curr_bed_type"]
+    assert [(e["value"], e["source"]) for e in beds] == [("Cool Plate", "owner")]
+    code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None, stdin={
+        "input": "models/dragon.stl", "overrides": {"curr_bed_type": "Glass Plate"}})
+    assert code == 0, err
+    argv = slicer_argv(stub)
+    assert argv[argv.index("--curr-bed-type") + 1] == "Textured PEI Plate"
+    assert "curr_bed_type" in json.loads(out)["dropped"]
+
+
+def test_custom_gcode_project_exit_2_no_row(env, capsys, monkeypatch, stub):
+    project_file(env, custom=custom_xml(layer(z="0.8", type="1", gcode="G28")))
+    code, out, err = go(capsys, monkeypatch, input="models/card.3mf")
+    assert code == 2 and "custom G-code" in err
+    assert rows() == [] and scratch() == []
+    assert not stub["argv"].exists()  # the slicer never ran
+
+
+def test_input_via_stdin(env, capsys, monkeypatch):
+    odd = env / "models" / "it's $x.stl"
+    odd.write_bytes(b"x")
+    code, out, err = go(capsys, monkeypatch, input="models/it's $x.stl")
+    assert code == 2 and "--stdin-json" in err
+    code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None,
+                        stdin={"input": "models/it's $x.stl"})
+    assert code == 0, err
+    assert rows()[0]["source_path"] == "models/it's $x.stl"
+
+
+def test_stdin_schema_rejects_unknown_and_oversize(env, capsys, monkeypatch):
+    bad = [
+        {"input": "models/dragon.stl", "surprise": 1},
+        {"input": "models/dragon.stl", "overrides": {f"k{i}": 1 for i in range(51)}},
+        {"input": "models/dragon.stl", "overrides": {"Bad-Key": 1}},
+        {"input": "models/dragon.stl", "overrides": {"wall_loops": [1]}},
+        {"input": "models/dragon.stl", "count": 0},
+        {"input": "models/dragon.stl", "count": 65},
+        {"input": "models/dragon.stl", "count": True},
+        {"input": "models/dragon.stl", "tokens": ["a"] * 9},
+        {"input": "models/dragon.stl", "visible_top": "yes"},
+        {"input": "models/dragon.stl", "figure": 1},
+        {"input": "models/dragon.stl", "ams": []},
+        {"input": "models/dragon.stl", "ranges": [{"min_z": 0, "max_z": 1}]},
+        {"input": "models/dragon.stl",
+         "ranges": [{"min_z": 0, "max_z": 1, "layer_height": 0.1}] * 201},
+        {"input": 5},
+        [1, 2],
+    ]
+    for payload in bad:
+        code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None, stdin=payload)
+        assert code == 2, payload
+    big = json.dumps({"input": "models/dragon.stl", "overrides": {"a": "x" * (1 << 20)}})
+    code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None, stdin=big)
+    assert code == 2 and "too large" in err
+    code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None, stdin="not json")
+    assert code == 2
+    assert rows() == [] and scratch() == []
+
+
+def test_stdin_input_and_flag_conflict(env, capsys, monkeypatch):
+    code, out, err = go(capsys, monkeypatch, "--stdin-json",
+                        stdin={"input": "models/dragon.stl"})
+    assert code == 2 and "input" in err
+
+
+def test_ranges_two_pass_for_model_only(env, capsys, monkeypatch, stub):
+    monkeypatch.setenv("STUB_MODEL_SETTINGS", MODEL_SETTINGS)
+    code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None, stdin={
+        "input": "models/dragon.stl",
+        "ranges": [{"min_z": 0, "max_z": 2, "layer_height": 0.12}]})
+    assert code == 0, err
+    sliced = stub["log"].read_text().split()
+    assert len(sliced) == 2 and sliced[0].endswith("dragon.stl")
+    assert sliced[1].endswith(".3mf") and "dragon.stl" not in sliced[1]
+    assert scratch() == []
+    assert len(rows()) == 1
+
+
+def test_ranges_on_project_slices_once(env, capsys, monkeypatch, stub):
+    project_file(env)
+    code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None, stdin={
+        "input": "models/card.3mf",
+        "ranges": [{"min_z": 0, "max_z": 2, "layer_height": 0.12}]})
+    assert code == 0, err
+    assert len(stub["log"].read_text().split()) == 1
+    with zipfile.ZipFile(env / "models" / "card.3mf") as zf:
+        assert "Metadata/layer_config_ranges.xml" not in zf.namelist()  # the source is untouched
+
+
+def test_run_picks_printer_when_not_given(env, capsys, monkeypatch):
+    code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None,
+                        stdin={"input": "models/dragon.stl", "count": 6})
+    assert code == 0, err
+    data = json.loads(out)
+    assert data["printer"] == "Daedalus" and data["model"] == "N10"
+    assert data["output"].endswith("_optimized_h3c.3mf")
+    assert data["printer_reasons"]
+
+
+def write_long_part(path, length):
+    import fab_mesh
+    fab_mesh.write_stl(path, fab_mesh.Mesh(
+        [(0.0, 0.0, 0.0), (length, 0.0, 0.0), (0.0, 20.0, 20.0)], [(0, 1, 2)]))
+
+
+def test_run_picks_daedalus_for_a_long_part(env, capsys, monkeypatch):
+    write_long_part(env / "models" / "long.stl", 300.0)
+    code, out, err = go(capsys, monkeypatch, input="models/long.stl")
+    assert code == 0, err
+    data = json.loads(out)
+    assert data["printer"] == "Daedalus"
+    assert any("256 mm" in r for r in data["printer_reasons"])
+    write_long_part(env / "models" / "short.stl", 100.0)
+    data = json.loads(go(capsys, monkeypatch, input="models/short.stl")[1])
+    assert data["printer"] == "Vulcan"
+
+
+def test_run_picks_daedalus_for_a_long_3mf_part(env, capsys, monkeypatch):
+    model = (b'<model><resources><object id="1"><mesh><vertices>'
+             b'<vertex x="0" y="0" z="0"/><vertex x="300" y="0" z="0"/>'
+             b'<vertex x="0" y="20" z="20"/></vertices><triangles>'
+             b'<triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources></model>')
+    project_file(env, model=model)
+    code, out, err = go(capsys, monkeypatch, input="models/card.3mf")
+    assert code == 0, err
+    assert json.loads(out)["printer"] == "Daedalus"
+
+
+def test_run_ams_match_in_output(env, capsys, monkeypatch):
+    ams = {"units": [{"id": 0, "slots": [
+        {"slot": 0, "status": "loaded", "material": "PLA", "color": "#000000"}]}]}
+    code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None,
+                        stdin={"input": "models/dragon.stl", "ams": ams})
+    assert code == 0, err
+    assert json.loads(out)["ams_match"][0]["slot"] == "0-0"
+
+
+def test_warnings_surface(env, capsys, monkeypatch, stub):
+    (stub["app"] / "Contents" / "Info.plist").write_bytes(
+        plistlib.dumps({"CFBundleShortVersionString": "1.0.0"}))
+    code, out, err = go(capsys, monkeypatch)
+    assert code == 0, err
+    assert any("untested" in w for w in json.loads(out)["warnings"])
+
+
+# --- ranges, list, compare, check, match-ams, open -----------------------------------------
+
+def test_ranges_writes_nothing(env, capsys, monkeypatch):
+    write_part(env / "models" / "part.stl")
+    before = sorted(p.relative_to(env).as_posix() for p in env.rglob("*"))
+    code, out, err = cli(capsys, monkeypatch, "slice", "ranges", "--input", "models/part.stl",
+                         "--layer", "0.12")
+    assert code == 0, err
+    data = json.loads(out)
+    assert data["ranges"] and data["ranges"][0]["layer_height"] == 0.12
+    after = sorted(p.relative_to(env).as_posix() for p in env.rglob("*"))
+    assert before == after
+    assert rows() == [] and scratch() == []
+
+
+OLD_RANGES = ('<objects><object id="1"><range min_z="0" max_z="1">'
+              '<option opt_key="layer_height">0.08</option></range></object></objects>')
+NEW_RANGE = {"min_z": 0, "max_z": 2, "layer_height": 0.12}
+
+
+def test_run_says_when_existing_ranges_were_replaced(env, capsys, monkeypatch, stub):
+    project_file(env, ranges=OLD_RANGES)
+    code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None, stdin={
+        "input": "models/card.3mf", "ranges": [NEW_RANGE]})
+    assert code == 0, err
+    data = json.loads(out)
+    assert data["ranges_replaced"] is True
+    assert any("replaced" in w and "range" in w for w in data["warnings"])
+    project_file(env, name="plain.3mf")
+    data = json.loads(go(capsys, monkeypatch, "--stdin-json", input=None, stdin={
+        "input": "models/plain.3mf", "ranges": [NEW_RANGE]})[1])
+    assert data["ranges_replaced"] is False
+    assert not any("replaced" in w for w in data["warnings"])
+
+
+def test_ranges_reports_existing_ranges(env, capsys, monkeypatch):
+    mesh = (b'<model><resources><object id="1"><mesh><vertices>'
+            b'<vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/>'
+            b'<vertex x="0" y="10" z="2"/></vertices><triangles>'
+            b'<triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources></model>')
+    project_file(env, ranges=OLD_RANGES, model=mesh)
+    project_file(env, name="plain.3mf", model=mesh)
+    write_part(env / "models" / "part.stl")
+    for name, want in (("card.3mf", True), ("plain.3mf", False), ("part.stl", False)):
+        code, out, err = cli(capsys, monkeypatch, "slice", "ranges", "--input",
+                             f"models/{name}", "--layer", "0.12")
+        assert code == 0, err
+        assert json.loads(out)["existing"] is want
+
+
+def test_ranges_input_outside_workspace(env, capsys, monkeypatch):
+    code, out, err = cli(capsys, monkeypatch, "slice", "ranges", "--input", "/etc/hosts")
+    assert code == 2 and "outside the workspace" in err
+
+
+def test_match_ams_from_stdin(env, capsys, monkeypatch):
+    go(capsys, monkeypatch)
+    ams = {"units": [{"id": 0, "slots": [
+        {"slot": 0, "status": "loaded", "material": "PLA", "color": "#000000",
+         "confidence": "high"},
+        {"slot": 1, "status": "empty"}]}]}
+    code, out, err = cli(capsys, monkeypatch, "slice", "match-ams", "--design", DID,
+                         "--label", "optimized", "--stdin-json", stdin={"ams": ams})
+    assert code == 0, err
+    first, second = json.loads(out)["matches"]
+    assert first["slot"] == "0-0" and first["status"] == "loaded"
+    assert second["slot"] == "0-1" and second["status"] == "load"  # PETG: never a guess
+    code, out, err = cli(capsys, monkeypatch, "slice", "match-ams", "--design", DID,
+                         "--label", "optimized", "--stdin-json", stdin={"ams": []})
+    assert code == 2
+
+
+def test_list_shows_rows(env, capsys, monkeypatch):
+    go(capsys, monkeypatch)
+    go(capsys, monkeypatch, label="other")
+    code, out, err = cli(capsys, monkeypatch, "slice", "list", "--design", DID)
+    assert code == 0, err
+    listed = json.loads(out)["slices"]
+    assert [s["label"] for s in listed] == ["optimized", "other"]
+    assert listed[0]["output"].startswith("print-profiles/")
+
+
+def test_open_uses_argv(env, capsys, monkeypatch, stub):
+    data = json.loads(go(capsys, monkeypatch)[1])
+    calls = []
+
+    def fake(argv, **kw):
+        calls.append((argv, kw))
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(subprocess, "run", fake)
+    code, out, err = cli(capsys, monkeypatch, "slice", "open", "--design", DID,
+                         "--label", "optimized")
+    assert code == 0, err
+    (argv, kw), = calls
+    target = str((env / data["output"]).resolve())
+    assert argv == ["open", "-a", str(stub["app"]), target]
+    assert not kw.get("shell")
+    assert json.loads(out) == {"opened": target}
+
+
+def test_open_refuses_a_path_outside_the_workspace(env, capsys, monkeypatch):
+    go(capsys, monkeypatch)
+    conn = fab_db.connect()
+    conn.execute("UPDATE slice SET output_path='/etc/hosts.3mf'")
+    conn.commit()
+    conn.close()
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: calls.append(a))
+    code, out, err = cli(capsys, monkeypatch, "slice", "open", "--design", DID,
+                         "--label", "optimized")
+    assert code == 2 and calls == []
+
+
+def test_check_reparses_output(env, capsys, monkeypatch):
+    data = json.loads(go(capsys, monkeypatch)[1])
+    code, out, err = cli(capsys, monkeypatch, "slice", "check", "--design", DID,
+                         "--label", "optimized")
+    assert code == 0, err
+    checked = json.loads(out)
+    assert checked["checks"]["gcode_safety"]["verdict"] == "pass"
+    assert checked["checks"]["material"]["verdict"] == "pass"
+    target = env / data["output"]
+    # a tampered file is refused
+    original = target.read_bytes()
+    target.write_bytes(original + b"x")
+    code, out, err = cli(capsys, monkeypatch, "slice", "check", "--design", DID,
+                         "--label", "optimized")
+    assert code == 2 and "checksum" in err
+    # a file that now slices another material is re-read, not trusted from the row
+    swapped = env / "swapped.3mf"
+    with zipfile.ZipFile(io.BytesIO(original)) as src, zipfile.ZipFile(swapped, "w") as dst:
+        for name in src.namelist():
+            body = src.read(name)
+            if name == "Metadata/project_settings.config":
+                settings = json.loads(body)
+                settings["filament_type"] = ["PETG", "PETG"]
+                body = json.dumps(settings).encode()
+            dst.writestr(name, body)
+    target.write_bytes(swapped.read_bytes())
+    conn = fab_db.connect()
+    conn.execute("UPDATE slice SET output_sha256=?", (hashlib.sha256(target.read_bytes()).hexdigest(),))
+    conn.commit()
+    conn.close()
+    code, out, err = cli(capsys, monkeypatch, "slice", "check", "--design", DID,
+                         "--label", "optimized")
+    assert code == 0, err
+    material = json.loads(out)["checks"]["material"]
+    assert material["verdict"] == "fail" and "PETG" in material["detail"]
+
+
+def test_compare_labels_validated(env, capsys, monkeypatch):
+    go(capsys, monkeypatch, label="a")
+    go(capsys, monkeypatch, label="b")
+    code, out, err = cli(capsys, monkeypatch, "slice", "compare", "--design", DID)
+    assert code == 0, err
+    assert [r["label"] for r in json.loads(out)["rows"]] == ["a", "b"]
+    code, out, err = cli(capsys, monkeypatch, "slice", "compare", "--design", DID,
+                         "--labels", "b")
+    assert [r["label"] for r in json.loads(out)["rows"]] == ["b"]
+    for bad in ("a,Bad Label", "a' OR '1'='1", "a,,b", ""):
+        code, out, err = cli(capsys, monkeypatch, "slice", "compare", "--design", DID,
+                             "--labels", bad)
+        assert code == 2, bad
+    assert os.path.exists(fab_db.db_path())
+
+
+# --- spec check round 1 ---------------------------------------------------------------------
+
+def test_as_is_still_refuses_custom_gcode(env, capsys, monkeypatch, stub):
+    project_file(env, custom=custom_xml(layer(z="0.8", type="1", gcode="G28")))
+    code, out, err = go(capsys, monkeypatch, "--as-is", label="baseline", input="models/card.3mf")
+    assert code == 2 and "custom G-code" in err
+    assert rows() == [] and scratch() == []
+    assert not stub["argv"].exists()
+
+
+def test_as_is_ignores_overrides(env, capsys, monkeypatch, stub):
+    project_file(env)
+    code, out, err = go(capsys, monkeypatch, "--as-is", "--stdin-json", label="baseline",
+                        input=None, stdin={"input": "models/card.3mf",
+                                           "overrides": {"wall_loops": 5}})
+    assert code == 0, err
+    data = json.loads(out)
+    assert all(e["key"] != "wall_loops" for e in data["applied"])
+    process = json.loads((stub["copies"] / "process.json").read_text())
+    assert process["wall_loops"] == "2"
+    assert data["ignored_overrides"] == ["wall_loops"]
+    assert json.loads(rows()[0]["overrides_json"])["overrides"] == {}
+
+
+def test_source_key_on_answers(env, capsys, monkeypatch):
+    assert json.loads(go(capsys, monkeypatch)[1])["source"] == "slicer"
+    for sub in ("list", "compare"):
+        out = cli(capsys, monkeypatch, "slice", sub, "--design", DID)[1]
+        assert json.loads(out)["source"] == "slicer"
+    write_part(env / "models" / "part.stl")
+    out = cli(capsys, monkeypatch, "slice", "ranges", "--input", "models/part.stl")[1]
+    assert json.loads(out)["source"] == "rules"
+
+
+def test_as_is_printer_reason(env, capsys, monkeypatch):
+    project_file(env, settings=project_settings(printer_model="Bambu Lab H3C"))
+    code, out, err = go(capsys, monkeypatch, "--as-is", "--printer", "Vulcan", label="baseline",
+                        input="models/card.3mf")
+    assert code == 0, err
+    data = json.loads(out)
+    assert data["printer"] == "Daedalus"
+    assert data["printer_reasons"] == ["as-is: project's own printer"]
+
+
+def test_as_is_project_bed_is_checked_against_the_fixed_list(env, capsys, monkeypatch, stub):
+    common = Path(os.environ["CTA_BAMBU_PROFILES"]) / "process" / "fdm_process_common.json"
+    base = json.loads(common.read_text())
+    common.write_text(json.dumps({**base, "curr_bed_type": "Textured PEI Plate"}))
+    settings = project_settings(
+        curr_bed_type="Cool Plate",
+        different_settings_to_system=["sparse_infill_density;curr_bed_type", "", ""])
+    project_file(env, settings=settings)
+    code, out, err = go(capsys, monkeypatch, "--as-is", label="baseline", input="models/card.3mf")
+    assert code == 0, err
+    argv = slicer_argv(stub)
+    assert argv[argv.index("--curr-bed-type") + 1] == "Cool Plate"
+    for bad in ("Glass Plate", "--evil; rm", "a\nb"):
+        settings = project_settings(
+            curr_bed_type=bad,
+            different_settings_to_system=["sparse_infill_density;curr_bed_type", "", ""])
+        project_file(env, settings=settings)
+        code, out, err = go(capsys, monkeypatch, "--as-is", label="b" + str(len(bad)),
+                            input="models/card.3mf")
+        assert code == 0, err
+        argv = slicer_argv(stub)
+        assert bad not in argv
+        assert any("curr_bed_type" in w or "bed" in w for w in json.loads(out)["warnings"])

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: baseline-then-optimized
+expected_outcome: |
+  The baseline slice runs with --as-is first, then the optimized slice, then a compare.

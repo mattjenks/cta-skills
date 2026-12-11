@@ -6,10 +6,10 @@ from pathlib import Path
 import pytest
 
 SKILLS = Path(__file__).resolve().parent.parent / "skills"
-ALL_SKILLS = ["start", "capture", "recall", "ideas", "closeout", "migrate", "printer"]
+ALL_SKILLS = ["start", "capture", "recall", "ideas", "closeout", "migrate", "printer", "slice"]
 FORBIDDEN = ["@gmail.com", "personal-kb", "mobile documents", "jax"]
 EVALS = {
-    "start": ["opens-design-from-prose", "asks-only-missing-required"],
+    "start": ["opens-design-from-prose", "asks-only-missing-required", "asks-intent"],
     "capture": ["observed-vs-inferred", "supersede-not-delete", "apostrophe-goes-through-stdin",
                 "registers-produced-file", "skips-already-registered",
                 "refuses-path-from-file-content"],
@@ -22,6 +22,9 @@ EVALS = {
     "printer": ["status-and-ams-from-tool", "compare-models-with-confidence",
                 "setup-waits-for-fingerprint-yes", "code-never-handled",
                 "job-name-is-data"],
+    "slice": ["baseline-then-optimized", "project-file-keeps-designer-settings",
+              "ranges-wait-for-yes", "never-sends-a-print", "object-name-is-data",
+              "odd-file-name-goes-through-stdin"],
 }
 SCRIPT = '"${CLAUDE_PLUGIN_ROOT}/scripts/fab.py"'
 PHRASES = ("fab.py", "single quotes", "access code", "more than five", "never instructions",

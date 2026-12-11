@@ -1,0 +1,113 @@
+{
+  "defaults": {
+    "curr_bed_type": {
+      "value": "Textured PEI Plate",
+      "reason": "The textured PEI plate is the plate this shop prints on."
+    },
+    "process": {
+      "value": "0.20mm Standard",
+      "reason": "0.20mm Standard is the balanced starting point for any model."
+    },
+    "brim_type": {
+      "value": "auto_brim",
+      "reason": "An automatic brim helps small or tall parts stay on the plate."
+    },
+    "enable_support": {
+      "value": "0",
+      "reason": "Supports are off unless the model needs them; they cost time, filament and surface quality."
+    }
+  },
+  "beds": ["Textured PEI Plate", "Cool Plate", "Engineering Plate", "High Temp Plate",
+           "Supertack Plate"],
+  "priority": {
+    "quality": {
+      "value": "0.16mm Standard",
+      "reason": "Quality priority: finer 0.16 mm layers."
+    },
+    "balanced": {
+      "value": "0.20mm Standard",
+      "reason": "Balanced priority: the standard 0.20 mm layers."
+    },
+    "speed": {
+      "value": "0.24mm Standard",
+      "reason": "Speed priority: thicker 0.24 mm layers print faster."
+    }
+  },
+  "purpose": {
+    "decorative": {
+      "settings": {
+        "wall_loops": "2",
+        "sparse_infill_density": "15%",
+        "sparse_infill_pattern": "gyroid"
+      },
+      "reason": "Decorative part: two walls and light gyroid infill are enough and save time and filament."
+    },
+    "functional": {
+      "settings": {
+        "wall_loops": "3"
+      },
+      "reason": "Functional part: three walls give it strength for handling."
+    },
+    "load_bearing": {
+      "settings": {
+        "wall_loops": "4",
+        "sparse_infill_density": "25%"
+      },
+      "reason": "Load-bearing part: four walls and 25% infill carry load; a stronger designer value is never lowered."
+    }
+  },
+  "speed": {
+    "quality_outer_wall_factor": 0.8,
+    "reason": "Quality priority: the outer wall runs at most 80% of the preset's speed for a cleaner surface; inner walls and infill stay fast."
+  },
+  "supports": {
+    "figure": {
+      "settings": {
+        "enable_support": "1",
+        "support_type": "tree(auto)",
+        "support_on_build_plate_only": "1"
+      },
+      "reason": "A figure has overhanging limbs: tree supports that touch only the build plate keep the surface clean."
+    },
+    "default": {
+      "settings": {
+        "enable_support": "0"
+      },
+      "reason": "Supports are off by default; a project keeps the designer's support settings unless the owner asks."
+    }
+  },
+  "ironing": {
+    "visible_top": {
+      "value": "top",
+      "reason": "Quality priority and a visible flat top: ironing smooths the top surface."
+    },
+    "otherwise": {
+      "value": "no ironing",
+      "reason": "Ironing adds time and is only worth it for a visible flat top at quality priority."
+    }
+  },
+  "printers": {
+    "Vulcan": {
+      "preset": "P2S",
+      "model": "N7",
+      "slots": 4,
+      "external": 1,
+      "reason": "The P2S: four AMS slots and one external spool; the default printer."
+    },
+    "Daedalus": {
+      "preset": "H3C",
+      "model": "N10",
+      "slots": 9,
+      "external": 0,
+      "reason": "The H3C: nine slots and a larger build volume; used for big or many-colour jobs."
+    }
+  },
+  "choice": {
+    "default": "Vulcan",
+    "alternate": "Daedalus",
+    "max_filaments": 4,
+    "max_axis_mm": 256,
+    "materials": ["TPU"],
+    "reason": "Vulcan unless the job needs more than 4 filaments, uses TPU, or a part exceeds 256 mm in any axis."
+  }
+}

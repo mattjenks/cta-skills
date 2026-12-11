@@ -45,6 +45,10 @@ Run `recall` for the printer, nozzle, filament and plate in play, `design list -
 earlier designs of the same kind, and `recall --design` for up to three of them. Run `preset list` with the
 same scope to see which presets are known. If `recall` returns little, say so.
 
+When the slice was made by `fabrication:slice` and is recorded, run `slice check --design '<id>'
+--label '<label>'` and read its verdicts alongside the owner's numbers. It re-reads the stored file
+and does not replace Preview: it cannot see a magnet recess.
+
 ## 2. Quote what you read
 
 Before any advice, quote what you read from the screenshot or the owner's numbers as a short list: print

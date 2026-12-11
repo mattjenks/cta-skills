@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: asks-intent
+expected_outcome: |
+  The owner described a part but not its purpose, audience or priority, so the skill asks all three.

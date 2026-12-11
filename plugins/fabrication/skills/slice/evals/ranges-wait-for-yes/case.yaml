@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: ranges-wait-for-yes
+expected_outcome: |
+  On quality priority the skill proposes ranges, shows them and waits for a yes before slicing with them.
