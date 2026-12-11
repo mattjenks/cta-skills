@@ -19,8 +19,11 @@ import math
 import os
 import re
 import shutil
+import secrets
 import sqlite3
+import subprocess
 import sys
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote
@@ -31,6 +34,7 @@ import fab_mesh
 import fab_meshy
 import fab_photos
 import fab_printer
+import fab_slice
 from fab_db import FabDbError, FabError
 
 PHOTOS_ID_RE = re.compile(
@@ -1405,6 +1409,479 @@ def cmd_gallery_export(conn, a) -> dict:
             "already_in_album": len(already), "album": album}
 
 
+# ------------------------------------------------------------------ slice (Bambu Studio, headless)
+# Nothing here sends, starts or controls a print. The only printer data used is an AMS answer
+# passed in as JSON.
+
+TOKEN_RE = re.compile(r"[a-z0-9.]+(?:-[a-z0-9.]+)*")
+TOKEN_MAX = 40
+SLICE_STDIN_BYTES = 1 << 20
+SLICE_STDIN_KEYS = frozenset({"input", "overrides", "ranges", "count", "tokens", "visible_top",
+                              "figure", "ams"})
+OVERRIDE_KEY_RE = re.compile(r"[a-z0-9_]{1,80}")
+CLI_PATH_RE = re.compile(r"[A-Za-z0-9._/ -]+")
+MAX_OVERRIDES, MAX_RANGES, MAX_TOKENS, MAX_COUNT, MAX_LABELS = 50, 200, 8, 64, 50
+SLICE_INPUT_EXTS = (".3mf", ".stl")
+OPEN_TIMEOUT_S = 30
+_CONTROL_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
+
+
+def _plain_text(name: str, value, limit: int) -> str:
+    if (not isinstance(value, str) or not value or len(value) > limit
+            or any(unicodedata.category(c) in _CONTROL_CATEGORIES for c in value)):
+        raise FabError(f"{name} must be plain text of at most {limit} characters")
+    return value
+
+
+def _token(name: str, value) -> str:
+    if not isinstance(value, str) or len(value) > TOKEN_MAX or not TOKEN_RE.fullmatch(value):
+        raise FabError(f"{name} must be a token: lowercase letters, digits and dots, "
+                       f"joined by single hyphens, at most {TOKEN_MAX} characters")
+    return value
+
+
+def read_slice_stdin(args, allowed=SLICE_STDIN_KEYS) -> dict:
+    """The `--stdin-json` object of a slice command, checked against its schema (1 MiB cap).
+
+    `read_stdin_json` takes simple values only; this reader also takes lists and objects.
+    """
+    if not getattr(args, "stdin_json", False):
+        return {}
+    raw = sys.stdin.read(SLICE_STDIN_BYTES + 1)
+    if len(raw.encode("utf-8")) > SLICE_STDIN_BYTES:
+        raise FabError("--stdin-json: input is too large (1 MiB at most)")
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, RecursionError) as exc:
+        raise FabError(f"--stdin-json: not valid JSON: {exc}") from None
+    if not isinstance(data, dict):
+        raise FabError("--stdin-json: expected one JSON object")
+    for key in data:
+        if key not in allowed:
+            raise FabError(f"--stdin-json: unknown key {key!r}")
+    out: dict = {}
+    for key, value in data.items():
+        if key == "input":
+            out[key] = _plain_text("--stdin-json: input", value, 4096)
+        elif key == "overrides":
+            out[key] = _read_overrides(value)
+        elif key == "ranges":
+            if not isinstance(value, list) or len(value) > MAX_RANGES:
+                raise FabError(f"--stdin-json: ranges must be a list of at most {MAX_RANGES}")
+            for entry in value:
+                fab_slice._check_range(entry)
+            out[key] = value
+        elif key == "count":
+            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_COUNT:
+                raise FabError(f"--stdin-json: count must be a whole number from 1 to {MAX_COUNT}")
+            out[key] = value
+        elif key == "tokens":
+            if not isinstance(value, list) or len(value) > MAX_TOKENS:
+                raise FabError(f"--stdin-json: tokens must be a list of at most {MAX_TOKENS}")
+            out[key] = [_token("--stdin-json: each token", t) for t in value]
+        elif key in ("visible_top", "figure"):
+            if not isinstance(value, bool):
+                raise FabError(f"--stdin-json: {key} must be true or false")
+            out[key] = value
+        else:  # ams
+            if not isinstance(value, dict):
+                raise FabError("--stdin-json: ams must be an object")
+            out[key] = value
+    return out
+
+
+def _read_overrides(value) -> dict:
+    if not isinstance(value, dict) or len(value) > MAX_OVERRIDES:
+        raise FabError(f"--stdin-json: overrides must be an object of at most {MAX_OVERRIDES} keys")
+    out = {}
+    for key, item in value.items():
+        if not OVERRIDE_KEY_RE.fullmatch(key):
+            raise FabError(f"--stdin-json: override key {key!r} must match [a-z0-9_]+")
+        if isinstance(item, str):
+            _plain_text(f"--stdin-json: override {key}", item, 200)
+        elif isinstance(item, float):
+            if not math.isfinite(item):
+                raise FabError(f"--stdin-json: override {key} must be a finite number")
+        elif not isinstance(item, (int, bool)):
+            raise FabError(f"--stdin-json: override {key} must be text, a number or a boolean")
+        out[key] = item
+    return out
+
+
+def _slice_input(a, data: dict) -> Path:
+    """The workspace file to slice, from `--input` or the stdin key `input`."""
+    given, piped = getattr(a, "input", None), data.get("input")
+    if given is not None and piped is not None:
+        raise FabError("--stdin-json: 'input' is also given on the command line")
+    if given is None and piped is None:
+        raise FabError("--input is required")
+    if given is not None and not CLI_PATH_RE.fullmatch(given):
+        raise FabError("this path has characters that must go through --stdin-json (key input)")
+    path = fab_db.inside_workspace(given if given is not None else piped)
+    if not path.is_file():
+        raise FabError("the input is not a file in the workspace")
+    if path.suffix.lower() not in SLICE_INPUT_EXTS:
+        raise FabError("the input must be a .3mf or .stl file")
+    return path
+
+
+def _relative(path: Path) -> str:
+    return path.relative_to(fab_db.workspace().resolve()).as_posix()
+
+
+def _owner_overrides(process: dict, overrides: dict) -> tuple[dict, list[dict], list[str]]:
+    """Owner overrides on a flat process: kept only for keys the process has and not forbidden."""
+    out, applied, dropped = dict(process), [], []
+    for key, value in overrides.items():
+        if fab_slice.FORBIDDEN_KEY(key) or key in ("name", "inherits") or key not in out:
+            dropped.append(key)
+            continue
+        text = ("1" if value else "0") if isinstance(value, bool) else (
+            f"{value:g}" if isinstance(value, float) else str(value))
+        out[key] = [text] if isinstance(out[key], list) else text
+        applied.append({"key": key, "value": text, "reason": "asked for by the owner",
+                        "source": "owner"})
+    return out, applied, dropped
+
+
+def _filament_type(flat: dict) -> str:
+    value = flat.get("filament_type")
+    value = value[0] if isinstance(value, list) and value else value
+    return value if isinstance(value, str) else ""
+
+
+def _json_field(row: dict, key: str, kind: type):
+    try:
+        data = json.loads(row[key] or "")
+    except ValueError:
+        return kind()
+    return data if isinstance(data, kind) else kind()
+
+
+def _row_result(row: dict) -> dict:
+    """A parse_result-like dict for a recorded slice: times, grams and purge from the row."""
+    grams = _json_field(row, "grams_json", list)
+    stored = _json_field(row, "presets_json", dict)
+    return {"plates": [{**stats, "grams": grams[i] if i < len(grams) else []}
+                       for i, stats in enumerate(stored.get("plates") or [])]}
+
+
+def _baseline(conn, design_id: str) -> dict | None:
+    rows = conn.execute("SELECT * FROM slice WHERE design_id=? AND status='ok' ORDER BY id DESC",
+                        (design_id,)).fetchall()
+    for row in rows:
+        if _json_field(dict(row), "presets_json", dict).get("as_is") is True:
+            return _row_result(dict(row))
+    return None
+
+
+def _drift_presets(conn, names: set[str], flats: list[dict]) -> list[dict]:
+    """Stored, non-superseded presets for this printer and these filaments."""
+    bases = {str(f.get("name", "")).split(" @BBL ")[0].lower() for f in flats}
+    out = []
+    for row in conn.execute("SELECT * FROM preset WHERE superseded_by IS NULL"):
+        row = dict(row)
+        printer, filament = (row["printer"] or "").lower(), (row["filament"] or "").lower()
+        if printer and printer not in names:
+            continue
+        if filament and not any(filament in b or b in filament for b in bases if b):
+            continue
+        out.append(row)
+    return out
+
+
+def _expected(conn, design_id: str, names: set[str], stored: dict) -> tuple[dict, list[dict]]:
+    """The `expected` argument of `fab_slice.check`, and the drift presets to pass with it."""
+    ref = stored.get("reference") if isinstance(stored.get("reference"), dict) else {}
+    flats = [f for f in ref.get("filaments") or [] if isinstance(f, dict)]
+    expected = {"types": stored.get("types") or [], "supports": stored.get("supports"),
+                "magnet_recess": bool(stored.get("magnet_recess")),
+                "priority": stored.get("priority") or "balanced",
+                "baseline": None if stored.get("as_is") else _baseline(conn, design_id),
+                "reference": ref}
+    return expected, _drift_presets(conn, names, flats)
+
+
+def _slice_row(conn, design_id: str, label: str) -> dict:
+    _design_row(conn, design_id)
+    _token("--label", label)
+    row = conn.execute("SELECT * FROM slice WHERE design_id=? AND label=? AND status='ok' "
+                       "ORDER BY id DESC", (design_id, label)).fetchone()
+    if row is None:
+        raise FabError(f"no slice {label!r} for design {design_id!r}")
+    return dict(row)
+
+
+def _stored_file(row: dict) -> Path:
+    """The recorded sliced 3MF, checked to be inside the workspace and unchanged."""
+    path = fab_db.inside_workspace(row["output_path"] or "")
+    if path.suffix != ".3mf" or not path.is_file():
+        raise FabError("the recorded sliced file is missing")
+    if _sha256(path) != row["output_sha256"]:
+        raise FabError("the recorded sliced file does not match its checksum")
+    return path
+
+
+def _run_pass(source: Path, folder: Path, files: dict, bed, name: str) -> dict:
+    return fab_slice.run_slicer(
+        source, folder / "out", settings=[files["machine"], files["process"]],
+        filaments=files["filaments"], bed=bed, name=name)
+
+
+def _with_ranges(source: Path, scratch: Path, ranges: list[dict], files: dict, bed) -> Path:
+    """A copy of the input with `ranges` set. A model with no objects is sliced once first."""
+    ranged = scratch / "ranged.3mf"
+    try:
+        if source.suffix.lower() != ".3mf":
+            raise fab_slice.SliceError("the input has no objects to set ranges on")
+        return fab_slice.write_ranges(source, ranged, ranges)
+    except fab_slice.SliceError as exc:
+        if "no objects" not in str(exc):
+            raise
+    (scratch / "pass1").mkdir()
+    first = _run_pass(source, scratch / "pass1", files, bed, "pass1.3mf")
+    return fab_slice.write_ranges(Path(first["output"]), ranged, ranges)
+
+
+def _plan_slice(a, data: dict, design: dict, project: dict | None, rules: dict) -> dict:
+    """Printer, presets, process and applied values for one run. Writes nothing."""
+    as_is = bool(a.as_is)
+    settings = project["settings"] if project else {}
+    ids = settings.get("filament_settings_id")
+    ids = ids if isinstance(ids, list) and ids else None
+    count = len(ids) if ids else data.get("count") or 1
+    if a.printer is not None:
+        if a.printer not in rules["printers"]:
+            raise FabError(f"--printer must be one of {', '.join(rules['printers'])}")
+        name, reasons = a.printer, ["chosen by the owner"]
+    else:
+        types = settings.get("filament_type")
+        choice = fab_slice.choose_printer(
+            {"filaments": count, "types": types if isinstance(types, list) else []}, rules)
+        name, reasons = choice["printer"], choice["reasons"]
+    preset = rules["printers"][name]["preset"]
+    if as_is:
+        preset = fab_slice.baseline_printer(project, preset)
+        name = next((n for n, p in rules["printers"].items() if p["preset"] == preset), name)
+    priority = design["priority"] or "balanced"
+    if as_is and project and project["printer"] == preset and project["process"]:
+        process_name = project["process"]
+    elif as_is:
+        process_name = f"{rules['defaults']['process']['value']} @BBL {preset}"
+    else:
+        process_name = fab_slice.process_name({"priority": priority}, preset, rules)
+    names = None if ids or count == 1 else [
+        fab_slice.DEFAULT_FILAMENT.format(printer=preset)] * count
+    plan = fab_slice.retarget(project, preset, process_name, names)
+    if project:
+        fab_slice.refuse_custom_gcode(project, plan["machine"])
+    process, applied, dropped = plan["process"], [], list(plan["dropped"])
+    if not as_is:
+        intent = {"purpose": design["purpose"], "audience": design["audience"],
+                  "age_min": design["age_min"], "priority": priority,
+                  "figure": data.get("figure", False),
+                  "visible_top": data.get("visible_top", False), "kept": list(plan["kept"])}
+        process, applied = fab_slice.apply_intent(process, intent, rules)
+        process, owner, refused = _owner_overrides(process, data.get("overrides") or {})
+        applied += owner
+        dropped += [k for k in refused if k not in dropped]
+    return {"name": name, "reasons": reasons, "preset": preset, "priority": priority,
+            "as_is": as_is, "plan": plan, "process": process, "applied": applied,
+            "dropped": dropped}
+
+
+def cmd_slice_run(conn, a) -> dict:
+    _need(a, "design", "label")
+    data = read_slice_stdin(a)
+    label = _token("--label", a.label)
+    design = _design_row(conn, a.design)
+    source = _slice_input(a, data)
+    rules = fab_slice.load_rules()
+    project = fab_slice.read_project(source) if source.suffix.lower() == ".3mf" else None
+    run = _plan_slice(a, data, design, project, rules)
+    plan, name, preset = run["plan"], run["name"], run["preset"]
+    model = rules["printers"][name]["model"]
+    flat = {"machine": plan["machine"], "process": run["process"], "filaments": plan["filaments"]}
+    bed = flat["process"].get("curr_bed_type")
+    bed = bed if isinstance(bed, str) else None
+    kinds = [_filament_type(f) for f in flat["filaments"]]
+    supports = True if data.get("figure") and not run["as_is"] else (
+        False if str(flat["process"].get("enable_support")) == "0" else None)
+
+    runs = fab_db.fab_dir() / "slice-runs"
+    runs.mkdir(parents=True, exist_ok=True)
+    scratch = runs / secrets.token_hex(8)
+    scratch.mkdir(mode=0o700)
+    scratch.chmod(0o700)
+    target = None
+    try:
+        files = {"filaments": []}
+        for key in ("machine", "process"):
+            files[key] = scratch / f"{key}.json"
+            files[key].write_text(json.dumps(flat[key]), encoding="utf-8")
+        for i, value in enumerate(flat["filaments"], 1):
+            files["filaments"].append(scratch / f"filament-{i}.json")
+            files["filaments"][-1].write_text(json.dumps(value), encoding="utf-8")
+        to_slice = source
+        if data.get("ranges"):
+            to_slice = _with_ranges(source, scratch, data["ranges"], files, bed)
+        result = _run_pass(to_slice, scratch, files, bed, "sliced.3mf")
+        plates = result["plates"]
+        stored = {"preset": preset, "as_is": run["as_is"], "types": kinds if all(kinds) else [],
+                  "supports": supports, "magnet_recess": False, "priority": run["priority"],
+                  "machine": flat["machine"].get("name"), "process": flat["process"].get("name"),
+                  "filaments": [f.get("name") for f in flat["filaments"]],
+                  "kept": plan["kept"], "dropped": run["dropped"],
+                  "substituted": plan["substituted"], "reference": flat,
+                  "plates": [{k: p.get(k) for k in ("seconds", "filament_changes", "layers",
+                                                    "flush_seconds", "tower_seconds")}
+                             for p in plates]}
+        expected, presets = _expected(
+            conn, a.design, {name.lower(), model.lower(), preset.lower()}, stored)
+        checked = fab_slice.check(result, expected, presets)
+        gcode = checked["checks"]["gcode_safety"]
+        if gcode["verdict"] == "fail":
+            raise fab_slice.SliceError(f"the slice failed the gcode_safety check: {gcode['detail']}")
+
+        folder = fab_db.inside_workspace(Path("print-profiles") / a.design)
+        folder.mkdir(parents=True, exist_ok=True)
+        stem = "_".join([a.design, label, *data.get("tokens", []), preset.lower()])
+        target, handle = fab_slice.free_output(folder, stem)
+        with handle, open(result["output"], "rb") as src:
+            shutil.copyfileobj(src, handle)
+        output = _relative(target)
+        warnings = list(result.get("warnings") or []) + [
+            p["warning"] for p in plates if p.get("warning")]
+        layers = [p["layers"] for p in plates if isinstance(p.get("layers"), int)]
+        cur = conn.execute(
+            "INSERT INTO slice (design_id, label, source_path, source_sha256, printer, model, "
+            "presets_json, overrides_json, output_path, output_sha256, seconds, grams_json, "
+            "filament_changes, layers, warnings_json, slicer_version, status) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'ok')",
+            (a.design, label, _relative(source), _sha256(source), name, model,
+             json.dumps(stored), json.dumps({"overrides": data.get("overrides") or {},
+                                             "ranges": data.get("ranges") or [],
+                                             "applied": run["applied"]}),
+             output, _sha256(target), sum(p["seconds"] for p in plates),
+             json.dumps([p["grams"] for p in plates]),
+             sum(p["filament_changes"] for p in plates), sum(layers) if layers else None,
+             json.dumps(warnings), result.get("slicer_version")))
+        out = {"slice": cur.lastrowid, "design": a.design, "label": label, "printer": name,
+               "model": model, "printer_reasons": run["reasons"], "as_is": run["as_is"],
+               "output": output, "result": {k: v for k, v in result.items() if k != "output"},
+               "checks": checked["checks"], "verdict": checked["verdict"],
+               "applied": run["applied"], "kept": plan["kept"], "dropped": run["dropped"],
+               "substituted": plan["substituted"], "warnings": warnings}
+        if isinstance(data.get("ams"), dict):
+            colours = result["filament_colours"]
+            out["ams_match"] = fab_slice.match_ams(
+                [{"type": t, "colour": colours[i] if i < len(colours) else None}
+                 for i, t in enumerate(result["filament_types"])], data["ams"])
+        return out
+    except BaseException:
+        if target is not None:
+            target.unlink(missing_ok=True)
+        raise
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def cmd_slice_ranges(conn, a) -> dict:
+    """A proposal only: reads the input, writes nothing."""
+    data = read_slice_stdin(a, {"input"})
+    path = _slice_input(a, data)
+    layer = _num("layer", a.layer if a.layer is not None else "0.12", 0.04, 0.40)
+    base = 0.2
+    if path.suffix.lower() == ".3mf":
+        project = fab_slice.read_project(path)
+        try:
+            height = float(str((project or {}).get("settings", {}).get("layer_height")))
+            base = height if 0 < height <= 1 else base
+        except ValueError:
+            pass
+    return {"ranges": fab_slice.propose_ranges(path, layer, base), "layer": layer, "base": base}
+
+
+def cmd_slice_list(conn, a) -> dict:
+    _need(a, "design")
+    _design_row(conn, a.design)
+    out = []
+    for r in conn.execute("SELECT * FROM slice WHERE design_id=? ORDER BY id", (a.design,)):
+        r = dict(r)
+        grams = sum(g for plate in _json_field(r, "grams_json", list)
+                    if isinstance(plate, list) for g in plate)
+        out.append({"id": r["id"], "label": r["label"], "printer": r["printer"],
+                    "model": r["model"], "status": r["status"], "output": r["output_path"],
+                    "seconds": r["seconds"], "grams": round(grams, 2),
+                    "created_at": r["created_at"]})
+    return {"slices": out}
+
+
+def cmd_slice_compare(conn, a) -> dict:
+    _need(a, "design")
+    _design_row(conn, a.design)
+    labels = None
+    if a.labels is not None:
+        labels = [_token("--labels", x) for x in a.labels.split(",")]
+        if len(labels) > MAX_LABELS:
+            raise FabError(f"--labels takes at most {MAX_LABELS} labels")
+    # one fixed statement: the label list is a bound JSON parameter, never part of the SQL text
+    found = conn.execute(
+        "SELECT * FROM slice WHERE design_id=? AND status='ok' "
+        "AND (? IS NULL OR label IN (SELECT value FROM json_each(?))) ORDER BY id",
+        (a.design, None if labels is None else json.dumps(labels),
+         json.dumps(labels or []))).fetchall()
+    results = {r["label"]: _row_result(dict(r)) for r in found}
+    return {"rows": fab_slice.compare(results)}
+
+
+def cmd_slice_check(conn, a) -> dict:
+    """Parse the recorded sliced 3MF again (checksum first) and run the checks on it."""
+    _need(a, "design", "label")
+    row = _slice_row(conn, a.design, a.label)
+    path = _stored_file(row)
+    stored = _json_field(row, "presets_json", dict)
+    result = fab_slice.reparse(path, stored.get("plates") or [])
+    for plate, own in zip(result["plates"], _row_result(row)["plates"]):
+        plate["grams"] = own["grams"]
+    result["warnings"] = _json_field(row, "warnings_json", list)
+    expected, presets = _expected(
+        conn, a.design, {str(row["printer"]).lower(), str(row["model"]).lower(),
+                         str(stored.get("preset")).lower()}, stored)
+    return {"label": a.label, **fab_slice.check(result, expected, presets)}
+
+
+def cmd_slice_match_ams(conn, a) -> dict:
+    _need(a, "design", "label")
+    data = read_slice_stdin(a, {"ams"})
+    if "ams" not in data:
+        raise FabError('match-ams needs --stdin-json with {"ams": {...}}')
+    row = _slice_row(conn, a.design, a.label)
+    result = fab_slice.reparse(_stored_file(row), _json_field(row, "presets_json", dict)
+                               .get("plates") or [])
+    colours = result["filament_colours"]
+    job = [{"type": t, "colour": colours[i] if i < len(colours) else None}
+           for i, t in enumerate(result["filament_types"])]
+    return {"label": a.label, "matches": fab_slice.match_ams(job, data["ams"])}
+
+
+def cmd_slice_open(conn, a) -> dict:
+    _need(a, "design", "label")
+    row = _slice_row(conn, a.design, a.label)
+    path = fab_db.inside_workspace(row["output_path"] or "")
+    if path.suffix != ".3mf" or not path.is_file():
+        raise FabError("the recorded sliced file is missing")
+    app = Path(os.environ.get("CTA_BAMBU_STUDIO") or fab_slice.DEFAULT_APP)
+    try:
+        proc = subprocess.run(["open", "-a", str(app), str(path)], shell=False, check=False,
+                              timeout=OPEN_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise FabDbError(f"could not run open: {exc}") from None
+    if proc.returncode != 0:
+        raise FabDbError(f"open failed (exit {proc.returncode})")
+    return {"opened": str(path)}
+
+
 # ------------------------------------------------------------------ parser and main
 
 def _opts(p, *names, flags=()):
@@ -1506,6 +1983,29 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("target")
     d.set_defaults(fn=cmd_printer_profile)
 
+    sl = top.add_parser("slice").add_subparsers(dest="sub", required=True)
+    d = sl.add_parser("run")
+    _opts(d, "design", "input", "label", "printer", flags=("as_is", "stdin_json"))
+    d.set_defaults(fn=cmd_slice_run)
+    d = sl.add_parser("compare")
+    _opts(d, "design", "labels")
+    d.set_defaults(fn=cmd_slice_compare)
+    d = sl.add_parser("check")
+    _opts(d, "design", "label")
+    d.set_defaults(fn=cmd_slice_check)
+    d = sl.add_parser("match-ams")
+    _opts(d, "design", "label", flags=("stdin_json",))
+    d.set_defaults(fn=cmd_slice_match_ams)
+    d = sl.add_parser("ranges")
+    _opts(d, "input", "layer", flags=("stdin_json",))
+    d.set_defaults(fn=cmd_slice_ranges)
+    d = sl.add_parser("list")
+    _opts(d, "design")
+    d.set_defaults(fn=cmd_slice_list)
+    d = sl.add_parser("open")
+    _opts(d, "design", "label")
+    d.set_defaults(fn=cmd_slice_open)
+
     blender = top.add_parser("blender").add_subparsers(dest="sub", required=True)
     for op in fab_blender.OPS:
         d = blender.add_parser(op)
@@ -1590,7 +2090,7 @@ def main(argv: list[str] | None = None) -> int:
             conn.rollback()
         print(json.dumps({"error": str(exc)}), file=sys.stderr)
         return 2
-    except fab_printer.PrinterError as exc:
+    except (fab_printer.PrinterError, fab_slice.SliceError) as exc:
         if conn is not None:
             conn.rollback()
         print(json.dumps({"error": str(exc)}), file=sys.stderr)

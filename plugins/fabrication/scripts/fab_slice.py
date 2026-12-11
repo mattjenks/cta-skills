@@ -21,7 +21,7 @@ import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
-from typing import Literal
+from typing import BinaryIO, Literal
 
 from fab_db import FabError
 from fab_mesh import MAX_TRIANGLES, Mesh, read_stl
@@ -800,6 +800,48 @@ def parse_result(outdir: Path, name: str) -> dict:
         "output": str(output),
         "source": "slicer",
     }
+
+
+def reparse(path: Path, plates: list[dict]) -> dict:
+    """A `parse_result`-shaped dict for a stored sliced 3MF.
+
+    Everything the file carries (support use, outside flag, layer lists, filament types and
+    colours, preset ids) is read again from it. Times and grams come from the stored `plates`,
+    which are matched to the file's plates by order.
+    """
+    path = Path(path)
+    meta, settings = _export_entries(path)
+    out = []
+    for i, stored in enumerate(plates, 1):
+        extra = meta.get(i, {})
+        plate = dict(stored)
+        plate["support_used"] = extra.get("support_used") == "true"
+        plate["outside"] = extra.get("outside") == "true"
+        plate["layer_filament_lists"] = extra.get("layer_filament_lists") or []
+        out.append(plate)
+    colours = settings.get("filament_colour")
+    return {
+        "plates": out,
+        "filament_types": _strings(settings.get("filament_type")),
+        "filament_colours": [_strict_colour(c) for c in colours] if isinstance(colours, list)
+        else [],
+        "printer_settings_id": clean_text(settings.get("printer_settings_id"), 120) or "",
+        "print_settings_id": clean_text(settings.get("print_settings_id"), 120) or "",
+        "output": str(path),
+        "source": "slicer",
+    }
+
+
+def free_output(folder: Path, stem: str) -> tuple[Path, BinaryIO]:
+    """Open `<stem>.3mf` in `folder` with "xb", else `<stem>-2.3mf`, `-3`, ...: never overwrites."""
+    folder = Path(folder)
+    n = 1
+    while True:
+        target = folder / (f"{stem}.3mf" if n == 1 else f"{stem}-{n}.3mf")
+        try:
+            return target, open(target, "xb")
+        except FileExistsError:
+            n += 1
 
 
 # --- checks on a slice ---------------------------------------------------------------------
