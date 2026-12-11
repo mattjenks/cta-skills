@@ -124,13 +124,6 @@ def test_shadow_reported_even_when_already_set(tmp_path):
     assert out["changed"] is False and len(out["shadow"]) == 1
 
 
-def test_show_block_prints_raw_block(tmp_path):
-    r = run("show-block")
-    assert r.returncode == 0, r.stderr
-    assert r.stdout.startswith("Write in plain, direct English.")
-    assert not r.stdout.lstrip().startswith("{")
-
-
 def test_style_file_shape():
     text = STYLE.read_text()
     assert not re.search(r"\bmatt\b", text, re.I)

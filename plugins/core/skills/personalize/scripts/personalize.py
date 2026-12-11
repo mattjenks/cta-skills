@@ -9,8 +9,6 @@ CLI (apply prints JSON; errors go to stderr with exit 2):
       Set the top-level outputStyle key in settings.json (default ~/.claude/settings.json).
       Backs up an existing file first. Writes nothing when the style is already set.
       Reports user-level style files that share the shipped style's name in `shadow`.
-  personalize.py show-block
-      Print the claude.ai instructions block as raw text.
 Stdlib only.
 """
 
@@ -28,7 +26,6 @@ SKILL_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_SETTINGS = Path.home() / ".claude" / "settings.json"
 DEFAULT_STYLE = "core:Plain Direct"
 STYLE_NAME = "Plain Direct"
-BLOCK_FILE = SKILL_DIR / "references" / "claude-ai-instructions.md"
 
 
 class PersonalizeError(Exception):
@@ -85,27 +82,15 @@ def apply(settings: Path, style: str) -> dict:
     return result
 
 
-def show_block() -> str:
-    text = BLOCK_FILE.read_text(encoding="utf-8")
-    match = re.search(r"```text\r?\n(.*?)\r?\n```", text, re.DOTALL)
-    if not match:
-        raise PersonalizeError(f"no text block in {BLOCK_FILE}")
-    return match.group(1) + "\n"
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
     p_apply = sub.add_parser("apply", help="set outputStyle in settings.json")
     p_apply.add_argument("--settings", type=Path, default=DEFAULT_SETTINGS)
     p_apply.add_argument("--style", default=DEFAULT_STYLE)
-    sub.add_parser("show-block", help="print the claude.ai instructions block")
     args = parser.parse_args(argv)
     try:
-        if args.cmd == "apply":
-            print(json.dumps(apply(args.settings, args.style), indent=2))
-        else:
-            sys.stdout.write(show_block())
+        print(json.dumps(apply(args.settings, args.style), indent=2))
     except (PersonalizeError, OSError) as exc:
         print(f"personalize: {exc}", file=sys.stderr)
         return 2
