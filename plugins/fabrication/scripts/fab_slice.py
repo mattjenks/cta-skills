@@ -536,7 +536,7 @@ def _shaped(old: object, value: object) -> object:
     if isinstance(old, list):
         if isinstance(value, list):
             return [str(v) for v in value]
-        return [str(value)] * len(old)
+        return [str(value)] * max(len(old), 1)
     return str(value) if not isinstance(value, list) else str(value[0])
 
 
