@@ -160,3 +160,59 @@ def test_team_reference_names_settings():
     text = (SKILL / "references" / "team.md").read_text()
     for needle in ["extraKnownMarketplaces", "enabledPlugins", "core@cta", "core:Plain Direct"]:
         assert needle in text, needle
+
+
+def _load_script():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("personalize_under_test", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _isolate_home(monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    return home
+
+
+def test_apply_honors_claude_config_dir(tmp_path, monkeypatch):
+    _isolate_home(monkeypatch, tmp_path)
+    cfg = tmp_path / "cfg"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(cfg))
+    r = run("apply")
+    assert r.returncode == 0, r.stderr
+    assert json.loads((cfg / "settings.json").read_text()) == {"outputStyle": DEFAULT}
+
+
+def test_apply_default_under_home_when_config_dir_unset(tmp_path, monkeypatch):
+    home = _isolate_home(monkeypatch, tmp_path)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    r = run("apply")
+    assert r.returncode == 0, r.stderr
+    assert json.loads((home / ".claude" / "settings.json").read_text()) == {"outputStyle": DEFAULT}
+
+
+def test_apply_default_under_home_when_config_dir_empty(tmp_path, monkeypatch):
+    home = _isolate_home(monkeypatch, tmp_path)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "")
+    r = run("apply")
+    assert r.returncode == 0, r.stderr
+    assert (home / ".claude" / "settings.json").exists()
+
+
+def test_default_settings_uses_config_dir(tmp_path, monkeypatch):
+    _isolate_home(monkeypatch, tmp_path)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cfg"))
+    assert _load_script().default_settings() == tmp_path / "cfg" / "settings.json"
+
+
+def test_default_settings_falls_back_to_home(tmp_path, monkeypatch):
+    home = _isolate_home(monkeypatch, tmp_path)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    assert _load_script().default_settings() == home / ".claude" / "settings.json"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "")
+    assert _load_script().default_settings() == home / ".claude" / "settings.json"

@@ -16,16 +16,23 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-SKILL_DIR = Path(__file__).resolve().parent.parent
-DEFAULT_SETTINGS = Path.home() / ".claude" / "settings.json"
 DEFAULT_STYLE = "core:Plain Direct"
 STYLE_NAME = "Plain Direct"
+
+
+def default_settings() -> Path:
+    """Return the user settings file: $CLAUDE_CONFIG_DIR when set, else ~/.claude."""
+    config_dir = os.environ.get("CLAUDE_CONFIG_DIR", "")
+    if config_dir:
+        return Path(config_dir).expanduser() / "settings.json"
+    return Path.home() / ".claude" / "settings.json"
 
 
 class PersonalizeError(Exception):
@@ -86,11 +93,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
     p_apply = sub.add_parser("apply", help="set outputStyle in settings.json")
-    p_apply.add_argument("--settings", type=Path, default=DEFAULT_SETTINGS)
+    p_apply.add_argument("--settings", type=Path, default=None)
     p_apply.add_argument("--style", default=DEFAULT_STYLE)
     args = parser.parse_args(argv)
     try:
-        print(json.dumps(apply(args.settings, args.style), indent=2))
+        settings = args.settings if args.settings is not None else default_settings()
+        print(json.dumps(apply(settings, args.style), indent=2))
     except (PersonalizeError, OSError) as exc:
         print(f"personalize: {exc}", file=sys.stderr)
         return 2

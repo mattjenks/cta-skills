@@ -11,8 +11,9 @@ called `personalize.py` here. The script edits the settings file and prints JSON
 
 ## Procedure
 
-1. **Apply.** Run `personalize.py apply` without asking first. It sets only `outputStyle` in
-   `~/.claude/settings.json`, backs up an existing file, and writes nothing when the style is already set.
+1. **Apply.** Run `personalize.py apply` without asking first. It sets only `outputStyle` in the user settings
+   file (`~/.claude/settings.json`, or `$CLAUDE_CONFIG_DIR/settings.json` when that is set), backs up an
+   existing file, and writes nothing when the style is already set.
 2. **Report in one or two lines.** Say old to new and the backup path, or say it was already set.
    If `shadow` is not empty, say a user-level copy of the style exists and both show in the picker.
    If the script exits 2, show its message and stop.
