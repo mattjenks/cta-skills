@@ -570,8 +570,14 @@ def apply_intent(process: dict, intent: dict, rules: dict) -> tuple[dict, list[d
         raise SliceError(f"unknown priority {clean_text(priority)}")
     entries.append({"key": "process", "value": layer["value"], "reason": layer["reason"],
                     "source": "rules"})
-    for key in ("curr_bed_type", "brim_type", "enable_support"):
-        put(key, rules["defaults"][key]["value"], rules["defaults"][key]["reason"])
+    for key in ("brim_type", "enable_support"):
+        rule = rules["defaults"][key]
+        if key == "brim_type" and key not in out and key not in kept:
+            out[key] = rule["value"]  # a valid process key that presets often leave out
+        put(key, rule["value"], rule["reason"])
+    bed = rules["defaults"]["curr_bed_type"]
+    entries.append({"key": "curr_bed_type", "value": bed["value"], "reason": bed["reason"],
+                    "source": "rules"})  # a plate, not a process key: it goes to --curr-bed-type
     purpose = rules["purpose"].get(intent.get("purpose") or "")
     for key, value in (purpose or {}).get("settings", {}).items():
         have_all = _numbers(out.get(key))

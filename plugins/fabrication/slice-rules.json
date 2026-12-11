@@ -17,6 +17,8 @@
       "reason": "Supports are off unless the model needs them; they cost time, filament and surface quality."
     }
   },
+  "beds": ["Textured PEI Plate", "Cool Plate", "Engineering Plate", "High Temp Plate",
+           "Supertack Plate"],
   "priority": {
     "quality": {
       "value": "0.16mm Standard",

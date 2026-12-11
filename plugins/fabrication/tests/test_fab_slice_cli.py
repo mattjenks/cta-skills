@@ -255,6 +255,36 @@ def test_override_of_list_valued_key_fills_every_element(env, capsys, monkeypatc
     assert entry["source"] == "owner" and entry["value"] == "150"
 
 
+def slicer_argv(stub):
+    return json.loads(stub["argv"].read_text())["argv"]
+
+
+def test_bed_default_reaches_the_slicer_and_brim_the_process(env, capsys, monkeypatch, stub):
+    code, out, err = go(capsys, monkeypatch)
+    assert code == 0, err
+    argv = slicer_argv(stub)
+    assert argv[argv.index("--curr-bed-type") + 1] == "Textured PEI Plate"
+    process = json.loads((stub["copies"] / "process.json").read_text())
+    assert process["brim_type"] == "auto_brim" and "curr_bed_type" not in process
+
+
+def test_owner_bed_override_from_the_fixed_list(env, capsys, monkeypatch, stub):
+    code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None, stdin={
+        "input": "models/dragon.stl", "overrides": {"curr_bed_type": "Cool Plate"}})
+    assert code == 0, err
+    argv = slicer_argv(stub)
+    assert argv[argv.index("--curr-bed-type") + 1] == "Cool Plate"
+    data = json.loads(out)
+    beds = [e for e in data["applied"] if e["key"] == "curr_bed_type"]
+    assert [(e["value"], e["source"]) for e in beds] == [("Cool Plate", "owner")]
+    code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None, stdin={
+        "input": "models/dragon.stl", "overrides": {"curr_bed_type": "Glass Plate"}})
+    assert code == 0, err
+    argv = slicer_argv(stub)
+    assert argv[argv.index("--curr-bed-type") + 1] == "Textured PEI Plate"
+    assert "curr_bed_type" in json.loads(out)["dropped"]
+
+
 def test_custom_gcode_project_exit_2_no_row(env, capsys, monkeypatch, stub):
     project_file(env, custom=custom_xml(layer(z="0.8", type="1", gcode="G28")))
     code, out, err = go(capsys, monkeypatch, input="models/card.3mf")

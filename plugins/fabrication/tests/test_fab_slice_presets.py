@@ -31,7 +31,6 @@ def profiles(tmp_path, monkeypatch):
         "sparse_infill_pattern": "crosshatch", "outer_wall_speed": ["200", "200", "200"],
         "inner_wall_speed": ["300", "300", "300"], "ironing_type": "no ironing", "enable_support": "0",
         "support_type": "normal(auto)", "support_on_build_plate_only": "0",
-        "brim_type": "auto_brim", "curr_bed_type": "Textured PEI Plate",
         "seam_position": "aligned", "wall_generator": "classic", "layer_height": "0.2",
         "filename_format": "{input_filename_base}.gcode"})
     write_json(root / "filament" / "fdm_filament_common.json", {
@@ -664,3 +663,28 @@ def test_purpose_rules_handle_list_values(base_process):
     assert out["wall_loops"] == ["4", "4"]  # raised, shape kept
     assert out["sparse_infill_density"] == ["40%", "40%"]  # stronger designer value kept
     assert "sparse_infill_density" not in applied(entries)
+
+
+# --- bed and brim defaults on real preset shapes (review round 1, M1) -----------------------
+
+def test_process_fixture_has_the_real_shape(base_process):
+    assert "curr_bed_type" not in base_process and "brim_type" not in base_process
+
+
+def test_bed_and_brim_defaults_apply_without_preset_keys(base_process):
+    rules = fab_slice.load_rules()
+    out, entries = fab_slice.apply_intent(base_process, {}, rules)
+    by_key = applied(entries)
+    assert by_key["curr_bed_type"]["value"] == "Textured PEI Plate"
+    assert by_key["curr_bed_type"]["reason"] and by_key["curr_bed_type"]["source"] == "rules"
+    assert "curr_bed_type" not in out  # a plate goes to --curr-bed-type, not the process
+    assert out["brim_type"] == "auto_brim"
+    assert by_key["brim_type"]["value"] == "auto_brim" and by_key["brim_type"]["reason"]
+    assert not fab_slice.FORBIDDEN_KEY("brim_type")
+
+
+def test_designer_brim_is_kept(base_process):
+    rules = fab_slice.load_rules()
+    base_process["brim_type"] = "no_brim"
+    out, entries = fab_slice.apply_intent(base_process, {"kept": ["brim_type"]}, rules)
+    assert out["brim_type"] == "no_brim" and "brim_type" not in applied(entries)

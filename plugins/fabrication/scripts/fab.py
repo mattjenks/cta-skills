@@ -1529,16 +1529,25 @@ def _relative(path: Path) -> str:
     return path.relative_to(fab_db.workspace().resolve()).as_posix()
 
 
-def _owner_overrides(process: dict, overrides: dict) -> tuple[dict, list[dict], list[str]]:
-    """Owner overrides on a flat process: kept only for keys the process has and not forbidden."""
+def _owner_overrides(process: dict, overrides: dict,
+                     beds: list[str] = ()) -> tuple[dict, list[dict], list[str]]:
+    """Owner overrides on a flat process: kept only for keys the process has and not forbidden.
+
+    `curr_bed_type` is not a process key: it names the plate and must be one of `beds`.
+    """
     out, applied, dropped = dict(process), [], []
     for key, value in overrides.items():
-        if fab_slice.FORBIDDEN_KEY(key) or key in ("name", "inherits") or key not in out:
-            dropped.append(key)
-            continue
         text = ("1" if value else "0") if isinstance(value, bool) else (
             f"{value:g}" if isinstance(value, float) else str(value))
-        out[key] = [text] * max(len(out[key]), 1) if isinstance(out[key], list) else text
+        if key == "curr_bed_type":
+            if text not in beds:
+                dropped.append(key)
+                continue
+        elif fab_slice.FORBIDDEN_KEY(key) or key in ("name", "inherits") or key not in out:
+            dropped.append(key)
+            continue
+        else:
+            out[key] = [text] * max(len(out[key]), 1) if isinstance(out[key], list) else text
         applied.append({"key": key, "value": text, "reason": "asked for by the owner",
                         "source": "owner"})
     return out, applied, dropped
@@ -1685,8 +1694,9 @@ def _plan_slice(a, data: dict, design: dict, project: dict | None, rules: dict) 
                   "figure": data.get("figure", False),
                   "visible_top": data.get("visible_top", False), "kept": list(plan["kept"])}
         process, applied = fab_slice.apply_intent(process, intent, rules)
-        process, owner, refused = _owner_overrides(process, data.get("overrides") or {})
-        applied += owner
+        process, owner, refused = _owner_overrides(
+            process, data.get("overrides") or {}, rules["beds"])
+        applied = [e for e in applied if e["key"] not in {o["key"] for o in owner}] + owner
         dropped += [k for k in refused if k not in dropped]
     return {"name": name, "reasons": reasons, "preset": preset, "priority": priority,
             "as_is": as_is, "plan": plan, "process": process, "applied": applied,
@@ -1705,7 +1715,8 @@ def cmd_slice_run(conn, a) -> dict:
     plan, name, preset = run["plan"], run["name"], run["preset"]
     model = rules["printers"][name]["model"]
     flat = {"machine": plan["machine"], "process": run["process"], "filaments": plan["filaments"]}
-    bed = flat["process"].get("curr_bed_type")
+    beds = [e["value"] for e in run["applied"] if e["key"] == "curr_bed_type"]
+    bed = beds[-1] if beds else flat["process"].get("curr_bed_type")
     bed = bed if isinstance(bed, str) else None
     kinds = [_filament_type(f) for f in flat["filaments"]]
     supports = True if data.get("figure") and not run["as_is"] else (
