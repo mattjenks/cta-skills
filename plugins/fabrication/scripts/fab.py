@@ -53,7 +53,11 @@ KIND_FOLDERS = {
     "report": "validation-reports",
 }
 
-DESIGN_FIELDS = ("title", "kind", "origin", "status", "brief", "source_url", "license", "kb_ref")
+DESIGN_FIELDS = ("title", "kind", "origin", "status", "brief", "source_url", "license", "kb_ref",
+                 "purpose", "audience", "age_min", "priority")
+INTENT_VALUES = {"purpose": ("decorative", "functional", "load_bearing"),
+                 "audience": ("adult", "child"),
+                 "priority": ("quality", "balanced", "speed")}
 DESIGN_ADD_KEYS = {"id", *DESIGN_FIELDS}
 DESIGN_UPDATE_KEYS = set(DESIGN_FIELDS)
 ASSET_ADD_KEYS = {"design", "kind", "path", "view", "job", "prompt", "source", "photos_id",
@@ -812,6 +816,28 @@ def cmd_init(conn, a) -> dict:
     return {"db": str(fab_db.db_path()), "user_version": conn.execute("PRAGMA user_version").fetchone()[0]}
 
 
+def _check_intent(values: dict, current: dict | None = None) -> None:
+    """Validate intent fields in `values`; `current` is the stored row for an update."""
+    for name, allowed in INTENT_VALUES.items():
+        if name in values and values[name] not in allowed:
+            raise FabError(f"{name} must be one of {', '.join(allowed)}")
+    if "age_min" in values:
+        raw = values["age_min"]
+        try:
+            age = int(raw)
+            if isinstance(raw, bool) or str(raw).strip() != str(age):
+                raise ValueError
+        except (TypeError, ValueError):
+            raise FabError("age_min must be a whole number from 0 to 17") from None
+        if not 0 <= age <= 17:
+            raise FabError("age_min must be a whole number from 0 to 17")
+        values["age_min"] = age
+    if values.get("age_min") is not None or "audience" in values:
+        merged = {**(current or {}), **values}
+        if merged.get("age_min") is not None and merged.get("audience") != "child":
+            raise FabError("age_min is only for a child audience")
+
+
 def cmd_design_add(conn, a) -> dict:
     read_stdin_json(a, DESIGN_ADD_KEYS)
     _need(a, "id", "title", "kind")
@@ -820,6 +846,7 @@ def cmd_design_add(conn, a) -> dict:
         raise FabError("a design is closed only by closeout close")
     values = {"design_id": a.id}
     values.update({f: getattr(a, f) for f in DESIGN_FIELDS if getattr(a, f) is not None})
+    _check_intent(values)
     fab_db.write(conn, "design", "insert", values)
     return {"design": _design_row(conn, a.id)}
 
@@ -832,7 +859,9 @@ def cmd_design_update(conn, a) -> dict:
     values = {f: getattr(a, f) for f in DESIGN_FIELDS if getattr(a, f) is not None}
     if not values:
         raise FabError("nothing to update")
-    fab_db.write(conn, "design", "update", values, _design_row(conn, a.design_id)["id"])
+    row = _design_row(conn, a.design_id)
+    _check_intent(values, row)
+    fab_db.write(conn, "design", "update", values, row["id"])
     return {"design": _design_row(conn, a.design_id)}
 
 

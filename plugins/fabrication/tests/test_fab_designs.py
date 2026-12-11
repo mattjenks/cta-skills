@@ -237,7 +237,7 @@ def test_export_csv_guards_formulas(capsys):
 
 def test_init_creates_database(capsys):
     out = ok(capsys, "init")
-    assert out["user_version"] == 2
+    assert out["user_version"] == 3
     assert fab_db.db_path().exists()
 
 
