@@ -122,6 +122,14 @@ def test_commands_reference_names_only_real_commands_and_flags():
     assert seen == SUBCOMMANDS
 
 
+def test_reference_exit_codes_match_the_cli():
+    low = norm((SKILLS / "slice" / "references" / "commands.md").read_text())
+    assert "exit 1 is a file, database or slicer failure" not in low
+    assert "exit 2" in low and "slicer timed out" in low
+    exit2 = low[low.index("exit 2"):low.index("exit 1")]
+    assert "slicer timed out" in exit2
+
+
 def test_stdin_keys_in_reference_are_real():
     ref = (SKILLS / "slice" / "references" / "commands.md").read_text()
     for key in ("input", "overrides", "ranges", "count", "tokens", "visible_top", "figure",

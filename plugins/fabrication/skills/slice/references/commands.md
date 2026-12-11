@@ -29,14 +29,16 @@ left out, the rules choose and say why. `--as-is` keeps the file's own settings 
 `overrides`. The answer holds `slice` (row id), `printer`, `model`, `printer_reasons`, `output` (the
 recorded file), `result` (times, grams, filament changes, layers), `checks` and `verdict`, `applied`
 (each value with its reason), `kept`, `dropped`, `substituted`, `warnings`, `ams_match` when `ams`
-was given, and `source`. An existing file is never overwritten; a second run gets a numbered name.
+was given, `ranges_replaced` when `ranges` was given (true means the file's own ranges were
+replaced, and a warning says so), and `source`. An existing file is never overwritten; a
+second run gets a numbered name.
 
 Stdin keys for `slice run`, all optional:
 
 | Key | Holds |
 |---|---|
 | `input` | The path, when it has odd characters. Not together with `--input`. |
-| `overrides` | An object of setting keys and values the owner asked for, such as `{"sparse_infill_density": "20%"}`. Keys the printer's preset lacks, or that carry G-code, are dropped and listed. |
+| `overrides` | An object of setting keys and values the owner asked for, such as `{"sparse_infill_density": "20%"}`. Keys the printer's preset lacks, or that carry G-code, are dropped and listed. `curr_bed_type` names the plate: `Textured PEI Plate`, `Cool Plate`, `Engineering Plate`, `High Temp Plate` or `Supertack Plate`. |
 | `ranges` | A list of `{"min_z": 0, "max_z": 12.5, "layer_height": 0.12}`, mm, as approved by the owner. |
 | `count` | The number of filaments for a model-only file. |
 | `tokens` | Up to eight short words added to the file name, such as `["pla", "0.12"]`. |
@@ -58,7 +60,8 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" slice ranges --input 'mod
 
 A proposal only; it writes nothing. Each band has `min_z`, `max_z` and `layer_height`, all in mm.
 `--layer` is the finer layer height in mm (default 0.12). The answer holds `ranges`, `layer`,
-`base` and `source`. Show the bands, wait for a yes, then slice again with them in the `ranges`
+`base`, `existing` (true when the file already has ranges) and `source`. Show the bands, wait
+for a yes, then slice again with them in the `ranges`
 key:
 
 ```
@@ -107,7 +110,7 @@ in Bambu Studio, or sends the file from the Handy app.
 
 ## Reading errors
 
-Exit 2 is a refused value or a refused file: a path outside the workspace, a custom G-code layer
-entry, a path that must go through stdin, an unknown printer. Exit 1 is a file, database or slicer
-failure, such as "slicer timed out after 600 s". Both come as `{"error": ...}` on stderr; say the
-message as written.
+Exit 2 is a refused value, a refused file or a failed slice: a path outside the workspace, a
+custom G-code layer entry, a path that must go through stdin, an unknown printer, or a slicer
+failure such as "slicer timed out after 600 s". Exit 1 is a file or database failure. Both come
+as `{"error": ...}` on stderr; say the message as written.
