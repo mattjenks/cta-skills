@@ -13,18 +13,25 @@ from __future__ import annotations
 import json
 import math
 import os
+import plistlib
 import re
+import shutil
+import subprocess
 import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 from typing import Literal
 
-from fab_mesh import MAX_TRIANGLES
+from fab_db import FabError
+from fab_mesh import MAX_TRIANGLES, Mesh, read_stl
 from fab_printer import clean_text
 
 KINDS = ("machine", "process", "filament")
 DEFAULT_APP = "/Applications/BambuStudio.app"
+TESTED_VERSION = "02.09.02.65"
+TIMEOUT_S = 600
+MAX_COPY_BYTES = 1024 ** 3
 RULES_PATH = Path(__file__).resolve().parent.parent / "slice-rules.json"
 
 MAX_ENTRIES = 20_000
@@ -548,3 +555,435 @@ def apply_intent(process: dict, intent: dict, rules: dict) -> tuple[dict, list[d
     rule = ironing["visible_top"] if visible else ironing["otherwise"]
     put("ironing_type", rule["value"], rule["reason"])
     return out, entries
+
+
+# --- running the slicer --------------------------------------------------------------------
+
+_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]*")
+_LOG_TAIL = 300
+_GCODE_HEAD_BYTES = 1024 * 1024
+_LAYERS_RE = re.compile(r"^;\s*total layer number:\s*(\d+)", re.IGNORECASE)
+_SUPPORT_KEYS = ("Support", "Support interface", "Support transition")
+
+
+def _app() -> Path:
+    return Path(os.environ.get("CTA_BAMBU_STUDIO") or DEFAULT_APP)
+
+
+def slicer_version() -> str | None:
+    """The installed Bambu Studio's `CFBundleShortVersionString`, or None when unreadable."""
+    try:
+        with open(_app() / "Contents" / "Info.plist", "rb") as fh:
+            value = plistlib.load(fh).get("CFBundleShortVersionString")
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return None
+    return clean_text(value, 40) if isinstance(value, str) and value else None
+
+
+def _bare_name(name: str) -> str:
+    if (not isinstance(name, str) or not _NAME_RE.fullmatch(name) or ".." in name
+            or not name.endswith(".3mf")):
+        raise SliceError("the sliced file name must be a bare file name ending in .3mf")
+    return name
+
+
+def _argv_path(path: Path) -> str:
+    text = str(Path(path).resolve())
+    if ";" in text:
+        raise SliceError(f"a semicolon in a path is not accepted: {clean_text(text, 80)}")
+    return text
+
+
+def _log_tail(log: Path) -> str:
+    try:
+        text = log.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    return clean_text(" ".join(text.split()[-40:]), _LOG_TAIL) or ""
+
+
+def _read_result_json(outdir: Path) -> dict | None:
+    path = Path(outdir) / "result.json"
+    try:
+        if path.stat().st_size > MAX_CONFIG_BYTES:
+            raise _too_large("result.json")
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except OSError:
+        return None
+    except ValueError as e:
+        raise SliceError("result.json is not valid JSON") from e
+    return data if isinstance(data, dict) else None
+
+
+def run_slicer(input_path: Path, outdir: Path, *, settings: list[Path], filaments: list[Path],
+               bed: str | None, name: str) -> dict:
+    """Slice every plate of `input_path` into `outdir` and return `parse_result(outdir, name)`.
+
+    `settings` (machine, process) and `filaments` are always loaded: there is no settings-less
+    slice. The slicer gets a fresh `--datadir` beside `outdir`, removed when the run ends.
+    """
+    if not settings or not filaments:
+        raise SliceError("settings and filaments are always needed to slice")
+    name = _bare_name(name)
+    exe = _app() / "Contents" / "MacOS" / "BambuStudio"
+    if not (exe.is_file() and os.access(exe, os.X_OK)):
+        raise SliceError("Bambu Studio is not installed; set CTA_BAMBU_STUDIO to its .app")
+    source = Path(input_path).resolve()
+    if not source.is_file():
+        raise SliceError(f"{clean_text(source.name, 80)} is not a file")
+    outdir = Path(outdir).resolve()
+    outdir.mkdir(parents=True, exist_ok=True)
+    argv = [str(exe)]
+    datadir = outdir.parent / "datadir"
+    argv += ["--datadir", _argv_path(datadir),
+             "--load-settings", ";".join(_argv_path(p) for p in settings),
+             "--load-filaments", ";".join(_argv_path(p) for p in filaments)]
+    if bed:
+        argv += ["--curr-bed-type", bed]
+    argv += ["--slice", "0", "--outputdir", _argv_path(outdir), "--export-3mf", name,
+             _argv_path(source)]
+    for stale in (outdir / "result.json", outdir / name):
+        stale.unlink(missing_ok=True)
+    if datadir.exists():
+        shutil.rmtree(datadir)
+    datadir.mkdir(mode=0o700)
+    datadir.chmod(0o700)
+    log = outdir / "slicer.log"
+    try:
+        try:
+            with open(log, "wb") as fh:
+                proc = subprocess.run(argv, stdout=fh, stderr=subprocess.STDOUT, shell=False,
+                                      timeout=TIMEOUT_S, check=False)
+        except subprocess.TimeoutExpired:
+            raise SliceError(f"slicer timed out after {TIMEOUT_S} s") from None
+        except (OSError, subprocess.SubprocessError) as e:
+            raise SliceError(f"could not run Bambu Studio: {clean_text(e, 200)}") from None
+    finally:
+        shutil.rmtree(datadir, ignore_errors=True)
+    if proc.returncode != 0:
+        data = _read_result_json(outdir)
+        reason = clean_text((data or {}).get("error_string"), 200) or _log_tail(log)
+        raise SliceError(f"slicer failed (exit {proc.returncode}): {reason}")
+    result = parse_result(outdir, name)
+    version = slicer_version()
+    result["slicer_version"] = version
+    result["warnings"] = [] if version == TESTED_VERSION else [
+        f"slicer version {version or 'unknown'} is untested (tested: {TESTED_VERSION})"]
+    return result
+
+
+# --- parsing a slice -----------------------------------------------------------------------
+
+def _seconds(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return 0.0
+    return float(value)
+
+
+def _layers(outdir: Path, plate_id: object) -> int | None:
+    path = Path(outdir) / f"plate_{plate_id}.gcode"
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(_GCODE_HEAD_BYTES).decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in head.splitlines():
+        match = _LAYERS_RE.match(line)
+        if match:
+            return int(match.group(1))
+    return None
+
+
+def _strict_colour(value: object) -> str | None:
+    return value if isinstance(value, str) and _COLOUR_RE.fullmatch(value) else None
+
+
+def _export_entries(path: Path) -> tuple[dict[int, dict], dict]:
+    """slice_info per-plate metadata and project settings from the exported 3MF."""
+    try:
+        zf = zipfile.ZipFile(path)
+    except (OSError, zipfile.BadZipFile) as e:
+        raise SliceError("no exported 3MF was written") from e
+    with zf:
+        by_name = _check_archive(zf)
+        plates: dict[int, dict] = {}
+        info = by_name.get("Metadata/slice_info.config")
+        if info is not None:
+            root = _parse_xml("slice_info.config", _read_entry(zf, info, True))
+            for plate in root.findall("plate"):
+                meta = {m.get("key"): m.get("value") for m in plate.findall("metadata")}
+                try:
+                    plates[int(meta.get("index", ""))] = meta
+                except ValueError:
+                    continue
+        settings: dict = {}
+        info = by_name.get("Metadata/project_settings.config")
+        if info is not None:
+            try:
+                data = json.loads(_read_entry(zf, info, False))
+            except ValueError as e:
+                raise SliceError("project_settings.config is not valid JSON") from e
+            settings = data if isinstance(data, dict) else {}
+    return plates, settings
+
+
+def _strings(value: object) -> list[str]:
+    return [clean_text(v, 80) or "" for v in value] if isinstance(value, list) else []
+
+
+def parse_result(outdir: Path, name: str) -> dict:
+    """What the slicer wrote into `outdir`: times, grams, layers, preset ids and the 3MF path."""
+    name = _bare_name(name)
+    outdir = Path(outdir)
+    data = _read_result_json(outdir)
+    if data is None:
+        raise SliceError("the slicer wrote no result.json")
+    error = data.get("error_string")
+    if error != "Success." or data.get("return_code", 0) != 0:
+        raise SliceError(f"slicer failed: {clean_text(error, 200) or 'no reason given'}")
+    output = outdir / name
+    meta, settings = _export_entries(output)
+    plates = []
+    for plate in data.get("sliced_plates") or []:
+        if not isinstance(plate, dict):
+            continue
+        times = plate.get("feature_type_times")
+        times = times if isinstance(times, dict) else {}
+        extra = meta.get(plate.get("id"), {})
+        plates.append({
+            "seconds": _seconds(plate.get("total_predication")),
+            "grams": [round(_seconds(f.get("total_used_g")), 2)
+                      for f in plate.get("filaments") or [] if isinstance(f, dict)],
+            "filament_changes": int(_seconds(plate.get("filament_change_times"))),
+            "layers": _layers(outdir, plate.get("id")),
+            "flush_seconds": _seconds(times.get("Flush")),
+            "tower_seconds": _seconds(times.get("Prime tower")),
+            "support_seconds": sum(_seconds(times.get(k)) for k in _SUPPORT_KEYS),
+            "support_used": extra.get("support_used") == "true",
+            "outside": extra.get("outside") == "true",
+            "warning": clean_text(plate.get("warning_message"), 300) or "",
+        })
+    colours = settings.get("filament_colour")
+    return {
+        "plates": plates,
+        "filament_types": _strings(settings.get("filament_type")),
+        "filament_colours": [_strict_colour(c) for c in colours] if isinstance(colours, list)
+        else [],
+        "printer_settings_id": clean_text(settings.get("printer_settings_id"), 120) or "",
+        "print_settings_id": clean_text(settings.get("print_settings_id"), 120) or "",
+        "output": str(output),
+        "source": "slicer",
+    }
+
+
+# --- height ranges -------------------------------------------------------------------------
+
+MIN_BAND_MM = 1.0
+MIN_RANGE_LAYER, MAX_RANGE_LAYER, MAX_RANGE_Z = 0.04, 0.40, 1000.0
+_RANGES_ENTRY = "Metadata/layer_config_ranges.xml"
+_FLAT = 0.9999
+
+
+def _mesh_from_3mf(path: Path) -> Mesh:
+    """Every object mesh of a 3MF, untransformed, welded into one Mesh."""
+    try:
+        zf = zipfile.ZipFile(path)
+    except (OSError, zipfile.BadZipFile) as e:
+        raise SliceError(f"{clean_text(Path(path).name, 80)} is not a readable 3MF") from e
+    vertices: list[tuple[float, float, float]] = []
+    faces: list[tuple[int, int, int]] = []
+    with zf:
+        by_name = _check_archive(zf)
+        budget = [MAX_MODELS_TOTAL]
+        for name, info in by_name.items():
+            if not name.endswith(".model"):
+                continue
+            if info.file_size > MAX_MODEL_BYTES:
+                raise _too_large(name)
+            base = 0
+            with zf.open(info) as fh:
+                reader = _GuardedReader(fh, name, MAX_MODEL_BYTES, budget)
+                try:
+                    for event, elem in ET.iterparse(reader, events=("start", "end")):
+                        tag = elem.tag.rsplit("}", 1)[-1]
+                        if event == "start":
+                            if tag == "mesh":
+                                base = len(vertices)
+                            continue
+                        if tag == "vertex":
+                            vertices.append((float(elem.get("x")), float(elem.get("y")),
+                                             float(elem.get("z"))))
+                            elem.clear()
+                        elif tag == "triangle":
+                            faces.append(tuple(base + int(elem.get(f"v{i}")) for i in (1, 2, 3)))
+                            elem.clear()
+                        if len(faces) > MAX_TRIANGLES or len(vertices) > 3 * MAX_TRIANGLES:
+                            raise _too_large(name)
+                except (ET.ParseError, TypeError, ValueError) as e:
+                    raise SliceError(f"{clean_text(name, 80)} is not a valid model") from e
+    count = len(vertices)
+    if not faces or any(i < 0 or i >= count for f in faces for i in f):
+        raise SliceError("the 3MF has no usable mesh")
+    if not all(math.isfinite(c) for v in vertices for c in v):
+        raise SliceError("the 3MF has a coordinate that is not a finite number")
+    return Mesh(vertices, faces)
+
+
+def _normal_z(mesh: Mesh, face: tuple[int, int, int]) -> float:
+    verts = [mesh.vertices[i] for i in face]
+    ux, uy, uz = (verts[1][k] - verts[0][k] for k in range(3))
+    vx, vy, vz = (verts[2][k] - verts[0][k] for k in range(3))
+    nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+    length = math.sqrt(nx * nx + ny * ny + nz * nz)
+    return nz / length if length else 0.0
+
+
+def _merge(bands: list[list[float]], gap: float) -> list[list[float]]:
+    out: list[list[float]] = []
+    for lo, hi in sorted(bands):
+        if out and lo - out[-1][1] < gap:
+            out[-1][1] = max(out[-1][1], hi)
+        else:
+            out.append([lo, hi])
+    return out
+
+
+def propose_ranges(model_path: Path, layer: float, base: float,
+                   max_slope_deg: float = 30.0) -> list[dict]:
+    """Height bands that need the thinner `layer`: where faces are shallower than the slope.
+
+    A flat top or bottom is not shallow. Bands within 1 mm of each other merge and a band under
+    1 mm grows to 1 mm. Heights are measured from the model's lowest point. Meshes are read
+    untransformed, so a 3MF object's own rotation is not applied.
+    """
+    if not MIN_RANGE_LAYER <= layer <= MAX_RANGE_LAYER or not 0 < base <= 1:
+        raise SliceError("the range layer height must be 0.04 to 0.40 mm")
+    path = Path(model_path)
+    try:
+        mesh = _mesh_from_3mf(path) if path.suffix.lower() == ".3mf" else read_stl(path)
+    except FabError as e:
+        raise SliceError(clean_text(e, 200)) from None
+    if layer >= base:
+        return []
+    zs = [v[2] for v in mesh.vertices]
+    low, top = min(zs), max(zs) - min(zs)
+    steepest = math.cos(math.radians(max_slope_deg))
+    bands: list[list[float]] = []
+    for face in mesh.faces:
+        if steepest < abs(_normal_z(mesh, face)) < _FLAT:
+            heights = [mesh.vertices[i][2] - low for i in face]
+            bands.append([min(heights), max(heights)])
+    bands = _merge(bands, MIN_BAND_MM)
+    for band in bands:
+        if band[1] - band[0] < MIN_BAND_MM:
+            lo = max((band[0] + band[1]) / 2 - MIN_BAND_MM / 2, 0.0)
+            hi = lo + MIN_BAND_MM
+            if hi > top:
+                hi = top
+                lo = max(top - MIN_BAND_MM, 0.0)
+            band[0], band[1] = lo, hi
+    reason = (f"faces within {max_slope_deg:g} degrees of horizontal show stepping; "
+              f"{layer:g} mm layers smooth them")
+    return [{"min_z": round(lo, 3), "max_z": round(hi, 3), "layer_height": layer,
+             "reason": reason} for lo, hi in _merge(bands, MIN_BAND_MM) if hi > lo]
+
+
+def _is_number(value: object) -> bool:
+    return (not isinstance(value, bool) and isinstance(value, (int, float))
+            and math.isfinite(value))
+
+
+def _check_range(entry: object) -> tuple[float, float, float]:
+    if not isinstance(entry, dict) or not all(
+            _is_number(entry.get(k)) for k in ("min_z", "max_z", "layer_height")):
+        raise SliceError("each range needs numeric min_z, max_z and layer_height")
+    lo, hi, height = entry["min_z"], entry["max_z"], entry["layer_height"]
+    if not 0 <= lo < hi <= MAX_RANGE_Z:
+        raise SliceError(f"range {lo:g} to {hi:g} must satisfy 0 <= min_z < max_z <= 1000")
+    if not MIN_RANGE_LAYER <= height <= MAX_RANGE_LAYER:
+        raise SliceError(f"range layer height {height:g} must be 0.04 to 0.40")
+    return lo, hi, height
+
+
+def _num(value: float) -> str:
+    return f"{value:.4f}".rstrip("0").rstrip(".") or "0"
+
+
+def _ranges_xml(ids: list[int], ranges: list[tuple[float, float, float]]) -> bytes:
+    lines = ['<?xml version="1.0" encoding="utf-8"?>', "<objects>"]
+    for oid in ids:
+        lines.append(f' <object id="{oid}">')
+        for lo, hi, height in ranges:
+            lines += [f'  <range min_z="{_num(lo)}" max_z="{_num(hi)}">',
+                      '   <option opt_key="extruder">0</option>',
+                      f'   <option opt_key="layer_height">{_num(height)}</option>',
+                      "  </range>"]
+        lines.append(" </object>")
+    lines.append("</objects>")
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+class _Budget:
+    """Reader that refuses to deliver more than the remaining budget."""
+
+    def __init__(self, fh, name: str, left: list[int]):
+        self.fh, self.name, self.left = fh, name, left
+
+    def read(self, size: int = -1) -> bytes:
+        chunk = self.fh.read(size if size and size > 0 else 65536)
+        self.left[0] -= len(chunk)
+        if self.left[0] < 0:
+            raise _too_large(self.name)
+        return chunk
+
+
+def write_ranges(src_3mf: Path, dst_3mf: Path, ranges: list[dict]) -> Path:
+    """Copy `src_3mf` to `dst_3mf` with `layer_config_ranges.xml` set to `ranges`.
+
+    The new ranges apply to every object in `model_settings.config` and replace any ranges the
+    source had. The source is never changed and the destination is never overwritten.
+    """
+    checked = [_check_range(r) for r in ranges or []]
+    if not checked:
+        raise SliceError("no ranges to write")
+    src, dst = Path(src_3mf), Path(dst_3mf)
+    if dst.exists() and src.exists() and dst.resolve() == src.resolve():
+        raise SliceError("the destination is the same file as the source")
+    try:
+        zf = zipfile.ZipFile(src)
+    except (OSError, zipfile.BadZipFile) as e:
+        raise SliceError(f"{clean_text(src.name, 80)} is not a readable 3MF") from e
+    with zf:
+        by_name = _check_archive(zf)
+        info = by_name.get("Metadata/model_settings.config")
+        objects = []
+        if info is not None:
+            objects, _ = _check_model_settings(
+                _parse_xml("model_settings.config", _read_entry(zf, info, True)))
+        if not objects:
+            raise SliceError("the 3MF has no objects to set ranges on")
+        keep = [i for i in zf.infolist() if i.filename != _RANGES_ENTRY]
+        if sum(i.file_size for i in keep) > MAX_COPY_BYTES:
+            raise _too_large(src.name)
+        payload = _ranges_xml([o["id"] for o in objects], checked)
+        left = [MAX_COPY_BYTES]
+        try:
+            with open(dst, "xb") as raw, zipfile.ZipFile(raw, "w") as out:
+                for old in keep:
+                    new = zipfile.ZipInfo(old.filename, old.date_time)
+                    new.compress_type = old.compress_type
+                    new.external_attr = old.external_attr
+                    if old.is_dir():
+                        out.writestr(new, b"")
+                        continue
+                    with zf.open(old) as fh, out.open(new, "w") as target:
+                        shutil.copyfileobj(_Budget(fh, old.filename, left), target)
+                new = zipfile.ZipInfo(_RANGES_ENTRY, (1980, 1, 1, 0, 0, 0))
+                new.compress_type = zipfile.ZIP_DEFLATED
+                out.writestr(new, payload)
+        except FileExistsError:
+            raise SliceError(f"{clean_text(dst.name, 80)} already exists") from None
+        except BaseException:
+            dst.unlink(missing_ok=True)
+            raise
+    return dst
