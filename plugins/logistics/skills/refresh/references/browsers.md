@@ -15,10 +15,13 @@ Tools: `preview_start`, `navigate`, `read_page`, `get_page_text`, `computer`, `t
    `"screenshot"` and read the image.
 4. If the first page fails for a browser reason (a site-permission refusal, a pane error) rather than a carrier
    block, try Chrome once before marking any row blocked. If Chrome is also missing or refuses, `browser` is
-   `none`. A refusal on a later page marks that row blocked.
-5. The browser may ask for site access. As a collector never pass `attestation` and never call `request_access`.
+   `none`.
+5. A row whose page is still blocked after the waits, or that a carrier answers with "not found", gets one try in
+   Chrome (next section) before it is marked blocked. Keep the built-in tab open for the rows after it, and close
+   both tabs at the end.
+6. The browser may ask for site access. As a collector never pass `attestation` and never call `request_access`.
    From chat, `request_access` is allowed, because the owner is present.
-6. Close your tab with `tabs_close` (section 4 of `SKILL.md`).
+7. Close your tab with `tabs_close` (section 4 of `SKILL.md`).
 
 ## Claude in Chrome (`mcp__claude-in-chrome__*`)
 
@@ -29,7 +32,8 @@ Tools: `tabs_context_mcp`, `tabs_create_mcp`, `tabs_close_mcp`, `navigate`, `get
    and keep its `tabId`. With no group yet, `tabs_context_mcp` with `createIfEmpty` creates one: use the tab it
    created and skip `tabs_create_mcp`.
 2. `navigate` with that `tabId` to each row's `url` only, never without a `tabId`, reusing the one tab.
-3. Read with `get_page_text` or `read_page`; `computer` with action `"screenshot"` when neither shows the status.
+3. Wait before reading, as in the built-in browser: `computer` with action `"wait"`, then `get_page_text` or
+   `read_page`, up to five reads; `computer` with action `"screenshot"` when neither shows the status.
 4. Close with `tabs_close_mcp`: only ids returned by `tabs_create_mcp`, by `tabs_context_mcp` with
    `createIfEmpty`, or by a `navigate` whose result says it opened a new tab. Chrome removing its group after the
    last tab closes is expected.

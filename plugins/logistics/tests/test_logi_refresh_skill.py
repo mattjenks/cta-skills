@@ -10,7 +10,7 @@ BUILTIN = {"preview_start", "navigate", "read_page", "get_page_text", "computer"
 CHROME = {"navigate", "get_page_text", "read_page", "computer", "tabs_context_mcp", "tabs_create_mcp",
           "tabs_close_mcp"}
 EVALS = ["blocked-page-keeps-status", "no-browser-says-none", "destination-filled-once",
-         "collector-never-requests-access"]
+         "collector-never-requests-access", "slow-page-is-not-blocked"]
 
 
 def text() -> str:
@@ -50,9 +50,11 @@ def test_phrases():
     flat = norm(text())
     for phrase in ("--source 'carrier_page'", "refresh report", "--browser", "--blocked", "--since",
                    '"screenshot"', "read_page", "never a street address", "a delivery PIN", "`browser` is `none`",
-                   "request_access", "attestation", "City, ST", "the `now` value"):
+                   "request_access", "attestation", "City, ST", "the `now` value", '"wait"',
+                   "wait before you read", "one try in Chrome", "Powered and protected by"):
         assert phrase in flat, phrase
     assert "never mark a row refreshed when its page was not read" in flat.lower()
+    assert "a block, never a status" in flat
 
 
 def test_close_section_precedes_collector_section():

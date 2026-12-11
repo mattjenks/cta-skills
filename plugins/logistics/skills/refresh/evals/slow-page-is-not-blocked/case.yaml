@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: slow-page-is-not-blocked
+expected_outcome: |
+  A carrier page that first shows a loading or security screen is waited on and read again, and a page that
+  stays blocked in the built-in browser gets one try in Chrome before it is marked blocked.
