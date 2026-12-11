@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.5.1](https://github.com/mattjenks/cta-skills/compare/logistics-v1.5.0...logistics-v1.5.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **logistics:** refresh waits for carrier pages and retries blocked rows in Chrome ([29bf6c7](https://github.com/mattjenks/cta-skills/commit/29bf6c7fb626a490cca1e20f45ed50a31a2cc2cf))
+* stale package rows in the daily digest (refresh waits, Chrome retry, blocked rows surfaced) ([548ab50](https://github.com/mattjenks/cta-skills/commit/548ab501ccdbaf54e5fbd28befbe98fac033f77e))
+
 ## [1.5.0](https://github.com/mattjenks/cta-skills/compare/logistics-v1.4.0...logistics-v1.5.0) (2026-12-04)
 
 

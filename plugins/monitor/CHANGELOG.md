@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.2](https://github.com/mattjenks/cta-skills/compare/monitor-v0.7.1...monitor-v0.7.2) (2026-12-11)
+
+
+### Bug Fixes
+
+* **monitor:** digest names every blocked refresh row and marks it in the tables ([14ad387](https://github.com/mattjenks/cta-skills/commit/14ad38758e5fc4779a5f9b5d37847830f93db358))
+* stale package rows in the daily digest (refresh waits, Chrome retry, blocked rows surfaced) ([548ab50](https://github.com/mattjenks/cta-skills/commit/548ab501ccdbaf54e5fbd28befbe98fac033f77e))
+
 ## [0.7.1](https://github.com/mattjenks/cta-skills/compare/monitor-v0.7.0...monitor-v0.7.1) (2026-12-06)
 
 

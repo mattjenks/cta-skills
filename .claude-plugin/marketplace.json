@@ -97,7 +97,7 @@
     },
     {
       "name": "fabrication",
-      "version": "0.6.1",
+      "version": "0.7.0",
       "displayName": "CTA Fabrication",
       "source": "./plugins/fabrication",
       "description": "Chief Technology Assistant fabrication: a local database for 3D-printing designs, prints, assets and lessons, kept outside git.",
@@ -139,7 +139,7 @@
     },
     {
       "name": "logistics",
-      "version": "1.5.0",
+      "version": "1.5.1",
       "displayName": "CTA Logistics",
       "source": "./plugins/logistics",
       "description": "Chief Technology Assistant logistics: a local database for shipments, tracking events and shipping quotes, kept outside git.",
@@ -161,7 +161,7 @@
     },
     {
       "name": "monitor",
-      "version": "0.7.1",
+      "version": "0.7.2",
       "displayName": "CTA Monitor",
       "source": "./plugins/monitor",
       "description": "Chief Technology Assistant monitor stage: watch GitHub repos for new releases and report only what is new.",
