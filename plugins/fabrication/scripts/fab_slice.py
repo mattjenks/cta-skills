@@ -1303,6 +1303,19 @@ def _mesh_from_3mf(path: Path) -> Mesh:
     return Mesh(vertices, faces)
 
 
+def model_size(path: Path) -> list[float] | None:
+    """The bounding box (x, y, z in mm) of an STL or 3MF's meshes, or None when unreadable."""
+    path = Path(path)
+    try:
+        mesh = _mesh_from_3mf(path) if path.suffix.lower() == ".3mf" else read_stl(path)
+    except (FabError, SliceError):
+        return None
+    if not mesh.vertices:
+        return None
+    return [max(v[k] for v in mesh.vertices) - min(v[k] for v in mesh.vertices)
+            for k in range(3)]
+
+
 def _normal_z(mesh: Mesh, face: tuple[int, int, int]) -> float:
     verts = [mesh.vertices[i] for i in face]
     ux, uy, uz = (verts[1][k] - verts[0][k] for k in range(3))

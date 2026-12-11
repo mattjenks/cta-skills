@@ -374,6 +374,35 @@ def test_run_picks_printer_when_not_given(env, capsys, monkeypatch):
     assert data["printer_reasons"]
 
 
+def write_long_part(path, length):
+    import fab_mesh
+    fab_mesh.write_stl(path, fab_mesh.Mesh(
+        [(0.0, 0.0, 0.0), (length, 0.0, 0.0), (0.0, 20.0, 20.0)], [(0, 1, 2)]))
+
+
+def test_run_picks_daedalus_for_a_long_part(env, capsys, monkeypatch):
+    write_long_part(env / "models" / "long.stl", 300.0)
+    code, out, err = go(capsys, monkeypatch, input="models/long.stl")
+    assert code == 0, err
+    data = json.loads(out)
+    assert data["printer"] == "Daedalus"
+    assert any("256 mm" in r for r in data["printer_reasons"])
+    write_long_part(env / "models" / "short.stl", 100.0)
+    data = json.loads(go(capsys, monkeypatch, input="models/short.stl")[1])
+    assert data["printer"] == "Vulcan"
+
+
+def test_run_picks_daedalus_for_a_long_3mf_part(env, capsys, monkeypatch):
+    model = (b'<model><resources><object id="1"><mesh><vertices>'
+             b'<vertex x="0" y="0" z="0"/><vertex x="300" y="0" z="0"/>'
+             b'<vertex x="0" y="20" z="20"/></vertices><triangles>'
+             b'<triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources></model>')
+    project_file(env, model=model)
+    code, out, err = go(capsys, monkeypatch, input="models/card.3mf")
+    assert code == 0, err
+    assert json.loads(out)["printer"] == "Daedalus"
+
+
 def test_run_ams_match_in_output(env, capsys, monkeypatch):
     ams = {"units": [{"id": 0, "slots": [
         {"slot": 0, "status": "loaded", "material": "PLA", "color": "#000000"}]}]}

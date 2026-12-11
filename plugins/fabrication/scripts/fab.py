@@ -1652,7 +1652,8 @@ def _with_ranges(source: Path, scratch: Path, ranges: list[dict], files: dict, b
     return fab_slice.write_ranges(Path(first["output"]), ranged, ranges)
 
 
-def _plan_slice(a, data: dict, design: dict, project: dict | None, rules: dict) -> dict:
+def _plan_slice(a, data: dict, design: dict, project: dict | None, rules: dict,
+                source: Path) -> dict:
     """Printer, presets, process and applied values for one run. Writes nothing."""
     as_is = bool(a.as_is)
     settings = project["settings"] if project else {}
@@ -1666,7 +1667,8 @@ def _plan_slice(a, data: dict, design: dict, project: dict | None, rules: dict) 
     else:
         types = settings.get("filament_type")
         choice = fab_slice.choose_printer(
-            {"filaments": count, "types": types if isinstance(types, list) else []}, rules)
+            {"filaments": count, "types": types if isinstance(types, list) else [],
+             "size_mm": fab_slice.model_size(source)}, rules)
         name, reasons = choice["printer"], choice["reasons"]
     preset = rules["printers"][name]["preset"]
     if as_is:
@@ -1711,7 +1713,7 @@ def cmd_slice_run(conn, a) -> dict:
     source = _slice_input(a, data)
     rules = fab_slice.load_rules()
     project = fab_slice.read_project(source) if source.suffix.lower() == ".3mf" else None
-    run = _plan_slice(a, data, design, project, rules)
+    run = _plan_slice(a, data, design, project, rules, source)
     plan, name, preset = run["plan"], run["name"], run["preset"]
     model = rules["printers"][name]["model"]
     flat = {"machine": plan["machine"], "process": run["process"], "filaments": plan["filaments"]}
