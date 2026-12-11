@@ -163,3 +163,9 @@ def test_tag_commands_in_references(skill, needles):
     runs = "\n".join(ln for ln in ref.splitlines() if ln.startswith("uv run"))
     for needle in needles:
         assert needle in runs, f"{skill}: {needle}"
+
+
+def test_receive_closes_complete_shipments_without_asking():
+    body = _norm(text("receive"))
+    for phrase in ("shipments_complete", "/logistics:receive", "a received item is a delivered one", "without asking"):
+        assert phrase in body, phrase
