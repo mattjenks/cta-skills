@@ -55,8 +55,8 @@ If `recall` returns little, say so and use `references/defaults.md`, marked `ass
 
 ## 2. Image prep for a lithophane
 
-For a lithophane, run `blender image-prep` before any mesh step. It needs `--ratio`, `--flip` and
-`--contrast`, with no defaults. Take each value from the owner, a stored lesson or a test, and say which.
+For a lithophane, run `blender image-prep` before any mesh step. It needs `--ratio` (two numbers up to 100, joined by ':'), `--flip` and
+`--contrast` (0.5 to 3.0), with no defaults. Take each value from the owner, a stored lesson or a test, and say which.
 When a value is unknown, ask or propose a test strip; never guess. Give one to four inputs as `--input`,
 copied in through `fabrication:capture`. Report the output size and the values used. Hand the output to
 `fabrication:capture` as a `reference` asset, with the ratio, flip and contrast in its `prompt` field.
@@ -92,7 +92,7 @@ Show the four previews and the analyze numbers (`min_wall_mm`, `thin_share`, `fr
 verdict). Export only after the owner says yes to both; a yes to one step is not a yes to the next. Then
 run `blender export` on the approved `.blend`. Then run `blender analyze --input '<exported stl>'` on the
 STL it printed, with the recess numbers, so the report has `min_wall` and `fragile_features`; then run `validate` on that
-same STL. Lead with failures, and list `not_checked` as "Not checked automatically:".
+same STL. When the brief says the part prints on a brim, run `validate` with `--plate 'brim'`. Lead with failures, and list `not_checked` as "Not checked automatically:".
 
 ## 6. Revisions in the live Blender
 

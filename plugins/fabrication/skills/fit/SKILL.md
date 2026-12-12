@@ -78,8 +78,9 @@ this.
 For a bore that holds a light, run `light show '<id or name>'`. Read `diameter_mm` and its mark in `sources`.
 When the mark is `listed`, say the size is from the listing and ask for a caliper reading. A reading goes to
 `fabrication:capture` as `light update` with `--measured`. The coupon is required either way. Take the start
-from the stored diameter, with the default steps in `references/clearances.md`, all `assumed`. With no stored
-light, ask for the diameter and say there is no record.
+from the stored diameter, with the default steps in `references/commands.md`, all `assumed`. With no stored
+light, ask for the diameter and say there is no record. State no bore number. A stored `bore_mm` is `assumed`
+until a print confirms it. Never call a bore confirmed before the trial.
 
 ## 5. Record the result
 

@@ -99,7 +99,7 @@ def test_capture_rules():
 
 def test_capture_stores_lights():
     body = _norm(text("capture"))
-    for phrase in ("light add", "light update"):
+    for phrase in ("light add", "light update", "--measured"):
         assert phrase in body, phrase
 
 

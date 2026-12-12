@@ -219,7 +219,7 @@ def test_fit_rules():
     body = norm(text("fit"))
     for phrase in ("measured", "calipers", "coupon", "stepped", "per side", "orientation",
                    "coupon file", "experiment", "lesson", "a trial replaces this",
-                   "references/clearances.md", "light show", "listed"):
+                   "references/clearances.md", "light show", "listed", "either way", "no bore number"):
         assert phrase in body, phrase
 
 
@@ -328,7 +328,8 @@ def test_readme_lists_generate_in_process_skills():
 
 def test_refine_lithophane():
     body = norm(text("refine"))
-    for phrase in ("image-prep", "--ratio", "skip", "brim"):
+    for phrase in ("image-prep", "--ratio", "skip", "brim", "--plate 'brim'", "prompt", "never guess",
+                   "the owner, a stored lesson or a test"):
         assert phrase in body, phrase
 
 

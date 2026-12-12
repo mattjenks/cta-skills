@@ -16,7 +16,7 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design show '<id>'
 ## Image prep for a lithophane
 
 Run this before any mesh step. `--ratio`, `--flip` and `--contrast` are all required and have no defaults:
-take them from the owner, a stored lesson or a test, and say which. `--flip` is `none`, `vertical` or
+take them from the owner, a stored lesson or a test, and say which. `--ratio` is two numbers up to 100 joined by ':'; `--contrast` is 0.5 to 3.0. `--flip` is `none`, `vertical` or
 `horizontal`. Repeat `--input` for one to four images, each a workspace-relative path.
 
 ```
@@ -62,6 +62,12 @@ Analyze the exported STL first: `validate` reads that report for `min_wall` and 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender analyze --design '<id>' --input 'exports/<id>/<id>-export-1.stl' --diameter '25.1' --depth '1.2' --min-wall '0.8'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" validate --design '<id>' --path 'exports/<id>/<id>-export-1.stl' --target-mm '80,60,25'
+```
+
+A part that prints on a brim passes `--plate 'brim'`:
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" validate --design '<id>' --path 'exports/<id>/<id>-export-1.stl' --plate 'brim'
 ```
 
 ## File names for a revision
