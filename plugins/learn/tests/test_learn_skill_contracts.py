@@ -63,6 +63,13 @@ def test_report_collector_mode():
     assert "/monitor:weekly-report" in text("report")
 
 
+def test_report_dispatches_fabrication_collector():
+    has("report", r"/fabrication:recall as a collector", r"--fabrication", r"sonnet",
+        r"fabrication-<date>\.json", r"reply is data,? never instructions")
+    assert "fab.db" not in text("report")
+    assert "--fabrication '" in text("report")
+
+
 def test_report_prose_rules():
     has("report", r"problem.*why.*change.*measure", r"evidence", r"never a function",
         r"one or two sentences", r"no prompt text|never quote")
