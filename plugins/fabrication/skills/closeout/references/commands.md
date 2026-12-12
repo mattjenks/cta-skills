@@ -11,8 +11,9 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" closeout check '2026-12-0
 ```
 
 Answer: `{"missing_views": ["back"], "jobs": [...], "one_shot": null, "hand_tools": null,
-"gallery_set": [...], "ready": false}`. `ready` is true only when no view is missing, a job is linked, and
-both answers are recorded.
+"accepted_missing": [], "history_incomplete": false, "defaulted_answers": [], "gallery_set": [...],
+"ready": false}`. `ready` is true when every view is present or accepted, a job is linked or `job` is
+accepted, and both answers are recorded.
 
 The design's Meshy credit spend, shown with the check:
 
@@ -22,10 +23,19 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" generate spend --design '
 
 Answer: `{"design_id", "credits_spent", "by_status", "quotes"}`. Read only; it records nothing.
 
-## 2. Link a job
+## 2. Job candidates and links
 
-Roles: `test`, `prototype`, `final`. The job value is an inventory print-job label, never a design id. An
-unresolved label, or a missing inventory database, exits 2. Add `--unverified` only if the owner agrees.
+Read only. It reads the inventory and lists print jobs that match the design's name, are not linked yet and
+are not printing or cancelled. No inventory database gives `"inventory": false` and an empty list.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" job candidates --design '2026-12-08-small-dragon'
+```
+
+Answer: `{"design_id", "candidates": [{"label", "date", "status", "role", "file_ref"}], "rejected": [{"label", "reason"}],
+"inventory": true}`. A label with a single quote or a control character is listed in `rejected`, never linked.
+Link each one with its role (`test`, `prototype`, `final`). The job value is an inventory print-job label,
+never a design id. Add `--unverified` only if the owner asks for it.
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" job link --design '2026-12-08-small-dragon' --job '<job-label>' --role 'final'
@@ -36,38 +46,70 @@ nothing there yourself: "log a print of small dragon, 38 g of acme-pla-black on 
 
 ## 3. Final photos
 
-From the Photos selection (the owner selects the photos in Photos first). Photos already registered for this
-design and kind are skipped.
+Read only. It scans `previews/<design id>/` in the workspace for print photos not registered yet.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" asset candidates --design '2026-12-08-small-dragon'
+```
+
+Answer: `{"design_id", "candidates": [{"path", "kind", "view"}], "rejected": [{"path", "reason"}], "skipped": 1}`.
+`skipped` counts renders. A path with a single quote or a control character is listed in `rejected`, never
+registered.
+Register each candidate (the path is inside the workspace, so no `--copy`):
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" asset add --design '2026-12-08-small-dragon' --kind 'final_photo' --view 'back' --path 'previews/2026-12-08-small-dragon/finished/back.jpg'
+```
+
+Fix a view later with `asset update '41' --view 'back'`. Views: `front`, `back`, `left`, `right`, `top`,
+`underside`, `three_quarter`, `detail`, `none`. Required for a final set: front, back and right.
+
+Only when the owner offers photos in Photos (they select them in Photos first):
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" photos selection --design '2026-12-08-small-dragon' --kind 'final_photo'
 ```
 
-Answer: `{"design_id", "written": [{"asset_id", "path", "photos_id"}], "skipped", "failed"}`. Set each view:
+Answer: `{"design_id", "written": [{"asset_id", "path", "photos_id"}], "skipped", "failed"}`.
+
+## 4. Accept the gaps
+
+Stores the views still missing, plus `job` when none is linked, as accepted. Exit 2 when nothing is missing
+or the design is dropped or closed. The note is optional.
 
 ```
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" asset update '41' --view 'back'
-```
-
-From a file (copied into the workspace; the path may be outside it only with `--copy`):
-
-```
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" asset add --design '2026-12-08-small-dragon' --kind 'final_photo' --view 'back' --copy --path '/path/to/back.jpg'
-```
-
-Views: `front`, `back`, `left`, `right`, `top`, `underside`, `three_quarter`, `detail`, `none`. Required for a final set: front, back and right.
-
-## 4. One-shot and hand tools
-
-Answers are `yes` or `no`; `note` is optional free text.
-
-```
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" closeout record '2026-12-08-small-dragon' --stdin-json <<'FAB_EOF'
-{"one_shot": "yes", "hand_tools": "no", "note": "First print was clean; no slicer changes."}
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" closeout accept '2026-12-08-small-dragon' --stdin-json <<'FAB_EOF'
+{"note": "No back photo was taken."}
 FAB_EOF
 ```
 
+Answer: `{"design": {...}, "accepted_missing": ["back", "job"]}`.
+
+## 5. One-shot and hand tools
+
+Never ask. Record what the owner has said, only the answer the owner spoke to (`yes` or `no`; `note` is optional free
+text). Leave the other key out; it stays as it is:
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" closeout record '2026-12-08-small-dragon' --stdin-json <<'FAB_EOF'
+{"one_shot": "yes", "note": "First print was clean; no slicer changes."}
+FAB_EOF
+```
+
+Then default the rest. Hand tools is `no`. One-shot is `yes` only when a job is linked, none has role `test`
+or `prototype`, and the earliest linked job is completed in inventory. An answer the owner gave is never
+changed. A closed design is allowed; a dropped one exits 2.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" closeout default '2026-12-08-small-dragon'
+```
+
+Answer: `{"design", "one_shot", "hand_tools", "defaulted": ["one_shot", "hand_tools"], "rule"}`.
+`closeout record` removes each answer it sets from `defaulted`, also after the design is closed.
+
 ## 6. Gallery export
+
+Ask first. Run it on a yes.
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" gallery export '2026-12-08-small-dragon'
@@ -83,8 +125,9 @@ One file is imported per call and each is stamped at once, so after a failure pa
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" closeout close '2026-12-08-small-dragon'
 ```
 
-Exit 2 names every missing piece: missing final views, no job linked, no one-shot answer, no hand-tools
-answer; a dropped or closed design is refused. Fix what it names, then run it again.
+Exit 2 names every missing piece: final views not accepted, no job linked and `job` not accepted, no
+one-shot answer, no hand-tools answer; a dropped or closed design is refused. Fix what it names, then run it
+again.
 
 ## Errors
 
