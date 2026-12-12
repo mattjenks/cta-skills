@@ -47,8 +47,10 @@ Photos with the same caption are one group; uncaptioned photos split on a gap of
 Ask the owner to confirm, or to merge, split, rename (a caption stays as it is; only the design id changes),
 or drop groups. This skill writes nothing before yes. For each kept group agree the **design id**
 (`YYYY-MM-DD-slug`, lowercase letters, digits and hyphens) and the **kind** (`lithophane`, `relief`,
-`functional`, `lightbox`, `toy`, `fidget`, `decoration`, `remix`, `other`). Suggest an id from the title; if
-the title is not plain words, ask for a slug.
+`functional`, `lightbox`, `toy`, `fidget`, `decoration`, `remix`, `other`).
+A lithophane brief can start from a sentence, a photo, an image or a model, and
+names its shape, light and mounting. Suggest an id from the title; if the title is not plain words, ask
+for a slug.
 
 ## 3. Import (one command per group)
 

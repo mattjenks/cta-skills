@@ -5,15 +5,48 @@ is `assumed` until a print or test confirms it.
 
 ## lithophane
 
-A lithophane is a thin panel whose thickness changes how much light passes through.
+A lithophane is a surface whose thickness changes how much light passes through. The brief sets the shape,
+the light and the mounting. Apply only the groups below that the brief calls for. Run
+`recall --topic 'lithophane'` first and list which values are learned and which are unknown. Mark an
+unknown "Unknown: smallest test" and propose one test: a test strip, a fit coupon, a short test print or a
+hang test. Results go to `fabrication:capture` with topic `lithophane`.
 
-Critique rules:
+Every lithophane:
 
-- Name the minimum and maximum thickness; thin spots glow, thick spots stay dark.
-- Check there is a backlight plan: a light source behind the panel and a way to hold it.
-- The back must be flat so it sits against the light; a back with relief fails.
-- Detail smaller than the nozzle width is lost in slicing.
-- Prefer one light filament; many color changes ruin the light gradient.
+- Shape and size: what is the shape, and how big is it in mm?
+- Viewing side: which side does the viewer see, and where does the light enter?
+- Thickness range: Unknown: smallest test (test strip). Thin spots glow, thick spots stay dark.
+- Finest detail: is it wider than the nozzle width? Detail smaller than that is lost in slicing.
+- Filament: which color? One light color works best; many color changes ruin the gradient.
+- Mesh: how will the mesh be made from the image? Unknown: smallest test (test strip).
+- Image values (ratio, flip, contrast): Unknown: smallest test (test strip).
+
+Light:
+
+- Which light, where does it sit (behind, inside, below) and how is it held?
+- How is it switched and what battery feeds it? Read a light from the records with `light show`.
+
+Light inside a closed shape:
+
+- Socket: does the bore fit the light's record? Unknown: smallest test (fit coupon, `fabrication:fit`).
+- Vent: is there a vent hole for heat and air? Unknown: smallest test (short test print).
+- Switch and battery: can the owner reach both from outside?
+- Dark area: is the darkest part of the image away from the socket?
+
+Hanging:
+
+- What does it hang from, and can the socket and its join hold the weight? Never a pass.
+  Unknown: smallest test (hang test).
+
+Print orientation and plate:
+
+- Which way up does it print, so must the image be flipped? Unknown: smallest test (short test print).
+- What touches the plate? Brim or flat base? Unknown: smallest test (short test print).
+- Which parts need supports, and can a tool reach them?
+
+Flat panel lit from behind:
+
+- Only when the brief describes a panel: a flat back sits against the light. A back with relief fails.
 
 View rules:
 

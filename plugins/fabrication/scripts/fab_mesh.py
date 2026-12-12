@@ -158,17 +158,25 @@ def _contact_faces(mesh: Mesh):
                 yield face, area
 
 
-def check_plate_contact(mesh: Mesh, min_share: float = 0.30) -> dict:
+BRIM_NOTE = "brim width and hold are learned by a test print; this check reads the STL, not the slice"
+
+
+def check_plate_contact(mesh: Mesh, min_share: float = 0.30, plate: str = "flat") -> dict:
     lo, hi = bounds(mesh)
     footprint = (hi[0] - lo[0]) * (hi[1] - lo[1])
     contact = sum(a for _, a in _contact_faces(mesh))
     share = contact / footprint if footprint > 0 else 0.0
-    return {
-        "verdict": "pass" if share >= min_share else "fail",
+    passed = contact > 0 if plate == "brim" else share >= min_share
+    result = {
+        "verdict": "pass" if passed else "fail",
         "contact_mm2": contact,
         "footprint_mm2": footprint,
         "share": share,
+        "plate": plate,
     }
+    if plate == "brim":
+        result["note"] = BRIM_NOTE
+    return result
 
 
 def check_overhangs(mesh: Mesh, angle_deg: float = 45.0, max_share: float = 0.10) -> dict:

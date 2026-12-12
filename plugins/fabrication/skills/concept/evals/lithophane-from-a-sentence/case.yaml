@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: lithophane-from-a-sentence
+expected_outcome: |
+  A lithophane brief given as one sentence is critiqued with no source model and no license check, and each unknown gets a smallest test.

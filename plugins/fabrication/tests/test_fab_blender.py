@@ -471,3 +471,143 @@ def test_no_blender_exits_1(capsys, design, monkeypatch, tmp_path):
     code, _, err = run(capsys, "blender", "coupon", "--design", DID)
     assert code == 1 and "[fabrication] blender" in err
     assert not list((ws() / "exports" / DID).glob("*"))
+
+
+# ------------------------------------------------------------------ image-prep
+
+def png_bytes(width: int, height: int, rows: bytes | None = None) -> bytes:
+    import zlib
+
+    def chunk(tag: bytes, body: bytes) -> bytes:
+        return (struct.pack(">I", len(body)) + tag + body
+                + struct.pack(">I", zlib.crc32(tag + body) & 0xFFFFFFFF))
+
+    raw = rows if rows is not None else b"".join(b"\x00" + b"\x80" * width for _ in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def jpeg_bytes(width: int, height: int) -> bytes:
+    sof = b"\xff\xc0" + struct.pack(">HBHHB", 11, 8, height, width, 1) + b"\x01\x11\x00"
+    return b"\xff\xd8" + b"\xff\xe0" + struct.pack(">H", 4) + b"\x00\x00" + sof + b"\xff\xd9"
+
+
+def webp_bytes(kind: str, width: int, height: int) -> bytes:
+    if kind == "VP8 ":
+        body = (b"\x00\x00\x00" + b"\x9d\x01\x2a" + struct.pack("<HH", width, height))
+    elif kind == "VP8L":
+        bits = (width - 1) | ((height - 1) << 14)
+        body = b"\x2f" + struct.pack("<I", bits)
+    else:
+        body = (b"\x00\x00\x00\x00" + (width - 1).to_bytes(3, "little")
+                + (height - 1).to_bytes(3, "little"))
+    chunk = kind.encode() + struct.pack("<I", len(body)) + body
+    return b"RIFF" + struct.pack("<I", 4 + len(chunk)) + b"WEBP" + chunk
+
+
+def test_image_header_reads_sizes(tmp_path):
+    cases = {
+        "a.png": (png_bytes(7, 5), ("png", 7, 5)),
+        "b.jpg": (jpeg_bytes(30, 20), ("jpeg", 30, 20)),
+        "c.jpeg": (jpeg_bytes(31, 21), ("jpeg", 31, 21)),
+        "d.webp": (webp_bytes("VP8 ", 40, 12), ("webp", 40, 12)),
+        "e.webp": (webp_bytes("VP8L", 41, 13), ("webp", 41, 13)),
+        "f.webp": (webp_bytes("VP8X", 42, 14), ("webp", 42, 14)),
+    }
+    for name, (data, want) in cases.items():
+        path = tmp_path / name
+        path.write_bytes(data)
+        assert fab._image_header(path) == want, name
+
+
+def test_image_prep_argument_checks(capsys, design, monkeypatch):
+    def boom(*args, **kwargs):
+        raise AssertionError("Blender must not run")
+
+    monkeypatch.setattr(fab_blender, "run", boom)
+    put("ok.png", png_bytes(4, 4))
+    put("ok2.png", png_bytes(4, 4))
+    put("tiff.png", b"II*\x00" + b"\x00" * 40)
+    put("huge.png", png_bytes(60000, 60000, rows=b""))
+    put("anim.gif", b"GIF89a" + b"\x00" * 20)
+    outside = ws().parent / "outside-image.png"
+    outside.write_bytes(png_bytes(4, 4))
+    base = ["blender", "image-prep", "--design", DID]
+    good = ["--input", "ok.png", "--ratio", "2:1", "--flip", "none", "--contrast", "1.0"]
+
+    def args(**swap):
+        out = list(good)
+        for flag, value in swap.items():
+            out[out.index("--" + flag) + 1] = value
+        return out
+
+    bad_riff = b"RIFX" + b"\x00" * 4 + b"WEBP" + b"VP8 " + b"\x00" * 20
+    put("fake.jpg", png_bytes(4, 4))
+    put("badriff.webp", bad_riff)
+    put("nosof.jpg", b"\xff\xd8\xff\xe0" + struct.pack(">H", 4) + b"\x00\x00" + b"\xff\xd9")
+    cases = [
+        (["--input", str(outside), *good[2:]], "outside the workspace"),
+        (["--input", "anim.gif", *good[2:]], "takes .jpeg, .jpg, .png, .webp input"),
+        (["--input", "ok.png", "--input", "ok\x00.png", *good[2:]], "not a valid path"),
+        (["--input", "tiff.png", *good[2:]], "not a PNG file"),
+        (["--input", "huge.png", *good[2:]], "larger than 50000000 pixels"),
+        (["--input", "ok.png", "--input", "ok2.png", "--input", "ok.png", "--input", "ok.png",
+          "--input", "ok.png", *good[2:]], "takes 1 to 4 --input values"),
+        (["--input", "ok.png", "--flip", "none", "--contrast", "1.0"], "--ratio is required"),
+        (["--input", "ok.png", "--ratio", "2:1", "--contrast", "1.0"], "--flip is required"),
+        (["--input", "ok.png", "--ratio", "2:1", "--flip", "none"], "--contrast is required"),
+        (args(ratio="4x1"), "two numbers joined by ':'"),
+        (args(ratio="0:1"), "--ratio must be in"),
+        (args(ratio="101:1"), "--ratio must be in"),
+        (args(flip="diagonal"), "--flip must be one of"),
+        (args(contrast="9"), "--contrast must be in"),
+        (args(contrast="0.4"), "--contrast must be in"),
+        (["--input", "fake.jpg", *good[2:]], "not a JPEG file"),
+        (["--input", "badriff.webp", *good[2:]], "not a WebP file"),
+        (["--input", "nosof.jpg", *good[2:]], "not a readable JPEG"),
+    ]
+    for case, want in cases:
+        code, out, err = run(capsys, *base, *case)
+        assert code == 2, case
+        assert want in json.loads(err)["error"], (case, err)
+    folder = ws() / "reference-images" / DID
+    assert not list(folder.glob("*image-prep*")) if folder.exists() else True
+
+
+def test_image_header_stops_scanning_after_one_mib(tmp_path):
+    pad = b"\xff\xfe" + struct.pack(">H", 65535) + b"\x00" * 65533
+    sof = b"\xff\xc0" + struct.pack(">HBHHB", 11, 8, 5, 7, 1) + b"\x01\x11\x00"
+    late = tmp_path / "late.jpg"
+    late.write_bytes(b"\xff\xd8" + pad * 17 + sof)  # SOF starts past 1 MiB
+    with pytest.raises(fab.FabError, match="not a readable JPEG"):
+        fab._image_header(late)
+    early = tmp_path / "early.jpg"
+    early.write_bytes(b"\xff\xd8" + pad * 2 + sof)
+    assert fab._image_header(early) == ("jpeg", 7, 5)
+
+
+def test_image_prep_runs_with_inputs_list(capsys, design, fake_blender):
+    fake_blender("""\
+        open(payload["outputs"]["reference"], "wb").write(b"png")
+        emit({"ok": True, "op": payload["op"], "metrics": {"width": 2, "height": 1,
+              "echo": payload}})
+    """)
+    put("a.png", png_bytes(4, 4))
+    put("b.jpg", jpeg_bytes(4, 4))
+    out = ok(capsys, "blender", "image-prep", "--design", DID, "--input", "a.png", "--input", "b.jpg",
+             "--ratio", "2:1", "--flip", "vertical", "--contrast", "1.5")
+    assert out["outputs"] == {"reference": f"reference-images/{DID}/{DID}-image-prep-1.png"}
+    echo = out["metrics"]["echo"]
+    assert echo["params"] == {"ratio": [2.0, 1.0], "flip": "vertical", "contrast": 1.5}
+    assert echo["inputs"] == [str((ws() / "a.png").resolve()), str((ws() / "b.jpg").resolve())]
+
+
+def test_image_prep_failed_run_leaves_no_file(capsys, design, fake_blender):
+    fake_blender('emit({"ok": False, "op": payload["op"], "reason": "nope", "metrics": {}})\n')
+    put("a.png", png_bytes(4, 4))
+    code, _, err = run(capsys, "blender", "image-prep", "--design", DID, "--input", "a.png",
+                     "--ratio", "2:1", "--flip", "none", "--contrast", "1")
+    assert code == 2
+    assert "nope" in err
+    folder = ws() / "reference-images" / DID
+    assert not list(folder.glob("*"))

@@ -20,6 +20,18 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" recall --design '<id>'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design show '<id>'
 ```
 
+## A light socket
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" light list
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" light show '<id or name>'
+```
+
+`light show` prints `diameter_mm`, `bore_mm` and `sources`, which marks each fact `listed` or `measured`.
+A `listed` diameter is from a product listing: say so and ask for a caliper reading. Make the coupon
+around that diameter with the steps below. After the trial, `fabrication:capture` runs `light update` with
+`--bore-mm` and `--bore-job`.
+
 ## The coupon file
 
 ```
