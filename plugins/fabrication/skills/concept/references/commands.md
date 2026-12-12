@@ -17,6 +17,12 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" recall --design '<id>'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" recall --topic 'lithophane'
 ```
 
+## A stored light
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" light show '<id|name>'
+```
+
 ## An open design and its concepts
 
 ```

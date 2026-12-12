@@ -18,19 +18,25 @@ Every lithophane:
 
 - Final size: what are the overall width, depth and height in mm after scaling?
 - Thickness range: what are the minimum and maximum thickness in mm?
+- Viewing side: which side does the viewer see, and where does the light enter?
+- Filament: which color? One light color works best.
+- Mesh: how will the mesh be made from the image? Unknown: smallest test (test strip).
+- Image values (ratio, flip, contrast): Unknown: smallest test (test strip).
 - Detail at final size: is the finest image detail wider than the nozzle width?
 - Minimum wall: is the thinnest wall at least two line widths (twice the nozzle width)?
 - Overhangs and support access: which overhangs need supports, and can a tool reach each one?
 
 Light:
 
-- Which light is used, where does it sit, and how is it held?
-- Switch reach: can the owner reach the switch? Battery: can the owner change the battery?
+- Which light is used, where does it sit, and how is it held? Read a stored light with `light show`.
+- How is the light switched and what battery feeds it?
 
 Light inside a closed shape:
 
 - Socket: does the bore fit the light's record? Unknown: smallest test (fit coupon).
 - Vent: is there a vent hole? Unknown: smallest test (short test print).
+- Switch reach: can the owner reach the switch from outside?
+- Battery: can the owner change the battery from outside?
 - Dark area: is the darkest image area away from the socket?
 
 Hanging:

@@ -40,7 +40,7 @@ PROCESS_PHRASES = ("fabrication:capture", "fabrication:recall", "workspace", "as
                    "references/commands.md", "recall first", "not typed by the owner")
 READ_ONLY = re.compile(
     r"^uv run --script \"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/fab\.py\" "
-    r"(recall|design show|design list|lesson list|preset list|asset list|workspace)\b")
+    r"(recall|design show|design list|lesson list|preset list|asset list|light list|light show|workspace)\b")
 FILE_COMMANDS = re.compile(
     r"^uv run --script \"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/fab\.py\" "
     r"(blender (repair|size|base|recess|analyze|preview|export|coupon)|validate)\b")
@@ -138,11 +138,14 @@ def lithophane_section(skill):
 def test_lithophane_sections(skill):
     section = lithophane_section(skill)
     for phrase in ("light inside", "vent", "socket", "hang", "switch", "battery", "dark",
-                   "brim", "smallest test", "flat panel"):
+                   "brim", "smallest test", "flat panel", "viewing side", "filament", "mesh",
+                   "contrast", "ratio"):
         assert phrase in section, f"{skill}: missing {phrase!r}"
     for phrase in ("4:1", "0.12", "mm brim"):
         assert phrase not in section, f"{skill}: {phrase!r}"
     assert section.count("flat back") == 1, "flat back belongs to the flat panel group only"
+    assert "recall --topic 'lithophane'" in norm(text(skill))
+    assert "light show" in norm(text(skill))
     if skill == "concept":
         body = norm(text("concept"))
         for phrase in ("recall --topic 'lithophane'", "sentence", "fabrication:refine"):

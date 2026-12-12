@@ -17,8 +17,9 @@ Every lithophane:
 - Viewing side: which side does the viewer see, and where does the light enter?
 - Thickness range: Unknown: smallest test (test strip). Thin spots glow, thick spots stay dark.
 - Finest detail: is it wider than the nozzle width? Detail smaller than that is lost in slicing.
-- Filament: one light color. Many color changes ruin the light gradient.
+- Filament: which color? One light color works best; many color changes ruin the gradient.
 - Mesh: how will the mesh be made from the image? Unknown: smallest test (test strip).
+- Image values (ratio, flip, contrast): Unknown: smallest test (test strip).
 
 Light:
 
