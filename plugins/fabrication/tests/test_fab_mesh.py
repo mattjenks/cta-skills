@@ -221,3 +221,9 @@ def test_recess_through_hole_fails():
     r = fab_mesh.check_recess(cube_with_recess(depth=20), 6.2, 20, 10, 10)
     assert r["cover_solid"] is False
     assert r["verdict"] == "fail"
+
+
+def test_plate_contact_plate_field():
+    assert fab_mesh.check_plate_contact(cube(20))["plate"] == "flat"
+    r = fab_mesh.check_plate_contact(rotate_x(cube(20), 45), plate="brim")
+    assert r["plate"] == "brim" and "note" in r

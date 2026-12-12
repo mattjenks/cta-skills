@@ -710,7 +710,7 @@ def cmd_blender(conn, a) -> dict:
 # ------------------------------------------------------------------ validate
 
 VALIDATE_OPTS = ("path", "target_mm", "recess_diameter", "recess_depth", "recess_x", "recess_y",
-                 "margin", "cover", "min_wall")
+                 "margin", "cover", "min_wall", "plate")
 VALIDATE_CHECKS = ("watertight", "manifold", "dimensions", "plate_contact", "overhangs",
                    "magnet_recess", "min_wall", "fragile_features", "collisions", "fit")
 NOT_AUTOMATIC = {"verdict": "not_checked", "reason": "not checked automatically"}
@@ -776,13 +776,16 @@ def cmd_validate(conn, a) -> dict:
             recess["y"] = _num("recess_y", a.recess_y, -1000, 1000)
     elif any(getattr(a, n) is not None for n in ("recess_x", "recess_y", "margin", "cover")):
         raise FabError("--recess-x, --recess-y, --margin and --cover need --recess-diameter")
+    plate = a.plate if a.plate is not None else "flat"
+    if plate not in ("flat", "brim"):
+        raise FabError("--plate must be 'flat' or 'brim'")
     mesh = fab_mesh.read_stl(path)
     sha = _sha256(path)
     checks = {
         "watertight": fab_mesh.check_watertight(mesh),
         "manifold": fab_mesh.check_manifold(mesh),
         "dimensions": fab_mesh.check_dimensions(mesh, target),
-        "plate_contact": fab_mesh.check_plate_contact(mesh),
+        "plate_contact": fab_mesh.check_plate_contact(mesh, plate=plate),
         "overhangs": fab_mesh.check_overhangs(mesh),
     }
     if recess is None:
