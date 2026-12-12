@@ -685,6 +685,18 @@ def load_grey(path):
     return buf.reshape(height, width, 4)[:, :, :3].mean(axis=2)
 
 
+def upright(grey, orientation):
+    """Turn a bottom-up greyscale array upright by its EXIF Orientation (1-8); other values leave it."""
+    import numpy as np
+    top = grey[::-1, :]
+    turns = {2: lambda g: g[:, ::-1], 3: lambda g: g[::-1, ::-1], 4: lambda g: g[::-1, :],
+             5: lambda g: g.T, 6: lambda g: np.rot90(g, -1), 7: lambda g: np.rot90(g, 2).T,
+             8: lambda g: np.rot90(g, 1)}
+    if orientation in turns:
+        top = turns[orientation](top)
+    return np.ascontiguousarray(top[::-1, :])
+
+
 def centre_crop(grey, aspect):
     height, width = grey.shape
     if width / height > aspect:
@@ -719,7 +731,9 @@ def op_image_prep(p):
     flip, contrast = prm["flip"], float(prm["contrast"])
     paths = p["inputs"]
     aspect = (ratio_w / len(paths)) / ratio_h
-    crops = [centre_crop(load_grey(path), aspect) for path in paths]
+    orientations = p.get("orientations") or [1] * len(paths)
+    crops = [centre_crop(upright(load_grey(path), orientation), aspect)
+             for path, orientation in zip(paths, orientations)]
     out_h = min(crop.shape[0] for crop in crops)
     parts = []
     for crop in crops:

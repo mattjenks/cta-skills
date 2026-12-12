@@ -2,6 +2,8 @@
 import hashlib
 import json
 
+from pathlib import Path
+
 import pytest
 
 import fab
@@ -365,3 +367,30 @@ def test_image_prep_collage(capsys, design):
     assert (width, height) == (200, 100)
     assert out["metrics"]["inputs"] == 2
     assert rows[50][25] > 235 and rows[50][175] < 20
+
+
+def test_image_prep_turns_phone_photo_upright(capsys, design):
+    """A JPEG stored 64x32 with its top half white; EXIF 6 shows it 32x64 with the right half white."""
+    import struct
+    fixture = (Path(__file__).resolve().parent / "fixtures" / "images" / "top-white-64x32.jpg").read_bytes()
+
+    def tagged(orientation):
+        end = "big"
+        entry = ((0x0112).to_bytes(2, end) + (3).to_bytes(2, end) + (1).to_bytes(4, end)
+                 + orientation.to_bytes(2, end) + b"\x00\x00")
+        body = b"Exif\x00\x00MM\x00\x2a\x00\x00\x00\x08\x00\x01" + entry + b"\x00\x00\x00\x00"
+        return fixture[:2] + b"\xff\xe1" + struct.pack(">H", len(body) + 2) + body + fixture[2:]
+
+    for orientation, bright_side in ((6, "right"), (8, "left")):
+        name = f"phone-{orientation}.jpg"
+        (ws() / name).write_bytes(tagged(orientation))
+        out = ok(capsys, "blender", "image-prep", "--design", DID, "--input", name,
+                 "--ratio", "1:2", "--flip", "none", "--contrast", "1.0")
+        width, height, rows = png_size_and_rows(ws() / out["outputs"]["reference"])
+        assert (width, height) == (32, 64), orientation
+        left, right = rows[32][4], rows[32][27]
+        if bright_side == "right":
+            assert left < 30 and right > 225, (orientation, left, right)
+        else:
+            assert left > 225 and right < 30, (orientation, left, right)
+
