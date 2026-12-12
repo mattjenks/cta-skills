@@ -2640,16 +2640,31 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _backup_note() -> None:
+    """Back up fab.db after a committed write. Prints one stderr line; never changes the exit code."""
+    try:
+        if fab_db.backup_dir() is None:
+            note = "skipped: no backup folder configured"
+        else:
+            note = str(fab_db.backup())
+    except (FabError, FabDbError, OSError, sqlite3.Error) as exc:
+        note = f"failed: {exc}"
+    print(json.dumps({"backup": note}), file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     conn = None
+    changed = False
     try:
         try:
             args = build_parser().parse_args(argv)
         except SystemExit as exc:  # --help or a bad argument
             return int(exc.code or 0)
         conn = fab_db.connect()
+        baseline = conn.total_changes  # the migration run at connect counts too
         result = args.fn(conn, args)
         conn.commit()
+        changed = conn.total_changes > baseline
     except FabError as exc:
         if conn is not None:
             conn.rollback()
@@ -2673,6 +2688,8 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if conn is not None:
             conn.close()
+    if changed:
+        _backup_note()
     if isinstance(result, str):
         sys.stdout.write(result)
     else:

@@ -164,8 +164,22 @@ later.
   1. `CTA_FABRICATION_WORKSPACE`;
   2. `[fabrication] workspace`;
   3. `~/ai-3d-printing`.
-- **Backup.** `fab.db` is copied to `<telemetry backup_dir>/../fabrication/fab-<day>.db`. The newest 30
-  copies are kept. A missing database is skipped.
+- **Backup.** Every command that writes to `fab.db` copies it afterwards. See Backup below.
+
+## Backup
+
+Every command that changes `fab.db` copies it to `fab-<day>.db` after the change commits. The newest 30
+dated copies stay. Other files in the folder are never touched.
+
+The folder comes from the first of these that is set:
+
+1. env `CTA_FABRICATION_BACKUP_DIR`;
+2. `[fabrication] backup_dir` in the config (absolute, `~` expanded, no `..`);
+3. `fabrication` next to `[telemetry] backup_dir`.
+
+With none set, the backup is skipped. Each write prints one JSON line to stderr:
+`{"backup": "<path>"}`, `{"backup": "skipped: no backup folder configured"}` or
+`{"backup": "failed: <reason>"}`. A backup failure never changes the exit code or stdout.
 
 ## Config
 

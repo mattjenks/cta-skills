@@ -19,10 +19,11 @@ import re
 import sqlite3
 import tomllib
 import urllib.parse
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import BinaryIO, Literal
 
+FABRICATION_KEEP = 30
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 BUSY_TIMEOUT_MS = 5000  # keep in step with the literal PRAGMA busy_timeout=5000 below
 DESIGN_ID_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -75,6 +76,78 @@ def fab_dir() -> Path:
 
 def db_path() -> Path:
     return fab_dir() / "fab.db"
+
+
+def _config_dir(section: dict, key: str, label: str) -> Path | None:
+    raw = section.get(key)
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or not raw:
+        raise FabError(f"[{label}] {key} must be a non-empty path")
+    path = Path(raw).expanduser()
+    if not path.is_absolute() or ".." in path.parts:
+        raise FabError(f"[{label}] {key} must be absolute and contain no '..'")
+    return path
+
+
+def backup_dir() -> Path | None:
+    """Folder for fab.db backups: env, then [fabrication] backup_dir, then next to the telemetry
+    backup folder. None when none is set. Raises FabError for a bad config path."""
+    env = os.environ.get("CTA_FABRICATION_BACKUP_DIR")
+    if env:
+        return Path(env)
+    own = _config_dir(_config_section(), "backup_dir", "fabrication")
+    if own is not None:
+        return own
+    try:
+        telemetry = tomllib.loads(_config_path().read_text()).get("telemetry", {})
+    except (OSError, tomllib.TOMLDecodeError, AttributeError, UnicodeDecodeError):
+        return None
+    if not isinstance(telemetry, dict):
+        return None
+    base = _config_dir(telemetry, "backup_dir", "telemetry")
+    return base.parent / "fabrication" if base is not None else None
+
+
+def backup(src: Path | None = None, day: date | None = None, keep: int = FABRICATION_KEEP) -> Path:
+    """Copy fab.db to <backup_dir>/fab-<day>.db and keep the newest `keep` dated copies.
+
+    Reads the source read-only through SQLite's online backup, checks the copy with
+    `PRAGMA integrity_check`, then renames it into place. Only `fab-<date>.db` names are pruned.
+    Raises FabDbError on any failure.
+    """
+    src = Path(src) if src is not None else db_path()
+    day = day or date.today()
+    folder = backup_dir()
+    if folder is None:
+        raise FabDbError("no backup folder configured")
+    if not src.is_file():
+        raise FabDbError("fab.db does not exist")
+    target = folder / f"fab-{day.isoformat()}.db"
+    tmp = folder / f".fab-{day.isoformat()}.{os.getpid()}.db.tmp"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        tmp.unlink(missing_ok=True)
+        source = sqlite3.connect("file:" + urllib.parse.quote(str(src)) + "?mode=ro", uri=True)
+        copy = sqlite3.connect(tmp)
+        try:
+            source.backup(copy)
+            result = copy.execute("PRAGMA integrity_check").fetchall()
+        finally:
+            copy.close()
+            source.close()
+        if result != [("ok",)]:
+            raise FabDbError(f"backup failed the integrity check: {result[:1]}")
+        os.replace(tmp, target)
+        snapshot = re.compile(r"fab-(\d{4}-\d{2}-\d{2})\.db")
+        snaps = sorted((m.group(1), p) for p in folder.iterdir() if (m := snapshot.fullmatch(p.name)))
+        for _, old in snaps[: max(len(snaps) - keep, 0)]:
+            old.unlink(missing_ok=True)
+    except (sqlite3.Error, OSError) as exc:
+        raise FabDbError(f"backup failed: {exc}") from exc
+    finally:
+        tmp.unlink(missing_ok=True)
+    return target
 
 
 def workspace() -> Path:
