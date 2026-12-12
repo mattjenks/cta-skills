@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.8.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.7.1...fabrication-v0.8.0) (2026-12-12)
+
+
+### Features
+
+* **fabrication:** closeout links jobs and photos and closes with incomplete history ([48774ce](https://github.com/mattjenks/cta-skills/commit/48774ce5298977c239b14b795b46d92b3d605372))
+* **fabrication:** closeout links jobs and photos, closes with incomplete history, defaults answers ([f86a118](https://github.com/mattjenks/cta-skills/commit/f86a1182db0fa6b205198c827c3bdfe2c02810d2))
+* **fabrication:** image prep for lithophanes in headless Blender (task 4) ([8826304](https://github.com/mattjenks/cta-skills/commit/88263043232105771c89136dbc4ecdf636a79c15))
+* **fabrication:** light sockets, image prep and brim contact in the skills ([242fe51](https://github.com/mattjenks/cta-skills/commit/242fe51898e6e775a4205f57df64944e7aa3f2e8))
+* **fabrication:** light source records with listed or measured facts ([06200b7](https://github.com/mattjenks/cta-skills/commit/06200b748b654b114874889e28b16e35ed186ee0))
+* **fabrication:** light_source table with the Yizhet seed ([8cf4346](https://github.com/mattjenks/cta-skills/commit/8cf43469346d7d661592b73239344d30b43d50e3))
+* **fabrication:** lithophane rules for any shape, learned by test ([29f22b9](https://github.com/mattjenks/cta-skills/commit/29f22b92bca95ee7c532c28dc8f509d95a4ce995))
+* **fabrication:** lithophanes of any shape, light sources and image prep ([09c4c19](https://github.com/mattjenks/cta-skills/commit/09c4c197d6053ba5d1cb9a1f8ced240f56af3765))
+* **fabrication:** validate plate contact through a brim ([8314d26](https://github.com/mattjenks/cta-skills/commit/8314d26398ba7519d07bdd3638d291d04e1e04f8))
+
+
+### Bug Fixes
+
+* **fabrication:** brim in refine validate, no bore number, placeholders and ranges ([0f94565](https://github.com/mattjenks/cta-skills/commit/0f94565e799e619a1267f6a3c4c036178563ffb2))
+* **fabrication:** closeout record takes one answer, finders reject unsafe values ([64f2f9d](https://github.com/mattjenks/cta-skills/commit/64f2f9d7dabf42ea68c78cc780ea7790c701edd9))
+* **fabrication:** lithophane questions for view, filament, mesh and image values; allow light show ([56ac05b](https://github.com/mattjenks/cta-skills/commit/56ac05b567ad5f76daab1c299abbdbb6143b95f2))
+* **fabrication:** turn phone photos upright in image prep ([e886e96](https://github.com/mattjenks/cta-skills/commit/e886e96bed83132681b0d8ce0c10fb8e590e4ddf))
+* **fabrication:** turn phone photos upright in image prep ([513f855](https://github.com/mattjenks/cta-skills/commit/513f855a06b7f23cafa897090ff8adb572a70967))
+
 ## [0.7.1](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.7.0...fabrication-v0.7.1) (2026-12-11)
 
 
