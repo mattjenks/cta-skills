@@ -689,3 +689,31 @@ def test_readme_lists_ablate():
     for line in ablate_grade.FRAMING:
         assert line in readme, line
     assert "report.md" in readme
+
+
+# N34: a plugin reaches another plugin's records only through that plugin's skills.
+_PLUGINS = Path(__file__).resolve().parents[2]
+_FORBIDDEN = [re.compile(r"fab\.db|inventory\.db|fab_db"),
+              re.compile(r"^\s*(import|from)\s+(fab|fab_\w+|inv\w*)\b", re.M)]
+
+
+def _violations(src: str) -> list[str]:
+    return [p.pattern for p in _FORBIDDEN if p.search(src)]
+
+
+@pytest.mark.parametrize("src,bad", [
+    ("path = 'x/fab.db'", True), ("open('inventory.db')", True), ("import fab_db", True),
+    ("from fab_store import x", True), ("  import inventory_cli", True),
+    ("from inv import q", True),
+    ("parser.add_argument('--fabrication')", False), ("# see /fabrication:recall", False),
+    ("import json\nfrom pathlib import Path", False),
+])
+def test_n34_detector(src, bad):
+    assert bool(_violations(src)) is bad
+
+
+def test_n34_no_direct_fabrication_or_inventory_access():
+    files = [f for d in ("learn", "monitor") for f in sorted((_PLUGINS / d / "scripts").rglob("*.py"))]
+    assert files
+    offenders = {str(f.relative_to(_PLUGINS)): v for f in files if (v := _violations(f.read_text()))}
+    assert not offenders, offenders

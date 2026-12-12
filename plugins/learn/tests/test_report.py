@@ -663,6 +663,8 @@ def test_fabrication_section_counts_and_rows(tmp_path):
     assert "- \\#4 bridging: Slow the bridge speed (high)" in block
     assert "- \\#9 Draft: Process &gt; speed = 60 mm/s" in block
     assert "- \\#3 Stringing (open)" in block
+    assert report._fab_row("presets", {"id": 2, "name": "Bare", "field": "speed",
+                                       "value": "60"}) == "#2 Bare: > speed = 60"
     assert "- widget Widget (functional; one-shot yes; gaps: job)" in block
     assert md.index("## Builds") < md.index("## Fabrication") < md.index("## Rot audit")
 

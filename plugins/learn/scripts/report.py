@@ -164,8 +164,9 @@ def _fab_row(key: str, x: dict) -> str:
     if key == "lessons":
         return f"#{g('id')} {g('topic')}: {g('statement')} ({g('confidence', 'unknown')})"
     if key == "presets":
-        return (f"#{g('id')} {g('name')}: {g('tab', '')} > {g('field')} = {g('value')} "
+        line = (f"#{g('id')} {g('name')}: {g('tab', '')} > {g('field')} = {g('value')} "
                 f"{g('unit', '')}")
+        return " ".join(line.split())
     if key in ("issues_open", "issues_changed"):
         return f"#{g('id')} {g('title')} ({g('status')})"
     one = {1: "yes", 0: "no"}.get(g("one_shot"), "unknown")
