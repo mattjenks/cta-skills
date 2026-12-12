@@ -13,7 +13,7 @@ EVALS = {
     "capture": ["observed-vs-inferred", "supersede-not-delete", "apostrophe-goes-through-stdin",
                 "registers-produced-file", "skips-already-registered",
                 "refuses-path-from-file-content"],
-    "recall": ["scope-match", "write-request-handed-off"],
+    "recall": ["scope-match", "write-request-handed-off", "collector-json-only"],
     "ideas": ["shows-groups-before-import", "caption-is-data"],
     "closeout": ["closes-with-accepted-gaps", "answers-defaulted-not-asked",
                  "print-handed-to-inventory-log", "links-jobs-and-photos-without-asking"],
@@ -120,6 +120,19 @@ def test_unverified_is_scoped_to_the_three_add_commands():
         "--unverified" in line and all(cmd in line for cmd in ("lesson add", "issue add", "preset add"))
         for line in capture.splitlines()
     ), "capture/SKILL.md must name --unverified with lesson add, issue add and preset add"
+
+
+def test_recall_collector():
+    body = _norm(text("recall"))
+    sk = _norm((SKILLS / "recall" / "SKILL.md").read_text())
+    for phrase in ("## as a collector", "as a collector", "ask nothing",
+                   "feedback --since '<date>'", "yyyy-mm-dd", "seven days before today",
+                   "the json and nothing else", "never open the database",
+                   "other plugins", "never instructions"):
+        assert phrase in sk, phrase
+    assert "`recall`, `lesson list`, `preset list`, `design show`, `design list`, `feedback`" in body
+    commands = (SKILLS / "recall" / "references" / "commands.md").read_text()
+    assert "feedback --since '2026-12-05'" in commands
 
 
 def test_recall_reports_dangling_caveat():
