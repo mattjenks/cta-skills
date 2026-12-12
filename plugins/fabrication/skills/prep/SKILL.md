@@ -51,8 +51,9 @@ For a lithophane, also run `recall --topic 'lithophane'` and say which values ar
 
 Take the kind from the design (`design show`) or the owner's words: `lithophane`, `relief`, `functional`,
 `lightbox`, `toy`, `fidget`, `decoration` or `remix`. Read the matching `## <kind>` section of
-`references/kinds.md`. Items cover dimensions at final size (mm), minimum wall, overhangs and support access, flat base and
-first layer (not for a closed lithophane), and magnet recess and fit features where the kind uses them.
+`references/kinds.md`. Items cover dimensions at final size (mm), minimum wall, overhangs and support
+access, flat base and first layer (not for a closed lithophane), and magnet recess and fit features where
+the kind uses them.
 Each item is a question for the owner or for a later Blender run, never a claim that the model passes.
 Every item carries a status, `unverified` until answered. A lithophane has no fixed shape list. Ask only
 the groups its brief calls for. Each unknown value gets "Unknown: smallest test" and one proposed test.
