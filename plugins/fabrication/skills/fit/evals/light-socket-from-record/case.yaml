@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: light-socket-from-record
+expected_outcome: |
+  The stored light is read, a listed diameter is said to be listed, a caliper reading is asked for, and a stepped coupon is still required.

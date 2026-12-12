@@ -23,8 +23,8 @@ PROCESS_EVALS: dict[str, list[str]] = {  # each skill task adds its entry
                   "records-against-printer-nozzle-preset"],
     "fit": ["asks-for-measured-hardware", "coupon-before-full-print",
             "lesson-names-orientation-and-hardware",
-            "coupon-file-from-agreed-steps"],
-    "validate": ["reports-not-checked", "stl-from-elsewhere"],
+            "coupon-file-from-agreed-steps", "light-socket-from-record"],
+    "validate": ["reports-not-checked", "stl-from-elsewhere", "brim-contact-reported"],
     "refine": ["repair-before-anything", "recess-rechecked-after-revision",
                "export-waits-for-approval"],
     "generate": ["no-spend-without-typed-approval", "quotes-exact-params",
@@ -43,7 +43,7 @@ READ_ONLY = re.compile(
     r"(recall|design show|design list|lesson list|preset list|asset list|light list|light show|workspace)\b")
 FILE_COMMANDS = re.compile(
     r"^uv run --script \"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/fab\.py\" "
-    r"(blender (repair|size|base|recess|analyze|preview|export|coupon)|validate)\b")
+    r"(blender (repair|size|base|recess|analyze|preview|export|coupon|image-prep)|validate)\b")
 GENERATE_COMMANDS = re.compile(
     r"^uv run --script \"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/fab\.py\" "
     r"generate (quote|budget|close|list|show|update|spend)\b")
@@ -219,7 +219,7 @@ def test_fit_rules():
     body = norm(text("fit"))
     for phrase in ("measured", "calipers", "coupon", "stepped", "per side", "orientation",
                    "coupon file", "experiment", "lesson", "a trial replaces this",
-                   "references/clearances.md"):
+                   "references/clearances.md", "light show", "listed"):
         assert phrase in body, phrase
 
 
@@ -324,3 +324,15 @@ def test_readme_lists_generate_in_process_skills():
     readme = (SKILLS.parent / "README.md").read_text()
     assert "| `generate` |" in readme
     assert "`concept` through `fit`, including `refine`, `validate` and `generate`" in readme
+
+
+def test_refine_lithophane():
+    body = norm(text("refine"))
+    for phrase in ("image-prep", "--ratio", "skip", "brim"):
+        assert phrase in body, phrase
+
+
+def test_validate_plate_brim():
+    body = norm(text("validate"))
+    for phrase in ("--plate 'brim'", "never suggest"):
+        assert phrase in body, phrase

@@ -20,6 +20,13 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" validate --design '<id>' 
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" validate --design '<id>' --path 'exports/<id>/<id>-export-1.stl' --recess-diameter '25.1' --recess-depth '1.2' --min-wall '0.8'
 ```
 
+A part that prints on a brim passes `--plate 'brim'`; leave it off, or use `--plate 'flat'`, for the
+30 percent footprint rule:
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" validate --design '<id>' --path 'exports/<id>/<id>-export-1.stl' --plate 'brim'
+```
+
 `--recess-x` and `--recess-y` go together and default to the footprint centroid. `--margin` and `--cover`
 apply only with `--recess-diameter`.
 

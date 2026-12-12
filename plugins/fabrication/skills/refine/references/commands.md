@@ -13,6 +13,19 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" lesson list --printer 'P2
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design show '<id>'
 ```
 
+## Image prep for a lithophane
+
+Run this before any mesh step. `--ratio`, `--flip` and `--contrast` are all required and have no defaults:
+take them from the owner, a stored lesson or a test, and say which. `--flip` is `none`, `vertical` or
+`horizontal`. Repeat `--input` for one to four images, each a workspace-relative path.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender image-prep --design '<id>' --input 'reference-images/<id>/<image>.png' --ratio '<W:H>' --flip '<none|vertical|horizontal>' --contrast '<value>'
+```
+
+The answer prints the output size and the values used. Hand the output to `fabrication:capture` as a
+`reference` asset with the ratio, flip and contrast in its `prompt` field.
+
 ## The steps
 
 `--input` is the file the previous step printed. The first step takes the mesh `fabrication:capture`
@@ -64,6 +77,7 @@ Every `blender` run prints `op`, `design_id`, `ok`, `outputs` (kind or view to w
 
 | Op | Keys |
 |---|---|
+| image-prep | `outputs` path, the output size, and the ratio, flip and contrast used |
 | repair | `metrics.manifold`, `metrics.boundary_edges`, `metrics.non_manifold_edges`, `metrics.loose_parts`, `metrics.metrics_before`, `metrics.size_mm` |
 | size, base | `metrics.size_mm`, `metrics.manifold`; base also `metrics.contact_mm2` |
 | recess | `metrics.recess` with `x`, `y`, `diameter`, `depth` |
