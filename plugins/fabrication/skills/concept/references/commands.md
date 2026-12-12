@@ -11,6 +11,12 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design list --kind 'toy'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" recall --design '<id>'
 ```
 
+## A lithophane: what was learned
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" recall --topic 'lithophane'
+```
+
 ## An open design and its concepts
 
 ```

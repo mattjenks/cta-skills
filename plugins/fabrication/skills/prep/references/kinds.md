@@ -7,18 +7,44 @@ until a print or test confirms it.
 
 ## lithophane
 
-A thin panel whose thickness changes how much light passes through.
+A surface whose thickness changes how much light passes through. The brief sets the shape, the light and
+the mounting. Ask only the groups the brief calls for. Run `recall --topic 'lithophane'` first and say which
+values are learned. Mark an unknown "Unknown: smallest test" and name one test: a test strip, a fit coupon,
+a short test print or a hang test. Results go to `fabrication:capture` with topic `lithophane`.
 
 Checklist (all items start `unverified`):
 
+Every lithophane:
+
 - Final size: what are the overall width, depth and height in mm after scaling?
-- Minimum wall: what is the thinnest wall in mm, and is it at least two line widths (twice the nozzle width)?
-- Flat base and first layer: does the model sit flat on the plate with enough contact area?
-- Overhangs and support access: which overhangs need supports, and can a tool reach each support to remove it?
 - Thickness range: what are the minimum and maximum thickness in mm?
-- Backlight: what light sits behind the panel, and how is it held?
-- Flat back: is the back face flat so it sits against the light?
 - Detail at final size: is the finest image detail wider than the nozzle width?
+- Minimum wall: is the thinnest wall at least two line widths (twice the nozzle width)?
+- Overhangs and support access: which overhangs need supports, and can a tool reach each one?
+
+Light:
+
+- Which light is used, where does it sit, and how is it held?
+- Switch reach: can the owner reach the switch? Battery: can the owner change the battery?
+
+Light inside a closed shape:
+
+- Socket: does the bore fit the light's record? Unknown: smallest test (fit coupon).
+- Vent: is there a vent hole? Unknown: smallest test (short test print).
+- Dark area: is the darkest image area away from the socket?
+
+Hanging:
+
+- Hanging: what does it hang from, and can the join hold the weight? Unknown: smallest test (hang test).
+
+Print orientation and plate:
+
+- Plate: which way up does it print, and is the image flipped to match?
+- Plate contact: what touches the plate, a brim or a base? Unknown: smallest test (short test print).
+
+Flat panel lit from behind:
+
+- Flat back: only for a panel. Is the back flat so it sits against the light?
 - Fit features: does the frame or stand fit the panel with a tolerance?
 
 ## relief
