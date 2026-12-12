@@ -586,6 +586,51 @@ def test_image_header_stops_scanning_after_one_mib(tmp_path):
     assert fab._image_header(early) == ("jpeg", 7, 5)
 
 
+def exif_app1(orientation: int, order: str = "MM", tag_type: int = 3) -> bytes:
+    """An APP1 segment whose EXIF IFD0 holds one Orientation entry."""
+    end = "big" if order == "MM" else "little"
+    entry = ((0x0112).to_bytes(2, end) + tag_type.to_bytes(2, end) + (1).to_bytes(4, end)
+             + orientation.to_bytes(2, end) + b"\x00\x00")
+    tiff = (order.encode() + (42).to_bytes(2, end) + (8).to_bytes(4, end)
+            + (1).to_bytes(2, end) + entry + (0).to_bytes(4, end))
+    body = b"Exif\x00\x00" + tiff
+    return b"\xff\xe1" + struct.pack(">H", len(body) + 2) + body
+
+
+def with_exif(jpeg: bytes, segment: bytes) -> bytes:
+    return jpeg[:2] + segment + jpeg[2:]
+
+
+def test_jpeg_orientation_read(tmp_path):
+    path = tmp_path / "p.jpg"
+    for order in ("MM", "II"):
+        for value in range(1, 9):
+            path.write_bytes(with_exif(jpeg_bytes(30, 20), exif_app1(value, order)))
+            assert fab._image_orientation(path) == value, (order, value)
+            assert fab._image_header(path) == ("jpeg", 30, 20)
+    path.write_bytes(jpeg_bytes(30, 20))
+    assert fab._image_orientation(path) == 1
+    for bad in (exif_app1(9), exif_app1(0), exif_app1(6, tag_type=4), b"\xff\xe1\x00\x0aExif\x00\x00MM",
+                b"\xff\xe1\x00\x10Exif\x00\x00XX\x00\x2a\x00\x00\x00\x08"):
+        path.write_bytes(with_exif(jpeg_bytes(30, 20), bad))
+        assert fab._image_orientation(path) == 1, bad
+    png = tmp_path / "p.png"
+    png.write_bytes(png_bytes(4, 4))
+    assert fab._image_orientation(png) == 1
+
+
+def test_image_prep_payload_carries_orientations(capsys, design, fake_blender):
+    fake_blender("""\
+        open(payload["outputs"]["reference"], "wb").write(b"png")
+        emit({"ok": True, "op": payload["op"], "metrics": {"echo": payload}})
+    """)
+    put("a.png", png_bytes(4, 4))
+    put("b.jpg", with_exif(jpeg_bytes(4, 4), exif_app1(6)))
+    out = ok(capsys, "blender", "image-prep", "--design", DID, "--input", "a.png", "--input", "b.jpg",
+             "--ratio", "2:1", "--flip", "none", "--contrast", "1.0")
+    assert out["metrics"]["echo"]["orientations"] == [1, 6]
+
+
 def test_image_prep_runs_with_inputs_list(capsys, design, fake_blender):
     fake_blender("""\
         open(payload["outputs"]["reference"], "wb").write(b"png")

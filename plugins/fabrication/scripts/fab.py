@@ -536,6 +536,47 @@ def _jpeg_size(handle) -> tuple[int, int]:
     raise FabError("--input is not a readable JPEG")
 
 
+def _tiff_orientation(tiff: bytes) -> int:
+    """The Orientation tag (0x0112) of a TIFF block's IFD0; 1 when absent or unreadable."""
+    order = {b"II": "little", b"MM": "big"}.get(tiff[:2])
+    if order is None or len(tiff) < 8 or int.from_bytes(tiff[2:4], order) != 42:
+        return 1
+    ifd = int.from_bytes(tiff[4:8], order)
+    if ifd + 2 > len(tiff):
+        return 1
+    for index in range(int.from_bytes(tiff[ifd:ifd + 2], order)):
+        entry = tiff[ifd + 2 + 12 * index:ifd + 14 + 12 * index]
+        if len(entry) < 12:
+            return 1
+        if int.from_bytes(entry[0:2], order) == 0x0112:
+            if int.from_bytes(entry[2:4], order) != 3:
+                return 1
+            value = int.from_bytes(entry[8:10], order)
+            return value if 1 <= value <= 8 else 1
+    return 1
+
+
+def _image_orientation(path: Path) -> int:
+    """EXIF Orientation (1-8) of a JPEG, read from its APP1 segment; 1 for other formats or no tag.
+    Phones store pixels as the sensor saw them and set this tag; Blender ignores it."""
+    if path.suffix.lower() not in (".jpg", ".jpeg"):
+        return 1
+    with path.open("rb") as handle:
+        if handle.read(2) != b"\xff\xd8":
+            return 1
+        while handle.tell() <= JPEG_SCAN_MAX:
+            head = handle.read(4)
+            if len(head) < 4 or head[0] != 0xFF:
+                return 1
+            code, length = head[1], int.from_bytes(head[2:4], "big")
+            if code in (0xD9, 0xDA) or 0xC0 <= code <= 0xCF or length < 2:
+                return 1
+            body = handle.read(length - 2)
+            if code == 0xE1 and body[:6] == b"Exif\x00\x00":
+                return _tiff_orientation(body[6:])
+    return 1
+
+
 def _webp_size(head: bytes) -> tuple[int, int]:
     kind, data = head[12:16], head[20:]
     try:
@@ -810,6 +851,7 @@ def cmd_blender(conn, a) -> dict:
                    "outputs": {k: str(v) for k, v in outputs.items()}, "params": params}
         if op == "image-prep":
             payload["inputs"] = [str(path) for path in source]
+            payload["orientations"] = [_image_orientation(path) for path in source]
             del payload["input"]
         result = fab_blender.run(payload)
         if not result["ok"]:
