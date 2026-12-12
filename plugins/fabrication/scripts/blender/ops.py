@@ -669,7 +669,88 @@ def op_coupon(p):
     return {"metrics": metrics(plate)}
 
 
-OPS = {name[3:]: fn for name, fn in globals().items() if name.startswith("op_")}
+def load_grey(path):
+    """One image as a float32 (height, width) greyscale array, channel mean, row 0 at the bottom."""
+    import numpy as np
+    img = bpy.data.images.load(path)
+    try:
+        img.colorspace_settings.name = "Non-Color"
+        width, height = img.size
+        if width < 1 or height < 1:
+            raise OpFailed("an input image has no pixels")
+        buf = np.empty(width * height * 4, dtype=np.float32)
+        img.pixels.foreach_get(buf)
+    finally:
+        bpy.data.images.remove(img)
+    return buf.reshape(height, width, 4)[:, :, :3].mean(axis=2)
+
+
+def centre_crop(grey, aspect):
+    height, width = grey.shape
+    if width / height > aspect:
+        new_w, new_h = max(1, round(height * aspect)), height
+    else:
+        new_w, new_h = width, max(1, round(width / aspect))
+    x0, y0 = (width - new_w) // 2, (height - new_h) // 2
+    return grey[y0:y0 + new_h, x0:x0 + new_w]
+
+
+def scale_grey(grey, new_w, new_h):
+    import numpy as np
+    height, width = grey.shape
+    img = bpy.data.images.new("fab_scale_tmp", width, height, alpha=False, float_buffer=True)
+    try:
+        img.colorspace_settings.name = "Non-Color"
+        rgba = np.repeat(grey[:, :, None], 4, axis=2).astype(np.float32)
+        rgba[:, :, 3] = 1.0
+        img.pixels.foreach_set(rgba.ravel())
+        img.scale(new_w, new_h)
+        buf = np.empty(new_w * new_h * 4, dtype=np.float32)
+        img.pixels.foreach_get(buf)
+    finally:
+        bpy.data.images.remove(img)
+    return buf.reshape(new_h, new_w, 4)[:, :, :3].mean(axis=2)
+
+
+def op_image_prep(p):
+    import numpy as np
+    prm = p["params"]
+    ratio_w, ratio_h = float(prm["ratio"][0]), float(prm["ratio"][1])
+    flip, contrast = prm["flip"], float(prm["contrast"])
+    paths = p["inputs"]
+    aspect = (ratio_w / len(paths)) / ratio_h
+    crops = [centre_crop(load_grey(path), aspect) for path in paths]
+    out_h = min(crop.shape[0] for crop in crops)
+    parts = []
+    for crop in crops:
+        height, width = crop.shape
+        if height > out_h:
+            crop = scale_grey(crop, max(1, round(width * out_h / height)), out_h)
+        parts.append(crop)
+    grey = np.concatenate(parts, axis=1)
+    # Blender rows run bottom-up, so reversing the rows is a vertical flip as a viewer sees it.
+    if flip == "vertical":
+        grey = grey[::-1, :]
+    elif flip == "horizontal":
+        grey = grey[:, ::-1]
+    grey = np.clip(0.5 + (grey - 0.5) * contrast, 0.0, 1.0)
+    height, width = grey.shape
+    rgba = np.repeat(grey[:, :, None], 4, axis=2).astype(np.float32)
+    rgba[:, :, 3] = 1.0
+    img = bpy.data.images.new("fab_image_prep", width, height, alpha=False, float_buffer=False)
+    try:
+        img.colorspace_settings.name = "Non-Color"
+        img.pixels.foreach_set(rgba.ravel())
+        img.filepath_raw = p["outputs"]["reference"]
+        img.file_format = "PNG"
+        img.save()
+    finally:
+        bpy.data.images.remove(img)
+    return {"metrics": {"width": int(width), "height": int(height), "ratio": [ratio_w, ratio_h],
+                        "flip": flip, "contrast": contrast, "inputs": len(paths)}}
+
+
+OPS = {name[3:].replace("_", "-"): fn for name, fn in globals().items() if name.startswith("op_")}
 
 
 # ------------------------------------------------------------------ entry

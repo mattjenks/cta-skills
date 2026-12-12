@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: brim-contact-reported
+expected_outcome: |
+  The check runs with --plate 'brim', the note is reported, no brim width is suggested, and a test print is proposed when nothing is stored.

@@ -87,6 +87,37 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" preset add --stdin-json <
 FAB_EOF
 ```
 
+## A light source
+
+`light add` takes a name and the facts the owner gave. `--measured` names each fact the owner measured;
+every other fact is `listed`. `light update` changes one record by id and flips a fact to `measured` only
+when `--measured` names it. After a socket trial, record the bore and the job that proved it.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" light add --name 'Test light' --diameter-mm '<mm>' --length-mm '<mm>' --measured 'diameter_mm'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" light update '1' --diameter-mm '<mm>' --measured 'diameter_mm'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" light update '1' --bore-mm '<mm>' --bore-job '<job-label>'
+```
+
+Free text goes through stdin:
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" light update '1' --stdin-json <<'FAB_EOF'
+{"notes": "Twist cap sticks when it is cold."}
+FAB_EOF
+```
+
+## A prepared lithophane image
+
+The image sits under `reference-images/<id>/`. Register it in place as kind `reference`. The ratio, flip and
+contrast that `fabrication:refine` used go in `prompt`, so a later print ties back to them.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" asset add --design '2026-12-08-small-dragon' --kind 'reference' --path 'reference-images/2026-12-08-small-dragon/2026-12-08-small-dragon-image-prep-1.png' --stdin-json <<'FAB_EOF'
+{"prompt": "ratio <W:H>, flip <none|vertical|horizontal>, contrast <value>, from <owner|lesson|test>"}
+FAB_EOF
+```
+
 ## Check the design's photos
 
 ```

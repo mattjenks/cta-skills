@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: hanging-light-inside-lithophane
+expected_outcome: |
+  The checklist for a hanging ornament with a light inside has no flat-back or flat-base item and lists the socket, vent, hanging, switch reach and plate items as unverified.

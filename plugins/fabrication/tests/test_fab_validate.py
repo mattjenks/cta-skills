@@ -207,3 +207,73 @@ def test_glb_download_is_not_validated_directly(capsys, design):
     code, _, err = run(capsys, "validate", "--design", DID, "--path", rel)
     assert code == 2
     assert json.loads(err)["error"] == "--path must be an .stl file"
+
+
+def _sphere_tris(radius, center_z, segments=24, stacks=12):
+    import math
+    def pt(i, j):
+        phi = math.pi * i / stacks
+        th = 2 * math.pi * (j % segments) / segments
+        return (radius * math.sin(phi) * math.cos(th), radius * math.sin(phi) * math.sin(th),
+                center_z - radius * math.cos(phi))
+    tris = []
+    for i in range(stacks):
+        for j in range(segments):
+            a, b, c, d = pt(i, j), pt(i, j + 1), pt(i + 1, j + 1), pt(i + 1, j)
+            if i > 0:
+                tris.append((a, c, b))
+            if i < stacks - 1:
+                tris.append((a, d, c))
+    return tris
+
+
+def _cylinder_tris(radius, z0, z1, segments=24):
+    import math
+    ring = [(radius * math.cos(2 * math.pi * k / segments), radius * math.sin(2 * math.pi * k / segments))
+            for k in range(segments)]
+    tris = []
+    for k in range(segments):
+        (x0, y0), (x1, y1) = ring[k], ring[(k + 1) % segments]
+        tris.append(((0, 0, z0), (x1, y1, z0), (x0, y0, z0)))
+        tris.append(((0, 0, z1), (x0, y0, z1), (x1, y1, z1)))
+        tris.append(((x0, y0, z0), (x1, y1, z0), (x1, y1, z1)))
+        tris.append(((x0, y0, z0), (x1, y1, z1), (x0, y0, z1)))
+    return tris
+
+
+def sphere_on_cylinder():
+    return _build(_sphere_tris(25, 30) + _cylinder_tris(9, 0, 8))
+
+
+def test_sphere_mesh_is_closed():
+    assert fab_mesh.check_watertight(sphere_on_cylinder())["verdict"] == "pass"
+    assert fab_mesh.check_watertight(_build(_sphere_tris(25, 25)))["verdict"] == "pass"
+
+
+def test_brim_sphere_passes(capsys, design):
+    put_stl(sphere_on_cylinder())
+    out = validate(capsys, f"exports/{DID}/part.stl", "--plate", "brim")
+    pc = out["checks"]["plate_contact"]
+    assert pc["verdict"] == "pass" and pc["plate"] == "brim"
+    assert pc["note"] == "brim width and hold are learned by a test print; this check reads the STL, not the slice"
+    assert "brim_mm" not in json.dumps(out)
+
+
+def test_same_sphere_flat_fails(capsys, design):
+    put_stl(sphere_on_cylinder())
+    out = validate(capsys)
+    pc = out["checks"]["plate_contact"]
+    assert pc["verdict"] == "fail" and pc["plate"] == "flat" and pc["share"] < 0.30
+
+
+def test_brim_with_no_plate_face_fails(capsys, design):
+    put_stl(_build(_sphere_tris(25, 25)))
+    out = validate(capsys, f"exports/{DID}/part.stl", "--plate", "brim")
+    assert out["checks"]["plate_contact"]["verdict"] == "fail"
+
+
+def test_bad_plate_exit_2(capsys, design):
+    put_stl(cube(20))
+    code, _, err = run(capsys, "validate", "--design", DID, "--path", f"exports/{DID}/part.stl",
+                       "--plate", "raft")
+    assert code == 2 and "error" in json.loads(err)

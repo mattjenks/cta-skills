@@ -97,6 +97,12 @@ def test_capture_rules():
         assert phrase in body, phrase
 
 
+def test_capture_stores_lights():
+    body = _norm(text("capture"))
+    for phrase in ("light add", "light update", "--measured"):
+        assert phrase in body, phrase
+
+
 def test_capture_registers_files():
     body = _norm(text("capture"))
     for phrase in ("register a produced file", "asset list", "asset add", "in place",

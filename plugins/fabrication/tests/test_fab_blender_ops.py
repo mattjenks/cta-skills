@@ -274,3 +274,94 @@ def test_coupon_grows_with_steps(capsys, design):
         lo, hi = fab_mesh.bounds(fab_mesh.read_stl(ws() / out["outputs"]["stl"]))
         sizes[steps] = hi[0] - lo[0]
     assert sizes["0.1,0.2,0.3"] - sizes["0.1"] > 2 * (6.2 + 3) - 1.0
+
+
+# ------------------------------------------------------------------ image-prep
+
+def grey_png(width, height, value_at):
+    """A greyscale PNG built with zlib and struct; value_at(x, y) is 0..255, y = 0 at the top."""
+    import struct
+    import zlib
+
+    def chunk(tag, body):
+        return (struct.pack(">I", len(body)) + tag + body
+                + struct.pack(">I", zlib.crc32(tag + body) & 0xFFFFFFFF))
+
+    raw = b"".join(b"\x00" + bytes(value_at(x, y) for x in range(width)) for y in range(height))
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def png_size_and_rows(path):
+    """(width, height, rows) with rows[y][x] the grey of an 8-bit RGB or grey PNG, y = 0 at the top."""
+    import struct
+    import zlib
+    data = path.read_bytes()
+    pos, idat, head = 8, b"", None
+    while pos < len(data):
+        length, tag = struct.unpack(">I4s", data[pos:pos + 8])
+        body = data[pos + 8:pos + 8 + length]
+        if tag == b"IHDR":
+            head = struct.unpack(">IIBB", body[:10])
+        elif tag == b"IDAT":
+            idat += body
+        pos += 12 + length
+    width, height, depth, ctype = head
+    assert depth == 8
+    channels = {0: 1, 2: 3, 6: 4}[ctype]
+    raw, stride, rows, prev = zlib.decompress(idat), width * channels, [], bytes(width * channels)
+    for y in range(height):
+        base = y * (stride + 1)
+        ft, line = raw[base], bytearray(raw[base + 1:base + 1 + stride])
+        for i in range(stride):
+            a = line[i - channels] if i >= channels else 0
+            b = prev[i]
+            c = prev[i - channels] if i >= channels else 0
+            if ft == 1:
+                line[i] = (line[i] + a) & 255
+            elif ft == 2:
+                line[i] = (line[i] + b) & 255
+            elif ft == 3:
+                line[i] = (line[i] + (a + b) // 2) & 255
+            elif ft == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        prev = bytes(line)
+        rows.append([line[x * channels] for x in range(width)])
+    return width, height, rows
+
+
+def test_image_prep_ratio_flip_contrast(capsys, design):
+    (ws() / "bands.png").write_bytes(grey_png(300, 100, lambda x, y: 255 if y < 50 else 0))
+    out = ok(capsys, "blender", "image-prep", "--design", DID, "--input", "bands.png",
+             "--ratio", "2:1", "--flip", "vertical", "--contrast", "1.0")
+    assert out["outputs"]["reference"] == f"reference-images/{DID}/{DID}-image-prep-1.png"
+    assert out["metrics"]["width"] == 200 and out["metrics"]["height"] == 100
+    assert out["metrics"]["ratio"] == [2, 1] and out["metrics"]["flip"] == "vertical"
+    assert out["metrics"]["inputs"] == 1
+    width, height, rows = png_size_and_rows(ws() / out["outputs"]["reference"])
+    assert (width, height) == (200, 100)
+    assert rows[10][100] < 20 and rows[90][100] > 235  # top half black after the vertical flip
+
+
+def test_image_prep_horizontal_and_contrast(capsys, design):
+    (ws() / "half.png").write_bytes(grey_png(100, 100, lambda x, y: 200 if x < 50 else 100))
+    out = ok(capsys, "blender", "image-prep", "--design", DID, "--input", "half.png",
+             "--ratio", "1:1", "--flip", "horizontal", "--contrast", "2.0")
+    _, _, rows = png_size_and_rows(ws() / out["outputs"]["reference"])
+    left, right = rows[50][10], rows[50][90]
+    # flipped: left holds 100, right holds 200; contrast 2 gives about 72 and 255
+    assert 65 < left < 80 and right > 245
+
+
+def test_image_prep_collage(capsys, design):
+    (ws() / "small.png").write_bytes(grey_png(100, 100, lambda x, y: 255))
+    (ws() / "big.png").write_bytes(grey_png(200, 200, lambda x, y: 0))
+    out = ok(capsys, "blender", "image-prep", "--design", DID, "--input", "small.png",
+             "--input", "big.png", "--ratio", "2:1", "--flip", "none", "--contrast", "1.0")
+    width, height, rows = png_size_and_rows(ws() / out["outputs"]["reference"])
+    assert (width, height) == (200, 100)
+    assert out["metrics"]["inputs"] == 2
+    assert rows[50][25] > 235 and rows[50][175] < 20

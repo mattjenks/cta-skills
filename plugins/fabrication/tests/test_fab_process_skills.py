@@ -10,9 +10,9 @@ FORBIDDEN = ["@gmail.com", "personal-kb", "mobile documents", "jax"]
 SCRIPT = '"${CLAUDE_PLUGIN_ROOT}/scripts/fab.py"'
 PROCESS_EVALS: dict[str, list[str]] = {  # each skill task adds its entry
     "concept": ["critique-points-at-each-feature", "change-one-thing-keeps-the-rest-fixed",
-                "stops-at-critique-when-asked"],
+                "stops-at-critique-when-asked", "lithophane-from-a-sentence"],
     "prep": ["checklist-follows-kind", "offers-single-color-test-copy",
-             "unverified-items-listed"],
+             "unverified-items-listed", "hanging-light-inside-lithophane"],
     "remix": ["reads-back-color-map-as-table", "stops-at-structural-proposal",
               "change-only-what-was-asked"],
     "slice-review": ["names-setting-by-tab-section-field", "quotes-what-it-read",
@@ -23,8 +23,8 @@ PROCESS_EVALS: dict[str, list[str]] = {  # each skill task adds its entry
                   "records-against-printer-nozzle-preset"],
     "fit": ["asks-for-measured-hardware", "coupon-before-full-print",
             "lesson-names-orientation-and-hardware",
-            "coupon-file-from-agreed-steps"],
-    "validate": ["reports-not-checked", "stl-from-elsewhere"],
+            "coupon-file-from-agreed-steps", "light-socket-from-record"],
+    "validate": ["reports-not-checked", "stl-from-elsewhere", "brim-contact-reported"],
     "refine": ["repair-before-anything", "recess-rechecked-after-revision",
                "export-waits-for-approval"],
     "generate": ["no-spend-without-typed-approval", "quotes-exact-params",
@@ -40,10 +40,10 @@ PROCESS_PHRASES = ("fabrication:capture", "fabrication:recall", "workspace", "as
                    "references/commands.md", "recall first", "not typed by the owner")
 READ_ONLY = re.compile(
     r"^uv run --script \"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/fab\.py\" "
-    r"(recall|design show|design list|lesson list|preset list|asset list|workspace)\b")
+    r"(recall|design show|design list|lesson list|preset list|asset list|light list|light show|workspace)\b")
 FILE_COMMANDS = re.compile(
     r"^uv run --script \"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/fab\.py\" "
-    r"(blender (repair|size|base|recess|analyze|preview|export|coupon)|validate)\b")
+    r"(blender (repair|size|base|recess|analyze|preview|export|coupon|image-prep)|validate)\b")
 GENERATE_COMMANDS = re.compile(
     r"^uv run --script \"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/fab\.py\" "
     r"generate (quote|budget|close|list|show|update|spend)\b")
@@ -129,6 +129,29 @@ def test_concept_kinds_reference():
     assert "references/kinds.md" in (SKILLS / "concept" / "SKILL.md").read_text()
 
 
+def lithophane_section(skill):
+    body = (SKILLS / skill / "references" / "kinds.md").read_text()
+    return norm(body.split("## lithophane")[1].split("\n## ")[0])
+
+
+@pytest.mark.parametrize("skill", ["concept", "prep"])
+def test_lithophane_sections(skill):
+    section = lithophane_section(skill)
+    for phrase in ("light inside", "vent", "socket", "hang", "switch", "battery", "dark",
+                   "brim", "smallest test", "flat panel", "viewing side", "filament", "mesh",
+                   "contrast", "ratio"):
+        assert phrase in section, f"{skill}: missing {phrase!r}"
+    for phrase in ("4:1", "0.12", "mm brim"):
+        assert phrase not in section, f"{skill}: {phrase!r}"
+    assert section.count("flat back") == 1, "flat back belongs to the flat panel group only"
+    assert "recall --topic 'lithophane'" in norm(text(skill))
+    assert "light show" in norm(text(skill))
+    if skill == "concept":
+        body = norm(text("concept"))
+        for phrase in ("recall --topic 'lithophane'", "sentence", "fabrication:refine"):
+            assert phrase in body, phrase
+
+
 def test_prep_rules():
     body = norm(text("prep"))
     for phrase in ("unverified", "single-color test copy",
@@ -196,7 +219,7 @@ def test_fit_rules():
     body = norm(text("fit"))
     for phrase in ("measured", "calipers", "coupon", "stepped", "per side", "orientation",
                    "coupon file", "experiment", "lesson", "a trial replaces this",
-                   "references/clearances.md"):
+                   "references/clearances.md", "light show", "listed", "either way", "no bore number"):
         assert phrase in body, phrase
 
 
@@ -301,3 +324,16 @@ def test_readme_lists_generate_in_process_skills():
     readme = (SKILLS.parent / "README.md").read_text()
     assert "| `generate` |" in readme
     assert "`concept` through `fit`, including `refine`, `validate` and `generate`" in readme
+
+
+def test_refine_lithophane():
+    body = norm(text("refine"))
+    for phrase in ("image-prep", "--ratio", "skip", "brim", "--plate 'brim'", "prompt", "never guess",
+                   "the owner, a stored lesson or a test"):
+        assert phrase in body, phrase
+
+
+def test_validate_plate_brim():
+    body = norm(text("validate"))
+    for phrase in ("--plate 'brim'", "never suggest"):
+        assert phrase in body, phrase

@@ -33,10 +33,12 @@ workspace (a report, or for `refine` its Blender, export, preview and analyze fi
 ## Commands
 
 - `blender <op>` runs Blender headless on a design's file: `repair`, `size`, `base`, `recess`, `analyze`,
-  `preview`, `export` and `coupon`. It needs Blender 4.2 or later installed. It finds Blender from
+  `preview`, `export`, `coupon` and `image-prep` (a lithophane image: crop, flip,
+  contrast). It needs Blender 4.2 or later installed. It finds Blender from
   `CTA_FABRICATION_BLENDER`, then `[fabrication] blender` in the CTA config, then `blender` on `PATH`, then
   `/Applications/Blender.app/Contents/MacOS/Blender`. Output goes under the workspace, never over an input.
-- `validate` reads an STL and reports printability checks, listing what it did not check.
+- `validate` reads an STL and reports printability checks, listing what it did not check. `--plate 'brim'` checks that some face touches the plate.
+- `light` keeps light-source records: `add`, `update`, `list` and `show`. Each size is marked `listed` or `measured`.
 - `generate` keeps the generation ledger: `quote` (a priced quote for one Meshy call), `budget` (a credit
   allowance for a design), `close`, `list`, `show` and `update`. It never approves anything.
 

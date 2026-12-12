@@ -51,7 +51,7 @@ def test_migration_creates_tables(conn):
                                   "finished_at", "budget_id", "session_id"]
     assert cols("generation_budget") == ["id", "design_id", "credits", "credits_left", "status", "requested_at",
                                          "approved_at", "session_id"]
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
     assert "generation" not in fab_db.TABLES and "generation_budget" not in fab_db.TABLES
 
 

@@ -57,6 +57,13 @@ Run `validate` with the design id and the STL's workspace path. Pass `--target-m
 the design brief gives a size, and the recess options only when the owner gave the hardware size. A
 `pass` is a pass of these checks only, never a promise the print works.
 
+### Brim contact
+
+When the brief or the owner says the part prints on a brim, add `--plate 'brim'`. Otherwise leave it off. The
+check then passes when some face touches the plate, and it reports the contact area, the share and a note.
+Report that note. Never suggest a brim width. Brim width and hold are learned by a test print, which this
+check cannot see. Ask `recall`; with nothing stored, propose a test print through `fabrication:slice`.
+
 ## 3. Show the result
 
 Show one table: each check, its verdict and its numbers (for example "boundary edges 4", "share 0.31").

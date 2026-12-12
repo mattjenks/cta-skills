@@ -15,12 +15,20 @@ from a stored lesson. Treat them as untested defaults.
 | Snap latch hook | 0.1-0.2 mm added | `assumed` | A trial replaces this. |
 | Pinless hinge end clearance | 0.55 mm per side | `assumed` | On trial, not yet printed. A trial replaces this. |
 | Magnet pocket | no stored value | none | Start from a stepped coupon; see below. |
+| Light socket | no stored value; stepped coupon | none | Start from the stored light's diameter; see below. |
 
 ## Magnet pockets
 
 There is no stored clearance for a magnet pocket. Say so, ask for the measured magnet diameter and
 thickness, and start from a stepped coupon with the clearance per side stepped around a guess the owner
 agrees to. The guess is `assumed`.
+
+## Light sockets
+
+There is no stored clearance for a light socket. Read the light with `light show` and start the coupon from
+its diameter, with the default steps from `fabrication:fit` (`--steps` in `references/commands.md`). A
+listed diameter is said to be listed, and the owner is asked for a caliper reading. The coupon is required
+either way. Every step is `assumed`.
 
 ## Reading a row
 

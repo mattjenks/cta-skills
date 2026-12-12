@@ -27,7 +27,7 @@ MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 BUSY_TIMEOUT_MS = 5000  # keep in step with the literal PRAGMA busy_timeout=5000 below
 DESIGN_ID_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$")
 REQUIRED_VIEWS = ("front", "back", "right")
-TABLES = frozenset({"design", "design_job", "asset", "lesson", "issue", "experiment", "preset"})
+TABLES = frozenset({"design", "design_job", "asset", "lesson", "issue", "experiment", "preset", "light_source"})
 IDENTITY_COLUMNS = frozenset({"id", "created_at"})  # never rewritten by an update
 
 
