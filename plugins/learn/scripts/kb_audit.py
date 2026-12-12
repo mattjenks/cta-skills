@@ -46,7 +46,7 @@ from rot import _common
 
 PROJECTS_ROOT = Path.home() / ".claude" / "projects"
 EXCLUDED = frozenset({"DECISIONS.md", "inbox.md"})
-STATUSES = ("confirmed", "contradicted", "unsupported")
+STATUSES = ("confirmed", "contradicted", "unsupported", "misfiled")
 
 
 @dataclass(frozen=True)
@@ -152,10 +152,10 @@ def _evidence(raw: object, cfg, scope_paths: set[Path]) -> tuple[dict | None, Pa
 def _render(led: dict) -> str:
     run = led["run"]
     out = ["# kb audit", "", "## Current State", ""]
-    out += [f"- **{f['path']}** ({run}): {f['contradicted']} contradicted, "
+    out += [f"- **{f['path']}** ({run}): {f.get('misfiled', 0)} misfiled, {f['contradicted']} contradicted, "
             f"{f['unsupported']} unsupported." for f in led["files"]]
     out += ["", "## Findings", ""]
-    for status in ("contradicted", "unsupported"):
+    for status in ("misfiled", "contradicted", "unsupported"):
         for f in led["findings"]:
             if f["status"] != status:
                 continue
@@ -163,7 +163,7 @@ def _render(led: dict) -> str:
             tail = f" (evidence: {ev['file']}:{ev['line']}, {ev['date']})" if ev else ""
             out.append(f"- {status}: {f['file']}:{f['line']}: {f['claim']}{tail}")
     out += ["", "## Log", ""]
-    out += [f"- {r['date']}: {r['contradicted']} contradicted, {r['unsupported']} unsupported, "
+    out += [f"- {r['date']}: {r.get('misfiled', 0)} misfiled, {r['contradicted']} contradicted, {r['unsupported']} unsupported, "
             f"{r['confirmed']} confirmed, {r.get('deferred', 0)} deferred." for r in led["log"]]
     if led["superseded"]:
         flat = [f"{r['date']} {r['file']}:{r['line']}: " + " ".join(str(r["text"]).splitlines())
@@ -188,7 +188,7 @@ def record(cfg, results: dict, today: date, projects_root: Path = PROJECTS_ROOT)
     changed = {(cfg.kb / p).resolve() for p in branch_changed(cfg.kb)} if cfg.kb is not None else set()
     learn_config.migrate_names(cfg)
     muted = candidates.suppressed(learn_config.decisions_path(cfg))
-    counts = {f.path.resolve(): {"contradicted": 0, "unsupported": 0, "confirmed": 0}
+    counts = {f.path.resolve(): {"misfiled": 0, "contradicted": 0, "unsupported": 0, "confirmed": 0}
               for f in in_scope}
     findings: list[dict] = []
     deferred = 0
@@ -205,10 +205,12 @@ def record(cfg, results: dict, today: date, projects_root: Path = PROJECTS_ROOT)
             raise ValueError("claim file is not in the audit scope")
         status = raw.get("status")
         if status not in STATUSES:
-            raise ValueError("status must be confirmed, contradicted or unsupported")
+            raise ValueError("status must be confirmed, contradicted, unsupported or misfiled")
         line = _int(raw.get("line"), "line")
         text = _line_text(by_path[key].path, line)
         evidence, ev_path = _evidence(raw.get("evidence"), cfg, scope_paths)
+        if status == "misfiled" and (line != 1 or raw.get("evidence") is not None):
+            raise ValueError("a misfiled claim must be at line 1 with null evidence")
         if status == "contradicted" and evidence is None:
             raise ValueError("a contradicted claim must name its evidence")
         file = sanitize.path(str(by_path[key].path))
@@ -222,7 +224,7 @@ def record(cfg, results: dict, today: date, projects_root: Path = PROJECTS_ROOT)
         if status != "confirmed":
             findings.append({"fingerprint": fp, "status": status, "file": file, "line": line,
                              "claim": sanitize.line(text), "evidence": evidence})
-    order = {"contradicted": 0, "unsupported": 1}
+    order = {"misfiled": 0, "contradicted": 1, "unsupported": 2}
     findings.sort(key=lambda f: order[f["status"]])
     prior = load_ledger(cfg) or {}
     totals = {s: sum(c[s] for c in counts.values()) for s in STATUSES}
@@ -339,7 +341,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"LEDGER: {learn_config.ledger_paths(cfg)[1]}")
         run = led["log"][-1]
         print(" ".join(f"{k}={run.get(k, 0)}" for k in
-                       ("contradicted", "unsupported", "confirmed", "deferred")))
+                       ("misfiled", "contradicted", "unsupported", "confirmed", "deferred")))
         top = next((f for f in led["findings"] if f["status"] == "contradicted"), None)
         if top is not None:
             ev = top["evidence"]

@@ -259,8 +259,8 @@ def test_record_writes_json_and_md(tmp_path):
     assert led["version"] == 1 and led["run"] == "2026-11-29"
     assert [f["status"] for f in led["findings"]] == ["contradicted", "unsupported"]
     assert led["files"][0]["contradicted"] == 1 and led["files"][0]["confirmed"] == 1
-    assert led["log"] == [{"date": "2026-11-29", "contradicted": 1, "unsupported": 1,
-                           "confirmed": 1, "deferred": 0}]
+    assert led["log"] == [{"date": "2026-11-29", "misfiled": 0, "contradicted": 1,
+                           "unsupported": 1, "confirmed": 1, "deferred": 0}]
     text = md.read_text()
     assert "# kb audit" in text and "## Current State" in text and "## Findings" in text
     assert "1 contradicted, 1 unsupported." in text and "## Log" in text
@@ -331,7 +331,7 @@ def test_cli_record_prints_no_claim_text(tmp_path, capsys, monkeypatch):
     assert kb_audit.main(["record"]) == 0
     out = capsys.readouterr().out.splitlines()
     assert out[0].startswith("LEDGER: ")
-    assert out[1] == "contradicted=1 unsupported=1 confirmed=0 deferred=0"
+    assert out[1] == "misfiled=0 contradicted=1 unsupported=1 confirmed=0 deferred=0"
     assert out[2].startswith("TOP: ") and "contradicted by" in out[2] and "2026-11-01" in out[2]
     assert len(out) == 3 and "SECRETCLAIM" not in "\n".join(out)
 
@@ -627,3 +627,51 @@ def test_record_honors_an_unrenamed_decision_log(tmp_path):
     led = kb_audit.record(cfg, {"claims": [claim(mem, status="unsupported", line=30)]}, TODAY, root)
     assert led["findings"] == []
     assert learn_config.decisions_path(cfg).exists()
+
+
+# ---- misfiled ----
+
+
+def test_misfiled_recorded_first(tmp_path):
+    kb, mem, cfg, root = audit_setup(tmp_path)
+    ev = write(kb / "areas" / "n.md", "now v2\n")
+    e = {"file": str(ev), "line": 1, "date": "2026-11-01"}
+    mem.write_text("tool uses v1\nunknown thing\n")
+    claims = [{"file": str(mem), "line": 2, "status": "unsupported", "evidence": None},
+              {"file": str(mem), "line": 1, "status": "contradicted", "evidence": e},
+              {"file": str(mem), "line": 1, "status": "misfiled", "evidence": None}]
+    led = kb_audit.record(cfg, {"claims": claims}, TODAY, root)
+    assert [f["status"] for f in led["findings"]] == ["misfiled", "contradicted", "unsupported"]
+    assert led["files"][0]["misfiled"] == 1
+    assert led["log"][-1]["misfiled"] == 1
+    md = learn_config.ledger_paths(cfg)[1].read_text()
+    assert md.index("- misfiled:") < md.index("- contradicted:") < md.index("- unsupported:")
+
+
+def test_misfiled_line_must_be_1(tmp_path):
+    kb, mem, cfg, root = audit_setup(tmp_path)
+    mem.write_text("a\nb\n")
+    with pytest.raises(ValueError, match="line 1"):
+        kb_audit.record(cfg, {"claims": [claim(mem, text="b", status="misfiled", line=2)]},
+                        TODAY, root)
+    assert not learn_config.ledger_paths(cfg)[0].exists()
+
+
+def test_misfiled_rejects_evidence(tmp_path):
+    kb, mem, cfg, root = audit_setup(tmp_path)
+    ev = write(kb / "areas" / "n.md", "now v2\n")
+    e = {"file": str(ev), "line": 1, "date": "2026-11-01"}
+    with pytest.raises(ValueError, match="evidence"):
+        kb_audit.record(cfg, {"claims": [claim(mem, status="misfiled", evidence=e)]}, TODAY, root)
+
+
+def test_counts_line_has_misfiled(tmp_path, capsys, monkeypatch):
+    import io
+    kb, mem, cfg, root = audit_setup(tmp_path)
+    entries = [{"file": str(mem), "line": 1, "status": "misfiled", "evidence": None}]
+    monkeypatch.setattr(kb_audit, "_load_cfg", lambda path=None: cfg)
+    monkeypatch.setattr(kb_audit, "PROJECTS_ROOT", root)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"claims": entries})))
+    assert kb_audit.main(["record"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[1] == "misfiled=1 contradicted=0 unsupported=0 confirmed=0 deferred=0"

@@ -50,7 +50,7 @@ command: no heredoc, no echo, no argument.
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/kb_audit.py" record --input <reports_dir>/kb-audit-input.json
 ```
 
-It prints `LEDGER: <path>`, a counts line (`contradicted=N unsupported=N confirmed=N deferred=N`) and,
+It prints `LEDGER: <path>`, a counts line (`misfiled=N contradicted=N unsupported=N confirmed=N deferred=N`) and,
 when there is one, `TOP: <file>:<line> contradicted by <evidence file> (<date>)`. Exit 2 means the results
 were refused (a file outside the scope, a bad status or line): nothing was written; report the message and
 stop. Do not repair the JSON by hand.
@@ -58,7 +58,7 @@ stop. Do not repair the JSON by hand.
 ## 4. Report
 
 Report from that printed output only. The parent never reads the ledger or any scope file, and no claim text
-reaches it. Lead with the `TOP` line, the most damaging finding (a contradicted claim, evidence file and
+reaches it. When `misfiled` is above 0, report it first: "N misfiled: operations records belong in their plugin's database". Then lead with the `TOP` line, the most damaging finding (a contradicted claim, evidence file and
 date), then the counts: contradicted, then unsupported, then deferred. Name the ledger path so the owner can
 open it. End by pointing to `/learn:kb-fix`.
 
