@@ -16,8 +16,8 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design show '<id>'
 ## Image prep for a lithophane
 
 Run this before any mesh step. `--ratio`, `--flip` and `--contrast` are all required and have no defaults:
-take them from the owner, a stored lesson or a test, and say which. `--ratio` is two numbers up to 100 joined by ':'; `--contrast` is 0.5 to 3.0. `--flip` is `none`, `vertical` or
-`horizontal`. Repeat `--input` for one to four images, each a workspace-relative path.
+take them from the owner, a stored lesson or a test, and say which. `--ratio` is two numbers up to 100
+joined by ':'; `--contrast` is 0.5 to 3.0. `--flip` is `none`, `vertical` or `horizontal`. Repeat `--input` for one to four images, each a workspace-relative path.
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender image-prep --design '<id>' --input 'reference-images/<id>/<image>.png' --ratio '<W:H>' --flip '<none|vertical|horizontal>' --contrast '<value>'
