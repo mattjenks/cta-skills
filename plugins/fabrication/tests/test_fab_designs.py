@@ -237,7 +237,7 @@ def test_export_csv_guards_formulas(capsys):
 
 def test_init_creates_database(capsys):
     out = ok(capsys, "init")
-    assert out["user_version"] == 5
+    assert out["user_version"] == 6
     assert fab_db.db_path().exists()
 
 
@@ -337,3 +337,17 @@ def test_asset_stdin_json_booleans_are_strict(capsys, tmp_path, monkeypatch):
     ok(capsys, "asset", "add", "--stdin-json", monkeypatch=monkeypatch,
        stdin=json.dumps({**body, "approved": True, "copy": False}))
     assert ok(capsys, "asset", "list", "--design", DID)["assets"][0]["approved"] == 1
+
+
+def test_designer_round_trips(capsys, monkeypatch):
+    ok(capsys, "design", "add", "--stdin-json", stdin=json.dumps(
+        {"id": "2026-12-12-x", "title": "X", "kind": "toy", "designer": "Some Maker"}),
+        monkeypatch=monkeypatch)
+    assert ok(capsys, "design", "show", "2026-12-12-x")["design"]["designer"] == "Some Maker"
+    ok(capsys, "design", "update", "2026-12-12-x", "--designer", "Other Maker")
+    assert ok(capsys, "design", "show", "2026-12-12-x")["design"]["designer"] == "Other Maker"
+    conn = fab_db.connect()
+    try:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
+    finally:
+        conn.close()

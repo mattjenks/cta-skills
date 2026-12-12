@@ -58,6 +58,7 @@ KIND_FOLDERS = {
 }
 
 DESIGN_FIELDS = ("title", "kind", "origin", "status", "brief", "source_url", "license", "kb_ref",
+                 "designer",
                  "purpose", "audience", "age_min", "priority")
 INTENT_VALUES = {"purpose": ("decorative", "functional", "load_bearing"),
                  "audience": ("adult", "child"),
