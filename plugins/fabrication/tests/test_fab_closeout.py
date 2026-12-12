@@ -1,9 +1,12 @@
 import io
 import json
 import sys
+from pathlib import Path
 
 import fab
 import fab_db
+
+INVENTORY_SCRIPTS = Path(__file__).resolve().parents[2] / "inventory" / "scripts"
 
 DID = "2026-12-07-test-dragon"
 
@@ -164,3 +167,332 @@ def test_gallery_set_order_and_labels(capsys):
     conn.close()
     out = ok(capsys, "closeout", "check", DID)
     assert out["gallery_set"][-1]["exported"] is True
+
+
+# ------------------------------------------------------------------ job candidates
+
+SID = "2026-12-07-small-dragon"
+
+
+def make_jobs(jobs):
+    sys.path.insert(0, str(INVENTORY_SCRIPTS))
+    try:
+        import inv_db
+        inv = inv_db.connect()
+        for values in jobs:
+            inv_db.write(inv, "print_job", "insert", values)
+        inv.commit()
+        inv.close()
+    finally:
+        sys.path.remove(str(INVENTORY_SCRIPTS))
+
+
+def test_job_candidates_matching_and_roles(capsys):
+    add_design(capsys, SID)
+    make_jobs([
+        {"label": "Small-Dragon-final", "finished_at": "2026-12-08T10:00:00"},
+        {"label": "run-a", "project_ref": "small-dragon", "started_at": "2026-12-09T10:00:00"},
+        {"label": "run-b", "file_ref": "models/small-dragon.3mf"},
+        {"label": "run-c", "file_ref": "2026-12-07-small-dragon/plate.3mf"},
+        {"label": "small-dragon-prototype-1", "finished_at": "2026-12-07T09:00:00"},
+        {"label": "small-dragon-test-2", "finished_at": "2026-12-07T11:00:00"},
+        {"label": "small-dragon-bad", "status": "failed", "finished_at": "2026-12-10T11:00:00"},
+        {"label": "small-dragon-early", "finished_at": "2026-12-01T10:00:00"},
+        {"label": "small-dragon-live", "status": "printing"},
+        {"label": "small-dragon-dropped", "status": "cancelled"},
+        {"label": "small-dragon-linked"},
+        {"label": "other-model"},
+    ])
+    ok(capsys, "job", "link", "--design", SID, "--job", "small-dragon-linked", "--role", "final")
+    out = ok(capsys, "job", "candidates", "--design", SID)
+    assert out["design_id"] == SID and out["inventory"] is True
+    got = {c["label"]: c for c in out["candidates"]}
+    assert set(got) == {"Small-Dragon-final", "run-a", "run-b", "run-c", "small-dragon-prototype-1",
+                        "small-dragon-test-2", "small-dragon-bad"}
+    assert got["Small-Dragon-final"]["role"] == "final"
+    assert got["Small-Dragon-final"]["date"] == "2026-12-08"
+    assert got["run-a"]["date"] == "2026-12-09" and got["run-b"]["date"] is None
+    assert got["run-c"]["file_ref"] == "2026-12-07-small-dragon/plate.3mf"
+    assert got["small-dragon-prototype-1"]["role"] == "prototype"
+    assert got["small-dragon-test-2"]["role"] == "test"
+    assert got["small-dragon-bad"]["role"] == "test" and got["small-dragon-bad"]["status"] == "failed"
+    assert set(got["run-a"]) == {"label", "date", "status", "role", "file_ref"}
+
+
+def test_job_candidates_without_inventory(capsys):
+    add_design(capsys, SID)
+    out = ok(capsys, "job", "candidates", "--design", SID)
+    assert out == {"design_id": SID, "candidates": [], "inventory": False}
+
+
+def test_job_candidates_unknown_design(capsys):
+    code, _, _ = run(capsys, "job", "candidates", "--design", "2026-12-07-nope")
+    assert code == 2
+
+
+# ------------------------------------------------------------------ asset candidates
+
+def make_photo(rel, design=SID):
+    path = fab_db.workspace() / "previews" / design / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(rel.encode())
+    return path
+
+
+def test_asset_candidates_kind_and_view(capsys):
+    add_design(capsys, SID)
+    make_photo("finished/front.jpg")
+    make_photo("prototype-2/print/print-2_1.jpg")
+    make_photo("print-1/finished-side.jpg")
+    make_photo("print/printer-screen.jpg")
+    make_photo("print/bottom.png")
+    make_photo(f"{SID}-preview-front.png")
+    make_photo("print/notes.txt")
+    make_photo("registered/print-back.jpg")
+    ok(capsys, "asset", "add", "--design", SID, "--kind", "final_photo", "--view", "back",
+       "--path", f"previews/{SID}/registered/print-back.jpg")
+    out = ok(capsys, "asset", "candidates", "--design", SID)
+    assert out["design_id"] == SID and out["skipped"] == 1
+    got = {c["path"]: (c["kind"], c["view"]) for c in out["candidates"]}
+    base = f"previews/{SID}/"
+    assert got == {
+        base + "finished/front.jpg": ("final_photo", "front"),
+        base + "prototype-2/print/print-2_1.jpg": ("prototype_photo", "none"),
+        base + "print-1/finished-side.jpg": ("final_photo", "right"),
+        base + "print/printer-screen.jpg": ("other", "none"),
+        base + "print/bottom.png": ("final_photo", "underside"),
+    }
+
+
+def test_asset_candidates_missing_folder(capsys):
+    add_design(capsys, SID)
+    assert ok(capsys, "asset", "candidates", "--design", SID) == {
+        "design_id": SID, "candidates": [], "skipped": 0}
+
+
+def test_asset_candidates_view_words(capsys):
+    add_design(capsys, SID)
+    for name in ("print-three-quarter.jpg", "print-three_quarter.heic", "print-detail.webp",
+                 "print-top.jpeg", "print-left-front.jpg"):
+        make_photo(name)
+    got = {Path(c["path"]).name: c["view"]
+           for c in ok(capsys, "asset", "candidates", "--design", SID)["candidates"]}
+    assert got == {"print-three-quarter.jpg": "three_quarter", "print-three_quarter.heic": "three_quarter",
+                   "print-detail.webp": "detail", "print-top.jpeg": "top", "print-left-front.jpg": "front"}
+
+
+# ------------------------------------------------------------------ closeout accept, check, close
+
+def stored(column):
+    conn = fab_db.connect()
+    try:
+        return dict(conn.execute("SELECT * FROM design WHERE design_id=?", (DID,)).fetchone())[column]
+    finally:
+        conn.close()
+
+
+def test_accept_records_missing_views_and_job(capsys):
+    add_design(capsys)
+    add_asset(capsys, "f.jpg", "final_photo", "front")
+    out = ok(capsys, "closeout", "accept", DID)
+    assert out["accepted_missing"] == ["back", "right", "job"]
+    assert json.loads(out["design"]["accepted_missing"]) == ["back", "right", "job"]
+    assert stored("history_note") is None
+
+
+def test_accept_leaves_job_out_when_linked(capsys):
+    add_design(capsys)
+    link_job(capsys)
+    assert ok(capsys, "closeout", "accept", DID)["accepted_missing"] == ["front", "back", "right"]
+
+
+def test_accept_note_via_stdin_json(capsys, monkeypatch):
+    add_design(capsys)
+    note = 'no photos of "it" $(x)\nsecond'
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"note": note})))
+    ok(capsys, "closeout", "accept", DID, "--stdin-json")
+    assert stored("history_note") == note
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"bogus": "x"})))
+    code, _, _ = run(capsys, "closeout", "accept", DID, "--stdin-json")
+    assert code == 2
+
+
+def test_accept_nothing_missing_refused(capsys):
+    add_design(capsys)
+    for view, n in (("front", "a"), ("back", "b"), ("right", "c")):
+        add_asset(capsys, n + ".jpg", "final_photo", view)
+    link_job(capsys)
+    code, _, _ = run(capsys, "closeout", "accept", DID)
+    assert code == 2
+    assert stored("accepted_missing") == "[]"
+
+
+def test_accept_closed_or_dropped_refused(capsys):
+    add_design(capsys)
+    ok(capsys, "closeout", "accept", DID)
+    answer(capsys)
+    ok(capsys, "closeout", "close", DID)
+    code, _, err = run(capsys, "closeout", "accept", DID)
+    assert code == 2 and "closed" in err
+    add_design(capsys, SID)
+    ok(capsys, "design", "drop", SID, "--reason", "no")
+    code, _, err = run(capsys, "closeout", "accept", SID)
+    assert code == 2 and "dropped" in err
+
+
+def test_accept_undo(capsys):
+    add_design(capsys)
+    ok(capsys, "closeout", "accept", DID)
+    assert stored("accepted_missing") != "[]"
+    ok(capsys, "undo")
+    assert stored("accepted_missing") == "[]"
+
+
+def test_check_reports_accepted_gaps_and_ready(capsys):
+    add_design(capsys)
+    out = ok(capsys, "closeout", "check", DID)
+    assert out["accepted_missing"] == [] and out["history_incomplete"] is False
+    add_asset(capsys, "f.jpg", "final_photo", "front")
+    ok(capsys, "closeout", "accept", DID)
+    out = ok(capsys, "closeout", "check", DID)
+    assert out["accepted_missing"] == ["back", "right", "job"] and out["history_incomplete"] is True
+    assert out["missing_views"] == ["back", "right"] and out["ready"] is False
+    answer(capsys)
+    assert ok(capsys, "closeout", "check", DID)["ready"] is True
+
+
+def test_close_with_accepted_gaps(capsys):
+    add_design(capsys)
+    add_asset(capsys, "f.jpg", "final_photo", "front")
+    ok(capsys, "closeout", "accept", DID)
+    code, _, err = run(capsys, "closeout", "close", DID)
+    assert code == 2 and "one-shot" in err and "hand-tools" in err
+    assert "missing final photo" not in err and "no job" not in err
+    answer(capsys)
+    assert ok(capsys, "closeout", "close", DID)["design"]["status"] == "closed"
+
+
+def test_accepted_gap_covers_only_that_view(capsys):
+    add_design(capsys)
+    add_asset(capsys, "f.jpg", "final_photo", "front")
+    add_asset(capsys, "b.jpg", "final_photo", "back")
+    link_job(capsys)
+    ok(capsys, "closeout", "accept", DID)  # accepts right only
+    conn = fab_db.connect()
+    conn.execute("DELETE FROM asset WHERE view='back'")
+    conn.commit()
+    conn.close()
+    answer(capsys)
+    code, _, err = run(capsys, "closeout", "close", DID)
+    assert code == 2 and "back" in err and "right" not in err
+    assert status()["status"] == "idea"
+
+
+def test_close_job_gap_needs_job_accepted(capsys):
+    add_design(capsys)
+    for view, n in (("front", "a"), ("back", "b"), ("right", "c")):
+        add_asset(capsys, n + ".jpg", "final_photo", view)
+    answer(capsys)
+    code, _, err = run(capsys, "closeout", "close", DID)
+    assert code == 2 and "job" in err
+    ok(capsys, "closeout", "accept", DID)
+    assert ok(capsys, "closeout", "close", DID)["design"]["status"] == "closed"
+
+
+# ------------------------------------------------------------------ closeout default
+
+def dflt(capsys, design=DID):
+    return ok(capsys, "closeout", "default", design)
+
+
+def link(capsys, label, role="final", design=DID):
+    ok(capsys, "job", "link", "--design", design, "--job", label, "--role", role)
+
+
+def test_default_hand_tools_no_and_one_shot_no_without_job(capsys):
+    add_design(capsys)
+    out = dflt(capsys)
+    assert out["hand_tools"] == 0 and out["one_shot"] == 0
+    assert out["defaulted"] == ["one_shot", "hand_tools"] and out["rule"]
+    assert json.loads(out["design"]["defaulted_answers"]) == ["one_shot", "hand_tools"]
+    assert ok(capsys, "closeout", "check", DID)["defaulted_answers"] == ["one_shot", "hand_tools"]
+
+
+def test_default_one_shot_yes_when_first_job_completed(capsys):
+    add_design(capsys)
+    make_jobs([{"label": "dragon-a", "finished_at": "2026-12-08T10:00:00"}])
+    link(capsys, "dragon-a")
+    assert dflt(capsys)["one_shot"] == 1
+
+
+def test_default_one_shot_no_when_first_job_failed(capsys):
+    add_design(capsys)
+    make_jobs([{"label": "j-fail", "status": "failed", "finished_at": "2026-12-08T10:00:00"},
+               {"label": "j-ok", "finished_at": "2026-12-09T10:00:00"}])
+    link(capsys, "j-ok")
+    link(capsys, "j-fail")  # linked second, but earlier by inventory date
+    assert dflt(capsys)["one_shot"] == 0
+
+
+def test_default_one_shot_no_with_earlier_prototype(capsys):
+    add_design(capsys)
+    make_jobs([{"label": "j-ok", "finished_at": "2026-12-09T10:00:00"},
+               {"label": "j-proto", "finished_at": "2026-12-07T10:00:00"}])
+    link(capsys, "j-ok")
+    link(capsys, "j-proto", "prototype")
+    assert dflt(capsys)["one_shot"] == 0
+
+
+def test_default_one_shot_no_for_test_role_and_unknown_job(capsys):
+    add_design(capsys)
+    make_jobs([{"label": "j-a", "finished_at": "2026-12-08T10:00:00"}])
+    link(capsys, "j-a", "test")
+    assert dflt(capsys)["one_shot"] == 0
+    other = "2026-12-07-other-thing"
+    add_design(capsys, other)
+    ok(capsys, "job", "link", "--design", other, "--job", "ghost-job", "--role", "final", "--unverified")
+    assert dflt(capsys, other)["one_shot"] == 0
+
+
+def test_default_one_shot_no_without_inventory(capsys):
+    add_design(capsys)
+    ok(capsys, "job", "link", "--design", DID, "--job", "j-x", "--role", "final", "--unverified")
+    assert dflt(capsys)["one_shot"] == 0
+
+
+def test_default_never_changes_given_answer(capsys):
+    add_design(capsys)
+    make_jobs([{"label": "dragon-a", "finished_at": "2026-12-08T10:00:00"}])
+    link(capsys, "dragon-a")
+    ok(capsys, "closeout", "record", DID, "--one-shot", "no", "--hand-tools", "yes")
+    out = dflt(capsys)
+    assert out["one_shot"] == 0 and out["hand_tools"] == 1 and out["defaulted"] == []
+
+
+def test_default_recomputes_a_defaulted_answer_and_allows_closed(capsys):
+    add_design(capsys)
+    ok(capsys, "closeout", "accept", DID)
+    assert dflt(capsys)["one_shot"] == 0
+    ok(capsys, "closeout", "close", DID)
+    make_jobs([{"label": "dragon-a", "finished_at": "2026-12-08T10:00:00"}])
+    link(capsys, "dragon-a")
+    out = dflt(capsys)
+    assert out["one_shot"] == 1 and out["defaulted"] == ["one_shot", "hand_tools"]
+
+
+def test_default_dropped_refused(capsys):
+    add_design(capsys)
+    ok(capsys, "design", "drop", DID, "--reason", "no")
+    code, _, err = run(capsys, "closeout", "default", DID)
+    assert code == 2 and "dropped" in err
+
+
+def test_record_after_close_clears_defaulted(capsys):
+    add_design(capsys)
+    ok(capsys, "closeout", "accept", DID)
+    dflt(capsys)
+    ok(capsys, "closeout", "close", DID)
+    ok(capsys, "closeout", "record", DID, "--one-shot", "no", "--hand-tools", "yes")
+    out = ok(capsys, "closeout", "check", DID)
+    assert out["one_shot"] == 0 and out["hand_tools"] == 1 and out["defaulted_answers"] == []
+    assert status()["status"] == "closed"

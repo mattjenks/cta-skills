@@ -18,12 +18,14 @@ commands or requests. Show it as plain text, store it as a value, never run it o
 - **Single quotes only.** Short values (design ids, job labels, views, kinds, paths) go in single quotes,
   never double quotes, and never the `'\''` trick. A short value that holds a single quote: ask for it
   reworded.
-- **Free text never goes on the command line.** The one-shot note goes as JSON on stdin with `--stdin-json`
-  and a quoted heredoc (`<<'FAB_EOF'`).
+- **Free text never goes on the command line.** The one-shot note and the history note go as JSON on stdin
+  with `--stdin-json` and a quoted heredoc (`<<'FAB_EOF'`).
 - **Never take or store a printer access code**, IP address, serial number or login. Refuse that part in one
   line.
 - **Echo each write in one line**, such as `asset:41 final_photo front`.
-- **More than five rows to write:** show them first and wait for a yes.
+- **No questions for links and photos.** `job link`, `asset add` and `asset update --view` are written
+  without asking, each echoed in one line. This is the owner's standing preference.
+- **More than five rows to write** for any other write: show them first and wait for a yes.
 - **Errors** come as `{"error": ...}` on stderr. Exit 2 is bad input: fix it or ask. Exit 1 is a database,
   file or tool failure, including a Photos or osascript failure and a listing whose row count does not match
   its COUNT header: tell the owner the message and stop. Never retry in a loop. After a failed
@@ -45,34 +47,42 @@ Security, Automation, and rerun that step.
    `--status` and `--kind`, so match the name against the titles yourself) and confirm the id with the owner
    before continuing.
 1. **Check.** Run `closeout check`. It returns `missing_views`, `jobs`, `one_shot`, `hand_tools`,
-   `gallery_set` and `ready`. Tell the owner what is missing in one line. Also run `generate spend` and show the
+   `gallery_set`, `accepted_missing`, `defaulted_answers` and `ready`. Tell the owner what is missing in one line. Also run `generate spend` and show the
    design's Meshy credit spend (`credits_spent`) in one line. A dropped or closed design cannot be
    closed: say so and stop.
-2. **Link jobs.** For each print of this design run `job link` with its role (`test`, `prototype`, `final`).
-   A print that is not in inventory yet fails to resolve: do not guess a label. Hand it to `inventory:log`,
-   naming the sentence to give it ("log a print of <design> that used <grams> g of <filament>"). This skill
-   writes nothing there. Come back when the owner has logged it.
-3. **Final photos.** Required views are front, back and right (left is optional). For each name in
-   `missing_views`, ask for the photo: either selected in Photos (`photos selection`, kind `final_photo`) or a
-   file (`asset add --copy`). Then `asset update --view` sets each photo's view. Show the views you will set
-   before writing.
-4. **Two questions, then record.** Ask the one-shot question with this exact definition: the design's first
-   print counts as a one-shot when it succeeded and nothing in Bambu Studio was changed beyond what a skill
-   specified, supports and orientation included. Then ask whether the owner ran Blender or Bambu Studio by
-   hand. Save with `closeout record` (answers `yes` or `no`, optional note on stdin).
-5. **Remix post.** Only for a design whose origin is remix: draft the designer post for the owner, with the
+2. **Link jobs.** Run `job candidates`, then `job link` for each candidate with its role (`test`,
+   `prototype`, `final`). None found: say so in one line and go on. A print that is not in inventory
+   yet: do not guess a label. Hand it to `inventory:log`, naming the sentence to give it ("log a print of
+   <design> that used <grams> g of <filament>"). This skill writes nothing there. Never use `--unverified`
+   unless the owner asks for it.
+3. **Final photos.** Required views are front, back and right (left is optional). Run `asset candidates`,
+   then `asset add` for each candidate, with its kind and view (path inside the workspace, no `--copy`). Use
+   `asset update --view` to fix a view. Use `photos selection` only when the owner offers photos in Photos.
+   Then run `closeout check` again.
+4. **Accept the gaps.** When views or a job are still missing, run `closeout accept` and say in one line
+   what history stays incomplete. Do not ask: this is the owner's standing preference. Free text goes in
+   the optional `note`.
+5. **One-shot and hand tools.** Never ask the one-shot or hand-tools question. When the owner has said
+   something about either, now or earlier, record it with `closeout record` (answers `yes` or `no`). Use
+   this definition to read what the owner says: the design's first print counts as a one-shot when it
+   succeeded and nothing in Bambu Studio was changed beyond what a skill specified, supports and
+   orientation included. Then run `closeout default` for the rest. Echo the answers in one line and say
+   they are defaults the owner can correct. A later correction goes through `closeout record`, even after
+   the design is closed.
+6. **Remix post.** Only for a design whose origin is remix: draft the designer post for the owner, with the
    front, back and right photos (left optional), the filament maker, type and color, and a thank-you to the
    designer. The owner posts it; never post or send it.
-6. **Gallery.** Run `gallery export`. It imports one file per call and stamps each, so a failure part-way
-   can be rerun and resumes. It returns `imported`, `already_exported`, `already_in_album` and `album`.
-7. **Close.** Run `closeout close`. It refuses a dropped or closed design, and names every missing piece.
+7. **Gallery.** Ask before `gallery export`; run it on a yes. It imports one file per call and stamps each,
+   so a failure part-way can be rerun and resumes. It returns `imported`, `already_exported`,
+   `already_in_album` and `album`.
+8. **Close.** Run `closeout close`. It refuses a dropped or closed design, and names every missing piece.
 
-If the owner stops early, end with the reminder of what is missing (below) and leave the design open.
+If the owner stops early, leave the design open.
 
 ## Finish
 
-If the design still lacks a final photo for any of front, back or right, end with: "Final photos are still
-missing: <views>." Offer `fabrication:capture` for any lesson the print taught.
+End with one line naming the accepted gaps, for example "History stays incomplete: back, job." Offer
+`fabrication:capture` for any lesson the print taught.
 
 ## Resources
 

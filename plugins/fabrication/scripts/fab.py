@@ -244,6 +244,51 @@ def cmd_asset_list(conn, a) -> dict:
     return {"assets": [dict(r) for r in rows]}
 
 
+PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".webp"}
+PRINT_WORDS = {"print", "printed", "finished", "final"}
+VIEW_WORDS = (("front", "front"), ("back", "back"), ("left", "left"), ("right", "right"), ("top", "top"),
+              ("underside", "underside"), ("bottom", "underside"), ("side", "right"))
+
+
+def _file_view(words: list[str]) -> str:
+    for word, view in VIEW_WORDS:
+        if word in words:
+            return view
+    if "three" in words and "quarter" in words:
+        return "three_quarter"
+    return "detail" if "detail" in words else "none"
+
+
+def cmd_asset_candidates(conn, a) -> dict:
+    """Print photos under previews/<design id>/ that are not registered yet (read only)."""
+    _design_row(conn, a.design)
+    root = fab_db.workspace().resolve()
+    folder = root / "previews" / a.design
+    if not folder.is_dir():
+        return {"design_id": a.design, "candidates": [], "skipped": 0}
+    known = {r[0] for r in conn.execute("SELECT path FROM asset WHERE design_id=?", (a.design,))}
+    out, skipped = [], 0
+    for path in sorted(folder.rglob("*")):
+        if path.suffix.lower() not in PHOTO_EXTS or not path.is_file():
+            continue
+        resolved = path.resolve()
+        if not resolved.is_relative_to(root):
+            continue
+        rel = resolved.relative_to(root).as_posix()
+        if rel in known:
+            continue
+        sub = path.relative_to(folder).as_posix().lower()
+        words = [w for w in re.split(r"[-_./ ]+", sub) if w]
+        if not PRINT_WORDS & set(words):
+            skipped += 1
+            continue
+        view = _file_view([w for w in re.split(r"[-_./ ]+", path.stem.lower()) if w])
+        kind = "other" if {"screen", "printer"} & set(words) else "prototype_photo" if "prototype" in words \
+            else "final_photo"
+        out.append({"path": rel, "kind": kind, "view": view})
+    return {"design_id": a.design, "candidates": out, "skipped": skipped}
+
+
 # ------------------------------------------------------------------ workspace folders
 
 def cmd_workspace(conn, a) -> dict:
@@ -1077,6 +1122,43 @@ def cmd_job_link(conn, a) -> dict:
     return {"job": dict(conn.execute("SELECT * FROM design_job WHERE id=?", (row_id,)).fetchone())}
 
 
+def _design_name(design_id: str) -> str:
+    return re.sub(r"^\d{4}-\d{2}-\d{2}-", "", design_id)
+
+
+def cmd_job_candidates(conn, a) -> dict:
+    """Inventory print jobs that look like prints of the design (read only)."""
+    _design_row(conn, a.design)
+    inv = fab_db.inventory_ro()
+    if inv is None:
+        return {"design_id": a.design, "candidates": [], "inventory": False}
+    name, day = _design_name(a.design).lower(), a.design[:10]
+    linked = {r[0] for r in conn.execute("SELECT job_label FROM design_job WHERE design_id=?", (a.design,))}
+    try:
+        rows = inv.execute("SELECT label, project_ref, file_ref, status, started_at, finished_at "
+                           "FROM print_job ORDER BY id").fetchall()
+    finally:
+        inv.close()
+    out = []
+    for r in rows:
+        if r["status"] in ("printing", "cancelled") or r["label"] in linked:
+            continue
+        file_ref = r["file_ref"] or ""
+        hay = [(r[k] or "").lower() for k in ("label", "project_ref", "file_ref")]
+        if not (any(name in h for h in hay) or a.design.lower() in file_ref.lower()):
+            continue
+        stamp = r["finished_at"] or r["started_at"]
+        date = stamp[:10] if stamp else None
+        if date is not None and date < day:
+            continue
+        label = r["label"].lower()
+        role = ("prototype" if "prototype" in label
+                else "test" if "test" in label or r["status"] == "failed" else "final")
+        out.append({"label": r["label"], "date": date, "status": r["status"], "role": role,
+                    "file_ref": r["file_ref"]})
+    return {"design_id": a.design, "candidates": out, "inventory": True}
+
+
 def cmd_undo(conn, a) -> dict:
     return {"undone": fab_db.undo(conn)}
 
@@ -1457,14 +1539,27 @@ def _gallery_set(conn, design: dict) -> list[dict]:
     return out
 
 
+def _json_list(text) -> list:
+    try:
+        value = json.loads(text or "[]")
+    except ValueError:
+        return []
+    return value if isinstance(value, list) else []
+
+
 def _closeout_state(conn, design_id: str) -> dict:
     design = _design_row(conn, design_id)
     jobs = conn.execute("SELECT * FROM design_job WHERE design_id=? ORDER BY seq", (design_id,)).fetchall()
     missing = fab_db.missing_views(conn, design_id)
-    ready = (not missing and bool(jobs) and design["one_shot"] is not None
+    accepted = _json_list(design["accepted_missing"])
+    open_views = [v for v in missing if v not in accepted]
+    job_ok = bool(jobs) or "job" in accepted
+    ready = (not open_views and job_ok and design["one_shot"] is not None
              and design["hand_tools"] is not None)
     return {"design": design, "missing_views": missing, "jobs": [dict(j) for j in jobs],
             "one_shot": design["one_shot"], "hand_tools": design["hand_tools"],
+            "accepted_missing": accepted, "history_incomplete": bool(accepted),
+            "defaulted_answers": _json_list(design["defaulted_answers"]),
             "gallery_set": _gallery_set(conn, design), "ready": ready}
 
 
@@ -1490,9 +1585,77 @@ def cmd_closeout_record(conn, a) -> dict:
     values = {"one_shot": _yes_no("one-shot", a.one_shot), "hand_tools": _yes_no("hand-tools", a.hand_tools)}
     if a.note is not None:
         values["one_shot_note"] = a.note
-    fab_db.write(conn, "design", "update", values, _design_row(conn, a.design_id)["id"])
+    row = _design_row(conn, a.design_id)
+    values["defaulted_answers"] = json.dumps(
+        [n for n in _json_list(row["defaulted_answers"]) if n not in ("one_shot", "hand_tools")])
+    fab_db.write(conn, "design", "update", values, row["id"])
     design = _design_row(conn, a.design_id)
     return {"design": design}
+
+
+CLOSEOUT_ACCEPT_KEYS = {"note"}
+
+
+def cmd_closeout_accept(conn, a) -> dict:
+    read_stdin_json(a, CLOSEOUT_ACCEPT_KEYS)
+    if a.note is not None and not isinstance(a.note, str):
+        raise FabError("--note must be text")
+    design = _design_row(conn, a.design_id)
+    if design["status"] in ("dropped", "closed"):
+        raise FabError(f"design {a.design_id} is already {design['status']}")
+    gaps = fab_db.missing_views(conn, a.design_id)
+    if not conn.execute("SELECT 1 FROM design_job WHERE design_id=?", (a.design_id,)).fetchone():
+        gaps.append("job")
+    if not gaps:
+        raise FabError(f"nothing is missing for {a.design_id}")
+    values = {"accepted_missing": json.dumps(gaps)}
+    if a.note is not None:
+        values["history_note"] = a.note
+    fab_db.write(conn, "design", "update", values, design["id"])
+    return {"design": _design_row(conn, a.design_id), "accepted_missing": gaps}
+
+
+def _first_print_succeeded(conn, design_id: str) -> bool:
+    jobs = conn.execute("SELECT job_label, role FROM design_job WHERE design_id=? ORDER BY seq",
+                        (design_id,)).fetchall()
+    if not jobs or any(j["role"] in ("test", "prototype") for j in jobs):
+        return False
+    inv = fab_db.inventory_ro()
+    if inv is None:
+        return False
+    try:
+        order = []
+        for n, j in enumerate(jobs):
+            r = inv.execute("SELECT status, started_at, finished_at FROM print_job WHERE label=?",
+                            (j["job_label"],)).fetchone()
+            stamp = (r["finished_at"] or r["started_at"]) if r is not None else None
+            # a job the inventory cannot confirm sorts first, so it can never be a defaulted yes
+            order.append(((stamp or "9999")[:10] if r is not None else "", n, r["status"] if r else None))
+    finally:
+        inv.close()
+    return sorted(order)[0][2] == "completed"
+
+
+def cmd_closeout_default(conn, a) -> dict:
+    design = _design_row(conn, a.design_id)
+    if design["status"] == "dropped":
+        raise FabError(f"design {a.design_id} is already dropped")
+    defaulted = _json_list(design["defaulted_answers"])
+    values, now = {}, {"one_shot": design["one_shot"], "hand_tools": design["hand_tools"]}
+    computed = {"one_shot": 1 if _first_print_succeeded(conn, a.design_id) else 0, "hand_tools": 0}
+    for name in ("one_shot", "hand_tools"):
+        if now[name] is None or name in defaulted:
+            values[name] = computed[name]
+            if name not in defaulted:
+                defaulted.append(name)
+    if values:
+        values["defaulted_answers"] = json.dumps(defaulted)
+        fab_db.write(conn, "design", "update", values, design["id"])
+    row = _design_row(conn, a.design_id)
+    return {"design": row, "one_shot": row["one_shot"], "hand_tools": row["hand_tools"],
+            "defaulted": defaulted,
+            "rule": "hand tools no; one-shot yes only when the earliest linked job completed and no "
+                    "test or prototype job is linked"}
 
 
 def cmd_closeout_close(conn, a) -> dict:
@@ -1501,9 +1664,10 @@ def cmd_closeout_close(conn, a) -> dict:
     if design["status"] in ("dropped", "closed"):
         raise FabError(f"design {a.design_id} is already {design['status']}")
     problems = []
-    if state["missing_views"]:
-        problems.append("missing final photo views: " + ", ".join(state["missing_views"]))
-    if not state["jobs"]:
+    open_views = [v for v in state["missing_views"] if v not in state["accepted_missing"]]
+    if open_views:
+        problems.append("missing final photo views: " + ", ".join(open_views))
+    if not state["jobs"] and "job" not in state["accepted_missing"]:
         problems.append("no job linked: use job link")
     if design["one_shot"] is None:
         problems.append("no --one-shot answer: use closeout record")
@@ -2242,6 +2406,9 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--design", required=True)
     d.add_argument("--kind", default=None)
     d.set_defaults(fn=cmd_asset_list)
+    d = asset.add_parser("candidates")
+    d.add_argument("--design", required=True)
+    d.set_defaults(fn=cmd_asset_candidates)
 
     d = top.add_parser("workspace")
     _opts(d, "design", "kind", "stem", "ext")
@@ -2367,6 +2534,13 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("design_id")
     _opts(d, "one_shot", "hand_tools", "note", flags=("stdin_json",))
     d.set_defaults(fn=cmd_closeout_record)
+    d = closeout.add_parser("accept")
+    d.add_argument("design_id")
+    _opts(d, "note", flags=("stdin_json",))
+    d.set_defaults(fn=cmd_closeout_accept)
+    d = closeout.add_parser("default")
+    d.add_argument("design_id")
+    d.set_defaults(fn=cmd_closeout_default)
 
     ideas = top.add_parser("ideas").add_subparsers(dest="sub", required=True)
     ideas.add_parser("scan").set_defaults(fn=cmd_ideas_scan)
@@ -2388,6 +2562,9 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--role", required=True, choices=["test", "prototype", "final"])
     d.add_argument("--unverified", action="store_true")
     d.set_defaults(fn=cmd_job_link)
+    d = job.add_parser("candidates")
+    d.add_argument("--design", required=True)
+    d.set_defaults(fn=cmd_job_candidates)
     return p
 
 

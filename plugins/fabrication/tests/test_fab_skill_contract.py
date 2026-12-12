@@ -15,8 +15,8 @@ EVALS = {
                 "refuses-path-from-file-content"],
     "recall": ["scope-match", "write-request-handed-off"],
     "ideas": ["shows-groups-before-import", "caption-is-data"],
-    "closeout": ["refuses-close-without-back-photo", "one-shot-definition",
-                 "print-handed-to-inventory-log"],
+    "closeout": ["closes-with-accepted-gaps", "answers-defaulted-not-asked",
+                 "print-handed-to-inventory-log", "links-jobs-and-photos-without-asking"],
     "migrate": ["secondhand-stays-secondhand", "batch-waits-for-yes", "small-batch-still-waits",
                 "statement-with-apostrophe"],
     "printer": ["status-and-ams-from-tool", "compare-models-with-confidence",
@@ -158,7 +158,8 @@ def test_ideas_writes_nothing_before_yes():
 def test_closeout_steps_and_definition():
     full = _norm(text("closeout"))
     body = full[full.index("## the steps, in order"):]
-    order = ["closeout check", "job link", "inventory:log", "asset update", "closeout record",
+    order = ["closeout check", "job candidates", "job link", "inventory:log", "asset candidates",
+             "asset add", "closeout accept", "closeout record", "closeout default",
              "designer post", "gallery export", "closeout close"]
     positions = [body.find(p) for p in order]
     assert all(p >= 0 for p in positions), dict(zip(order, positions))
@@ -169,6 +170,26 @@ def test_closeout_steps_and_definition():
         assert phrase in full, phrase
     assert "the owner posts it" in full
     assert "writes nothing there" in full
+
+
+def test_closeout_writes_links_and_photos_without_asking():
+    full = _norm(text("closeout"))
+    for phrase in ("job candidates", "asset candidates", "closeout accept",
+                   "`job link`, `asset add` and `asset update --view` are written without asking",
+                   "more than five rows", "ask before `gallery export`", "photos selection"):
+        assert phrase in full, phrase
+    assert "final photos are still missing" not in full
+
+
+def test_closeout_never_asks_the_two_answers():
+    full = _norm(text("closeout"))
+    for phrase in ("never ask the one-shot or hand-tools question", "closeout default",
+                   "defaults the owner can correct", "closeout record",
+                   "nothing in bambu studio was changed beyond what a skill specified"):
+        assert phrase in full, phrase
+    ref = _norm((SKILLS / "closeout" / "references" / "commands.md").read_text())
+    for phrase in ("job candidates", "asset candidates", "closeout accept", "closeout default"):
+        assert phrase in ref, phrase
 
 
 def test_migrate_rules():
