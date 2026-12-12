@@ -448,11 +448,18 @@ BLEND_INPUTS = {
     "repair": {".glb", ".gltf", ".obj", ".stl", ".blend"},
     "size": {".blend"}, "base": {".blend"}, "recess": {".blend"}, "preview": {".blend"},
     "export": {".blend"}, "analyze": {".blend", ".stl"}, "coupon": set(),
+    "image-prep": {".png", ".jpg", ".jpeg", ".webp"},
 }
 BLEND_OUTPUTS = {  # op -> (kind, extension)
     "repair": ("blend", ".blend"), "size": ("blend", ".blend"), "base": ("blend", ".blend"),
     "recess": ("blend", ".blend"), "export": ("stl", ".stl"), "coupon": ("stl", ".stl"),
+    "image-prep": ("reference", ".png"),
 }
+IMAGE_MAX_INPUTS = 4
+IMAGE_MAX_PIXELS = 50_000_000
+IMAGE_FLIPS = ("none", "vertical", "horizontal")
+IMAGE_RATIO_MAX = 100
+IMAGE_CONTRAST = (0.5, 3.0)
 PREVIEW_VIEWS = ("front", "back", "right", "underside")
 BLEND_OPTS = ("input", "size_mm", "axis", "rotate", "cut_mm", "diameter", "depth", "x", "y", "margin",
               "cover", "min_wall", "steps")
@@ -482,8 +489,100 @@ def _num_list(name: str, raw: str, lo: float, hi: float, *, count: tuple[int, in
     return [_num(name, part.strip(), lo, hi) for part in parts]
 
 
+def _image_prep_params(a) -> dict:
+    """ratio, flip and contrast have no defaults: each is required and checked here."""
+    for name in ("ratio", "flip", "contrast"):
+        if getattr(a, name, None) in (None, ""):
+            raise FabError(f"--{name} is required")
+    parts = str(a.ratio).split(":")
+    if len(parts) != 2:
+        raise FabError("--ratio must be two numbers joined by ':', like 'W:H'")
+    ratio = [_num("ratio", part.strip(), 0, IMAGE_RATIO_MAX, lo_open=True) for part in parts]
+    if a.flip not in IMAGE_FLIPS:
+        raise FabError(f"--flip must be one of {', '.join(IMAGE_FLIPS)}")
+    contrast = _num("contrast", a.contrast, *IMAGE_CONTRAST)
+    return {"ratio": ratio, "flip": a.flip, "contrast": contrast}
+
+
+def _jpeg_size(handle) -> tuple[int, int]:
+    handle.seek(2)
+    while True:
+        byte = handle.read(1)
+        if not byte:
+            raise FabError("--input is not a readable JPEG")
+        if byte != b"\xff":
+            continue
+        marker = handle.read(1)
+        while marker == b"\xff":
+            marker = handle.read(1)
+        if not marker:
+            raise FabError("--input is not a readable JPEG")
+        code = marker[0]
+        if code in (0x01, 0xD8) or 0xD0 <= code <= 0xD7 or code == 0x00:
+            continue
+        head = handle.read(2)
+        if len(head) < 2:
+            raise FabError("--input is not a readable JPEG")
+        length = int.from_bytes(head, "big")
+        if 0xC0 <= code <= 0xCF and code not in (0xC4, 0xC8, 0xCC):
+            body = handle.read(5)
+            if len(body) < 5:
+                raise FabError("--input is not a readable JPEG")
+            return int.from_bytes(body[3:5], "big"), int.from_bytes(body[1:3], "big")
+        if code == 0xD9 or length < 2:
+            raise FabError("--input is not a readable JPEG")
+        handle.seek(length - 2, 1)
+
+
+def _webp_size(head: bytes) -> tuple[int, int]:
+    kind, data = head[12:16], head[20:]
+    try:
+        if kind == b"VP8 " and data[3:6] == b"\x9d\x01\x2a":
+            return (int.from_bytes(data[6:8], "little") & 0x3FFF,
+                    int.from_bytes(data[8:10], "little") & 0x3FFF)
+        if kind == b"VP8L" and data[0] == 0x2F:
+            bits = int.from_bytes(data[1:5], "little")
+            return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+        if kind == b"VP8X" and len(data) >= 10:
+            return (int.from_bytes(data[4:7], "little") + 1, int.from_bytes(data[7:10], "little") + 1)
+    except IndexError:
+        pass
+    raise FabError("--input is not a readable WebP")
+
+
+def _image_header(path: Path) -> tuple[str, int, int]:
+    """(format, width, height) read from the first bytes; magic must match the suffix. Standard library only."""
+    suffix = path.suffix.lower()
+    with path.open("rb") as handle:
+        head = handle.read(32)
+        if suffix == ".png":
+            if head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR" or len(head) < 24:
+                raise FabError("--input is not a PNG file")
+            kind, width, height = "png", int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+        elif suffix in (".jpg", ".jpeg"):
+            if head[:3] != b"\xff\xd8\xff":
+                raise FabError("--input is not a JPEG file")
+            kind = "jpeg"
+            width, height = _jpeg_size(handle)
+        elif suffix == ".webp":
+            if head[:4] != b"RIFF" or head[8:12] != b"WEBP":
+                raise FabError("--input is not a WebP file")
+            kind = "webp"
+            width, height = _webp_size(head)
+        else:
+            raise FabError("--input is not an image file")
+    if width < 1 or height < 1:
+        raise FabError("--input has no image size")
+    if width * height > IMAGE_MAX_PIXELS:
+        raise FabError(f"--input is larger than {IMAGE_MAX_PIXELS} pixels")
+    return kind, width, height
+
+
 def _blender_params(op: str, a) -> dict:
     """Validate every number given; return the params the op uses, with defaults filled in."""
+    if op == "image-prep":
+        return _image_prep_params(a)
+
     def get(name, default, lo, hi, **kw):
         raw = getattr(a, name, None)
         return default if raw is None else _num(name, raw, lo, hi, **kw)
@@ -633,7 +732,29 @@ def _check_external_refs(path: Path) -> None:
             raise FabError(f"{kind} reference {shown!r} points outside the input's folder")
 
 
-def _blender_input(a, op: str, root: Path) -> Path | None:
+def _image_inputs(a, op: str) -> list[Path]:
+    given = a.input or []
+    if not 1 <= len(given) <= IMAGE_MAX_INPUTS:
+        raise FabError(f"blender {op} takes 1 to {IMAGE_MAX_INPUTS} --input values")
+    paths = []
+    for raw in given:
+        if raw in (None, ""):
+            raise FabError("--input is required")
+        if "\x00" in raw:
+            raise FabError("--input is not a valid path")
+        path = fab_db.inside_workspace(raw)
+        if path.suffix.lower() not in BLEND_INPUTS[op]:
+            raise FabError(f"blender {op} takes {', '.join(sorted(BLEND_INPUTS[op]))} input")
+        if not path.is_file():
+            raise FabError("--input is not an existing file")
+        _image_header(path)
+        paths.append(path)
+    return paths
+
+
+def _blender_input(a, op: str, root: Path) -> Path | list[Path] | None:
+    if op == "image-prep":
+        return _image_inputs(a, op)
     allowed = BLEND_INPUTS[op]
     if not allowed:
         if a.input is not None:
@@ -685,6 +806,9 @@ def cmd_blender(conn, a) -> dict:
             reserve(kind, kind, op, ext)
         payload = {"op": op, "input": str(source) if source else None,
                    "outputs": {k: str(v) for k, v in outputs.items()}, "params": params}
+        if op == "image-prep":
+            payload["inputs"] = [str(path) for path in source]
+            del payload["input"]
         result = fab_blender.run(payload)
         if not result["ok"]:
             raise FabError(result.get("reason") or f"blender {op} failed")
@@ -2145,7 +2269,11 @@ def build_parser() -> argparse.ArgumentParser:
     blender = top.add_parser("blender").add_subparsers(dest="sub", required=True)
     for op in fab_blender.OPS:
         d = blender.add_parser(op)
-        _opts(d, "design", *BLEND_OPTS)
+        if op == "image-prep":
+            _opts(d, "design", "ratio", "flip", "contrast")
+            d.add_argument("--input", dest="input", action="append", default=None)
+        else:
+            _opts(d, "design", *BLEND_OPTS)
         d.set_defaults(fn=cmd_blender)
 
     d = top.add_parser("validate")
