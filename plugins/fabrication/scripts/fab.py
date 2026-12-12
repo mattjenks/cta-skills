@@ -1123,6 +1123,99 @@ def cmd_preset_supersede(conn, a) -> dict:
     return _supersede(conn, a, "preset")
 
 
+# ------------------------------------------------------------------ lights
+
+LIGHT_FACTS = ("diameter_mm", "length_mm", "battery", "switch", "weight_g", "hanging_point")
+LIGHT_COLS = {"name": "name", "model": "model", "diameter_mm": "diameter_mm", "length_mm": "length_mm",
+              "battery": "battery", "switch": "switch", "weight_g": "weight_g",
+              "hanging_point": "hanging_point", "source_ref": "source_ref", "notes": "notes"}
+LIGHT_UPDATE_COLS = {**LIGHT_COLS, "bore_mm": "bore_mm", "bore_job": "bore_job"}
+LIGHT_RANGES = {"diameter_mm": (0, 500), "length_mm": (0, 500), "weight_g": (0, 5000), "bore_mm": (0, 100)}
+
+
+def _light_row(conn, ident) -> dict:
+    row = None
+    if isinstance(ident, str):
+        row = conn.execute("SELECT * FROM light_source WHERE name=?", (ident,)).fetchone()
+    if row is None and str(ident).isdigit():
+        row = conn.execute(_ROW_SQL["light_source"], (int(ident),)).fetchone()
+    if row is None:
+        raise FabError(f"no light {ident!r}")
+    light = dict(row)
+    light["sources"] = json.loads(light["sources_json"])
+    return light
+
+
+def _light_values(a, cols: dict) -> tuple[dict, set]:
+    """Column -> value for the options given (numbers range-checked), and the facts named in --measured."""
+    values = {}
+    for opt, col in cols.items():
+        value = getattr(a, opt, None)
+        if value is None:
+            continue
+        if opt in LIGHT_RANGES:
+            value = _num(opt, value, *LIGHT_RANGES[opt], lo_open=True)
+        elif not isinstance(value, str):
+            value = str(value)
+        values[col] = value
+    raw = getattr(a, "measured", None)
+    measured = {m.strip() for m in str(raw).split(",") if m.strip()} if raw is not None else set()
+    unknown = sorted(measured - set(LIGHT_FACTS))
+    if unknown:
+        raise FabError(f"--measured: unknown fact {unknown[0]!r}; use {', '.join(LIGHT_FACTS)}")
+    return values, measured
+
+
+def _light_write(conn, op: str, values: dict, row_id: int | None = None) -> int:
+    """fab_db.write, but a duplicate name is a database failure (exit 1), as the brief asks."""
+    try:
+        return fab_db.write(conn, "light_source", op, values, row_id)
+    except FabError as exc:
+        if "UNIQUE constraint" in str(exc):
+            raise FabDbError(str(exc)) from None
+        raise
+
+
+def cmd_light_add(conn, a) -> dict:
+    cols = LIGHT_COLS
+    read_stdin_json(a, set(cols) | {"measured"})
+    _need(a, "name")
+    values, measured = _light_values(a, cols)
+    missing = sorted(m for m in measured if m not in values)
+    if missing:
+        raise FabError(f"--measured names {missing[0]!r}, which was not given")
+    values["sources_json"] = json.dumps(
+        {f: "measured" if f in measured else "listed" for f in LIGHT_FACTS if f in values},
+        separators=(",", ":"))
+    row_id = _light_write(conn, "insert", values)
+    return {"light": _light_row(conn, row_id)}
+
+
+def cmd_light_update(conn, a) -> dict:
+    read_stdin_json(a, set(LIGHT_UPDATE_COLS) | {"measured"})
+    values, measured = _light_values(a, LIGHT_UPDATE_COLS)
+    current = _light_row(conn, a.id)
+    missing = sorted(m for m in measured if m not in values and current[m] is None)
+    if missing:
+        raise FabError(f"--measured names {missing[0]!r}, which has no value")
+    sources = dict(current["sources"])
+    for fact in LIGHT_FACTS:
+        if fact in values or fact in measured:
+            sources[fact] = "measured" if fact in measured else "listed"
+    values["sources_json"] = json.dumps(sources, separators=(",", ":"))
+    _light_write(conn, "update", values, a.id)
+    return {"light": _light_row(conn, a.id)}
+
+
+def cmd_light_list(conn, a) -> dict:
+    ids = [r["id"] for r in conn.execute("SELECT id FROM light_source ORDER BY id")]
+    return {"lights": [_light_row(conn, i) for i in ids]}
+
+
+def cmd_light_show(conn, a) -> dict:
+    return {"light": _light_row(conn, a.ref)}
+
+
 def _like(text: str | None) -> str | None:
     if text is None:
         return None
@@ -2080,6 +2173,14 @@ def build_parser() -> argparse.ArgumentParser:
     add_cmd(preset, "add", cmd_preset_add, opts=tuple(PRESET_COLS), flags=("unverified", "stdin_json"))
     add_cmd(preset, "supersede", cmd_preset_supersede, positional=("id",), opts=("by",))
     add_cmd(preset, "list", cmd_preset_list, opts=scope + ("text",), flags=("include_superseded",))
+    light = top.add_parser("light").add_subparsers(dest="sub", required=True)
+    add_cmd(light, "add", cmd_light_add, opts=tuple(LIGHT_COLS) + ("measured",), flags=("stdin_json",))
+    add_cmd(light, "update", cmd_light_update, positional=("id",),
+            opts=tuple(LIGHT_UPDATE_COLS) + ("measured",), flags=("stdin_json",))
+    add_cmd(light, "list", cmd_light_list)
+    d = light.add_parser("show")
+    d.add_argument("ref")
+    d.set_defaults(fn=cmd_light_show)
     add_cmd(top, "recall", cmd_recall, opts=scope + ("text",), flags=("include_superseded",))
 
     closeout = top.add_parser("closeout").add_subparsers(dest="sub", required=True)
