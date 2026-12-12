@@ -457,6 +457,7 @@ BLEND_OUTPUTS = {  # op -> (kind, extension)
 }
 IMAGE_MAX_INPUTS = 4
 IMAGE_MAX_PIXELS = 50_000_000
+JPEG_SCAN_MAX = 1024 * 1024
 IMAGE_FLIPS = ("none", "vertical", "horizontal")
 IMAGE_RATIO_MAX = 100
 IMAGE_CONTRAST = (0.5, 3.0)
@@ -506,7 +507,7 @@ def _image_prep_params(a) -> dict:
 
 def _jpeg_size(handle) -> tuple[int, int]:
     handle.seek(2)
-    while True:
+    while handle.tell() <= JPEG_SCAN_MAX:
         byte = handle.read(1)
         if not byte:
             raise FabError("--input is not a readable JPEG")
@@ -532,6 +533,7 @@ def _jpeg_size(handle) -> tuple[int, int]:
         if code == 0xD9 or length < 2:
             raise FabError("--input is not a readable JPEG")
         handle.seek(length - 2, 1)
+    raise FabError("--input is not a readable JPEG")
 
 
 def _webp_size(head: bytes) -> tuple[int, int]:

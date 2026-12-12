@@ -541,29 +541,49 @@ def test_image_prep_argument_checks(capsys, design, monkeypatch):
             out[out.index("--" + flag) + 1] = value
         return out
 
+    bad_riff = b"RIFX" + b"\x00" * 4 + b"WEBP" + b"VP8 " + b"\x00" * 20
+    put("fake.jpg", png_bytes(4, 4))
+    put("badriff.webp", bad_riff)
+    put("nosof.jpg", b"\xff\xd8\xff\xe0" + struct.pack(">H", 4) + b"\x00\x00" + b"\xff\xd9")
     cases = [
-        ["--input", str(outside), *good[2:]],
-        ["--input", "anim.gif", *good[2:]],
-        ["--input", "ok.png", "--input", "ok\x00.png", *good[2:]],
-        ["--input", "tiff.png", *good[2:]],
-        ["--input", "huge.png", *good[2:]],
-        ["--input", "ok.png", "--input", "ok2.png", "--input", "ok.png", "--input", "ok.png",
-         "--input", "ok.png", *good[2:]],
-        ["--input", "ok.png", "--flip", "none", "--contrast", "1.0"],
-        ["--input", "ok.png", "--ratio", "2:1", "--contrast", "1.0"],
-        ["--input", "ok.png", "--ratio", "2:1", "--flip", "none"],
-        args(ratio="4x1"),
-        args(ratio="0:1"),
-        args(ratio="101:1"),
-        args(flip="diagonal"),
-        args(contrast="9"),
-        args(contrast="0.4"),
+        (["--input", str(outside), *good[2:]], "outside the workspace"),
+        (["--input", "anim.gif", *good[2:]], "takes .jpeg, .jpg, .png, .webp input"),
+        (["--input", "ok.png", "--input", "ok\x00.png", *good[2:]], "not a valid path"),
+        (["--input", "tiff.png", *good[2:]], "not a PNG file"),
+        (["--input", "huge.png", *good[2:]], "larger than 50000000 pixels"),
+        (["--input", "ok.png", "--input", "ok2.png", "--input", "ok.png", "--input", "ok.png",
+          "--input", "ok.png", *good[2:]], "takes 1 to 4 --input values"),
+        (["--input", "ok.png", "--flip", "none", "--contrast", "1.0"], "--ratio is required"),
+        (["--input", "ok.png", "--ratio", "2:1", "--contrast", "1.0"], "--flip is required"),
+        (["--input", "ok.png", "--ratio", "2:1", "--flip", "none"], "--contrast is required"),
+        (args(ratio="4x1"), "two numbers joined by ':'"),
+        (args(ratio="0:1"), "--ratio must be in"),
+        (args(ratio="101:1"), "--ratio must be in"),
+        (args(flip="diagonal"), "--flip must be one of"),
+        (args(contrast="9"), "--contrast must be in"),
+        (args(contrast="0.4"), "--contrast must be in"),
+        (["--input", "fake.jpg", *good[2:]], "not a JPEG file"),
+        (["--input", "badriff.webp", *good[2:]], "not a WebP file"),
+        (["--input", "nosof.jpg", *good[2:]], "not a readable JPEG"),
     ]
-    for case in cases:
+    for case, want in cases:
         code, out, err = run(capsys, *base, *case)
         assert code == 2, case
-    assert not (ws() / "reference-images" / DID).exists() or not list(
-        (ws() / "reference-images" / DID).glob("*image-prep*"))
+        assert want in json.loads(err)["error"], (case, err)
+    folder = ws() / "reference-images" / DID
+    assert not list(folder.glob("*image-prep*")) if folder.exists() else True
+
+
+def test_image_header_stops_scanning_after_one_mib(tmp_path):
+    pad = b"\xff\xfe" + struct.pack(">H", 65535) + b"\x00" * 65533
+    sof = b"\xff\xc0" + struct.pack(">HBHHB", 11, 8, 5, 7, 1) + b"\x01\x11\x00"
+    late = tmp_path / "late.jpg"
+    late.write_bytes(b"\xff\xd8" + pad * 17 + sof)  # SOF starts past 1 MiB
+    with pytest.raises(fab.FabError, match="not a readable JPEG"):
+        fab._image_header(late)
+    early = tmp_path / "early.jpg"
+    early.write_bytes(b"\xff\xd8" + pad * 2 + sof)
+    assert fab._image_header(early) == ("jpeg", 7, 5)
 
 
 def test_image_prep_runs_with_inputs_list(capsys, design, fake_blender):
@@ -585,8 +605,9 @@ def test_image_prep_runs_with_inputs_list(capsys, design, fake_blender):
 def test_image_prep_failed_run_leaves_no_file(capsys, design, fake_blender):
     fake_blender('emit({"ok": False, "op": payload["op"], "reason": "nope", "metrics": {}})\n')
     put("a.png", png_bytes(4, 4))
-    code, _, _ = run(capsys, "blender", "image-prep", "--design", DID, "--input", "a.png",
+    code, _, err = run(capsys, "blender", "image-prep", "--design", DID, "--input", "a.png",
                      "--ratio", "2:1", "--flip", "none", "--contrast", "1")
-    assert code == 2 or code == 1
+    assert code == 2
+    assert "nope" in err
     folder = ws() / "reference-images" / DID
     assert not list(folder.glob("*"))
