@@ -32,7 +32,8 @@ are not printing or cancelled. No inventory database gives `"inventory": false` 
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" job candidates --design '2026-12-08-small-dragon'
 ```
 
-Answer: `{"design_id", "candidates": [{"label", "date", "status", "role", "file_ref"}], "inventory": true}`.
+Answer: `{"design_id", "candidates": [{"label", "date", "status", "role", "file_ref"}], "rejected": [{"label", "reason"}],
+"inventory": true}`. A label with a single quote or a control character is listed in `rejected`, never linked.
 Link each one with its role (`test`, `prototype`, `final`). The job value is an inventory print-job label,
 never a design id. Add `--unverified` only if the owner asks for it.
 
@@ -51,7 +52,9 @@ Read only. It scans `previews/<design id>/` in the workspace for print photos no
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" asset candidates --design '2026-12-08-small-dragon'
 ```
 
-Answer: `{"design_id", "candidates": [{"path", "kind", "view"}], "skipped": 1}`. `skipped` counts renders.
+Answer: `{"design_id", "candidates": [{"path", "kind", "view"}], "rejected": [{"path", "reason"}], "skipped": 1}`.
+`skipped` counts renders. A path with a single quote or a control character is listed in `rejected`, never
+registered.
 Register each candidate (the path is inside the workspace, so no `--copy`):
 
 ```
@@ -84,11 +87,12 @@ Answer: `{"design": {...}, "accepted_missing": ["back", "job"]}`.
 
 ## 5. One-shot and hand tools
 
-Never ask. Record what the owner has said (`yes` or `no`; `note` is optional free text):
+Never ask. Record what the owner has said, only the answer the owner spoke to (`yes` or `no`; `note` is optional free
+text). Leave the other key out; it stays as it is:
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" closeout record '2026-12-08-small-dragon' --stdin-json <<'FAB_EOF'
-{"one_shot": "yes", "hand_tools": "no", "note": "First print was clean; no slicer changes."}
+{"one_shot": "yes", "note": "First print was clean; no slicer changes."}
 FAB_EOF
 ```
 

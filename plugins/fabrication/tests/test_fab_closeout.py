@@ -133,7 +133,7 @@ def test_record_stdin_json_strict(capsys, monkeypatch):
     add_design(capsys)
     for payload in ({"one_shot": "yes", "hand_tools": "no", "bogus": "x"},
                     {"one_shot": "yes", "hand_tools": "no", "note": ["a"]},
-                    {"one_shot": "yes"}):
+                    {"note": "x"}, {}):
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
         code, _, _ = run(capsys, "closeout", "record", DID, "--stdin-json")
         assert code == 2
@@ -222,7 +222,7 @@ def test_job_candidates_matching_and_roles(capsys):
 def test_job_candidates_without_inventory(capsys):
     add_design(capsys, SID)
     out = ok(capsys, "job", "candidates", "--design", SID)
-    assert out == {"design_id": SID, "candidates": [], "inventory": False}
+    assert out == {"design_id": SID, "candidates": [], "rejected": [], "inventory": False}
 
 
 def test_job_candidates_unknown_design(capsys):
@@ -267,7 +267,7 @@ def test_asset_candidates_kind_and_view(capsys):
 def test_asset_candidates_missing_folder(capsys):
     add_design(capsys, SID)
     assert ok(capsys, "asset", "candidates", "--design", SID) == {
-        "design_id": SID, "candidates": [], "skipped": 0}
+        "design_id": SID, "candidates": [], "rejected": [], "skipped": 0}
 
 
 def test_asset_candidates_view_words(capsys):
@@ -496,3 +496,82 @@ def test_record_after_close_clears_defaulted(capsys):
     out = ok(capsys, "closeout", "check", DID)
     assert out["one_shot"] == 0 and out["hand_tools"] == 1 and out["defaulted_answers"] == []
     assert status()["status"] == "closed"
+
+
+# ------------------------------------------------------------------ review round 1
+
+def test_record_one_answer_keeps_the_other_defaulted(capsys):
+    add_design(capsys)
+    dflt(capsys)
+    ok(capsys, "closeout", "record", DID, "--one-shot", "yes")
+    out = ok(capsys, "closeout", "check", DID)
+    assert out["one_shot"] == 1 and out["hand_tools"] == 0 and out["defaulted_answers"] == ["hand_tools"]
+    assert dflt(capsys)["one_shot"] == 1  # given, so it stays
+
+
+def test_record_hand_tools_alone(capsys):
+    add_design(capsys)
+    dflt(capsys)
+    ok(capsys, "closeout", "record", DID, "--hand-tools", "yes")
+    out = ok(capsys, "closeout", "check", DID)
+    assert out["hand_tools"] == 1 and out["one_shot"] == 0 and out["defaulted_answers"] == ["one_shot"]
+
+
+def test_record_needs_one_answer(capsys):
+    add_design(capsys)
+    code, _, _ = run(capsys, "closeout", "record", DID)
+    assert code == 2
+
+
+def test_job_candidates_reject_unsafe_labels(capsys):
+    add_design(capsys, SID)
+    make_jobs([{"label": "small-dragon-it's"}, {"label": "small-dragon-a\x07b"},
+               {"label": "small-dragon-ok"}])
+    out = ok(capsys, "job", "candidates", "--design", SID)
+    assert [c["label"] for c in out["candidates"]] == ["small-dragon-ok"]
+    assert sorted(r["label"] for r in out["rejected"]) == ["small-dragon-a\x07b", "small-dragon-it's"]
+    assert all(r["reason"] for r in out["rejected"])
+
+
+def test_asset_candidates_reject_unsafe_paths(capsys):
+    add_design(capsys, SID)
+    make_photo("print-it's-front.jpg")
+    make_photo("print-ok-front.jpg")
+    out = ok(capsys, "asset", "candidates", "--design", SID)
+    assert [Path(c["path"]).name for c in out["candidates"]] == ["print-ok-front.jpg"]
+    assert [Path(r["path"]).name for r in out["rejected"]] == ["print-it's-front.jpg"]
+    assert out["rejected"][0]["reason"]
+
+
+def test_asset_candidates_side_before_top(capsys):
+    add_design(capsys, SID)
+    make_photo("finished-side-top.jpg")
+    assert ok(capsys, "asset", "candidates", "--design", SID)["candidates"][0]["view"] == "right"
+
+
+def test_asset_candidates_ignore_symlink_outside_workspace(capsys, tmp_path):
+    add_design(capsys, SID)
+    outside = tmp_path / "outside.jpg"
+    outside.write_bytes(b"x")
+    folder = fab_db.workspace() / "previews" / SID
+    folder.mkdir(parents=True)
+    (folder / "print-front.jpg").symlink_to(outside)
+    assert ok(capsys, "asset", "candidates", "--design", SID)["candidates"] == []
+
+
+def test_default_undated_known_job_sorts_first(capsys):
+    add_design(capsys)
+    make_jobs([{"label": "j-undated", "status": "failed"},
+               {"label": "j-dated", "finished_at": "2026-12-08T10:00:00"}])
+    link(capsys, "j-dated")
+    link(capsys, "j-undated")
+    assert dflt(capsys)["one_shot"] == 0  # the undated failed job decides the first print
+
+
+def test_default_undated_completed_job_is_first(capsys):
+    add_design(capsys)
+    make_jobs([{"label": "j-undated"}, {"label": "j-dated", "status": "failed",
+                                        "finished_at": "2026-12-08T10:00:00"}])
+    link(capsys, "j-dated")
+    link(capsys, "j-undated")
+    assert dflt(capsys)["one_shot"] == 1

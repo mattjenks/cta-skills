@@ -229,3 +229,11 @@ def test_migrate_columns_per_table_and_dedupe():
     assert "every row carries" not in body
     sk = _norm((SKILLS / "migrate" / "SKILL.md").read_text())
     assert "already migrated" in sk and "source_ref" in sk
+
+
+def test_closeout_records_only_the_answer_spoken_to_and_names_rejected():
+    full = _norm(text("closeout"))
+    ref = _norm((SKILLS / "closeout" / "references" / "commands.md").read_text())
+    assert "only the answer the owner spoke to" in full and "rejected" in full
+    assert "never run them" in full
+    assert "rejected" in ref and "only the answer the owner spoke to" in ref

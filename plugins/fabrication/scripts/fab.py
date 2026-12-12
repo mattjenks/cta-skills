@@ -246,8 +246,8 @@ def cmd_asset_list(conn, a) -> dict:
 
 PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".webp"}
 PRINT_WORDS = {"print", "printed", "finished", "final"}
-VIEW_WORDS = (("front", "front"), ("back", "back"), ("left", "left"), ("right", "right"), ("top", "top"),
-              ("underside", "underside"), ("bottom", "underside"), ("side", "right"))
+VIEW_WORDS = (("front", "front"), ("back", "back"), ("left", "left"), ("right", "right"), ("side", "right"),
+              ("top", "top"), ("underside", "underside"), ("bottom", "underside"))
 
 
 def _file_view(words: list[str]) -> str:
@@ -265,9 +265,9 @@ def cmd_asset_candidates(conn, a) -> dict:
     root = fab_db.workspace().resolve()
     folder = root / "previews" / a.design
     if not folder.is_dir():
-        return {"design_id": a.design, "candidates": [], "skipped": 0}
+        return {"design_id": a.design, "candidates": [], "rejected": [], "skipped": 0}
     known = {r[0] for r in conn.execute("SELECT path FROM asset WHERE design_id=?", (a.design,))}
-    out, skipped = [], 0
+    out, rejected, skipped = [], [], 0
     for path in sorted(folder.rglob("*")):
         if path.suffix.lower() not in PHOTO_EXTS or not path.is_file():
             continue
@@ -285,8 +285,12 @@ def cmd_asset_candidates(conn, a) -> dict:
         view = _file_view([w for w in re.split(r"[-_./ ]+", path.stem.lower()) if w])
         kind = "other" if {"screen", "printer"} & set(words) else "prototype_photo" if "prototype" in words \
             else "final_photo"
+        why = _unsafe(rel)
+        if why:
+            rejected.append({"path": rel, "reason": why})
+            continue
         out.append({"path": rel, "kind": kind, "view": view})
-    return {"design_id": a.design, "candidates": out, "skipped": skipped}
+    return {"design_id": a.design, "candidates": out, "rejected": rejected, "skipped": skipped}
 
 
 # ------------------------------------------------------------------ workspace folders
@@ -1126,12 +1130,21 @@ def _design_name(design_id: str) -> str:
     return re.sub(r"^\d{4}-\d{2}-\d{2}-", "", design_id)
 
 
+def _unsafe(value: str) -> str | None:
+    """Why a label or path cannot go into a single-quoted shell value, or None when it can."""
+    if "'" in value:
+        return "contains a single quote"
+    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        return "contains a control character"
+    return None
+
+
 def cmd_job_candidates(conn, a) -> dict:
     """Inventory print jobs that look like prints of the design (read only)."""
     _design_row(conn, a.design)
     inv = fab_db.inventory_ro()
     if inv is None:
-        return {"design_id": a.design, "candidates": [], "inventory": False}
+        return {"design_id": a.design, "candidates": [], "rejected": [], "inventory": False}
     name, day = _design_name(a.design).lower(), a.design[:10]
     linked = {r[0] for r in conn.execute("SELECT job_label FROM design_job WHERE design_id=?", (a.design,))}
     try:
@@ -1139,7 +1152,7 @@ def cmd_job_candidates(conn, a) -> dict:
                            "FROM print_job ORDER BY id").fetchall()
     finally:
         inv.close()
-    out = []
+    out, rejected = [], []
     for r in rows:
         if r["status"] in ("printing", "cancelled") or r["label"] in linked:
             continue
@@ -1151,12 +1164,16 @@ def cmd_job_candidates(conn, a) -> dict:
         date = stamp[:10] if stamp else None
         if date is not None and date < day:
             continue
+        why = _unsafe(r["label"])
+        if why:
+            rejected.append({"label": r["label"], "reason": why})
+            continue
         label = r["label"].lower()
         role = ("prototype" if "prototype" in label
                 else "test" if "test" in label or r["status"] == "failed" else "final")
         out.append({"label": r["label"], "date": date, "status": r["status"], "role": role,
                     "file_ref": r["file_ref"]})
-    return {"design_id": a.design, "candidates": out, "inventory": True}
+    return {"design_id": a.design, "candidates": out, "rejected": rejected, "inventory": True}
 
 
 def cmd_undo(conn, a) -> dict:
@@ -1582,12 +1599,15 @@ def cmd_closeout_record(conn, a) -> dict:
     read_stdin_json(a, CLOSEOUT_RECORD_KEYS)
     if a.note is not None and not isinstance(a.note, str):
         raise FabError("--note must be text")
-    values = {"one_shot": _yes_no("one-shot", a.one_shot), "hand_tools": _yes_no("hand-tools", a.hand_tools)}
+    given = [n for n in ("one_shot", "hand_tools") if getattr(a, n) is not None]
+    if not given:
+        raise FabError("give --one-shot or --hand-tools, or both")
+    values = {n: _yes_no(n.replace("_", "-"), getattr(a, n)) for n in given}
     if a.note is not None:
         values["one_shot_note"] = a.note
     row = _design_row(conn, a.design_id)
     values["defaulted_answers"] = json.dumps(
-        [n for n in _json_list(row["defaulted_answers"]) if n not in ("one_shot", "hand_tools")])
+        [n for n in _json_list(row["defaulted_answers"]) if n not in given])
     fab_db.write(conn, "design", "update", values, row["id"])
     design = _design_row(conn, a.design_id)
     return {"design": design}
@@ -1630,7 +1650,7 @@ def _first_print_succeeded(conn, design_id: str) -> bool:
                             (j["job_label"],)).fetchone()
             stamp = (r["finished_at"] or r["started_at"]) if r is not None else None
             # a job the inventory cannot confirm sorts first, so it can never be a defaulted yes
-            order.append(((stamp or "9999")[:10] if r is not None else "", n, r["status"] if r else None))
+            order.append(((stamp or "")[:10], n, r["status"] if r else None))
     finally:
         inv.close()
     return sorted(order)[0][2] == "completed"

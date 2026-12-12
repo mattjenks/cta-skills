@@ -51,19 +51,19 @@ Security, Automation, and rerun that step.
    design's Meshy credit spend (`credits_spent`) in one line. A dropped or closed design cannot be
    closed: say so and stop.
 2. **Link jobs.** Run `job candidates`, then `job link` for each candidate with its role (`test`,
-   `prototype`, `final`). None found: say so in one line and go on. A print that is not in inventory
+   `prototype`, `final`). None found: say so in one line and go on. Name each `rejected` item in one line and never run them. A print that is not in inventory
    yet: do not guess a label. Hand it to `inventory:log`, naming the sentence to give it ("log a print of
    <design> that used <grams> g of <filament>"). This skill writes nothing there. Never use `--unverified`
    unless the owner asks for it.
 3. **Final photos.** Required views are front, back and right (left is optional). Run `asset candidates`,
-   then `asset add` for each candidate, with its kind and view (path inside the workspace, no `--copy`). Use
+   then `asset add` for each candidate, with its kind and view (path inside the workspace, no `--copy`). Name each `rejected` item in one line and never run them. Use
    `asset update --view` to fix a view. Use `photos selection` only when the owner offers photos in Photos.
    Then run `closeout check` again.
 4. **Accept the gaps.** When views or a job are still missing, run `closeout accept` and say in one line
    what history stays incomplete. Do not ask: this is the owner's standing preference. Free text goes in
    the optional `note`.
 5. **One-shot and hand tools.** Never ask the one-shot or hand-tools question. When the owner has said
-   something about either, now or earlier, record it with `closeout record` (answers `yes` or `no`). Use
+   something about either, now or earlier, record it with `closeout record`, passing only the answer the owner spoke to (`yes` or `no`). Use
    this definition to read what the owner says: the design's first print counts as a one-shot when it
    succeeded and nothing in Bambu Studio was changed beyond what a skill specified, supports and
    orientation included. Then run `closeout default` for the rest. Echo the answers in one line and say
