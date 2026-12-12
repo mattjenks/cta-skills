@@ -24,7 +24,7 @@ import sqlite3
 import subprocess
 import sys
 import unicodedata
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -1530,6 +1530,54 @@ def cmd_recall(conn, a) -> dict:
             "presets": got["preset"], "dangling": dangling}
 
 
+# ------------------------------------------------------------------ feedback
+
+SINCE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+# Fixed statements; the date is bound as a parameter, never formatted in. Timestamps are ISO text.
+FEEDBACK_SQL = {
+    "lessons": (
+        "SELECT COUNT(*) FROM lesson WHERE updated_at >= ? AND superseded_by IS NULL",
+        "SELECT id, topic, statement, printer, filament, confidence, origin, updated_at FROM lesson "
+        "WHERE updated_at >= ? AND superseded_by IS NULL ORDER BY updated_at DESC, id DESC LIMIT 50"),
+    "presets": (
+        "SELECT COUNT(*) FROM preset WHERE updated_at >= ? AND superseded_by IS NULL",
+        "SELECT id, name, printer, filament, tab, field, value, unit, confidence, updated_at FROM preset "
+        "WHERE updated_at >= ? AND superseded_by IS NULL ORDER BY updated_at DESC, id DESC LIMIT 50"),
+    "issues_open": (
+        "SELECT COUNT(*) FROM issue WHERE status IN ('open','testing')",
+        "SELECT id, title, printer, status, opened_on FROM issue WHERE status IN ('open','testing') "
+        "ORDER BY updated_at DESC, id DESC LIMIT 50"),
+    "issues_changed": (
+        "SELECT COUNT(*) FROM issue WHERE updated_at >= ?",
+        "SELECT id, title, printer, status, opened_on FROM issue WHERE updated_at >= ? "
+        "ORDER BY updated_at DESC, id DESC LIMIT 50"),
+    "designs_closed": (
+        "SELECT COUNT(*) FROM design WHERE status='closed' AND closed_at >= ?",
+        "SELECT design_id, title, kind, one_shot, accepted_missing, closed_at FROM design "
+        "WHERE status='closed' AND closed_at >= ? ORDER BY closed_at DESC, id DESC LIMIT 50"),
+}
+
+
+def cmd_feedback(conn, a) -> dict:
+    since = a.since or ""
+    if not SINCE_RE.fullmatch(since):
+        raise FabError("--since must be a date as YYYY-MM-DD")
+    try:
+        since = date.fromisoformat(since).isoformat()
+    except ValueError:
+        raise FabError("--since must be a real date as YYYY-MM-DD") from None
+    out: dict = {"schema": "cta.fabrication.feedback", "version": 1, "since": since, "counts": {}}
+    for name, (count_sql, rows_sql) in FEEDBACK_SQL.items():
+        params = (since,) if "?" in count_sql else ()
+        out["counts"][name] = conn.execute(count_sql, params).fetchone()[0]
+        rows = conn.execute(rows_sql, params).fetchall()
+        out[name] = [dict(r) for r in rows]
+    for row in out["designs_closed"]:
+        row["accepted_missing"] = _json_list(row["accepted_missing"])
+    return {key: out[key] for key in ("schema", "version", "since", "counts", "lessons", "presets",
+                                      "issues_open", "issues_changed", "designs_closed")}
+
+
 # ------------------------------------------------------------------ close-out
 
 GALLERY_ORDER = {"reference": 0, "idea_photo": 0, "concept": 1, "prototype_photo": 2, "final_photo": 3}
@@ -2544,6 +2592,9 @@ def build_parser() -> argparse.ArgumentParser:
     d = light.add_parser("show")
     d.add_argument("ref")
     d.set_defaults(fn=cmd_light_show)
+    d = top.add_parser("feedback")
+    _opts(d, "since")
+    d.set_defaults(fn=cmd_feedback)
     add_cmd(top, "recall", cmd_recall, opts=scope + ("text",), flags=("include_superseded",))
 
     closeout = top.add_parser("closeout").add_subparsers(dest="sub", required=True)
