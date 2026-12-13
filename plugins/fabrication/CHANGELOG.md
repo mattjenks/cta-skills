@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.9.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.8.0...fabrication-v0.9.0) (2026-12-13)
+
+
+### Features
+
+* **fabrication:** back up fab.db after every write ([212febc](https://github.com/mattjenks/cta-skills/commit/212febc7378dead4e2346b5699f8ba0b9d2a98b7))
+* **fabrication:** design notes field and design update --clear (F76) ([6566eba](https://github.com/mattjenks/cta-skills/commit/6566eba62ba67ff33230172e778296a90fbe1b4f))
+* **fabrication:** feedback command for other plugins ([2e6ed5c](https://github.com/mattjenks/cta-skills/commit/2e6ed5cb56d5a2fc43e476feddb410002c5c0347))
+* **fabrication:** operations in fab.db, KB is R&D; backup after every write ([ca1c755](https://github.com/mattjenks/cta-skills/commit/ca1c755155dcc4d8e6ab503b10b150f873379529))
+* **fabrication:** operations records live only in the database; retire migrate ([e38d9fc](https://github.com/mattjenks/cta-skills/commit/e38d9fc5d6669b1be595033d6e105870897f318c))
+* **fabrication:** recall answers other plugins as a collector ([303a327](https://github.com/mattjenks/cta-skills/commit/303a327bd2cd192886764febd38a217a82928a3a))
+* **fabrication:** record a design's designer ([0c99373](https://github.com/mattjenks/cta-skills/commit/0c99373dd5082786ba4888dd1da92cf33976aa4b))
+* **fabrication:** the gallery takes final photos only ([e77709b](https://github.com/mattjenks/cta-skills/commit/e77709bd3ac8fcf486558beae827bdc8a1e50d4b))
+
+
+### Bug Fixes
+
+* **fabrication:** a malformed backup path never fails a committed write ([ed2cc40](https://github.com/mattjenks/cta-skills/commit/ed2cc405299161d3d8e0700288803597db586c0e))
+* **fabrication:** design update --clear works for intent fields ([ca9ac06](https://github.com/mattjenks/cta-skills/commit/ca9ac06aafb4e0a35564d32403a401701d7c71e1))
+* **fabrication:** generate echoes the backup line too ([697481c](https://github.com/mattjenks/cta-skills/commit/697481c25d66cffc2d886a53b6e2c05d3ae64096))
+* **fabrication:** per-write backup copies are mode 600 ([d4ed5b9](https://github.com/mattjenks/cta-skills/commit/d4ed5b957cb95240e04e363e53e9929d53723e8f))
+
 ## [0.8.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.7.1...fabrication-v0.8.0) (2026-12-12)
 
 

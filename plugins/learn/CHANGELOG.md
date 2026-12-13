@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.2.0](https://github.com/mattjenks/cta-skills/compare/learn-v1.1.0...learn-v1.2.0) (2026-12-13)
+
+
+### Features
+
+* **fabrication:** operations in fab.db, KB is R&D; backup after every write ([ca1c755](https://github.com/mattjenks/cta-skills/commit/ca1c755155dcc4d8e6ab503b10b150f873379529))
+* **learn:** fabrication feedback in the weekly report ([95c218f](https://github.com/mattjenks/cta-skills/commit/95c218fedea44367c8ccbe3067eefd7e6f348c11))
+* **learn:** kb-audit flags operations records as misfiled ([6f143c8](https://github.com/mattjenks/cta-skills/commit/6f143c8b1720728738978a8bcb9990055db29649))
+* **learn:** rules-drift flags rules that file operations data in the KB ([70fa49f](https://github.com/mattjenks/cta-skills/commit/70fa49f3ae569e8bf830923d00de8cd25b081b59))
+
+
+### Bug Fixes
+
+* **learn:** misfiled findings get their own fingerprint ([685bc8f](https://github.com/mattjenks/cta-skills/commit/685bc8f5d82a3eab6329dc5189a837ae528be2fc))
+* **learn:** misfiled KB findings reach the weekly report ([32abe6f](https://github.com/mattjenks/cta-skills/commit/32abe6f88be71ce1f59b544b63d99ac915a6f9f8))
+* **learn:** report skill picks --since before the report date and shows --fabrication as optional ([ae34567](https://github.com/mattjenks/cta-skills/commit/ae345671d70ea6a251bd57096ff8d94a9e8ba64b))
+
 ## [1.1.0](https://github.com/mattjenks/cta-skills/compare/learn-v1.0.0...learn-v1.1.0) (2026-12-04)
 
 
