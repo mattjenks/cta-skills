@@ -45,10 +45,10 @@ def test_workspace_and_albums(tmp_path, monkeypatch):
     assert fab_db.albums() == {"ideas": "I", "gallery": "G"}
 
 
-def test_migrate_sets_user_version_7():
+def test_migrate_sets_user_version_8():
     conn = fab_db.connect()
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
-    assert fab_db.migrate(conn) == 7
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
+    assert fab_db.migrate(conn) == 8
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
 
 
@@ -196,3 +196,22 @@ def test_resolve_reads_inventory_readonly(tmp_path):
     assert fab_db.resolve("printer", "P1") is True
     assert fab_db.resolve("filament", "nope") is False
     assert inv_file.stat().st_mtime == before
+
+
+def test_migration_008_columns_and_seed():
+    conn = fab_db.connect()
+    preset_cols = {r["name"] for r in conn.execute("PRAGMA table_info(preset)")}
+    assert {"applies_when", "relative_to", "relation"} <= preset_cols
+    assert "checklist_json" in {r["name"] for r in conn.execute("PRAGMA table_info(slice)")}
+    rows = conn.execute("SELECT * FROM preset").fetchall()
+    assert len(rows) == 21
+    quality = [r for r in rows if r["field"] == "process_preset" and r["applies_when"] == '["quality"]']
+    assert [r["value"] for r in quality] == ["0.16mm Standard"]
+    speed = [r for r in rows if r["field"] == "outer_wall_speed"]
+    assert len(speed) == 1
+    assert speed[0]["relation"] == "factor" and speed[0]["relative_to"] == "outer_wall_speed"
+    for r in rows:
+        assert r["origin"] == "chat" and r["confidence"] == "assumed" and r["notes"]
+        assert r["printer"] is None and r["nozzle_mm"] is None and r["filament"] is None
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO preset (name, tab, field, value, relation) VALUES ('x','t','f','1','ratio')")

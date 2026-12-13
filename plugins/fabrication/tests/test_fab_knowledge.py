@@ -99,7 +99,7 @@ def test_supersede_hides_old_unless_included(capsys):
     p1 = ok(capsys, "preset", "add", "--name", "a", "--tab", "t", "--field", "f", "--value", "1")["preset"]["id"]
     p2 = ok(capsys, "preset", "add", "--name", "b", "--tab", "t", "--field", "f", "--value", "2")["preset"]["id"]
     ok(capsys, "preset", "supersede", str(p1), "--by", str(p2))
-    assert [r["name"] for r in ok(capsys, "preset", "list")["presets"]] == ["b"]
+    assert [r["name"] for r in ok(capsys, "preset", "list")["presets"] if r["origin"] != "chat"] == ["b"]
     code, _, _ = run(capsys, "lesson", "supersede", str(old), "--by", "999")
     assert code == 2
     assert len(ok(capsys, "lesson", "list", "--include-superseded")["lessons"]) == 2
@@ -152,7 +152,7 @@ def test_preset_add_and_nozzle_scope(capsys):
     ok(capsys, "preset", "add", "--name", "m", "--tab", "Process", "--field", "Walls", "--value", "2",
        "--nozzle", "0.6")
     got = ok(capsys, "recall", "--nozzle", "0.4")["presets"]
-    assert [p["name"] for p in got] == ["n"]
+    assert [p["name"] for p in got if p["origin"] != "chat"] == ["n"]
     code, _, _ = run(capsys, "recall", "--nozzle", "wide")
     assert code == 2
 
@@ -215,8 +215,8 @@ def test_issue_and_preset_add_stdin_and_dangling(capsys, monkeypatch):
     assert pre["validated_by_job"] == "j1"
     assert ok(capsys, "recall")["dangling"] == []
     ok(capsys, "issue", "add", "--title", "x", "--symptom", "y", "--printer", "ghost", "--unverified")
-    ok(capsys, "preset", "add", "--name", "m", "--tab", "t", "--field", "f", "--value", "2",
-       "--printer", "ghost", "--unverified")
+    ghost = ok(capsys, "preset", "add", "--name", "m", "--tab", "t", "--field", "f", "--value", "2",
+               "--printer", "ghost", "--unverified")["preset"]["id"]
     dangling = ok(capsys, "recall")["dangling"]
     assert {"table": "issue", "id": 2, "column": "printer", "value": "ghost"} in dangling
-    assert {"table": "preset", "id": 2, "column": "printer", "value": "ghost"} in dangling
+    assert {"table": "preset", "id": ghost, "column": "printer", "value": "ghost"} in dangling

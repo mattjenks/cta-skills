@@ -49,6 +49,8 @@ def test_feedback_lists_and_counts(capsys):
     sql("UPDATE design SET status='closed', closed_at='2026-12-11T10:00:00', one_shot=1, "
         "accepted_missing='[\"left\"]' WHERE design_id='2026-12-07-test-box'")
 
+    sql("UPDATE preset SET created_at='2026-01-01T00:00:00', updated_at='2026-01-01T00:00:00' "
+        "WHERE origin='chat'")  # migration seed rows are not this test's presets
     out = ok(capsys, "feedback", "--since", "2026-12-01")
     assert out["schema"] == "cta.fabrication.feedback" and out["version"] == 1
     assert out["since"] == "2026-12-01"
