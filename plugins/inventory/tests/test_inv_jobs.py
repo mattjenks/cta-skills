@@ -145,6 +145,8 @@ def test_job_lifecycle(cli):
     assert code == 2
     code, upd, _ = cli("job", "update", "2026-11-29-widget", "--date-precision", "day")
     assert code == 0 and upd["date_precision"] == "day"
+    code, _, _ = cli("job", "update", "2026-11-29-widget", "--date-precision", "before")
+    assert code == 2  # a date is a plain date; "before" is not a precision
 
 
 def test_job_label_unique(cli):
@@ -317,5 +319,5 @@ def test_migration_006_leaves_existing_printers_unnamed(tmp_path):
     conn.execute("INSERT INTO record(uid, table_name) VALUES ('a', 'printer')")
     conn.execute("INSERT INTO printer(uid, label) VALUES ('a', 'P2S')")
     conn.commit()
-    assert inv_db.migrate(conn) == 7
+    assert inv_db.migrate(conn) == 8
     assert conn.execute("SELECT name FROM printer").fetchone()[0] is None
