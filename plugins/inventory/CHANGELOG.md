@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.6.1](https://github.com/mattjenks/cta-skills/compare/inventory-v0.6.0...inventory-v0.6.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **inventory:** a finish date is a plain date; drop the 'before' precision ([42ba757](https://github.com/mattjenks/cta-skills/commit/42ba7573696d1f3adfc3bc96903245d9f4385a58))
+* **inventory:** a finish date is a plain date; drop the 'before' precision ([769074f](https://github.com/mattjenks/cta-skills/commit/769074fc5fd0a54b6c7a09de768663a2962c00a1))
+* **inventory:** an order's only package links every unit of each named line ([0baf003](https://github.com/mattjenks/cta-skills/commit/0baf0039543ed1ecf83418e857d19ba1275bb155))
+* **inventory:** status report shows each order line once, at its latest status ([3685632](https://github.com/mattjenks/cta-skills/commit/368563204a1343872e8dae99d5e5ab27cc58a708))
+* **inventory:** status report shows each order line once, at its latest status ([8b59491](https://github.com/mattjenks/cta-skills/commit/8b59491d945f4eaf6651d255550c98d55b09db00))
+
 ## [0.6.0](https://github.com/mattjenks/cta-skills/compare/inventory-v0.5.0...inventory-v0.6.0) (2026-12-11)
 
 
