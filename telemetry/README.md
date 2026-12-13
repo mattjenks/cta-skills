@@ -151,6 +151,14 @@ when it is at least as large as the backup; the log is append-only, so a shorter
 folder or a new Mac) never overwrites it. A missing local file is success, the backup is never
 deleted, and a failure notifies without stopping the other copies.
 
+**Databases:** the same run copies every SQLite database with SQLite's online backup, checks each
+copy with `PRAGMA integrity_check`, and keeps the newest 30 dated copies of each beside
+`backup_dir`: `inventory/inventory-<day>.db`, `fabrication/fab-<day>.db`,
+`logistics/logistics-<day>.db` and `grafana/grafana-<day>.db`. Each plugin database is found with the
+plugin's own `[<plugin>] dir` rule. A missing database is skipped; a corrupt one notifies and exits 1
+without stopping the others. `DATABASES` in `backup.py` lists them, and a test fails when a plugin
+opens a database the list lacks. The fabrication plugin also backs up `fab.db` after each write.
+
 **Restore:** to restore the verdict log on a new Mac, copy `learn/verdicts.jsonl` from the backup
 folder to `<[learn] reports_dir>/verdicts.jsonl` (default `~/.local/share/cta/learn/verdicts.jsonl`;
 an older backup named `learn/decisions.jsonl` restores the same way)

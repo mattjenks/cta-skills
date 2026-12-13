@@ -16,8 +16,10 @@ Last, it copies the inventory database (`<[inventory] dir>/inventory.db`) with S
 backup to `<backup_dir>/../inventory/inventory-<day>.db`, checks the copy with
 `PRAGMA integrity_check`, and keeps the newest 30 dated copies. A missing database is skipped;
 a corrupt one fails the run and prunes nothing.
-Then the fabrication database (`<[fabrication] dir>/fab.db`) is copied the same way to
-`<backup_dir>/../fabrication/fab-<day>.db`, keeping the newest 30 dated copies.
+Then the fabrication (`<[fabrication] dir>/fab.db`), logistics (`<[logistics] dir>/logistics.db`) and
+Grafana (`<telemetry data>/grafana/grafana.db`) databases are copied the same way to
+`<backup_dir>/../<folder>/<stem>-<day>.db`, keeping the newest 30 dated copies of each. Every database
+the plugins open is listed in DATABASES; a test fails when one is missing.
 On any failure it exits 1 and, on macOS, raises one notification with the reason(s), a
 reports-backup failure sharing it with a telemetry one.
 """
@@ -49,6 +51,7 @@ INVENTORY_KEEP = 30
 DEFAULT_INVENTORY_DIR = Path.home() / ".local/share/cta/inventory"
 FABRICATION_KEEP = 30
 DEFAULT_FABRICATION_DIR = Path.home() / ".local/share/cta/fabrication"
+DB_KEEP = 30
 
 
 class BackupError(Exception):
@@ -259,26 +262,54 @@ def local_inventory_db() -> Path:
     return root / "inventory.db"
 
 
-def local_fabrication_db() -> Path:
-    """The fabrication database path, with the same rules as the fabrication plugin's `db_path()`.
+def _plugin_db(section: str, var: str, filename: str) -> Path:
+    """A plugin database path, with the same rules as the plugins' own `db_path()`.
 
-    Duplicated rather than imported: this script must run without the plugin installed.
+    The `var` environment variable if set (tests), else `[<section>] dir` in the config (absolute,
+    no `..`, `~` expanded), else `~/.local/share/cta/<section>`. Duplicated rather than imported:
+    this script must run without the plugins installed.
     """
-    env = os.environ.get("CTA_FABRICATION_DIR")
-    if env:
-        return Path(env) / "fab.db"
+    given = os.environ.get(var)
+    if given:
+        return Path(given) / filename
     override = os.environ.get("CTA_CONFIG")
     path = Path(override) if override else Path.home() / ".config/cta/config.toml"
-    root = DEFAULT_FABRICATION_DIR
+    root = Path.home() / ".local/share/cta" / section
     try:
-        value = tomllib.loads(path.read_text()).get("fabrication", {}).get("dir")
+        value = tomllib.loads(path.read_text()).get(section, {}).get("dir")
     except (OSError, ValueError, AttributeError):
         value = None
     if isinstance(value, str) and value:
-        cand = Path(value).expanduser()
-        if cand.is_absolute() and ".." not in cand.parts:
+        try:
+            cand = Path(value).expanduser()
+        except RuntimeError:  # ~user that does not exist
+            cand = None
+        if cand is not None and cand.is_absolute() and ".." not in cand.parts:
             root = cand
-    return root / "fab.db"
+    return root / filename
+
+
+def local_fabrication_db() -> Path:
+    return _plugin_db("fabrication", "CTA_FABRICATION_DIR", "fab.db")
+
+
+def local_logistics_db() -> Path:
+    return _plugin_db("logistics", "CTA_LOGISTICS_DIR", "logistics.db")
+
+
+def local_grafana_db() -> Path:
+    """Grafana's own database, in the telemetry data folder the compose file mounts."""
+    return ARCHIVE.parent / "grafana" / "grafana.db"
+
+
+# Every SQLite database: (label, stem, destination folder, locator). Inventory is copied first,
+# by backup_inventory; the rest in this order. A test fails when a plugin database is missing here.
+DATABASES = (
+    ("inventory", "inventory", "inventory", lambda: local_inventory_db()),
+    ("fabrication", "fab", "fabrication", lambda: local_fabrication_db()),
+    ("logistics", "logistics", "logistics", lambda: local_logistics_db()),
+    ("grafana", "grafana", "grafana", lambda: local_grafana_db()),
+)
 
 
 def backup_sqlite(src: Path, dest_dir: Path, stem: str, day: date, keep: int) -> bool:
@@ -384,13 +415,13 @@ def _run_backup(day: date | None) -> str | None:
             print(f"backed up the inventory database to {inventory_dest}")
     except Exception as exc:
         reasons.append(f"inventory backup failed: {type(exc).__name__}: {exc}")
-    fabrication_dest = dest.parent / "fabrication"
-    try:  # likewise: a fabrication failure never stops the copies above
-        if backup_sqlite(local_fabrication_db(), fabrication_dest, "fab", day or date.today(),
-                         FABRICATION_KEEP):
-            print(f"backed up the fabrication database to {fabrication_dest}")
-    except Exception as exc:
-        reasons.append(f"fabrication backup failed: {type(exc).__name__}: {exc}")
+    for label, stem, folder, locate in DATABASES[1:]:
+        target = dest.parent / folder
+        try:  # one database failing never stops the copies above or the others
+            if backup_sqlite(locate(), target, stem, day or date.today(), DB_KEEP):
+                print(f"backed up the {label} database to {target}")
+        except Exception as exc:
+            reasons.append(f"{label} backup failed: {type(exc).__name__}: {exc}")
     return "; ".join(reasons) or None
 
 
