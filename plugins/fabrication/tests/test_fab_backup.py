@@ -43,6 +43,7 @@ def test_write_makes_dated_copy(capsys, tmp_path, monkeypatch):
     copy = bk / f"fab-{TODAY}.db"
     assert copy.is_file()
     assert note(err) == str(copy)
+    assert copy.stat().st_mode & 0o777 == 0o600
     conn = sqlite3.connect(copy)
     try:
         assert [r[0] for r in conn.execute("SELECT design_id FROM design")] == [DID]

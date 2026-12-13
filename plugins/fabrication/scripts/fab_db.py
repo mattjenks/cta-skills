@@ -146,6 +146,7 @@ def backup(src: Path | None = None, day: date | None = None, keep: int = FABRICA
             source.close()
         if result != [("ok",)]:
             raise FabDbError(f"backup failed the integrity check: {result[:1]}")
+        os.chmod(tmp, 0o600)  # a copy is as private as the database
         os.replace(tmp, target)
         snapshot = re.compile(r"fab-(\d{4}-\d{2}-\d{2})\.db")
         snaps = sorted((m.group(1), p) for p in folder.iterdir() if (m := snapshot.fullmatch(p.name)))
