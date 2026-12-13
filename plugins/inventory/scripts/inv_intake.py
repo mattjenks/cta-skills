@@ -466,8 +466,11 @@ def _link_units(conn, out: _Out, line_id: int, shipment_uid: str, qty) -> int:
 
 
 def _link_shipment(conn, out: _Out, event_id, order_id: int, shipment_uid: str, items, *,
-                   several_shipments: bool = False) -> None:
-    """Link units of matched lines to a shipment; items name what it carries, none means the whole line."""
+                   several_shipments: bool = False, whole_lines: bool = False) -> None:
+    """Link units of matched lines to a shipment; items name what it carries, none means the whole line.
+
+    `whole_lines` (the shipment is the order's only package) links every open unit of each named line, whatever
+    qty the email gave: a store counts a 30-pack as 1 while the line holds 30 units."""
     note = json.dumps({"shipment": shipment_uid})
     already = _linked_lines(conn, order_id, shipment_uid)
     if items:
@@ -478,7 +481,7 @@ def _link_shipment(conn, out: _Out, event_id, order_id: int, shipment_uid: str, 
                     _pend(conn, out, event_id, order_id, reason, line_index=i, name=item["name"],
                           qty=item["qty"], notes=note)
             elif line_id not in already:
-                _link_units(conn, out, line_id, shipment_uid, item["qty"])
+                _link_units(conn, out, line_id, shipment_uid, None if whole_lines else item["qty"])
                 already.add(line_id)
         return
     if already:
@@ -503,7 +506,8 @@ def _link_event_shipment(conn, logi, out: _Out, event: dict, order_id: int) -> N
             _pend(conn, out, event["id"], order_id, "shipment not found", notes=note)
         return
     items = (ship or {}).get("items") or [{"name": l["name"], "qty": l["qty"]} for l in event["lines"] or []]
-    _link_shipment(conn, out, event["id"], order_id, row["uid"], items)
+    only_package = bool(ship) and ship.get("package_count") == 1
+    _link_shipment(conn, out, event["id"], order_id, row["uid"], items, whole_lines=only_package)
 
 
 def _seen(conn, event_id: str, outcome: str) -> None:

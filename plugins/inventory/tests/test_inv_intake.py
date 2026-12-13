@@ -169,6 +169,28 @@ def test_split_line_two_packages(db, tmp_path, logi):
     assert [(r["seq"], r["shipment_uid"]) for r in _links(db)] == [(1, first), (2, second)]
 
 
+def test_only_package_links_every_unit_of_the_line(db, tmp_path, logi):
+    # A 30-pack entered as 30 units; the store's shipping email counts it as 1.
+    intake(db, tmp_path, _event(lines=[{"name": "Widget, blue", "qty": 30}], id="email:box:1"))
+    ship = logi(tracking_number="1Z999AA10123456784", carrier="ups", package_index=1, package_count=1)
+    event = _event(kind="status", id="email:box:2", status="SHIPPED", lines=None, totals=None,
+                   shipment={"carrier": "ups", "tracking_number": "1Z999AA10123456784", "package_index": 1,
+                             "package_count": 1, "items": [{"name": "Widget, blue", "qty": 1}]})
+    assert intake(db, tmp_path, event)["outcome"] == "recorded"
+    links = _links(db)
+    assert len(links) == 30 and {r["shipment_uid"] for r in links} == {ship}
+
+
+def test_package_count_unknown_keeps_the_email_qty(db, tmp_path, logi):
+    intake(db, tmp_path, _event(lines=[{"name": "Widget, blue", "qty": 3}], id="email:box:1"))
+    logi(tracking_number="1Z999AA10123456784", carrier="ups", package_index=1)
+    event = _event(kind="status", id="email:box:2", status="SHIPPED", lines=None, totals=None,
+                   shipment={"carrier": "ups", "tracking_number": "1Z999AA10123456784", "package_index": 1,
+                             "items": [{"name": "Widget, blue", "qty": 1}]})
+    intake(db, tmp_path, event)
+    assert [r["seq"] for r in _links(db)] == [1]
+
+
 def test_store_variant_matches_by_order_number(db, tmp_path):
     intake(db, tmp_path, _event())
     result = intake(db, tmp_path, _event(id="email:box:2", store="Example Store US"))

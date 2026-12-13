@@ -156,6 +156,43 @@ def test_grouping_counts_units(db, logi, capsys):
     assert out["to_me"][0]["shipment_uid"] == uid
 
 
+def test_partly_linked_line_shows_once_at_its_latest_status(db, logi, capsys):
+    # The shipping email linked one unit of a 30-unit line; the line is in transit, not also ordered.
+    _order(db, qty=30)
+    uid = logi.add(status="in_transit")
+    _link(db, _units(db)[0]["id"], uid)
+    out = _status(capsys)
+    assert out["ordered"] == []
+    assert len(out["to_me"]) == 1 and out["to_me"][0]["qty"] == 30 and out["to_me"][0]["shipment_uid"] == uid
+
+
+def test_line_with_nothing_shipped_stays_ordered(db, logi, capsys):
+    _order(db, qty=3)
+    out = _status(capsys)
+    assert len(out["ordered"]) == 1 and out["ordered"][0]["qty"] == 3 and out["to_me"] == []
+
+
+def test_ordered_units_of_another_line_are_not_folded(db, logi, capsys):
+    _order(db, qty=1)
+    _order(db, qty=2, name="Gadget, red", number="EX-2002", event_id="email:box:2")
+    uid = logi.add(status="in_transit")
+    _link(db, _units(db)[0]["id"], uid)
+    out = _status(capsys)
+    assert [r["qty"] for r in out["ordered"]] == [2] and [r["qty"] for r in out["to_me"]] == [1]
+
+
+def test_ordered_units_fold_into_the_newest_later_group(db, logi, capsys):
+    _order(db, qty=3)
+    units = _units(db)
+    old = logi.add(status="in_transit", last_event_at="2026-11-23T09:00:00", package_index=1)
+    new = logi.add(status="out_for_delivery", last_event_at="2026-11-25T09:00:00", package_index=2)
+    _link(db, units[0]["id"], old)
+    _link(db, units[1]["id"], new)
+    out = _status(capsys)
+    rows = {r["shipment_uid"]: r["qty"] for r in out["to_me"]}
+    assert out["ordered"] == [] and rows == {old: 1, new: 2}
+
+
 def test_collector_envelope_keys(db, logi, capsys):
     _order(db, qty=2)
     uid = logi.add(status="in_transit")
