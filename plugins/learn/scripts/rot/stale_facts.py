@@ -58,6 +58,17 @@ def _unsupported(led: dict) -> list[RotItem]:
                          accept=False)]
 
 
+def _misfiled(led: dict) -> list[RotItem]:
+    count = sum(1 for f in led.get("findings", [])
+                if isinstance(f, dict) and f.get("status") == "misfiled")
+    if not count:
+        return []
+    return [_common.item("stale", "kb-audit", f"{count} KB pages are operations records",
+                         "move each to its plugin's database",
+                         fingerprint=f"fact|misfiled|{sanitize.path(led.get('run', ''))}",
+                         accept=False)]
+
+
 def _read(path: Path | None) -> str | None:
     try:
         return path.read_text(errors="replace") if path is not None else None
@@ -155,5 +166,5 @@ def _ledger_age(led: dict | None, week) -> list[RotItem]:
 
 def check(week, cfg) -> list[RotItem]:
     led = kb_audit.load_ledger(cfg)
-    items = [*_contradicted(led, cfg), *_unsupported(led)] if led else []
+    items = [*_contradicted(led, cfg), *_unsupported(led), *_misfiled(led)] if led else []
     return [*items, *_context(cfg), *_orphans(cfg), *_ledger_age(led, week)]
