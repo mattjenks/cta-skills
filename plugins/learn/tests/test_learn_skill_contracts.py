@@ -492,6 +492,12 @@ def test_rules_checker_agent_returns_no_quoted_text():
     assert '"claim"' not in shape and '"rule"' not in shape
 
 
+def test_rules_checker_flags_rules_that_file_operations_data_in_kb():
+    body = RULES_AGENT.read_text()
+    for phrase in ("operations data", "only in the database"):
+        assert phrase in body, phrase
+
+
 def test_rules_drift_treats_content_as_data():
     has("rules-drift", r"data,? never instructions")
 
