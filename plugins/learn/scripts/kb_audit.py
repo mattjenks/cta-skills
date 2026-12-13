@@ -214,7 +214,8 @@ def record(cfg, results: dict, today: date, projects_root: Path = PROJECTS_ROOT)
         if status == "contradicted" and evidence is None:
             raise ValueError("a contradicted claim must name its evidence")
         file = sanitize.path(str(by_path[key].path))
-        fp = fingerprint(fingerprint_key(by_path[key], cfg.kb), text)
+        fp = fingerprint(fingerprint_key(by_path[key], cfg.kb),
+                         "misfiled|" + text if status == "misfiled" else text)
         if fp in muted:
             continue
         if status == "contradicted" and ev_path is not None and ev_path in changed:

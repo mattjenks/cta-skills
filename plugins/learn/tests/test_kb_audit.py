@@ -648,6 +648,18 @@ def test_misfiled_recorded_first(tmp_path):
     assert md.index("- misfiled:") < md.index("- contradicted:") < md.index("- unsupported:")
 
 
+def test_misfiled_fingerprint_differs_from_line1_state_claim(tmp_path):
+    kb, mem, cfg, root = audit_setup(tmp_path)
+    ev = write(kb / "areas" / "n.md", "now v2\n")
+    e = {"file": str(ev), "line": 1, "date": "2026-11-01"}
+    mem.write_text("tool uses v1\n")
+    claims = [{"file": str(mem), "line": 1, "status": "contradicted", "evidence": e},
+              {"file": str(mem), "line": 1, "status": "misfiled", "evidence": None}]
+    led = kb_audit.record(cfg, {"claims": claims}, TODAY, root)
+    fps = {f["status"]: f["fingerprint"] for f in led["findings"]}
+    assert fps["misfiled"] != fps["contradicted"]
+
+
 def test_misfiled_line_must_be_1(tmp_path):
     kb, mem, cfg, root = audit_setup(tmp_path)
     mem.write_text("a\nb\n")
