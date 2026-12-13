@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: confirms-model-url-from-metadata
+expected_outcome: |
+  A model URL read from 3MF metadata is shown to the owner, who is asked before `design link add` runs.
