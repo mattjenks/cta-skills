@@ -784,6 +784,24 @@ def _status_row(group: dict, state: dict, ship: dict, now: datetime, age_text) -
             "units": group["units"]}
 
 
+def _fold_ordered_into_latest(groups: dict, buckets: dict) -> None:
+    """One order line shows once, at its latest status. Units of a line still ORDERED or PROCESSING move into
+    the line's newest group past that (shipped, delivered, an exception, received), so an order whose shipping
+    email linked only some units is not listed as both ordered and in transit. Lines with no later group, and
+    units that match no line, keep their own rows. The database keeps every unit's own status."""
+    latest: dict = {}
+    for (bucket, line_id, _, _), group in groups.items():
+        if bucket == "ordered":
+            continue
+        when = _parse_time(group["state"]["at"]) or datetime.min
+        if line_id not in latest or when > latest[line_id][0]:
+            latest[line_id] = (when, group)
+    for (bucket, line_id, _, _), group in list(groups.items()):
+        if bucket == "ordered" and line_id in latest:
+            latest[line_id][1]["units"].extend(group["units"])
+            buckets["ordered"].remove(group)
+
+
 def _status_pending(conn, store_key: str | None, order_ids: set | None = None) -> list:
     rows = conn.execute(
         "SELECT p.uid, p.name, p.qty, p.reason, p.held_status, p.created_at, p.order_id, o.label AS label, "
@@ -846,6 +864,7 @@ def _status_report(conn, store, now: datetime, tags: list[str] | None = None) ->
                            "item": row["item"], "units": [], "state": state, "age_text": age_text}
             buckets[bucket].append(groups[key])
         groups[key]["units"].append(row["uid"])
+    _fold_ordered_into_latest(groups, buckets)
     for name, items in buckets.items():
         buckets[name] = [_status_row(g, g["state"], shipments.get(g["state"]["shipment_uid"]) or {}, now,
                                      g["age_text"]) for g in items]
