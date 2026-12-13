@@ -1294,7 +1294,8 @@ PRESET_COLS = {"name": "name", "tab": "tab", "field": "field", "value": "value",
                "unit": "unit", "printer": "printer", "nozzle": "nozzle_mm", "filament": "filament",
                "plate": "plate", "when": "when_set", "job": "validated_by_job",
                "confidence": "confidence", "origin": "origin", "checked_on": "checked_on",
-               "source_ref": "source_ref"}
+               "source_ref": "source_ref", "applies_when": "applies_when",
+               "relative_to": "relative_to", "relation": "relation"}
 INT_OPTIONS = {"issue", "lesson", "resolution_lesson"}
 REF_OPTIONS = {"printer", "filament", "evidence_job", "job", "issue", "lesson", "resolution_lesson", "design"}
 REF_KINDS = {"printer": "printer", "filament": "filament", "evidence_job": "job", "job": "job"}
@@ -1383,7 +1384,7 @@ def _check_refs(a, cols: dict, allow_unverified: bool) -> int:
 
 
 def _add(conn, a, table: str, cols: dict, required: tuple, *, unverified: bool = True,
-         one_of: tuple = (), defaults: dict | None = None) -> dict:
+         one_of: tuple = (), defaults: dict | None = None, prepare=None) -> dict:
     read_stdin_json(a, set(cols) | ({"unverified"} if unverified else set()))
     if unverified:
         flag = getattr(a, "unverified", None)
@@ -1394,10 +1395,11 @@ def _add(conn, a, table: str, cols: dict, required: tuple, *, unverified: bool =
     _need(a, *required)
     if one_of and all(getattr(a, o, None) in (None, "") for o in one_of):
         raise FabError("needs " + " or ".join("--" + o for o in one_of))
+    extra = prepare(a) if prepare else 0
     values = dict(defaults or {})
     values.update(_collect(a, cols))
     if unverified:
-        values["unverified"] = _check_refs(a, cols, True)
+        values["unverified"] = _check_refs(a, cols, True) or extra
     else:
         _check_refs(a, cols, False)
     row_id = fab_db.write(conn, table, "insert", values)
@@ -1456,8 +1458,58 @@ def cmd_experiment_update(conn, a) -> dict:
     return {"experiment": _update(conn, a, "experiment", EXPERIMENT_UPDATE_COLS)}
 
 
+def _preset_condition_list(text) -> str:
+    """The `--applies-when` comma list as the JSON list stored in the column."""
+    tokens = [t.strip() for t in str(text).split(",") if t.strip()]
+    bad = [t for t in tokens if t not in fab_slice.CONDITION_TOKENS]
+    if bad:
+        raise FabError(f"unknown condition {', '.join(repr(t) for t in bad)}; allowed: "
+                       + ", ".join(sorted(fab_slice.CONDITION_TOKENS)))
+    return json.dumps(list(dict.fromkeys(tokens)), separators=(",", ":"))
+
+
+def _check_preset_row(a) -> int:
+    """Check a new preset row with the rules `slice run` applies; return 1 if it went unverified.
+
+    A forbidden key, a control character, a bad token or a bad relation are refused outright.
+    A field that is not a Bambu Studio process key needs `--unverified`.
+    """
+    if a.applies_when is not None:
+        a.applies_when = _preset_condition_list(a.applies_when)
+    a.value = _plain_text("--value", str(a.value), 200)
+    row = {"field": a.field, "value": a.value, "tab": a.tab, "relative_to": a.relative_to or None,
+           "relation": a.relation or None}
+    problem = fab_slice._text_problem(row)
+    if problem == "not a process key":
+        if not a.unverified:
+            raise FabError("the field is not a Bambu Studio process key; "
+                           "pass --unverified to store it anyway")
+        return 1
+    if problem == "bad relative row":
+        raise FabError("--relation (offset or factor) and --relative-to go together")
+    if problem == "not a job field":
+        raise FabError(f"{a.field!r} is not a job field; allowed: " + ", ".join(sorted(fab_slice.JOB_FIELDS)))
+    if problem:
+        raise FabError(f"refused: {problem}")
+    if a.tab == "Job":
+        return 0
+    try:
+        keys = fab_slice.resolve_preset("process", "0.20mm Standard @BBL P2S")
+    except fab_slice.SliceError as exc:
+        if a.unverified:
+            return 1
+        raise FabError(f"cannot check the field against Bambu Studio's profiles ({exc}); "
+                       "pass --unverified to store it anyway") from None
+    missing = [k for k in (a.field, a.relative_to) if k and k not in keys and k != "brim_type"]
+    if missing and not a.unverified:
+        raise FabError(f"{missing[0]!r} is not a Bambu Studio process key; "
+                       "pass --unverified to store it anyway")
+    return 1 if missing else 0
+
+
 def cmd_preset_add(conn, a) -> dict:
-    return {"preset": _add(conn, a, "preset", PRESET_COLS, ("name", "tab", "field", "value"))}
+    return {"preset": _add(conn, a, "preset", PRESET_COLS, ("name", "tab", "field", "value"),
+                           prepare=_check_preset_row)}
 
 
 def cmd_lesson_supersede(conn, a) -> dict:

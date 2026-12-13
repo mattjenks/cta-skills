@@ -37,7 +37,7 @@ def test_feedback_lists_and_counts(capsys):
     ok(capsys, "lesson", "supersede", str(gone), "--by", str(new))
     sql("UPDATE lesson SET updated_at='2026-01-01T09:00:00' WHERE id=?", (old,))
     sql("UPDATE lesson SET updated_at='2026-12-10T09:00:00' WHERE id IN (?, ?)", (new, gone))
-    preset = ok(capsys, "preset", "add", "--name", "base", "--tab", "Process", "--field", "speed",
+    preset = ok(capsys, "preset", "add", "--name", "base", "--tab", "Process", "--field", "speed", "--unverified",
                 "--value", "60", "--unit", "mm/s")["preset"]["id"]
     sql("UPDATE preset SET updated_at='2026-12-11T09:00:00' WHERE id=?", (preset,))
     open_issue = ok(capsys, "issue", "add", "--title", "Warping", "--symptom", "corners lift")["issue"]["id"]

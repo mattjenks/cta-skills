@@ -3,6 +3,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 import fab
 
 INVENTORY_SCRIPTS = Path(__file__).resolve().parents[2] / "inventory" / "scripts"
@@ -96,8 +98,10 @@ def test_supersede_hides_old_unless_included(capsys):
     both = ok(capsys, "recall", "--include-superseded")["lessons"]
     assert [r["statement"] for r in both] == ["old", "new"]
     assert both[0]["superseded_by"] == new
-    p1 = ok(capsys, "preset", "add", "--name", "a", "--tab", "t", "--field", "f", "--value", "1")["preset"]["id"]
-    p2 = ok(capsys, "preset", "add", "--name", "b", "--tab", "t", "--field", "f", "--value", "2")["preset"]["id"]
+    p1 = ok(capsys, "preset", "add", "--name", "a", "--tab", "t", "--field", "f", "--value", "1",
+              "--unverified")["preset"]["id"]
+    p2 = ok(capsys, "preset", "add", "--name", "b", "--tab", "t", "--field", "f", "--value", "2",
+              "--unverified")["preset"]["id"]
     ok(capsys, "preset", "supersede", str(p1), "--by", str(p2))
     assert [r["name"] for r in ok(capsys, "preset", "list")["presets"] if r["origin"] != "chat"] == ["b"]
     code, _, _ = run(capsys, "lesson", "supersede", str(old), "--by", "999")
@@ -148,9 +152,9 @@ def test_recall_text_is_parameterized(capsys):
 
 def test_preset_add_and_nozzle_scope(capsys):
     ok(capsys, "preset", "add", "--name", "n", "--tab", "Process", "--field", "Walls", "--value", "3",
-       "--nozzle", "0.4", "--when", "before_slice")
+       "--nozzle", "0.4", "--when", "before_slice", "--unverified")
     ok(capsys, "preset", "add", "--name", "m", "--tab", "Process", "--field", "Walls", "--value", "2",
-       "--nozzle", "0.6")
+       "--nozzle", "0.6", "--unverified")
     got = ok(capsys, "recall", "--nozzle", "0.4")["presets"]
     assert [p["name"] for p in got if p["origin"] != "chat"] == ["n"]
     code, _, _ = run(capsys, "recall", "--nozzle", "wide")
@@ -211,7 +215,7 @@ def test_issue_and_preset_add_stdin_and_dangling(capsys, monkeypatch):
     assert iss["title"] == "It's 'bad'" and iss["printer"] == "p2s"
     pre = ok(capsys, "preset", "add", "--stdin-json", monkeypatch=monkeypatch,
              stdin=json.dumps({"name": "n", "tab": "t", "field": "f", "value": "1", "printer": "p2s",
-                               "filament": "pla", "job": "j1"}))["preset"]
+                               "filament": "pla", "job": "j1", "unverified": True}))["preset"]
     assert pre["validated_by_job"] == "j1"
     assert ok(capsys, "recall")["dangling"] == []
     ok(capsys, "issue", "add", "--title", "x", "--symptom", "y", "--printer", "ghost", "--unverified")
@@ -220,3 +224,111 @@ def test_issue_and_preset_add_stdin_and_dangling(capsys, monkeypatch):
     dangling = ok(capsys, "recall")["dangling"]
     assert {"table": "issue", "id": 2, "column": "printer", "value": "ghost"} in dangling
     assert {"table": "preset", "id": ghost, "column": "printer", "value": "ghost"} in dangling
+
+
+# --- preset add: conditions and the process-key check ------------------------------------------
+
+@pytest.fixture
+def bambu(tmp_path, monkeypatch):
+    root = tmp_path / "bambu-profiles"
+    (root / "process").mkdir(parents=True)
+    (root / "process" / "p.json").write_text(json.dumps({
+        "name": "0.20mm Standard @BBL P2S", "wall_loops": "2", "layer_height": "0.2",
+        "sparse_infill_density": "15%"}))
+    monkeypatch.setenv("CTA_BAMBU_PROFILES", str(root))
+    monkeypatch.setenv("CTA_BAMBU_USER", str(tmp_path / "no-user"))
+
+
+def padd(capsys, *extra, field="wall_loops", tab="Process", value="3"):
+    return run(capsys, "preset", "add", "--name", "n", "--tab", tab, "--field", field,
+               "--value", value, *extra)
+
+
+def test_preset_add_conditions(capsys, bambu):
+    row = ok(capsys, "preset", "add", "--name", "n", "--tab", "Process", "--field", "wall_loops",
+             "--value", "3", "--applies-when", "quality,supports_on")["preset"]
+    assert row["applies_when"] == '["quality","supports_on"]'
+    row = ok(capsys, "preset", "add", "--name", "m", "--tab", "Process", "--field", "wall_loops",
+             "--value", "4", "--relative-to", "layer_height", "--relation", "factor")["preset"]
+    assert (row["relative_to"], row["relation"], row["applies_when"]) == ("layer_height", "factor", "[]")
+
+
+def test_preset_add_unknown_token_refused(capsys, bambu):
+    code, _, err = padd(capsys, "--applies-when", "sometimes")
+    assert code == 2 and "sometimes" in err and "load_bearing" in err
+    assert ok(capsys, "preset", "list")["presets"][-1]["name"] != "n"
+
+
+def test_preset_add_unknown_field_refused(capsys, bambu):
+    code, _, err = padd(capsys, field="Part cooling fan max")
+    assert code == 2 and "not a Bambu Studio process key" in err
+    code, _, err = padd(capsys, field="fan_max_speed")
+    assert code == 2 and "not a Bambu Studio process key" in err
+    row = padd_ok(capsys, "--unverified", field="Part cooling fan max")
+    assert row["unverified"] == 1
+
+
+def padd_ok(capsys, *extra, **kw):
+    code, out, err = padd(capsys, *extra, **kw)
+    assert code == 0, err
+    return json.loads(out)["preset"]
+
+
+def test_preset_add_known_field_is_verified(capsys, bambu):
+    assert padd_ok(capsys)["unverified"] == 0
+
+
+def test_preset_add_job_field_allowed(capsys, bambu):
+    assert padd_ok(capsys, field="curr_bed_type", tab="Job", value="Cool Plate")["field"] == "curr_bed_type"
+    code, _, err = padd(capsys, "--unverified", field="made_up", tab="Job")
+    assert code == 2 and "job field" in err
+
+
+def test_preset_add_relation_needs_relative_to(capsys, bambu):
+    code, _, err = padd(capsys, "--relation", "offset")
+    assert code == 2 and "relative-to" in err
+    code, _, _ = padd(capsys, "--relative-to", "layer_height")
+    assert code == 2
+    code, _, err = padd(capsys, "--relative-to", "layer_height", "--relation", "times")
+    assert code == 2 and "offset" in err
+    code, _, _ = padd(capsys, "--relative-to", "nonsense_key", "--relation", "offset")
+    assert code == 2
+    assert padd_ok(capsys, "--relative-to", "layer_height", "--relation", "offset")["relation"] == "offset"
+
+
+def test_preset_add_forbidden_field_refused(capsys, bambu):
+    for extra in ((), ("--unverified",)):
+        code, _, err = padd(capsys, *extra, field="post_process")
+        assert code == 2 and "forbidden" in err
+        code, _, _ = padd(capsys, *extra, "--relative-to", "post_process", "--relation", "offset")
+        assert code == 2
+        code, _, _ = padd(capsys, *extra, field="machine_start_gcode")
+        assert code == 2
+        code, _, _ = padd(capsys, *extra, field="inherits")
+        assert code == 2
+
+
+def test_preset_add_value_is_plain_text(capsys, bambu):
+    code, _, err = padd(capsys, value="3\nmachine_start_gcode = x")
+    assert code == 2 and "plain text" in err
+    code, _, _ = padd(capsys, value="x" * 201)
+    assert code == 2
+    code, _, _ = padd(capsys, "--unverified", value="3\nx")
+    assert code == 2
+
+
+def test_preset_add_profiles_unreadable(capsys, tmp_path, monkeypatch):
+    monkeypatch.setenv("CTA_BAMBU_PROFILES", str(tmp_path / "missing"))
+    monkeypatch.setenv("CTA_BAMBU_USER", str(tmp_path / "no-user"))
+    code, _, err = padd(capsys)
+    assert code == 2 and "--unverified" in err
+    assert padd_ok(capsys, "--unverified")["unverified"] == 1
+    # a Job row needs no profiles
+    assert padd_ok(capsys, field="curr_bed_type", tab="Job")["unverified"] == 0
+
+
+def test_preset_add_conditions_by_stdin(capsys, bambu, monkeypatch):
+    row = ok(capsys, "preset", "add", "--stdin-json", monkeypatch=monkeypatch, stdin=json.dumps({
+        "name": "n", "tab": "Process", "field": "wall_loops", "value": "3",
+        "applies_when": "functional", "relative_to": "wall_loops", "relation": "offset"}))["preset"]
+    assert row["applies_when"] == '["functional"]' and row["relative_to"] == "wall_loops"
