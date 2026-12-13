@@ -13,6 +13,7 @@ Exit codes for callers: FabError is bad input (2); FabDbError is a database or t
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -55,6 +56,13 @@ def _config_section() -> dict:
     return section if isinstance(section, dict) else {}
 
 
+def _expand(raw: str) -> Path:
+    try:
+        return Path(raw).expanduser()
+    except RuntimeError as exc:  # "~nosuchuser" or no home directory
+        raise FabError(f"cannot expand path {raw!r}: {exc}") from exc
+
+
 def _location(env_name: str, key: str, default: Path) -> Path:
     env = os.environ.get(env_name)
     if env:
@@ -64,7 +72,7 @@ def _location(env_name: str, key: str, default: Path) -> Path:
         return default
     if not isinstance(raw, str) or not raw:
         raise FabError(f"[fabrication] {key} must be a non-empty path")
-    path = Path(raw).expanduser()
+    path = _expand(raw)
     if not path.is_absolute() or ".." in path.parts:
         raise FabError(f"[fabrication] {key} must be absolute and contain no '..'")
     return path
@@ -84,7 +92,7 @@ def _config_dir(section: dict, key: str, label: str) -> Path | None:
         return None
     if not isinstance(raw, str) or not raw:
         raise FabError(f"[{label}] {key} must be a non-empty path")
-    path = Path(raw).expanduser()
+    path = _expand(raw)
     if not path.is_absolute() or ".." in path.parts:
         raise FabError(f"[{label}] {key} must be absolute and contain no '..'")
     return path
@@ -143,10 +151,11 @@ def backup(src: Path | None = None, day: date | None = None, keep: int = FABRICA
         snaps = sorted((m.group(1), p) for p in folder.iterdir() if (m := snapshot.fullmatch(p.name)))
         for _, old in snaps[: max(len(snaps) - keep, 0)]:
             old.unlink(missing_ok=True)
-    except (sqlite3.Error, OSError) as exc:
+    except (sqlite3.Error, OSError, ValueError) as exc:
         raise FabDbError(f"backup failed: {exc}") from exc
     finally:
-        tmp.unlink(missing_ok=True)
+        with contextlib.suppress(OSError, ValueError):
+            tmp.unlink(missing_ok=True)
     return target
 
 

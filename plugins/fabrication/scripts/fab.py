@@ -2647,7 +2647,7 @@ def _backup_note() -> None:
             note = "skipped: no backup folder configured"
         else:
             note = str(fab_db.backup())
-    except (FabError, FabDbError, OSError, sqlite3.Error) as exc:
+    except Exception as exc:  # the write is committed: any backup fault is only a note
         note = f"failed: {exc}"
     print(json.dumps({"backup": note}), file=sys.stderr)
 

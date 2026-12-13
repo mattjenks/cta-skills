@@ -45,7 +45,7 @@ def test_write_makes_dated_copy(capsys, tmp_path, monkeypatch):
     assert note(err) == str(copy)
     conn = sqlite3.connect(copy)
     try:
-        assert conn.execute("SELECT design_id FROM design").fetchall() == [(DID,)]
+        assert [r[0] for r in conn.execute("SELECT design_id FROM design")] == [DID]
     finally:
         conn.close()
 
@@ -133,3 +133,52 @@ def test_prune_keeps_30(tmp_path, monkeypatch):
     assert len(dated) == 30
     assert "fab-2026-01-01.db" not in dated and "fab-2026-12-12.db" in dated
     assert (bk / "notes.txt").read_text() == "keep"
+
+
+def _assert_write_kept_with_failed_note(capsys, code, out, err):
+    assert code == 0, err
+    assert json.loads(out)["design"]["design_id"] == DID
+    assert note(err).startswith("failed:")
+    conn = fab_db.connect(readonly=True)
+    try:
+        assert [r[0] for r in conn.execute("SELECT design_id FROM design")] == [DID]
+    finally:
+        conn.close()
+
+
+def test_unknown_user_telemetry_path_keeps_write(capsys, tmp_path, monkeypatch):
+    write_config(tmp_path, monkeypatch, '[telemetry]\nbackup_dir = "~nosuchuser/CTA/telemetry"\n')
+    code, out, err = add_design(capsys)
+    _assert_write_kept_with_failed_note(capsys, code, out, err)
+
+
+def test_nul_in_backup_path_keeps_write(capsys, tmp_path, monkeypatch):
+    write_config(tmp_path, monkeypatch, f'[fabrication]\nbackup_dir = "{tmp_path}/bk\\u0000x"\n')
+    code, out, err = add_design(capsys)
+    _assert_write_kept_with_failed_note(capsys, code, out, err)
+
+
+def test_unexpected_backup_error_keeps_write(capsys, monkeypatch):
+    def boom():
+        raise ZeroDivisionError("odd")
+    monkeypatch.setattr(fab_db, "backup_dir", boom)
+    code, out, err = add_design(capsys)
+    _assert_write_kept_with_failed_note(capsys, code, out, err)
+
+
+def test_backup_cleanup_error_does_not_replace_failure(tmp_path, monkeypatch):
+    import pathlib
+    import pytest
+    bk = tmp_path / "bk"
+    monkeypatch.setenv("CTA_FABRICATION_BACKUP_DIR", str(bk))
+    assert fab.main(["init"]) == 0
+    real = pathlib.Path.unlink
+
+    def flaky(self, *a, **k):
+        if self.name.endswith(".tmp"):
+            raise PermissionError("no")
+        return real(self, *a, **k)
+    monkeypatch.setattr(pathlib.Path, "unlink", flaky)
+    monkeypatch.setattr(fab_db.os, "replace", lambda *a: (_ for _ in ()).throw(OSError("full")))
+    with pytest.raises(fab_db.FabDbError):
+        fab_db.backup()
