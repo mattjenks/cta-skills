@@ -33,6 +33,7 @@ import shutil
 import subprocess
 import sqlite3
 import sys
+import time
 import tomllib
 import urllib.parse
 from datetime import date, datetime
@@ -49,9 +50,8 @@ _REPORT_FILE = re.compile(r"(\d{4}-\d{2}-\d{2})\.(?:json|md|html|delivery\.json)
 _REPORT_KINDS = ("json", "md", "html", "delivery.json")
 INVENTORY_KEEP = 30
 DEFAULT_INVENTORY_DIR = Path.home() / ".local/share/cta/inventory"
-FABRICATION_KEEP = 30
-DEFAULT_FABRICATION_DIR = Path.home() / ".local/share/cta/fabrication"
 DB_KEEP = 30
+RETRY_SECONDS = 2
 
 
 class BackupError(Exception):
@@ -276,17 +276,29 @@ def _plugin_db(section: str, var: str, filename: str) -> Path:
     path = Path(override) if override else Path.home() / ".config/cta/config.toml"
     root = Path.home() / ".local/share/cta" / section
     try:
-        value = tomllib.loads(path.read_text()).get(section, {}).get("dir")
-    except (OSError, ValueError, AttributeError):
-        value = None
-    if isinstance(value, str) and value:
-        try:
-            cand = Path(value).expanduser()
-        except RuntimeError:  # ~user that does not exist
-            cand = None
-        if cand is not None and cand.is_absolute() and ".." not in cand.parts:
-            root = cand
-    return root / filename
+        text = path.read_text()
+    except FileNotFoundError:
+        return root / filename
+    except OSError as exc:
+        raise BackupError(f"{section}: cannot read the config: {exc}") from exc
+    try:
+        table = tomllib.loads(text).get(section, {})
+        value = table.get("dir") if isinstance(table, dict) else None
+    except (ValueError, AttributeError) as exc:
+        raise BackupError(f"{section}: the config is not valid TOML") from exc
+    if value is None or value == "":
+        return root / filename
+    # A set but unusable `dir` fails the run: the plugin itself cannot run with it, and falling
+    # back to the default folder could report a stale file as backed up.
+    if not isinstance(value, str):
+        raise BackupError(f"{section}: [{section}] dir must be a string")
+    try:
+        cand = Path(value).expanduser()
+    except RuntimeError:  # ~user that does not exist
+        raise BackupError(f"{section}: [{section}] dir names an unknown user") from None
+    if not cand.is_absolute() or ".." in cand.parts:
+        raise BackupError(f"{section}: [{section}] dir must be absolute, with no '..'")
+    return cand / filename
 
 
 def local_fabrication_db() -> Path:
@@ -337,6 +349,7 @@ def backup_sqlite(src: Path, dest_dir: Path, stem: str, day: date, keep: int) ->
             source.close()
         if result != [("ok",)]:
             raise BackupError(f"{stem} backup failed the integrity check: {result[:1]}")
+        os.chmod(tmp, 0o600)  # copies can hold password and session hashes (Grafana)
         os.replace(tmp, target)
     except sqlite3.Error as exc:
         raise BackupError(f"{stem} backup failed: {exc}") from exc
@@ -348,6 +361,21 @@ def backup_sqlite(src: Path, dest_dir: Path, stem: str, day: date, keep: int) ->
     for _, path in snaps[: max(len(snaps) - keep, 0)]:
         path.unlink(missing_ok=True)
     return True
+
+
+def backup_with_retry(src: Path, dest_dir: Path, stem: str, day: date, keep: int) -> bool:
+    """`backup_sqlite`, tried once more after a failure.
+
+    A database written by another process (Grafana in its container, a plugin mid-write) can be
+    locked or caught mid-write; the online backup and integrity check catch that, and a second try
+    a moment later usually succeeds. File locks may not cross a container's bind mount, so a copy
+    of Grafana's database is consistent only as far as the integrity check can tell.
+    """
+    try:
+        return backup_sqlite(src, dest_dir, stem, day, keep)
+    except BackupError:
+        time.sleep(RETRY_SECONDS)
+        return backup_sqlite(src, dest_dir, stem, day, keep)
 
 
 def backup_inventory(src: Path, dest_dir: Path, day: date, keep: int = INVENTORY_KEEP) -> bool:
@@ -415,10 +443,12 @@ def _run_backup(day: date | None) -> str | None:
             print(f"backed up the inventory database to {inventory_dest}")
     except Exception as exc:
         reasons.append(f"inventory backup failed: {type(exc).__name__}: {exc}")
-    for label, stem, folder, locate in DATABASES[1:]:
+    for label, stem, folder, locate in DATABASES:
+        if label == "inventory":  # copied above, by backup_inventory
+            continue
         target = dest.parent / folder
         try:  # one database failing never stops the copies above or the others
-            if backup_sqlite(locate(), target, stem, day or date.today(), DB_KEEP):
+            if backup_with_retry(locate(), target, stem, day or date.today(), DB_KEEP):
                 print(f"backed up the {label} database to {target}")
         except Exception as exc:
             reasons.append(f"{label} backup failed: {type(exc).__name__}: {exc}")
