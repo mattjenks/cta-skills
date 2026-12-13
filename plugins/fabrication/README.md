@@ -137,7 +137,7 @@ the release a change shipped in, see the release manifest.
 ## Slicing
 
 The `slice` skill runs the installed Bambu Studio headless on a design's STL or 3MF, picks the
-printer (Vulcan, or Daedalus for more than 4 filaments, TPU or a part over 256 mm), slices a
+printer (Vulcan, or Daedalus past the limits in the database job rows), slices a
 baseline and an optimized version, checks the result and matches it to the AMS. A project 3MF
 keeps its designer's settings; the owner's overrides and the stricter purpose rules win over them.
 
