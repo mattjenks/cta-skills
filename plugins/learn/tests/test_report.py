@@ -707,6 +707,7 @@ def test_fabrication_hostile_text_escaped(tmp_path):
     md = report.render_md(r)
     rows = [l for l in md.splitlines() if l.startswith("- \\#1 ")]
     assert len(rows) == 1 and "<script>" not in md and "\\[a\\]" in md
+    assert "\n two" not in md and "two" in rows[0]
 
 
 def test_old_report_json_renders():
