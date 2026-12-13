@@ -97,7 +97,7 @@
     },
     {
       "name": "fabrication",
-      "version": "0.9.0",
+      "version": "0.10.0",
       "displayName": "CTA Fabrication",
       "source": "./plugins/fabrication",
       "description": "Chief Technology Assistant fabrication: a local database for 3D-printing designs, prints, assets and lessons, kept outside git.",

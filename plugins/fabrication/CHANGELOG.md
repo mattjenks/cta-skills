@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.10.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.9.0...fabrication-v0.10.0) (2026-12-13)
+
+
+### Features
+
+* **fabrication:** a design holds many source links ([79df39c](https://github.com/mattjenks/cta-skills/commit/79df39c22941ada7028a4a57fd5d777973569727))
+* **fabrication:** design_link table ([69fa5c9](https://github.com/mattjenks/cta-skills/commit/69fa5c97e49dde50489190150c32d4c4fbb5bdff))
+* **fabrication:** task 2, design link add, list and remove ([652d586](https://github.com/mattjenks/cta-skills/commit/652d586b668fdb078d510b9c9e6516b4e865a181))
+
+
+### Bug Fixes
+
+* **fabrication:** refuse control, format and line-separator characters in link labels and urls ([4cca94b](https://github.com/mattjenks/cta-skills/commit/4cca94bc4f7f1c7d57b4731f63dcdc10aa4307d7))
+* **fabrication:** store an empty link label as NULL ([fe9bfc4](https://github.com/mattjenks/cta-skills/commit/fe9bfc41e9516b3b344c4afa2abcd4cd4b5a03ad))
+
 ## [0.9.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.8.0...fabrication-v0.9.0) (2026-12-13)
 
 
