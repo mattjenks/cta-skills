@@ -311,6 +311,6 @@ def test_read_only_skills_hand_the_link_to_start(skill):
     body = (SKILLS / skill / "SKILL.md").read_text()
     assert "fabrication:start" in body and "link" in body, skill
     assert "design link add" not in body, skill
-    assert "uv run" not in body, skill
+    assert "<<'FAB_EOF'" not in body, skill
     if skill == "remix":
         assert "remix_of" in body

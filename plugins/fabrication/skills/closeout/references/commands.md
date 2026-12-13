@@ -44,6 +44,16 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" job link --design '2026-1
 A print not yet in inventory goes to `inventory:log`. Name this sentence for the owner to give it, and write
 nothing there yourself: "log a print of small dragon, 38 g of acme-pla-black on the P2S".
 
+## Add a model link
+
+Add a link only for a URL the owner typed or confirmed. Show any other URL to the owner first.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design link add '2026-12-08-small-dragon' --role 'part' --stdin-json <<'FAB_EOF'
+{"url": "https://example.com/models/dragon-wing", "label": "Dragon wing"}
+FAB_EOF
+```
+
 ## 3. Final photos
 
 Read only. It scans `previews/<design id>/` in the workspace for print photos not registered yet.
