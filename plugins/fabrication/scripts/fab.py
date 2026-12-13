@@ -58,13 +58,15 @@ KIND_FOLDERS = {
 }
 
 DESIGN_FIELDS = ("title", "kind", "origin", "status", "brief", "source_url", "license", "kb_ref",
-                 "designer",
+                 "designer", "notes",
                  "purpose", "audience", "age_min", "priority")
 INTENT_VALUES = {"purpose": ("decorative", "functional", "load_bearing"),
                  "audience": ("adult", "child"),
                  "priority": ("quality", "balanced", "speed")}
 DESIGN_ADD_KEYS = {"id", *DESIGN_FIELDS}
 DESIGN_UPDATE_KEYS = set(DESIGN_FIELDS)
+DESIGN_CLEARABLE = ("brief", "source_url", "license", "kb_ref", "designer", "notes", "purpose", "audience",
+                    "age_min", "priority")  # optional fields `design update --clear` sets back to empty
 ASSET_ADD_KEYS = {"design", "kind", "path", "view", "job", "prompt", "source", "photos_id",
                   "approved", "copy", "unverified"}
 
@@ -1083,6 +1085,10 @@ def cmd_design_update(conn, a) -> dict:
     if a.status == "closed":
         raise FabError("a design is closed only by closeout close: use closeout close")
     values = {f: getattr(a, f) for f in DESIGN_FIELDS if getattr(a, f) is not None}
+    for f in a.clear or []:
+        if f in values:
+            raise FabError(f"{f} is both set and cleared")
+        values[f] = None
     if not values:
         raise FabError("nothing to update")
     row = _design_row(conn, a.design_id)
@@ -2441,6 +2447,8 @@ def build_parser() -> argparse.ArgumentParser:
     d = design.add_parser("update")
     d.add_argument("design_id")
     _opts(d, *DESIGN_FIELDS, flags=("stdin_json",))
+    d.add_argument("--clear", action="append", choices=DESIGN_CLEARABLE,
+                   help="set an optional field back to empty; repeat for more")
     d.set_defaults(fn=cmd_design_update)
     d = design.add_parser("drop")
     d.add_argument("design_id")

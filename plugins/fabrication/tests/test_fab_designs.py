@@ -351,3 +351,25 @@ def test_designer_round_trips(capsys, monkeypatch):
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
     finally:
         conn.close()
+
+
+def test_design_notes_round_trip(capsys, monkeypatch):
+    ok(capsys, "design", "add", "--stdin-json", stdin=json.dumps(
+        {"id": "2026-12-12-x", "title": "X", "kind": "toy", "notes": "line one\nline two"}),
+        monkeypatch=monkeypatch)
+    assert ok(capsys, "design", "show", "2026-12-12-x")["design"]["notes"] == "line one\nline two"
+    ok(capsys, "design", "update", "2026-12-12-x", "--stdin-json", stdin=json.dumps({"notes": "new"}),
+       monkeypatch=monkeypatch)
+    assert ok(capsys, "design", "show", "2026-12-12-x")["design"]["notes"] == "new"
+
+
+def test_design_update_clears_a_field(capsys):
+    ok(capsys, "design", "add", "--id", "2026-12-12-x", "--title", "X", "--kind", "toy",
+       "--kb-ref", "projects/x.md", "--license", "CC-BY")
+    out = ok(capsys, "design", "update", "2026-12-12-x", "--clear", "kb_ref")
+    assert out["design"]["kb_ref"] is None and out["design"]["license"] == "CC-BY"
+    code, _, err = run(capsys, "design", "update", "2026-12-12-x", "--clear", "title")
+    assert code == 2
+    code, _, err = run(capsys, "design", "update", "2026-12-12-x", "--clear", "license",
+                       "--license", "MIT")
+    assert code == 2 and "license" in err
