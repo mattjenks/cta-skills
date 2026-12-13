@@ -141,6 +141,15 @@ printer (Vulcan, or Daedalus for more than 4 filaments, TPU or a part over 256 m
 baseline and an optimized version, checks the result and matches it to the AMS. A project 3MF
 keeps its designer's settings; the owner's overrides and the stricter purpose rules win over them.
 
+**Settings.** Slicer setting values live in preset rows in the fabrication database. An optimized
+slice applies every row that matches the printer, nozzle, filament and job, and the answer lists
+each row id and each skipped row. The rows override a designer's file unless the owner says not to
+for that job (`keep_designer`). Rows are added and changed through `capture`.
+
+**Send checklist.** After a slice, `slice checklist` lists the preview and send presets, plate, AMS,
+nozzle, time and grams. The owner answers each item, and `slice confirm` stores the answers with
+the slice. The live nozzle comes from the printer; an unreachable printer leaves it unverified.
+
 **Nothing is sent.** The skill slices and checks only. It will never start, pause or cancel a
 print, and opens no printer connection; the one printer read is the `printer_ams` tool's answer.
 `slice open` opens the result in Bambu Studio, and you press Print there or send the file from the

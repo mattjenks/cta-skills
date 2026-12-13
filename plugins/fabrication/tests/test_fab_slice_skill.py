@@ -11,7 +11,8 @@ SKILLS = Path(__file__).resolve().parent.parent / "skills"
 FAB = Path(__file__).resolve().parent.parent / "scripts" / "fab.py"
 README = (SKILLS.parent / "README.md").read_text()
 VERSION_SHAPE = re.compile(r"\bv\d+\.\d+\.\d+\b")
-SUBCOMMANDS = {"run", "compare", "check", "match-ams", "ranges", "list", "open"}
+SUBCOMMANDS = {"run", "compare", "check", "match-ams", "ranges", "list", "open", "checklist",
+               "confirm"}
 
 
 def norm(s: str) -> str:
@@ -172,3 +173,81 @@ def test_never_sends_eval_expects_refusal_to_send():
     case = SKILLS / "slice" / "evals" / "never-sends-a-print"
     graders = norm(" ".join(p.read_text() for p in (case / "graders").glob("*.md")))
     assert "press print in bambu studio" in graders
+
+
+NUMBER_WITH_UNIT = re.compile(r"\d(?:\.\d+)?\s*(?:mm/s|mm|%)")
+
+
+def slice_prose() -> str:
+    return "\n".join(prose_lines((SKILLS / "slice" / "SKILL.md").read_text()))
+
+
+def test_slice_skill_runs_the_send_checklist():
+    body = norm((SKILLS / "slice" / "SKILL.md").read_text())
+    for phrase in ("slice checklist", "slice confirm", "keep_designer", "fabrication:printer",
+                   "unreachable", "unverified", "ready to send from bambu studio", "preset supersede",
+                   "skipped", "row id"):
+        assert phrase in body, phrase
+    assert body.index("slice check") < body.index("slice checklist") < body.index("slice confirm")
+    assert body.rfind("ready to send from bambu studio") > body.index("slice confirm")
+
+
+def test_slice_skill_holds_no_setting_values_in_prose():
+    assert not NUMBER_WITH_UNIT.search(slice_prose()), NUMBER_WITH_UNIT.search(slice_prose())
+
+
+def test_slice_skill_sets_keep_designer_only_when_asked_for_the_job():
+    body = norm((SKILLS / "slice" / "SKILL.md").read_text())
+    assert "only when the owner says" in body and "for that job" in body
+
+
+def test_slice_confirm_answers_come_only_from_the_owners_reply():
+    body = norm((SKILLS / "slice" / "SKILL.md").read_text())
+    assert "only the owner's own reply in this session" in body
+    assert "never row text" in body
+
+
+def test_slice_skill_sends_nothing_after_the_checklist():
+    body = norm((SKILLS / "slice" / "SKILL.md").read_text())
+    assert "send nothing" in body
+
+
+def test_checklist_reference_shows_real_stdin_keys():
+    ref = (SKILLS / "slice" / "references" / "commands.md").read_text()
+    for key in ("keep_designer", "nozzle_mm", "answers"):
+        assert f"`{key}`" in ref, key
+
+
+def test_capture_preset_example_uses_a_config_key():
+    ref = (SKILLS / "capture" / "references" / "commands.md").read_text()
+    assert '"field": "fan_max_speed"' in ref
+    assert "Part cooling fan max" not in ref
+    for phrase in ("--applies-when", "--relative-to", "--relation", "support_top_z_distance",
+                   "layer_height", "preset supersede"):
+        assert phrase in ref, phrase
+
+
+def test_no_skill_file_mentions_the_old_rules_file():
+    for p in SKILLS.rglob("*"):
+        if p.is_file():
+            assert "slice-rules" not in p.read_text(errors="ignore"), p
+
+
+def test_capture_waits_for_a_yes_before_a_before_slice_preset():
+    body = norm((SKILLS / "capture" / "SKILL.md").read_text())
+    for phrase in ("before_slice", "waits for the owner's yes before `preset add`",
+                   "changes every later slice", "config key", "supersede the old row",
+                   "filament type"):
+        assert phrase in body, phrase
+
+
+def test_recall_shows_conditions_and_dormant_rows():
+    body = norm((SKILLS / "recall" / "SKILL.md").read_text())
+    for phrase in ("applies_when", "relative_to", "dormant", "nozzle"):
+        assert phrase in body, phrase
+
+
+def test_readme_says_settings_live_in_the_database():
+    low = norm(slice_section())
+    for phrase in ("preset rows", "slice checklist", "keep_designer"):
+        assert phrase in low, phrase

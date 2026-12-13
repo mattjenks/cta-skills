@@ -40,6 +40,10 @@ changed or what was believed before.
 Run `recall` once. Show the result grouped by kind, in this order: lessons, presets, issues, experiments.
 One line per row: id, the claim or title, **confidence** (`confirmed`, `assumed`, `secondhand`,
 `contradicted`), and the **source** (origin, design, job or source reference, whichever the row has).
+For a preset also show its conditions: `printer`, `nozzle`, `filament`, `plate` and `applies_when`. A row with
+`relative_to` and `relation` shows as "relation of that key by value", not as a plain value. A preset row is
+**dormant** when its nozzle, printer or filament does not match the setup in question (a row for the smaller
+nozzle while the larger one is mounted). Mark dormant rows and say which condition they wait on.
 For an issue show `observed` and `inferred` on separate lines; do not merge them. Put `confirmed` rows first
 and mark `assumed` and `secondhand` rows as not yet tested. Say which kinds returned nothing. Never rewrite a
 stored statement in your own words when you quote it.

@@ -79,12 +79,37 @@ FAB_EOF
 ## A preset
 
 Required: `name`, `tab`, `field`, `value`. Optional: `section`, `unit`, `printer`, `nozzle`, `filament`,
-`plate`, `when` (`before_slice`, `preview`, `send`), `job`, `confidence`, `origin`, `checked-on`, `source-ref`.
+`plate`, `when` (`before_slice`, `preview`, `send`), `job`, `confidence`, `origin`, `checked-on`, `source-ref`,
+`applies_when`, `relative_to`, `relation`; on the command line `--applies-when`, `--relative-to`
+and `--relation`.
+
+`field` is a Bambu Studio config key, never a screen label. `filament` holds a filament preset base name
+or a filament type such as PLA. A field that is not a process key is refused unless `--unverified` is
+passed. Show a `before_slice` row and wait for a yes before this command: it changes every later slice.
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" preset add --stdin-json <<'FAB_EOF'
-{"name": "PETG smooth plate", "tab": "Filament", "field": "Part cooling fan max", "value": "60", "unit": "percent", "printer": "P2S", "filament": "acme-petg-black"}
+{"name": "PETG smooth plate", "tab": "Cooling", "field": "fan_max_speed", "value": "60", "unit": "percent", "printer": "P2S", "filament": "acme-petg-black"}
 FAB_EOF
+```
+
+`--applies-when` is a comma list of `quality`, `balanced`, `speed`, `decorative`, `functional`,
+`load_bearing`, `figure`, `visible_top`, `supports_on` and `child`; the row applies when the job holds
+every token. `--relative-to` names another config key and `--relation` is `offset` or `factor`; they go
+together. The value then adjusts that key, so `support_top_z_distance` at an offset of `-0.04` from
+`layer_height` follows the layer height:
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" preset add --stdin-json <<'FAB_EOF'
+{"name": "Support gap follows layer", "tab": "Support", "field": "support_top_z_distance", "value": "-0.04", "relative_to": "layer_height", "relation": "offset", "applies_when": "supports_on", "when": "before_slice"}
+FAB_EOF
+```
+
+Change a setting that already has a row by superseding it. Two rows at the same scope with different
+values stop the next slice, and the error names both:
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" preset supersede '3' --by '9'
 ```
 
 ## A light source
