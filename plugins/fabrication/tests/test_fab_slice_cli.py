@@ -828,3 +828,99 @@ def test_old_slice_without_matched_uses_every_active_row(env, capsys, monkeypatc
     out = cli(capsys, monkeypatch, "slice", "check", "--design", DID, "--label", "optimized")[1]
     check = json.loads(out)["checks"]["drift"]
     assert check["verdict"] == "warn" and "wall_loops" in check["detail"]
+
+
+# --- checklist and confirm ------------------------------------------------------------------
+
+def add_late_row(when="send", field="initial_layer_speed", **cols):
+    conn = fab_db.connect()
+    try:
+        cur = conn.execute(
+            "INSERT INTO preset (name, tab, field, value, when_set, applies_when) "
+            "VALUES ('slow first layer', 'Speed', ?, '50', ?, ?)",
+            (field, when, cols.get("applies_when", "[]")))
+        conn.commit()
+        return cur.lastrowid
+    finally:
+        conn.close()
+
+
+def checklist(capsys, monkeypatch, stdin=None):
+    argv = ["slice", "checklist", "--design", DID, "--label", "optimized"]
+    if stdin is not None:
+        argv.append("--stdin-json")
+    return cli(capsys, monkeypatch, *argv, stdin=stdin)
+
+
+def confirm(capsys, monkeypatch, answers):
+    return cli(capsys, monkeypatch, "slice", "confirm", "--design", DID, "--label", "optimized",
+               "--stdin-json", stdin={"answers": answers})
+
+
+def test_checklist_items_and_statuses(env, capsys, monkeypatch):
+    rid = add_late_row()
+    add_late_row(when="preview", field="nozzle_temperature", applies_when='["speed"]')
+    add_late_row(when="before_slice", field="wall_loops")
+    go(capsys, monkeypatch)
+    code, out, err = checklist(capsys, monkeypatch)
+    assert code == 0, err
+    items = {i["id"]: i for i in json.loads(out)["items"]}
+    assert list(items) == [f"preset-{rid}", "plate", "ams", "nozzle", "time_grams"]
+    assert items["nozzle"]["status"] == "unverified" and items["ams"]["status"] == "unverified"
+    assert set(items[f"preset-{rid}"]) == {"id", "item", "expected", "sliced", "status"}
+    assert "initial_layer_speed" in items[f"preset-{rid}"]["item"]
+    code, out, err = checklist(capsys, monkeypatch, {"nozzle_mm": 0.2})
+    assert code == 0, err
+    nozzle = {i["id"]: i for i in json.loads(out)["items"]}["nozzle"]
+    assert nozzle["status"] == "fail"
+    code, out, _ = checklist(capsys, monkeypatch, {"nozzle_mm": 0.4})
+    assert {i["id"]: i for i in json.loads(out)["items"]}["nozzle"]["status"] == "pass"
+
+
+def test_checklist_old_slice_lists_only_fixed_items(env, capsys, monkeypatch):
+    add_late_row()
+    go(capsys, monkeypatch)
+    conn = fab_db.connect()
+    stored = json.loads(conn.execute("SELECT presets_json FROM slice").fetchone()[0])
+    del stored["matched"]
+    conn.execute("UPDATE slice SET presets_json=?", (json.dumps(stored),))
+    conn.commit()
+    conn.close()
+    items = json.loads(checklist(capsys, monkeypatch)[1])["items"]
+    assert [i["id"] for i in items] == ["plate", "ams", "nozzle", "time_grams"]
+
+
+def test_checklist_skips_forbidden_row(env, capsys, monkeypatch):
+    add_late_row(field="post_process")
+    go(capsys, monkeypatch)
+    items = json.loads(checklist(capsys, monkeypatch)[1])["items"]
+    assert [i["id"] for i in items] == ["plate", "ams", "nozzle", "time_grams"]
+
+
+def test_checklist_writes_nothing(env, capsys, monkeypatch):
+    add_late_row()
+    go(capsys, monkeypatch)
+    db = fab_db.fab_dir() / "fab.db"
+    before = db.read_bytes()
+    assert checklist(capsys, monkeypatch, {"nozzle_mm": 0.4})[0] == 0
+    assert db.read_bytes() == before
+
+
+def test_confirm_stores_answers(env, capsys, monkeypatch):
+    rid = add_late_row()
+    go(capsys, monkeypatch)
+    code, _, err = confirm(capsys, monkeypatch, {f"preset-{rid}": "yes", "plate": "no"})
+    assert code == 0, err
+    stored = json.loads(rows()[0]["checklist_json"])
+    assert stored["answers"] == {f"preset-{rid}": "yes", "plate": "no"}
+    assert stored["confirmed_at"]
+    for bad in ({"nope": "yes"}, {"plate": "ok"}, {"plate": True},
+                {f"k{i}": "yes" for i in range(51)}):
+        assert confirm(capsys, monkeypatch, bad)[0] == 2
+    assert json.loads(rows()[0]["checklist_json"])["answers"]["plate"] == "no"
+
+
+def test_checklist_nozzle_must_be_in_range(env, capsys, monkeypatch):
+    go(capsys, monkeypatch)
+    for bad in (5, "0.4", True, 0.05):
+        assert checklist(capsys, monkeypatch, {"nozzle_mm": bad})[0] == 2

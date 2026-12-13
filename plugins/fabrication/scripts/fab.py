@@ -2034,10 +2034,11 @@ TOKEN_RE = re.compile(r"[a-z0-9.]+(?:-[a-z0-9.]+)*")
 TOKEN_MAX = 40
 SLICE_STDIN_BYTES = 1 << 20
 SLICE_STDIN_KEYS = frozenset({"input", "overrides", "ranges", "count", "tokens", "visible_top",
-                              "figure", "keep_designer", "ams"})
+                              "figure", "keep_designer", "ams", "nozzle_mm", "answers"})
 OVERRIDE_KEY_RE = re.compile(r"[a-z0-9_]{1,80}")
 CLI_PATH_RE = re.compile(r"[A-Za-z0-9._/ -]+")
 MAX_OVERRIDES, MAX_RANGES, MAX_TOKENS, MAX_COUNT, MAX_LABELS = 50, 200, 8, 64, 50
+MAX_ANSWERS = 50
 SLICE_INPUT_EXTS = (".3mf", ".stl")
 OPEN_TIMEOUT_S = 30
 _CONTROL_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
@@ -2100,11 +2101,28 @@ def read_slice_stdin(args, allowed=SLICE_STDIN_KEYS) -> dict:
             if not isinstance(value, bool):
                 raise FabError(f"--stdin-json: {key} must be true or false")
             out[key] = value
+        elif key == "nozzle_mm":
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(value) or not 0.1 <= value <= 1.0):
+                raise FabError("--stdin-json: nozzle_mm must be a number from 0.1 to 1.0")
+            out[key] = float(value)
+        elif key == "answers":
+            out[key] = _read_answers(value)
         else:  # ams
             if not isinstance(value, dict):
                 raise FabError("--stdin-json: ams must be an object")
             out[key] = value
     return out
+
+
+def _read_answers(value) -> dict:
+    if not isinstance(value, dict) or len(value) > MAX_ANSWERS:
+        raise FabError(f"--stdin-json: answers must be an object of at most {MAX_ANSWERS} entries")
+    for key, item in value.items():
+        _plain_text("--stdin-json: answer id", key, 80)
+        if item not in ("yes", "no"):
+            raise FabError("--stdin-json: each answer must be exactly yes or no")
+    return dict(value)
 
 
 def _read_overrides(value) -> dict:
@@ -2440,7 +2458,7 @@ def _plan_slice(a, data: dict, design: dict, project: dict | None, rows: list[di
     return {"name": name, "model": model, "reasons": reasons, "preset": preset,
             "priority": priority, "as_is": as_is, "plan": plan, "process": process,
             "applied": applied, "dropped": dropped, "notes": notes, "skipped": skipped,
-            "matched": matched_ids, "computed": computed}
+            "matched": matched_ids, "computed": computed, "tokens": sorted(tokens)}
 
 
 def cmd_slice_run(conn, a) -> dict:
@@ -2490,7 +2508,7 @@ def cmd_slice_run(conn, a) -> dict:
         stored = {"preset": preset, "as_is": run["as_is"], "types": kinds if all(kinds) else [],
                   "supports": supports, "magnet_recess": False, "priority": run["priority"],
                   "printer_name": name, "model": model, "matched": run["matched"],
-                  "computed": run["computed"], "machine": flat["machine"].get("name"), "process": flat["process"].get("name"),
+                  "computed": run["computed"], "tokens": run["tokens"], "machine": flat["machine"].get("name"), "process": flat["process"].get("name"),
                   "filaments": [f.get("name") for f in flat["filaments"]],
                   "kept": plan["kept"], "dropped": run["dropped"],
                   "substituted": plan["substituted"], "reference": flat,
@@ -2616,6 +2634,124 @@ def cmd_slice_check(conn, a) -> dict:
     expected, presets = _expected(
         conn, a.design, {**stored, "printer_name": row["printer"], "model": row["model"]})
     return {"label": a.label, **fab_slice.check(result, expected, presets)}
+
+
+def _checklist_rows(conn, row: dict, stored: dict) -> list[dict]:
+    """Preview and send rows that fit this slice's printer, nozzle, filament and tokens.
+
+    `match_presets` takes only `before_slice` rows, so these rows pass through it relabelled; every
+    row check (forbidden keys, control characters, malformed conditions) still applies.
+    """
+    design = _design_row(conn, row["design_id"])
+    ref = stored.get("reference") if isinstance(stored.get("reference"), dict) else {}
+    machine = ref.get("machine") if isinstance(ref.get("machine"), dict) else {}
+    flats = [f for f in ref.get("filaments") or [] if isinstance(f, dict)]
+    tokens = stored.get("tokens")
+    tokens = (set(t for t in tokens if isinstance(t, str)) if isinstance(tokens, list)
+              else _slice_tokens(design, {}, bool(stored.get("as_is"))))
+    ctx = {"names": {str(x).lower() for x in (row["printer"], row["model"], stored.get("preset"))
+                     if x},
+           "nozzle_mm": _first_number(machine.get("nozzle_diameter")), "tokens": tokens,
+           "filaments": _filament_keys([f.get("name", "") for f in flats],
+                                       [_filament_type(f) for f in flats])}
+    late = {r["id"]: r for r in _preset_rows(conn) if r["when_set"] in ("preview", "send")}
+    matched, _skipped = fab_slice.match_presets(
+        [{**r, "when_set": "before_slice"} for r in late.values()], ctx)
+    return [late[r["id"]] for r in matched]
+
+
+def _item(item_id: str, item: str, expected: str, sliced: str, status: str) -> dict:
+    return {"id": item_id, "item": item, "expected": expected, "sliced": sliced, "status": status}
+
+
+def _checklist(conn, row: dict, data: dict) -> list[dict]:
+    """The send checklist for a recorded slice. Reads the stored file; writes nothing."""
+    path = _stored_file(row)
+    stored = _json_field(row, "presets_json", dict)
+    settings = fab_slice._load_output(path)[0] or {}
+    ref = stored.get("reference") if isinstance(stored.get("reference"), dict) else {}
+    process = ref.get("process") if isinstance(ref.get("process"), dict) else {}
+    machine = ref.get("machine") if isinstance(ref.get("machine"), dict) else {}
+    items = []
+    if isinstance(stored.get("matched"), list):
+        for r in _checklist_rows(conn, row, stored):
+            have = settings.get(r["field"], process.get(r["field"]))
+            if have is None:
+                status, shown = "unverified", "not read from the file"
+            else:
+                shown = fab_slice.clean_text(
+                    ", ".join(map(str, have)) if isinstance(have, list) else have, 80)
+                status = "pass" if fab_slice._same_setting(r["value"], have) else "warn"
+            items.append(_item(
+                f"preset-{r['id']}",
+                fab_slice.clean_text(f"{r['tab']} / {r['field']} ({r['when_set']})", 120),
+                fab_slice.clean_text(r["value"], 80), shown, status))
+    plate = process.get("curr_bed_type", settings.get("curr_bed_type"))
+    items.append(_item("plate", "build plate", fab_slice.clean_text(plate, 40) or "unknown",
+                       fab_slice.clean_text(settings.get("curr_bed_type"), 40) or "not read",
+                       "unverified" if plate is None or settings.get("curr_bed_type") is None
+                       else ("pass" if str(plate) == str(settings["curr_bed_type"]) else "fail")))
+    if isinstance(data.get("ams"), dict):
+        colours = settings.get("filament_colour")
+        types = settings.get("filament_type")
+        types = types if isinstance(types, list) else []
+        colours = colours if isinstance(colours, list) else []
+        matches = fab_slice.match_ams(
+            [{"type": t, "colour": fab_slice._strict_colour(colours[i]) if i < len(colours) else None}
+             for i, t in enumerate(types)], data["ams"])
+        loaded = sum(m["status"] == "loaded" for m in matches)
+        items.append(_item("ams", "filaments in the AMS", f"{len(matches)} loaded",
+                           f"{loaded} loaded", "pass" if matches and loaded == len(matches)
+                           else "warn"))
+    else:
+        items.append(_item("ams", "filaments in the AMS", "every filament loaded",
+                           "no AMS reading given", "unverified"))
+    sliced = _first_number(settings.get("nozzle_diameter", machine.get("nozzle_diameter")))
+    wanted = data.get("nozzle_mm")
+    shown = f"{sliced:g} mm" if sliced is not None else "not read"
+    if wanted is None:
+        items.append(_item("nozzle", "nozzle size", shown, "no nozzle reading given", "unverified"))
+    else:
+        same = sliced is not None and abs(sliced - wanted) < 1e-6
+        items.append(_item("nozzle", "nozzle size", shown, f"{wanted:g} mm on the printer",
+                           "pass" if same else "fail"))
+    plates = [p for p in stored.get("plates") or [] if isinstance(p, dict)]
+    seconds = row["seconds"] or 0
+    grams = sum(sum(g) for g in _json_field(row, "grams_json", list) if isinstance(g, list))
+    items.append(_item("time_grams", "time and filament in the slicer preview",
+                       f"{_seconds_text(seconds)}, {grams:.1f} g",
+                       "compare with the preview", "unverified" if not plates else "pass"))
+    return items
+
+
+def _seconds_text(seconds: float) -> str:
+    minutes = int(round(seconds / 60))
+    return f"{minutes // 60} h {minutes % 60} min"
+
+
+def cmd_slice_checklist(conn, a) -> dict:
+    """The checklist to read before sending a print. Read-only."""
+    _need(a, "design", "label")
+    data = read_slice_stdin(a, {"ams", "nozzle_mm"})
+    return {"label": a.label, "items": _checklist(conn, _slice_row(conn, a.design, a.label), data)}
+
+
+def cmd_slice_confirm(conn, a) -> dict:
+    """Store Matt's yes/no answers to the checklist on the slice row."""
+    _need(a, "design", "label")
+    data = read_slice_stdin(a, {"answers"})
+    if "answers" not in data:
+        raise FabError('confirm needs --stdin-json with {"answers": {...}}')
+    row = _slice_row(conn, a.design, a.label)
+    known = {i["id"] for i in _checklist(conn, row, {})}
+    unknown = sorted(set(data["answers"]) - known)
+    if unknown:
+        raise FabError("unknown checklist id: " + ", ".join(fab_slice.clean_text(u, 80)
+                                                          for u in unknown))
+    stored = {"answers": data["answers"],
+              "confirmed_at": datetime.now().strftime("%Y-%m-%dT%H:%M:%S")}
+    conn.execute("UPDATE slice SET checklist_json=? WHERE id=?", (json.dumps(stored), row["id"]))
+    return {"label": a.label, "checklist": stored}
 
 
 def cmd_slice_match_ams(conn, a) -> dict:
@@ -2777,6 +2913,12 @@ def build_parser() -> argparse.ArgumentParser:
     d = sl.add_parser("check")
     _opts(d, "design", "label")
     d.set_defaults(fn=cmd_slice_check)
+    d = sl.add_parser("checklist")
+    _opts(d, "design", "label", flags=("stdin_json",))
+    d.set_defaults(fn=cmd_slice_checklist)
+    d = sl.add_parser("confirm")
+    _opts(d, "design", "label", flags=("stdin_json",))
+    d.set_defaults(fn=cmd_slice_confirm)
     d = sl.add_parser("match-ams")
     _opts(d, "design", "label", flags=("stdin_json",))
     d.set_defaults(fn=cmd_slice_match_ams)
