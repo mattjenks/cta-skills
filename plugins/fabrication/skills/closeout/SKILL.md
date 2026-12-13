@@ -77,8 +77,8 @@ Security, Automation, and rerun that step.
 6. **Remix post.** Only for a design whose origin is remix: draft the designer post for the owner, with the
    front, back and right photos (left optional), the filament maker, type and color, and a thank-you to the
    designer. The owner posts it; never post or send it.
-7. **Gallery.** Ask before `gallery export`; run it on a yes. It sends the final photos only. It imports one file per call and stamps each,
-   so a failure part-way can be rerun and resumes. It returns `imported`, `already_exported`,
+7. **Gallery.** Ask before `gallery export`; run it on a yes. It sends the final photos only. It imports
+   one file per call and stamps each, so a failure part-way can be rerun and resumes. It returns `imported`, `already_exported`,
    `already_in_album` and `album`.
 8. **Close.** Run `closeout close`. It refuses a dropped or closed design, and names every missing piece.
 
