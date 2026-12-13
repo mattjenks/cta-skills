@@ -516,3 +516,35 @@ def test_dropped_design_takes_link(capsys):
     add_design(capsys)
     ok(capsys, "design", "drop", DID, "--reason", "test")
     assert link_add(capsys)[0] == 0
+
+
+@pytest.mark.parametrize("label", ["a" + chr(0x202E) + "b", "a" + chr(0x2028) + "b", "a" + chr(0x2029) + "b", "a" + chr(0x85) + "b"])
+def test_link_label_refuses_format_and_separator_chars(capsys, label):
+    add_design(capsys)
+    code, _, err = link_add(capsys, URL, DID, "--label", label)
+    assert code == 2, err
+    assert count("design_link") == 0
+
+
+def test_link_url_refuses_bidi_override(capsys):
+    add_design(capsys)
+    code, _, err = link_add(capsys, "https://example.com/a" + chr(0x202E) + "b")
+    assert code == 2, err
+    assert count("design_link") == 0
+
+
+def test_export_design_link_table(capsys):
+    add_design(capsys)
+    ok(capsys, "design", "link", "add", DID, "--url", URL)
+    code, out, err = run(capsys, "export", "--table", "design_link")
+    assert code == 0, err
+    assert URL in out
+
+
+def test_undo_after_link_remove_restores_row(capsys):
+    add_design(capsys)
+    link_id = ok(capsys, "design", "link", "add", DID, "--url", URL)["link"]["id"]
+    ok(capsys, "design", "link", "remove", str(link_id))
+    assert count("design_link") == 0
+    ok(capsys, "undo")
+    assert count("design_link") == 1

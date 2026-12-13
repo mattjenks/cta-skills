@@ -1118,6 +1118,7 @@ def cmd_design_show(conn, a) -> dict:
 
 
 _URL_BAD_CHARS = set("'\"`\\$")
+_BAD_CATEGORIES = {"Cc", "Cf", "Zl", "Zp"}
 
 
 def _check_url(url: str) -> None:
@@ -1128,7 +1129,8 @@ def _check_url(url: str) -> None:
     if not url.lower().startswith(("http://", "https://")):
         raise FabError("url must start with http:// or https://")
     for ch in url:
-        if ch.isspace() or ord(ch) < 32 or ord(ch) == 127 or ch in _URL_BAD_CHARS:
+        if (ch.isspace() or ord(ch) < 32 or ord(ch) == 127 or ch in _URL_BAD_CHARS
+                or unicodedata.category(ch) in _BAD_CATEGORIES):
             raise FabError("url must not contain whitespace, control characters, quotes, backtick, backslash or $")
 
 
@@ -1137,7 +1139,7 @@ def _check_label(label: str) -> None:
         raise FabError("label must be text")
     if len(label) > LINK_LABEL_MAX:
         raise FabError(f"label is longer than {LINK_LABEL_MAX} characters")
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in label):
+    if any(unicodedata.category(ch) in _BAD_CATEGORIES for ch in label):
         raise FabError("label must not contain control characters")
 
 
