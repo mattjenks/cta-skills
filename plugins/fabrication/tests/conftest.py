@@ -17,3 +17,4 @@ def _isolated_fabrication(tmp_path, monkeypatch):
     monkeypatch.setenv("CTA_FABRICATION_WORKSPACE", str(workspace))
     monkeypatch.setenv("CTA_INVENTORY_DIR", str(tmp_path / "inventory"))
     monkeypatch.setenv("CTA_CONFIG", str(tmp_path / "missing-config.toml"))
+    monkeypatch.delenv("CTA_FABRICATION_BACKUP_DIR", raising=False)

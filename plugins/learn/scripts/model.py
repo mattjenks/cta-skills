@@ -98,3 +98,4 @@ class Report:
     health: dict[str, str | None]
     errors: list[str]
     links: dict[str, str]
+    fabrication: dict = field(default_factory=dict)

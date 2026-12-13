@@ -237,7 +237,7 @@ def test_export_csv_guards_formulas(capsys):
 
 def test_init_creates_database(capsys):
     out = ok(capsys, "init")
-    assert out["user_version"] == 5
+    assert out["user_version"] == 6
     assert fab_db.db_path().exists()
 
 
@@ -337,3 +337,64 @@ def test_asset_stdin_json_booleans_are_strict(capsys, tmp_path, monkeypatch):
     ok(capsys, "asset", "add", "--stdin-json", monkeypatch=monkeypatch,
        stdin=json.dumps({**body, "approved": True, "copy": False}))
     assert ok(capsys, "asset", "list", "--design", DID)["assets"][0]["approved"] == 1
+
+
+def test_designer_round_trips(capsys, monkeypatch):
+    ok(capsys, "design", "add", "--stdin-json", stdin=json.dumps(
+        {"id": "2026-12-12-x", "title": "X", "kind": "toy", "designer": "Some Maker"}),
+        monkeypatch=monkeypatch)
+    assert ok(capsys, "design", "show", "2026-12-12-x")["design"]["designer"] == "Some Maker"
+    ok(capsys, "design", "update", "2026-12-12-x", "--designer", "Other Maker")
+    assert ok(capsys, "design", "show", "2026-12-12-x")["design"]["designer"] == "Other Maker"
+    conn = fab_db.connect()
+    try:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
+    finally:
+        conn.close()
+
+
+def test_design_notes_round_trip(capsys, monkeypatch):
+    ok(capsys, "design", "add", "--stdin-json", stdin=json.dumps(
+        {"id": "2026-12-12-x", "title": "X", "kind": "toy", "notes": "line one\nline two"}),
+        monkeypatch=monkeypatch)
+    assert ok(capsys, "design", "show", "2026-12-12-x")["design"]["notes"] == "line one\nline two"
+    ok(capsys, "design", "update", "2026-12-12-x", "--stdin-json", stdin=json.dumps({"notes": "new"}),
+       monkeypatch=monkeypatch)
+    assert ok(capsys, "design", "show", "2026-12-12-x")["design"]["notes"] == "new"
+
+
+def test_design_update_clears_a_field(capsys):
+    ok(capsys, "design", "add", "--id", "2026-12-12-x", "--title", "X", "--kind", "toy",
+       "--kb-ref", "projects/x.md", "--license", "CC-BY")
+    out = ok(capsys, "design", "update", "2026-12-12-x", "--clear", "kb_ref")
+    assert out["design"]["kb_ref"] is None and out["design"]["license"] == "CC-BY"
+    code, _, err = run(capsys, "design", "update", "2026-12-12-x", "--clear", "title")
+    assert code == 2
+    code, _, err = run(capsys, "design", "update", "2026-12-12-x", "--clear", "license",
+                       "--license", "MIT")
+    assert code == 2 and "license" in err
+
+
+@pytest.mark.parametrize("field", fab.DESIGN_CLEARABLE)
+def test_design_update_clears_every_clearable_field(capsys, field):
+    ok(capsys, "design", "add", "--id", "2026-12-12-x", "--title", "X", "--kind", "toy",
+       "--brief", "b", "--source-url", "https://example.com/m", "--license", "CC-BY",
+       "--kb-ref", "projects/x.md", "--designer", "D", "--notes", "n", "--purpose", "functional",
+       "--audience", "child", "--age-min", "6", "--priority", "quality")
+    clears = ["--clear", field] + (["--clear", "age_min"] if field == "audience" else [])
+    out = ok(capsys, "design", "update", "2026-12-12-x", *clears)
+    assert out["design"][field] is None
+    assert out["design"]["title"] == "X"
+
+
+def test_design_update_clear_twice_is_fine(capsys):
+    ok(capsys, "design", "add", "--id", "2026-12-12-x", "--title", "X", "--kind", "toy", "--brief", "b")
+    out = ok(capsys, "design", "update", "2026-12-12-x", "--clear", "brief", "--clear", "brief")
+    assert out["design"]["brief"] is None
+
+
+def test_design_update_clearing_audience_keeps_age_rule(capsys):
+    ok(capsys, "design", "add", "--id", "2026-12-12-x", "--title", "X", "--kind", "toy",
+       "--audience", "child", "--age-min", "6")
+    code, _, err = run(capsys, "design", "update", "2026-12-12-x", "--clear", "audience")
+    assert code == 2 and "age_min" in err

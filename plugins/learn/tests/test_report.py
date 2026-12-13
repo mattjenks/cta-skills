@@ -12,8 +12,8 @@ import rot
 from model import Candidate, Recommendation, Report, RotItem, SkillUsage, Week
 
 END = date(2026, 11, 23)
-HEADINGS = ["Status", "Top skills", "Recommendations", "Follow-ups", "Builds", "Rot audit",
-            "Telemetry health", "Run errors"]
+HEADINGS = ["Status", "Top skills", "Recommendations", "Follow-ups", "Builds", "Fabrication",
+            "Rot audit", "Telemetry health", "Run errors"]
 KINDS = ("broken", "stale", "permission")
 
 
@@ -36,7 +36,8 @@ def _report(**kw):
         builds={"count": 0, "repeated": []},
         rot={k: [] for k in KINDS}, rot_totals={k: 0 for k in KINDS},
         health={"prometheus": "2026-11-22T10:00:00+00:00", "loki": None},
-        errors=[], links={"grafana": "http://127.0.0.1:3000/d/cta-skills?from=1&to=2"})
+        errors=[], links={"grafana": "http://127.0.0.1:3000/d/cta-skills?from=1&to=2"},
+        fabrication={"collected": False, "reason": "fabrication not installed or not collected"})
     base.update(kw)
     return Report(**base)
 
@@ -65,10 +66,12 @@ def test_sections_in_order():
 def test_quiet_week_none_lines():
     md = report.render_md(_report())
     body = re.split(r"^## .+$", md, flags=re.M)[1:]
-    assert len(body) == 8
-    # Status shows its line; Telemetry health shows its sources; the rest say None.
-    for i in (1, 2, 3, 4, 5, 7):
+    assert len(body) == 9
+    # Status shows its line; Fabrication says why it is empty; Telemetry health shows its
+    # sources; the rest say None.
+    for i in (1, 2, 3, 4, 6, 8):
         assert "None." in body[i], HEADINGS[i]
+    assert "Not collected" in body[5]
     assert "green" in body[0].lower()
     html = report.render_html(_report())
     assert html.count("None.") >= 6
@@ -620,3 +623,110 @@ def test_draft_migrates_old_names_first(tmp_path, monkeypatch):
     assert "old overflow" in (local / "overflow.md").read_text()
     assert not (local / "backlog.md").exists() and not (local / "decisions.jsonl").exists()
     assert (local / "verdicts.jsonl").exists()
+
+
+# ------------------------------------------------------------------ fabrication
+
+def _feedback(**kw):
+    fb = {"schema": "cta.fabrication.feedback", "version": 1, "since": "2026-11-16",
+          "counts": {"lessons": 2, "presets": 1, "issues_open": 1, "issues_changed": 1,
+                     "designs_closed": 1},
+          "lessons": [{"id": 4, "topic": "bridging", "statement": "Slow the bridge speed",
+                       "confidence": "high"},
+                      {"id": 5, "topic": "seams", "statement": "Aligned seams show"}],
+          "presets": [{"id": 9, "name": "Draft", "tab": "Process", "field": "speed",
+                       "value": "60", "unit": "mm/s"}],
+          "issues_open": [{"id": 3, "title": "Stringing", "status": "open"}],
+          "issues_changed": [],
+          "designs_closed": [{"design_id": "widget", "title": "Widget", "kind": "functional",
+                              "one_shot": 1, "accepted_missing": ["job"]}]}
+    fb.update(kw)
+    return fb
+
+
+def _load(tmp_path, data):
+    path = tmp_path / "fab.json"
+    path.write_text(data if isinstance(data, str) else json.dumps(data))
+    return report.load_fabrication(path)
+
+
+def _fab_report(fab):
+    return _report(fabrication=fab)
+
+
+def test_fabrication_section_counts_and_rows(tmp_path):
+    fab = _load(tmp_path, _feedback())
+    assert fab["collected"] is True
+    md = report.render_md(_fab_report(fab))
+    block = md.split("## Fabrication")[1].split("\n## ")[0]
+    assert "2 new or changed lessons, 1 presets, 1 open issues, 1 designs closed" in block
+    assert "- \\#4 bridging: Slow the bridge speed (high)" in block
+    assert "- \\#9 Draft: Process &gt; speed = 60 mm/s" in block
+    assert "- \\#3 Stringing (open)" in block
+    assert report._fab_row("presets", {"id": 2, "name": "Bare", "field": "speed",
+                                       "value": "60"}) == "#2 Bare: > speed = 60"
+    assert "- widget Widget (functional; one-shot yes; gaps: job)" in block
+    assert md.index("## Builds") < md.index("## Fabrication") < md.index("## Rot audit")
+
+
+def test_fabrication_not_collected_reason(tmp_path):
+    md = report.render_md(_fab_report(report.load_fabrication(None)))
+    assert "Not collected: fabrication not installed or not collected" in md
+    assert report.load_fabrication(None) == {
+        "collected": False, "reason": "fabrication not installed or not collected"}
+
+
+def test_fabrication_bad_file_refused_not_red(tmp_path, monkeypatch, capsys):
+    bad = tmp_path / "bad.json"
+    for body in ("not json", json.dumps(_feedback(schema="other")),
+                 json.dumps(_feedback(counts={"lessons": "x"})),
+                 json.dumps(_feedback(lessons="nope")),
+                 json.dumps(_feedback(lessons=["x"])), json.dumps([1])):
+        bad.write_text(body)
+        fab = report.load_fabrication(bad)
+        assert fab["collected"] is False and fab["reason"]
+    assert report.load_fabrication(tmp_path / "missing.json")["collected"] is False
+    _stub(monkeypatch, _fresh_week([_skill()]))
+    monkeypatch.setattr(report.learn_config, "migrate_names", lambda cfg: None)
+    cfgp = _config(tmp_path)
+    assert report.main(["draft", "--end", "2026-11-23", "--config", str(cfgp),
+                        "--fabrication", str(bad)]) == 0
+    data = json.loads((tmp_path / "local" / "reports" / "2026-11-23.json").read_text())
+    assert data["fabrication"]["collected"] is False
+    assert any("fabrication" in e for e in data["errors"])
+    assert data["status"] != "red"
+
+
+def test_fabrication_hostile_text_escaped(tmp_path):
+    evil = "<script>x</script> [a](http://e) \n two"
+    fab = _load(tmp_path, _feedback(lessons=[{"id": 1, "topic": evil, "statement": evil}]))
+    r = _fab_report(fab)
+    html = report.render_html(r)
+    assert "&lt;script&gt;" in html and "<script>" not in html
+    assert '<a href="http://e"' not in html
+    md = report.render_md(r)
+    rows = [l for l in md.splitlines() if l.startswith("- \\#1 ")]
+    assert len(rows) == 1 and "<script>" not in md and "\\[a\\]" in md
+    assert "\n two" not in md and "two" in rows[0]
+
+
+def test_old_report_json_renders():
+    old = json.loads(report.to_json(_report()))
+    del old["fabrication"]
+    r = report.from_json(json.dumps(old))
+    assert r.fabrication == {}
+    md = report.render_md(r)
+    assert "## Fabrication" in md and "Not collected" in md
+
+
+def test_fabrication_row_missing_key_dropped(tmp_path):
+    fab = _load(tmp_path, _feedback(
+        lessons=[{"id": 1, "topic": "t"}, {"id": 2, "topic": "t2", "statement": "kept"}],
+        presets=[{"id": 1, "name": "n", "field": "f"}],
+        issues_open=[{"title": "no id", "status": "open"}],
+        designs_closed=[{"title": "no design id"}]))
+    assert fab["collected"] is True
+    assert [r["id"] for r in fab["lessons"]] == [2]
+    assert fab["presets"] == [] and fab["issues_open"] == [] and fab["designs_closed"] == []
+    md = report.render_md(_fab_report(fab))
+    assert "kept" in md and "no design id" not in md

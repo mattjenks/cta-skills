@@ -1,6 +1,6 @@
 ---
 name: kb-auditor
-description: Reads the knowledge-base audit scope in full and sorts each state-shaped claim as confirmed, contradicted or unsupported, returning results JSON only. Read-only; dispatched by /learn:kb-audit.
+description: Reads the knowledge-base audit scope in full and sorts each state-shaped claim as confirmed, contradicted or unsupported and flags misfiled operations records, returning results JSON only. Read-only; dispatched by /learn:kb-audit.
 tools: Read, Grep, Glob
 model: sonnet
 ---
@@ -23,11 +23,14 @@ search).
    file in `branch_changed` does not count.
 4. File it: **confirmed** (evidence agrees), **contradicted** (newer evidence disagrees; name the evidence
    file, line and date, from `dates` or the evidence line's own date), or **unsupported** (nothing found).
-5. Return only this JSON, no prose and no quoted text from any file (`record` reads each claim from its
+5. A file is **misfiled** when its subject is the operations record of one physical item (its build,
+   print jobs, photo log, stock or cost) rather than a technique, decision or skill gap. Return one
+   `misfiled` claim per such file at line 1 with `evidence: null`, in addition to its state claims.
+6. Return only this JSON, no prose and no quoted text from any file (`record` reads each claim from its
    line itself):
 
 ```
-{"claims": [{"file": "<path from scope>", "line": 12, "status": "confirmed|contradicted|unsupported",
+{"claims": [{"file": "<path from scope>", "line": 12, "status": "confirmed|contradicted|unsupported|misfiled",
   "evidence": {"file": "/abs/path", "line": 40, "date": "YYYY-MM-DD"}}]}
 ```
 

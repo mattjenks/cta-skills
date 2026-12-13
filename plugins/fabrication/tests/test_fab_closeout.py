@@ -140,33 +140,35 @@ def test_record_stdin_json_strict(capsys, monkeypatch):
     assert ok(capsys, "closeout", "check", DID)["one_shot"] is None
 
 
-def test_gallery_set_order_and_labels(capsys):
+def test_gallery_set_is_final_photos_only(capsys):
     add_design(capsys)
     fin = add_asset(capsys, "fin.jpg", "final_photo", "front")
-    proto = add_asset(capsys, "proto.jpg", "prototype_photo", "front")
-    old = add_asset(capsys, "c1.jpg", "concept", "front", approved=True)
-    new = add_asset(capsys, "c2.jpg", "concept", "front", approved=True)
-    add_asset(capsys, "c3.jpg", "concept", "front")  # newest but not approved
-    back = add_asset(capsys, "c4.jpg", "concept", "back", approved=True)
-    idea = add_asset(capsys, "idea.jpg", "idea_photo")
-    ref = add_asset(capsys, "ref.jpg", "reference")
-    add_asset(capsys, "mesh.jpg", "render", "front", approved=True)  # not in the set
+    add_asset(capsys, "proto.jpg", "prototype_photo", "front")  # work in progress: stays in the database
+    add_asset(capsys, "c2.jpg", "concept", "front", approved=True)
+    add_asset(capsys, "idea.jpg", "idea_photo")
+    add_asset(capsys, "ref.jpg", "reference")
+    add_asset(capsys, "mesh.jpg", "render", "front", approved=True)
+    back = add_asset(capsys, "fin-back.jpg", "final_photo", "back")
     out = ok(capsys, "closeout", "check", DID)
     ids = [g["asset_id"] for g in out["gallery_set"]]
-    assert ids == [idea, ref, new, back, proto, fin]
-    assert old not in ids
-    last = out["gallery_set"][-1]
-    assert last["keywords"] == [DID, "final_photo", "front"]
-    assert last["description"] == "Test Dragon: final_photo front"
-    assert last["exported"] is False and last["path"] == "fin.jpg" and last["kind"] == "final_photo"
-    assert out["gallery_set"][0]["keywords"] == [DID, "idea_photo"]
-    assert out["gallery_set"][0]["description"] == "Test Dragon: idea_photo none"
+    assert ids == [fin, back]
+    first = out["gallery_set"][0]
+    assert first["keywords"] == [DID, "final_photo", "front"]
+    assert first["description"] == "Test Dragon: final_photo front"
+    assert first["exported"] is False and first["path"] == "fin.jpg" and first["kind"] == "final_photo"
     conn = fab_db.connect()
     conn.execute("UPDATE asset SET gallery_at='2026-12-07T10:00:00' WHERE id=?", (fin,))
     conn.commit()
     conn.close()
     out = ok(capsys, "closeout", "check", DID)
-    assert out["gallery_set"][-1]["exported"] is True
+    assert out["gallery_set"][0]["exported"] is True
+
+
+def test_gallery_set_empty_without_final_photos(capsys):
+    add_design(capsys)
+    add_asset(capsys, "proto.jpg", "prototype_photo", "front")
+    add_asset(capsys, "idea.jpg", "idea_photo")
+    assert ok(capsys, "closeout", "check", DID)["gallery_set"] == []
 
 
 # ------------------------------------------------------------------ job candidates
@@ -249,6 +251,8 @@ def test_asset_candidates_kind_and_view(capsys):
     make_photo(f"{SID}-preview-front.png")
     make_photo("print/notes.txt")
     make_photo("registered/print-back.jpg")
+    make_photo("print/wip-front.jpg")
+    make_photo("print-2/progress/layer-40.jpg")
     ok(capsys, "asset", "add", "--design", SID, "--kind", "final_photo", "--view", "back",
        "--path", f"previews/{SID}/registered/print-back.jpg")
     out = ok(capsys, "asset", "candidates", "--design", SID)
@@ -261,6 +265,8 @@ def test_asset_candidates_kind_and_view(capsys):
         base + "print-1/finished-side.jpg": ("final_photo", "right"),
         base + "print/printer-screen.jpg": ("other", "none"),
         base + "print/bottom.png": ("final_photo", "underside"),
+        base + "print/wip-front.jpg": ("prototype_photo", "front"),
+        base + "print-2/progress/layer-40.jpg": ("prototype_photo", "none"),
     }
 
 

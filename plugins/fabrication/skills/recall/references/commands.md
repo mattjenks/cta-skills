@@ -36,6 +36,15 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design show '2026-12-08-s
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design list
 ```
 
+## Feedback for a collector
+
+Prints one JSON object of what was learned since a date (`YYYY-MM-DD`). Used only when the prompt says
+`as a collector`.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" feedback --since '2026-12-05'
+```
+
 ## Reading the answer
 
 - Each row carries `confidence` and the fields that say where it came from.

@@ -22,12 +22,13 @@ contradicted count now; it goes in the PR body.
 
 ## 2. Plan the batches
 
-Three piles, three jobs:
+Four piles, four jobs:
 
 | Pile | Job |
 |---|---|
 | Contradicted (claim and newer evidence) | fix in batch, no questions |
 | Unsupported (nothing backs it) | never guess; one numbered list of questions |
+| Misfiled (an operations record in the KB) | report only; the owner moves it to its plugin's database |
 | Event logs and `DECISIONS.md` | never touched |
 
 Batches of 5 to 15 findings, always-loaded files first, a folder together. Show the batch list and the

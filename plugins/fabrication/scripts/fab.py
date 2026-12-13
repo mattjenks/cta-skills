@@ -24,7 +24,7 @@ import sqlite3
 import subprocess
 import sys
 import unicodedata
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -58,12 +58,15 @@ KIND_FOLDERS = {
 }
 
 DESIGN_FIELDS = ("title", "kind", "origin", "status", "brief", "source_url", "license", "kb_ref",
+                 "designer", "notes",
                  "purpose", "audience", "age_min", "priority")
 INTENT_VALUES = {"purpose": ("decorative", "functional", "load_bearing"),
                  "audience": ("adult", "child"),
                  "priority": ("quality", "balanced", "speed")}
 DESIGN_ADD_KEYS = {"id", *DESIGN_FIELDS}
 DESIGN_UPDATE_KEYS = set(DESIGN_FIELDS)
+DESIGN_CLEARABLE = ("brief", "source_url", "license", "kb_ref", "designer", "notes", "purpose", "audience",
+                    "age_min", "priority")  # optional fields `design update --clear` sets back to empty
 ASSET_ADD_KEYS = {"design", "kind", "path", "view", "job", "prompt", "source", "photos_id",
                   "approved", "copy", "unverified"}
 
@@ -246,6 +249,7 @@ def cmd_asset_list(conn, a) -> dict:
 
 PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".webp"}
 PRINT_WORDS = {"print", "printed", "finished", "final"}
+WIP_WORDS = {"prototype", "wip", "progress"}  # a work-in-progress photo: kept, never sent to the gallery
 VIEW_WORDS = (("front", "front"), ("back", "back"), ("left", "left"), ("right", "right"), ("side", "right"),
               ("top", "top"), ("underside", "underside"), ("bottom", "underside"))
 
@@ -283,7 +287,7 @@ def cmd_asset_candidates(conn, a) -> dict:
             skipped += 1
             continue
         view = _file_view([w for w in re.split(r"[-_./ ]+", path.stem.lower()) if w])
-        kind = "other" if {"screen", "printer"} & set(words) else "prototype_photo" if "prototype" in words \
+        kind = "other" if {"screen", "printer"} & set(words) else "prototype_photo" if WIP_WORDS & set(words) \
             else "final_photo"
         why = _unsafe(rel)
         if why:
@@ -1043,9 +1047,9 @@ def cmd_init(conn, a) -> dict:
 def _check_intent(values: dict, current: dict | None = None) -> None:
     """Validate intent fields in `values`; `current` is the stored row for an update."""
     for name, allowed in INTENT_VALUES.items():
-        if name in values and values[name] not in allowed:
+        if values.get(name) is not None and values[name] not in allowed:
             raise FabError(f"{name} must be one of {', '.join(allowed)}")
-    if "age_min" in values:
+    if values.get("age_min") is not None:
         raw = values["age_min"]
         try:
             age = int(raw)
@@ -1081,6 +1085,10 @@ def cmd_design_update(conn, a) -> dict:
     if a.status == "closed":
         raise FabError("a design is closed only by closeout close: use closeout close")
     values = {f: getattr(a, f) for f in DESIGN_FIELDS if getattr(a, f) is not None}
+    for f in dict.fromkeys(a.clear or []):
+        if f in values:
+            raise FabError(f"{f} is both set and cleared")
+        values[f] = None
     if not values:
         raise FabError("nothing to update")
     row = _design_row(conn, a.design_id)
@@ -1529,24 +1537,62 @@ def cmd_recall(conn, a) -> dict:
             "presets": got["preset"], "dangling": dangling}
 
 
+# ------------------------------------------------------------------ feedback
+
+SINCE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+# Fixed statements; the date is bound as a parameter, never formatted in. Timestamps are ISO text.
+FEEDBACK_SQL = {
+    "lessons": (
+        "SELECT COUNT(*) FROM lesson WHERE updated_at >= ? AND superseded_by IS NULL",
+        "SELECT id, topic, statement, printer, filament, confidence, origin, updated_at FROM lesson "
+        "WHERE updated_at >= ? AND superseded_by IS NULL ORDER BY updated_at DESC, id DESC LIMIT 50"),
+    "presets": (
+        "SELECT COUNT(*) FROM preset WHERE updated_at >= ? AND superseded_by IS NULL",
+        "SELECT id, name, printer, filament, tab, field, value, unit, confidence, updated_at FROM preset "
+        "WHERE updated_at >= ? AND superseded_by IS NULL ORDER BY updated_at DESC, id DESC LIMIT 50"),
+    "issues_open": (
+        "SELECT COUNT(*) FROM issue WHERE status IN ('open','testing')",
+        "SELECT id, title, printer, status, opened_on FROM issue WHERE status IN ('open','testing') "
+        "ORDER BY updated_at DESC, id DESC LIMIT 50"),
+    "issues_changed": (
+        "SELECT COUNT(*) FROM issue WHERE updated_at >= ?",
+        "SELECT id, title, printer, status, opened_on FROM issue WHERE updated_at >= ? "
+        "ORDER BY updated_at DESC, id DESC LIMIT 50"),
+    "designs_closed": (
+        "SELECT COUNT(*) FROM design WHERE status='closed' AND closed_at >= ?",
+        "SELECT design_id, title, kind, one_shot, accepted_missing, closed_at FROM design "
+        "WHERE status='closed' AND closed_at >= ? ORDER BY closed_at DESC, id DESC LIMIT 50"),
+}
+
+
+def cmd_feedback(conn, a) -> dict:
+    since = a.since or ""
+    if not SINCE_RE.fullmatch(since):
+        raise FabError("--since must be a date as YYYY-MM-DD")
+    try:
+        since = date.fromisoformat(since).isoformat()
+    except ValueError:
+        raise FabError("--since must be a real date as YYYY-MM-DD") from None
+    out: dict = {"schema": "cta.fabrication.feedback", "version": 1, "since": since, "counts": {}}
+    for name, (count_sql, rows_sql) in FEEDBACK_SQL.items():
+        params = (since,) if "?" in count_sql else ()
+        out["counts"][name] = conn.execute(count_sql, params).fetchone()[0]
+        rows = conn.execute(rows_sql, params).fetchall()
+        out[name] = [dict(r) for r in rows]
+    for row in out["designs_closed"]:
+        row["accepted_missing"] = _json_list(row["accepted_missing"])
+    return {key: out[key] for key in ("schema", "version", "since", "counts", "lessons", "presets",
+                                      "issues_open", "issues_changed", "designs_closed")}
+
+
 # ------------------------------------------------------------------ close-out
 
-GALLERY_ORDER = {"reference": 0, "idea_photo": 0, "concept": 1, "prototype_photo": 2, "final_photo": 3}
-
-
 def _gallery_set(conn, design: dict) -> list[dict]:
-    rows = conn.execute(
-        "SELECT id, path, kind, view, approved, version, gallery_at FROM asset WHERE design_id=? "
-        "AND kind IN ('reference','idea_photo','concept','prototype_photo','final_photo') ORDER BY id",
-        (design["design_id"],)).fetchall()
-    latest: dict[str, sqlite3.Row] = {}
-    for r in rows:  # the latest approved concept per view: highest version, then newest
-        if r["kind"] == "concept" and r["approved"]:
-            best = latest.get(r["view"])
-            if best is None or (r["version"], r["id"]) > (best["version"], best["id"]):
-                latest[r["view"]] = r
-    keep = [r for r in rows if r["kind"] != "concept" or latest.get(r["view"]) is r]
-    keep.sort(key=lambda r: (GALLERY_ORDER[r["kind"]], r["id"]))
+    """The gallery takes final photos only; work-in-progress photos, ideas, references and concepts
+    stay in the database."""
+    keep = conn.execute(
+        "SELECT id, path, kind, view, gallery_at FROM asset WHERE design_id=? AND kind='final_photo' "
+        "ORDER BY id", (design["design_id"],)).fetchall()
     out = []
     for r in keep:
         keywords = [design["design_id"], r["kind"]] + ([] if r["view"] == "none" else [r["view"]])
@@ -2401,6 +2447,8 @@ def build_parser() -> argparse.ArgumentParser:
     d = design.add_parser("update")
     d.add_argument("design_id")
     _opts(d, *DESIGN_FIELDS, flags=("stdin_json",))
+    d.add_argument("--clear", action="append", choices=DESIGN_CLEARABLE,
+                   help="set an optional field back to empty; repeat for more")
     d.set_defaults(fn=cmd_design_update)
     d = design.add_parser("drop")
     d.add_argument("design_id")
@@ -2543,6 +2591,9 @@ def build_parser() -> argparse.ArgumentParser:
     d = light.add_parser("show")
     d.add_argument("ref")
     d.set_defaults(fn=cmd_light_show)
+    d = top.add_parser("feedback")
+    _opts(d, "since")
+    d.set_defaults(fn=cmd_feedback)
     add_cmd(top, "recall", cmd_recall, opts=scope + ("text",), flags=("include_superseded",))
 
     closeout = top.add_parser("closeout").add_subparsers(dest="sub", required=True)
@@ -2588,16 +2639,31 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _backup_note() -> None:
+    """Back up fab.db after a committed write. Prints one stderr line; never changes the exit code."""
+    try:
+        if fab_db.backup_dir() is None:
+            note = "skipped: no backup folder configured"
+        else:
+            note = str(fab_db.backup())
+    except Exception as exc:  # the write is committed: any backup fault is only a note
+        note = f"failed: {exc}"
+    print(json.dumps({"backup": note}), file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     conn = None
+    changed = False
     try:
         try:
             args = build_parser().parse_args(argv)
         except SystemExit as exc:  # --help or a bad argument
             return int(exc.code or 0)
         conn = fab_db.connect()
+        baseline = conn.total_changes  # the migration run at connect counts too
         result = args.fn(conn, args)
         conn.commit()
+        changed = conn.total_changes > baseline
     except FabError as exc:
         if conn is not None:
             conn.rollback()
@@ -2621,6 +2687,8 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if conn is not None:
             conn.close()
+    if changed:
+        _backup_note()
     if isinstance(result, str):
         sys.stdout.write(result)
     else:

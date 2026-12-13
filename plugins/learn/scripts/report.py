@@ -33,7 +33,7 @@ import rot
 import sanitize
 from model import (Candidate, Followup, Recommendation, Report, RotItem, SkillUsage, Week)
 
-SECTIONS = ("Status", "Top skills", "Recommendations", "Follow-ups", "Builds", "Rot audit",
+SECTIONS = ("Status", "Top skills", "Recommendations", "Follow-ups", "Builds", "Fabrication", "Rot audit",
             "Telemetry health", "Run errors")
 KINDS = ("broken", "stale", "permission")
 KIND_TITLES = {"broken": "Broken skills and connectors", "stale": "Stale rules",
@@ -120,6 +120,78 @@ def _panel_link(r: Report, cand: Candidate) -> Link | str:
     return Link(cand.panel, url) if url else cand.panel
 
 
+NOT_COLLECTED = "fabrication not installed or not collected"
+FAB_SCHEMA = "cta.fabrication.feedback"
+FAB_GROUPS = (
+    ("lessons", "Lessons", ("id", "topic", "statement")),
+    ("presets", "Presets", ("id", "name", "field", "value")),
+    ("issues_open", "Open issues", ("id", "title", "status")),
+    ("issues_changed", "Issues changed", ("id", "title", "status")),
+    ("designs_closed", "Designs closed", ("design_id", "title")),
+)
+FAB_ROWS = 5
+
+
+def _fab_refused(reason: str) -> dict:
+    return {"collected": False, "reason": reason}
+
+
+def load_fabrication(path: Path | None) -> dict:
+    """The fabrication feedback object, or `{"collected": False, ...}`; never raises."""
+    if path is None:
+        return _fab_refused(NOT_COLLECTED)
+    try:
+        data = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return _fab_refused("feedback file is unreadable")
+    if not isinstance(data, dict) or data.get("schema") != FAB_SCHEMA:
+        return _fab_refused("feedback file is not cta.fabrication.feedback")
+    counts = data.get("counts")
+    if not isinstance(counts, dict) or not all(
+            isinstance(v, int) and not isinstance(v, bool) for v in counts.values()):
+        return _fab_refused("feedback counts are not numbers")
+    out: dict = {"collected": True, "since": data.get("since"), "counts": counts}
+    for key, _title, needed in FAB_GROUPS:
+        rows = data.get(key, [])
+        if not isinstance(rows, list) or not all(isinstance(x, dict) for x in rows):
+            return _fab_refused(f"feedback {key} is not a list of rows")
+        out[key] = [x for x in rows if isinstance(x, dict) and all(k in x for k in needed)]
+    return out
+
+
+def _fab_row(key: str, x: dict) -> str:
+    g = x.get
+    if key == "lessons":
+        return f"#{g('id')} {g('topic')}: {g('statement')} ({g('confidence', 'unknown')})"
+    if key == "presets":
+        line = (f"#{g('id')} {g('name')}: {g('tab', '')} > {g('field')} = {g('value')} "
+                f"{g('unit', '')}")
+        return " ".join(line.split())
+    if key in ("issues_open", "issues_changed"):
+        return f"#{g('id')} {g('title')} ({g('status')})"
+    one = {1: "yes", 0: "no"}.get(g("one_shot"), "unknown")
+    gaps = g("accepted_missing")
+    gaps = ", ".join(_clean(v) for v in gaps) if isinstance(gaps, list) and gaps else "none"
+    return f"{g('design_id')} {g('title')} ({g('kind', 'unknown')}; one-shot {one}; gaps: {gaps})"
+
+
+def _fabrication_blocks(fab: dict) -> list[tuple]:
+    if not fab or not fab.get("collected"):
+        reason = (fab or {}).get("reason") or NOT_COLLECTED
+        return [("p", f"Not collected: {reason}")]
+    c = fab.get("counts", {})
+    blocks: list[tuple] = [("p", f"{c.get('lessons', 0)} new or changed lessons, "
+                                 f"{c.get('presets', 0)} presets, {c.get('issues_open', 0)} open "
+                                 f"issues, {c.get('designs_closed', 0)} designs closed")]
+    for key, title, _needed in FAB_GROUPS:
+        rows = fab.get(key) or []
+        if not rows:
+            continue
+        blocks.append(("h3", title))
+        blocks += [("li", [_fab_row(key, x)]) for x in rows[:FAB_ROWS]]
+    return blocks
+
+
 def _sections(r: Report) -> list[tuple[str, list[tuple]]]:
     """Blocks per section: ("p", text), ("li", cells), ("table", header, rows), ("h3", text)."""
     down = _unreachable(r)
@@ -176,6 +248,8 @@ def _sections(r: Report) -> list[tuple[str, list[tuple]]]:
     else:
         builds.append(("p", "None."))
     out.append(("Builds", builds))
+
+    out.append(("Fabrication", _fabrication_blocks(r.fabrication)))
 
     rotb: list[tuple] = []
     for kind in KINDS:
@@ -277,6 +351,7 @@ def from_json(text: str) -> Report:
         for x in d["recommendations"]]
     d["followups"] = [Followup(**f) for f in d["followups"]]
     d["rot"] = {k: [RotItem(**i) for i in v] for k, v in d["rot"].items()}
+    d.setdefault("fabrication", {})
     return Report(**d)
 
 
@@ -357,6 +432,7 @@ def main(argv: list[str] | None = None) -> int:
     d = sub.add_parser("draft")
     d.add_argument("--end", required=True, help="YYYY-MM-DD, exclusive end of the 7-day window")
     d.add_argument("--config")
+    d.add_argument("--fabrication", help="path of the fabrication feedback JSON")
     p = sub.add_parser("render")
     p.add_argument("--date", required=True, help="YYYY-MM-DD of the drafted report")
     p.add_argument("--config")
@@ -379,6 +455,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "draft":
         learn_config.migrate_names(cfg)
         r, over = _build(cfg, when)
+        r.fabrication = load_fabrication(Path(args.fabrication) if args.fabrication else None)
+        if args.fabrication and not r.fabrication["collected"]:
+            r.errors.append(f"fabrication feedback refused: {r.fabrication['reason']}")
         reports.mkdir(parents=True, exist_ok=True)
         out = reports / f"{r.date}.json"
         out.write_text(to_json(r))

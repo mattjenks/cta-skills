@@ -1,9 +1,11 @@
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
 from datetime import date, datetime
+from pathlib import Path
 
 import pytest
 
@@ -134,6 +136,8 @@ def isolated_inventory(monkeypatch, tmp_path):
     """Never reach the real inventory: point it at an empty tmp folder."""
     monkeypatch.setenv("CTA_INVENTORY_DIR", str(tmp_path / "no-local-inventory"))
     monkeypatch.setenv("CTA_FABRICATION_DIR", str(tmp_path / "no-local-fabrication"))
+    monkeypatch.setenv("CTA_LOGISTICS_DIR", str(tmp_path / "no-local-logistics"))
+    monkeypatch.setattr(backup_mod, "RETRY_SECONDS", 0)
     monkeypatch.setenv("CTA_CONFIG", str(tmp_path / "no-config.toml"))
 
 
@@ -739,5 +743,120 @@ def test_local_fabrication_db_follows_rules(monkeypatch, tmp_path):
     cfg.write_text(f'[fabrication]\ndir = "{tmp_path}/cfg"\n')
     assert backup_mod.local_fabrication_db() == tmp_path / "cfg" / "fab.db"
     cfg.write_text('[fabrication]\ndir = "rel/../x"\n')
-    assert backup_mod.local_fabrication_db() == (
-        backup_mod.Path.home() / ".local/share/cta/fabrication/fab.db")
+    with pytest.raises(backup_mod.BackupError):
+        backup_mod.local_fabrication_db()
+
+
+# ---- logistics and Grafana databases, and the every-database guard ----
+
+
+def test_logistics_db_backed_up_and_pruned(dirs, monkeypatch, tmp_path, capsys):
+    local = tmp_path / "logi-local"
+    local.mkdir()
+    make_inv_db(local / "logistics.db", rows=3)
+    monkeypatch.setenv("CTA_LOGISTICS_DIR", str(local))
+    out = tmp_path / "CTA" / "logistics"
+    out.mkdir(parents=True)
+    for i in range(30):
+        (out / f"logistics-2026-01-{i + 1:02d}.db").write_bytes(b"x")
+    monkeypatch.setattr(backup_mod, "configured_dest", lambda: tmp_path / "CTA" / "telemetry")
+    monkeypatch.setattr(backup_mod, "ARCHIVE", dirs[0])
+    assert backup_mod.main(["--day", "2026-03-10"], run=FakeRun()) == 0
+    assert "backed up the logistics database" in capsys.readouterr().out
+    names = sorted(p.name for p in out.iterdir())
+    assert "logistics-2026-01-01.db" not in names and "logistics-2026-03-10.db" in names
+    assert len(names) == 30
+    conn = sqlite3.connect(out / "logistics-2026-03-10.db")
+    assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 3
+    conn.close()
+
+
+def test_local_logistics_db_follows_rules(monkeypatch, tmp_path):
+    monkeypatch.setenv("CTA_LOGISTICS_DIR", str(tmp_path / "env"))
+    assert backup_mod.local_logistics_db() == tmp_path / "env" / "logistics.db"
+    monkeypatch.delenv("CTA_LOGISTICS_DIR")
+    cfg = tmp_path / "c.toml"
+    monkeypatch.setenv("CTA_CONFIG", str(cfg))
+    cfg.write_text(f'[logistics]\ndir = "{tmp_path}/cfg"\n')
+    assert backup_mod.local_logistics_db() == tmp_path / "cfg" / "logistics.db"
+    cfg.write_text('[logistics]\ndir = "rel/../x"\n')
+    with pytest.raises(backup_mod.BackupError):
+        backup_mod.local_logistics_db()
+
+
+def test_grafana_db_backed_up(dirs, monkeypatch, tmp_path, capsys):
+    archive = tmp_path / "data" / "archive"
+    archive.mkdir(parents=True)
+    (tmp_path / "data" / "grafana").mkdir()
+    make_inv_db(tmp_path / "data" / "grafana" / "grafana.db", rows=1)
+    monkeypatch.setattr(backup_mod, "configured_dest", lambda: tmp_path / "CTA" / "telemetry")
+    monkeypatch.setattr(backup_mod, "ARCHIVE", archive)
+    assert backup_mod.main(["--day", "2026-03-10"], run=FakeRun()) == 0
+    assert "backed up the grafana database" in capsys.readouterr().out
+    assert (tmp_path / "CTA" / "grafana" / "grafana-2026-03-10.db").is_file()
+
+
+def test_a_failed_database_never_stops_the_others(dirs, monkeypatch, tmp_path):
+    local = tmp_path / "logi-local"
+    local.mkdir()
+    make_inv_db(local / "logistics.db", rows=1)
+    monkeypatch.setenv("CTA_LOGISTICS_DIR", str(local))
+    bad = tmp_path / "fab-local"
+    bad.mkdir()
+    (bad / "fab.db").write_bytes(b"not a database" * 100)
+    monkeypatch.setenv("CTA_FABRICATION_DIR", str(bad))
+    monkeypatch.setattr(backup_mod, "configured_dest", lambda: tmp_path / "CTA" / "telemetry")
+    monkeypatch.setattr(backup_mod, "ARCHIVE", dirs[0])
+    assert backup_mod.main(["--day", "2026-03-10"], run=FakeRun()) == 1
+    assert (tmp_path / "CTA" / "logistics" / "logistics-2026-03-10.db").is_file()
+
+
+def test_every_plugin_database_is_backed_up():
+    """A plugin that opens a SQLite database must be listed in DATABASES, or this fails."""
+    root = Path(backup_mod.__file__).resolve().parent.parent
+    pattern = re.compile(r"""["']([\w-]+)\.(?:db|sqlite3?)["']""")
+    found = set()
+    for scripts in (root / "plugins").glob("*/scripts"):
+        for script in scripts.rglob("*.py"):
+            found |= {f"{m}" for m in pattern.findall(script.read_text())}
+    assert {"fab", "inventory", "logistics"} <= found, "the scan no longer finds the known databases"
+    listed = {Path(str(locate())).stem for _, _, _, locate in backup_mod.DATABASES}
+    assert found <= listed, f"not backed up: {sorted(found - listed)}"
+
+
+def test_backup_copies_are_private(tmp_path):
+    make_inv_db(tmp_path / "src.db", rows=1)
+    assert backup_mod.backup_sqlite(tmp_path / "src.db", tmp_path / "out", "x", DAY, 30)
+    mode = (tmp_path / "out" / f"x-{DAY.isoformat()}.db").stat().st_mode & 0o777
+    assert mode == 0o600
+
+
+def test_a_failed_copy_is_retried_once(monkeypatch, tmp_path):
+    make_inv_db(tmp_path / "src.db", rows=1)
+    real = backup_mod.backup_sqlite
+    calls = []
+
+    def flaky(*args, **kw):
+        calls.append(1)
+        if len(calls) == 1:
+            raise backup_mod.BackupError("database is locked")
+        return real(*args, **kw)
+
+    monkeypatch.setattr(backup_mod, "backup_sqlite", flaky)
+    assert backup_mod.backup_with_retry(tmp_path / "src.db", tmp_path / "out", "x", DAY, 30)
+    assert len(calls) == 2
+
+
+def test_misconfigured_plugin_dir_fails_instead_of_default(dirs, monkeypatch, tmp_path):
+    monkeypatch.delenv("CTA_LOGISTICS_DIR")
+    cfg = tmp_path / "c.toml"
+    cfg.write_text('[logistics]\ndir = "relative/path"\n')
+    monkeypatch.setenv("CTA_CONFIG", str(cfg))
+    with pytest.raises(backup_mod.BackupError, match="logistics"):
+        backup_mod.local_logistics_db()
+    cfg.write_text('[logistics]\ndir = "~nosuchuser-cta/x"\n')
+    with pytest.raises(backup_mod.BackupError, match="logistics"):
+        backup_mod.local_logistics_db()
+    monkeypatch.setattr(backup_mod, "configured_dest", lambda: tmp_path / "CTA" / "telemetry")
+    monkeypatch.setattr(backup_mod, "ARCHIVE", dirs[0])
+    assert backup_mod.main(["--day", "2026-03-10"], run=FakeRun()) == 1

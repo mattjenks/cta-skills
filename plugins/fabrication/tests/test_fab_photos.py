@@ -165,6 +165,9 @@ def test_gallery_export_skips_already_exported(capsys, fake):
         (ws / f"f{n}.jpg").write_bytes(b"x%d" % n)
         ok(capsys, "asset", "add", "--design", DID, "--kind", "final_photo", "--path", f"f{n}.jpg",
            "--view", view)
+    for name, kind in (("wip.jpg", "prototype_photo"), ("idea.jpg", "idea_photo")):  # never exported
+        (ws / name).write_bytes(b"w")
+        ok(capsys, "asset", "add", "--design", DID, "--kind", kind, "--path", name)
     photos = fake()
     first = ok(capsys, "gallery", "export", DID)
     assert first["imported"] == 3
@@ -175,18 +178,18 @@ def test_gallery_export_skips_already_exported(capsys, fake):
     assert [c["keywords"] for c in photos.imported] == [[[DID, "final_photo", v]] for v in
                                                          ("front", "back", "right")]
     assert photos.imported[0]["descriptions"][0] == "Dragon: final_photo front"
-    assert all(a["gallery_at"] for a in assets())
+    assert all(bool(a["gallery_at"]) == (a["kind"] == "final_photo") for a in assets())
 
 
 def test_gallery_export_skips_ids_already_in_album(capsys, fake):
     ok(capsys, "design", "add", "--id", DID, "--title", "Dragon", "--kind", "toy")
     (fab_db.workspace() / "a.jpg").write_bytes(b"a")
-    ok(capsys, "asset", "add", "--design", DID, "--kind", "idea_photo", "--path", "a.jpg",
-       "--photos-id", pid(7))
+    ok(capsys, "asset", "add", "--design", DID, "--kind", "final_photo", "--view", "front",
+       "--path", "a.jpg", "--photos-id", pid(7))
     photos = fake()
     photos.in_gallery = {pid(7)}
     out = ok(capsys, "gallery", "export", DID)
-    assert out["imported"] == 0 and photos.imported == []
+    assert out["imported"] == 0 and out["already_in_album"] == 1 and photos.imported == []
 
 
 def test_export_names_are_generated(capsys, fake):

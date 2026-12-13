@@ -12,8 +12,7 @@ outside git. Skills are invoked as `/fabrication:<skill>`.
 | `capture` | Records a lesson, issue, experiment or preset, keeping observed and inferred apart. |
 | `recall` | Read-only lookup of lessons, presets and issues. |
 | `ideas` | Scans the ideas album, shows the numbered groups, imports each confirmed group as a design. |
-| `closeout` | Links jobs, collects final photos, records the one-shot and hand-tools answers, exports the gallery set and closes the design. |
-| `migrate` | One-time import of knowledge-base facts and projects, in batches that wait for a yes. |
+| `closeout` | Links jobs, collects final photos, records the one-shot and hand-tools answers, exports the final photos to the gallery and closes the design. |
 | `concept` | Critiques an idea, plans the camera views and checks a generated view. |
 | `prep` | Checks a design against a print-kind checklist before slicing and offers a single-color test copy. |
 | `remix` | Takes in a remixed model, reads back its color map and proposes structural changes only when asked. |
@@ -29,6 +28,13 @@ outside git. Skills are invoked as `/fabrication:<skill>`.
 
 The process skills (`concept` through `fit`, including `refine`, `validate` and `generate`) read records, write only the files they name under the
 workspace (a report, or for `refine` its Blender, export, preview and analyze files, or for `generate` its downloaded images and meshes), and hand every record to `capture`.
+
+## Where records live
+
+Designs, prints, jobs, photos, lessons, issues, experiments and presets live only in the database. No
+fabrication skill writes the knowledge base or opens a pull request. A design's `kb_ref` names only
+knowledge-base work on a skill gap that used the design as an example. A design's free `notes` hold
+facts with no field of their own. `design update --clear <field>` sets an optional field back to empty.
 
 ## Commands
 
@@ -164,8 +170,22 @@ later.
   1. `CTA_FABRICATION_WORKSPACE`;
   2. `[fabrication] workspace`;
   3. `~/ai-3d-printing`.
-- **Backup.** `fab.db` is copied to `<telemetry backup_dir>/../fabrication/fab-<day>.db`. The newest 30
-  copies are kept. A missing database is skipped.
+- **Backup.** Every command that writes to `fab.db` copies it afterwards. See Backup below.
+
+## Backup
+
+Every command that changes `fab.db` copies it to `fab-<day>.db` after the change commits. The newest 30
+dated copies stay. Other files in the folder are never touched.
+
+The folder comes from the first of these that is set:
+
+1. env `CTA_FABRICATION_BACKUP_DIR`;
+2. `[fabrication] backup_dir` in the config (absolute, `~` expanded, no `..`);
+3. `fabrication` next to `[telemetry] backup_dir`.
+
+With none set, the backup is skipped. Each write prints one JSON line to stderr:
+`{"backup": "<path>"}`, `{"backup": "skipped: no backup folder configured"}` or
+`{"backup": "failed: <reason>"}`. A backup failure never changes the exit code or stdout.
 
 ## Config
 

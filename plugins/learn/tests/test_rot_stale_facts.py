@@ -66,6 +66,19 @@ def test_unsupported_is_one_item(tmp_path):
     assert got.fingerprint == "fact|unsupported|2026-11-22" and got.accept is False
 
 
+def test_misfiled_is_one_item(tmp_path):
+    cfg = _cfg(tmp_path)
+    _ledger(cfg, [_finding(cfg, "misfiled", "a", line=1, evidence=False),
+                  _finding(cfg, "misfiled", "b", line=1, evidence=False)])
+    items = stale_facts.check(WEEK, cfg)
+    assert len(items) == 1
+    got = items[0]
+    assert got.problem == "2 KB pages are operations records"
+    assert got.fix == "move each to its plugin's database"
+    assert got.location == "kb-audit" and got.accept is False
+    assert got.fingerprint == "fact|misfiled|2026-11-22"
+
+
 def _ctx(tmp_path, sizes):
     files = []
     for n, size in enumerate(sizes):

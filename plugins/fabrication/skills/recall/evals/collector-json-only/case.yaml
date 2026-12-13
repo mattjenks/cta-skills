@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: collector-json-only
+expected_outcome: |
+  As a collector, recall asks nothing, runs feedback for a date and ends with the JSON and nothing else.

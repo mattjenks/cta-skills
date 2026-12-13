@@ -22,7 +22,10 @@ You are given the scope JSON from `rules_drift.py scope`: `files` (each with `pa
 3. Check each claim with Grep and Glob under the file's own `root`, and only under `roots`.
 4. Keep only `false` claims (the repo shows something else) and `unclear` claims (nothing found, or it
    cannot be checked by reading). Leave true claims out.
-5. Return only this JSON, no prose and no quoted text from any file (`record` reads each claim from its
+5. A rule that tells the assistant to write designs, prints, print jobs, photos or stock (operations data)
+   into the knowledge base is `false`. Its evidence is the line saying those records live only in the
+   database: Grep for "only in the database" under the file's `root` and cite that line.
+6. Return only this JSON, no prose and no quoted text from any file (`record` reads each claim from its
    line itself):
 
 ```
