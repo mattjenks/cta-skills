@@ -548,3 +548,16 @@ def test_undo_after_link_remove_restores_row(capsys):
     assert count("design_link") == 0
     ok(capsys, "undo")
     assert count("design_link") == 1
+
+
+def test_link_empty_label_is_null(capsys):
+    add_design(capsys)
+    out = ok(capsys, "design", "link", "add", DID, "--url", URL, "--label", "")
+    assert out["link"]["label"] is None
+
+
+def test_link_empty_label_from_stdin_is_null(capsys, monkeypatch):
+    add_design(capsys)
+    out = ok(capsys, "design", "link", "add", DID, "--stdin-json", monkeypatch=monkeypatch,
+             stdin=json.dumps({"url": URL, "label": ""}))
+    assert out["link"]["label"] is None

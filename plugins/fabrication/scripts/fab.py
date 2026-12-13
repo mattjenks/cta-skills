@@ -1158,7 +1158,7 @@ def cmd_design_link_add(conn, a) -> dict:
     if conn.execute("SELECT 1 FROM design_link WHERE design_id=? AND url=?", (a.design, a.url)).fetchone():
         raise FabError("that url is already linked to this design")
     values = {"design_id": a.design, "url": a.url, "role": role}
-    if a.label is not None:
+    if a.label:
         values["label"] = a.label
     row_id = fab_db.write(conn, "design_link", "insert", values)
     return {"link": dict(conn.execute("SELECT * FROM design_link WHERE id=?", (row_id,)).fetchone())}
