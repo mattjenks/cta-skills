@@ -200,8 +200,24 @@ def test_migration_008_turns_before_into_day(tmp_path):
         rows.append(conn.execute(
             "INSERT INTO print_job(uid, label, finished_at, date_precision) VALUES (?, ?, '2026-11-24', ?)",
             (uid, label, precision)).lastrowid)
+    def rec(table):
+        uid = uuid.uuid4().hex
+        conn.execute("INSERT INTO record(uid, table_name) VALUES (?, ?)", (uid, table))
+        return uid
+    prod = conn.execute("INSERT INTO product(uid, kind, name, unit) VALUES (?, 'filament', 'P', 'g')",
+                        (rec("product"),)).lastrowid
+    fil = conn.execute("INSERT INTO filament(uid, product_id, material, net_weight_g) VALUES (?, ?, 'PLA', 1000)",
+                       (rec("filament"), prod)).lastrowid
+    use = conn.execute("INSERT INTO usage(uid, job_id, filament_id, grams) VALUES (?, ?, ?, 12)",
+                       (rec("usage"), rows[0], fil)).lastrowid
     conn.commit()
+    columns = [tuple(r)[1:] for r in conn.execute("PRAGMA table_info(print_job)")]
     assert inv_db.migrate(conn) == 8
+    assert [tuple(r)[1:] for r in conn.execute("PRAGMA table_info(print_job)")] == columns
+    unique = {r["name"] for r in conn.execute("PRAGMA index_list(print_job)") if r["unique"]}
+    assert len(unique) == 2
+    assert conn.execute("SELECT j.label FROM usage u JOIN print_job j ON j.id = u.job_id WHERE u.id = ?",
+                        (use,)).fetchone()["label"] == "a"
     got = {r["label"]: (r["id"], r["finished_at"], r["date_precision"])
            for r in conn.execute("SELECT id, label, finished_at, date_precision FROM print_job")}
     assert got == {"a": (rows[0], "2026-11-24", "day"), "b": (rows[1], "2026-11-24", "day"),
