@@ -237,7 +237,7 @@ def test_export_csv_guards_formulas(capsys):
 
 def test_init_creates_database(capsys):
     out = ok(capsys, "init")
-    assert out["user_version"] == 6
+    assert out["user_version"] == 7
     assert fab_db.db_path().exists()
 
 
@@ -348,7 +348,7 @@ def test_designer_round_trips(capsys, monkeypatch):
     assert ok(capsys, "design", "show", "2026-12-12-x")["design"]["designer"] == "Other Maker"
     conn = fab_db.connect()
     try:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
     finally:
         conn.close()
 

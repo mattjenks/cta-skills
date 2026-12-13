@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -44,11 +45,43 @@ def test_workspace_and_albums(tmp_path, monkeypatch):
     assert fab_db.albums() == {"ideas": "I", "gallery": "G"}
 
 
-def test_migrate_sets_user_version_6():
+def test_migrate_sets_user_version_7():
     conn = fab_db.connect()
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
-    assert fab_db.migrate(conn) == 6
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
+    assert fab_db.migrate(conn) == 7
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+
+
+def _link(conn, **kw):
+    row = {"design_id": "2026-01-01-demo", "url": "https://example.com/a"}
+    row.update(kw)
+    return fab_db.write(conn, "design_link", "insert", row)
+
+
+def test_design_link_defaults_role_part():
+    conn = fab_db.connect()
+    _design(conn)
+    rid = _link(conn)
+    row = conn.execute("SELECT * FROM design_link WHERE id = ?", (rid,)).fetchone()
+    assert row["role"] == "part" and row["created_at"] and row["updated_at"]
+
+
+@pytest.mark.parametrize("bad", [{"role": "bogus"}, {"url": "ftp://x"}])
+def test_design_link_rejects_bad_role_or_url(bad):
+    conn = fab_db.connect()
+    _design(conn)
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO design_link (design_id, url, role) VALUES (?, ?, ?)",
+                     ("2026-01-01-demo", bad.get("url", "https://example.com/a"), bad.get("role", "part")))
+
+
+def test_design_link_duplicate_refused():
+    conn = fab_db.connect()
+    _design(conn)
+    _link(conn)
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO design_link (design_id, url) VALUES (?, ?)",
+                     ("2026-01-01-demo", "https://example.com/a"))
 
 
 def test_write_logs_and_undo_reverts():
