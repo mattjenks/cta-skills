@@ -289,3 +289,28 @@ def test_start_and_closeout_record_designer_license_source_url(skill):
     body = (SKILLS / skill / "SKILL.md").read_text()
     for field in ("designer", "license", "source_url"):
         assert f"`{field}`" in body, f"{skill}: {field}"
+
+
+@pytest.mark.parametrize("skill", ["start", "closeout"])
+def test_source_skills_name_design_link(skill):
+    body = (SKILLS / skill / "SKILL.md").read_text()
+    commands = (SKILLS / skill / "references" / "commands.md").read_text()
+    assert "design link add" in body, skill
+    assert "design link add" in commands, skill
+    assert "--stdin-json" in commands.split("design link add", 1)[1].splitlines()[0], skill
+
+
+def test_closeout_shows_unconfirmed_urls_first():
+    body = _norm((SKILLS / "closeout" / "SKILL.md").read_text())
+    assert "typed or confirmed" in body
+    assert "shows it to the owner first" in body
+
+
+@pytest.mark.parametrize("skill", ["concept", "remix"])
+def test_read_only_skills_hand_the_link_to_start(skill):
+    body = (SKILLS / skill / "SKILL.md").read_text()
+    assert "fabrication:start" in body and "link" in body, skill
+    assert "design link add" not in body, skill
+    assert "uv run" not in body, skill
+    if skill == "remix":
+        assert "remix_of" in body
