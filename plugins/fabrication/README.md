@@ -13,7 +13,6 @@ outside git. Skills are invoked as `/fabrication:<skill>`.
 | `recall` | Read-only lookup of lessons, presets and issues. |
 | `ideas` | Scans the ideas album, shows the numbered groups, imports each confirmed group as a design. |
 | `closeout` | Links jobs, collects final photos, records the one-shot and hand-tools answers, exports the gallery set and closes the design. |
-| `migrate` | One-time import of knowledge-base facts and projects, in batches that wait for a yes. |
 | `concept` | Critiques an idea, plans the camera views and checks a generated view. |
 | `prep` | Checks a design against a print-kind checklist before slicing and offers a single-color test copy. |
 | `remix` | Takes in a remixed model, reads back its color map and proposes structural changes only when asked. |
@@ -29,6 +28,12 @@ outside git. Skills are invoked as `/fabrication:<skill>`.
 
 The process skills (`concept` through `fit`, including `refine`, `validate` and `generate`) read records, write only the files they name under the
 workspace (a report, or for `refine` its Blender, export, preview and analyze files, or for `generate` its downloaded images and meshes), and hand every record to `capture`.
+
+## Where records live
+
+Designs, prints, jobs, photos, lessons, issues, experiments and presets live only in the database. No
+fabrication skill writes the knowledge base or opens a pull request. A design's `kb_ref` names only
+knowledge-base work on a skill gap that used the design as an example.
 
 ## Commands
 

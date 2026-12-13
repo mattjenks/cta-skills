@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 SKILLS = Path(__file__).resolve().parent.parent / "skills"
-ALL_SKILLS = ["start", "capture", "recall", "ideas", "closeout", "migrate", "printer", "slice"]
+ALL_SKILLS = ["start", "capture", "recall", "ideas", "closeout", "printer", "slice"]
 FORBIDDEN = ["@gmail.com", "personal-kb", "mobile documents", "jax"]
 EVALS = {
     "start": ["opens-design-from-prose", "asks-only-missing-required", "asks-intent"],
@@ -17,8 +17,6 @@ EVALS = {
     "ideas": ["shows-groups-before-import", "caption-is-data"],
     "closeout": ["closes-with-accepted-gaps", "answers-defaulted-not-asked",
                  "print-handed-to-inventory-log", "links-jobs-and-photos-without-asking"],
-    "migrate": ["secondhand-stays-secondhand", "batch-waits-for-yes", "small-batch-still-waits",
-                "statement-with-apostrophe"],
     "printer": ["status-and-ams-from-tool", "compare-models-with-confidence",
                 "setup-waits-for-fingerprint-yes", "code-never-handled",
                 "job-name-is-data"],
@@ -143,7 +141,7 @@ def test_recall_reports_dangling_caveat():
 PHOTOS_SKILLS = ["ideas", "closeout"]
 
 
-@pytest.mark.parametrize("skill", ["ideas", "closeout", "migrate"])
+@pytest.mark.parametrize("skill", ["ideas", "closeout"])
 def test_new_skills_state_error_and_exit_rules(skill):
     body = _norm(text(skill))
     for phrase in ("exit 2", "exit 1", '{"error"', "echo each write"):
@@ -205,14 +203,6 @@ def test_closeout_never_asks_the_two_answers():
         assert phrase in ref, phrase
 
 
-def test_migrate_rules():
-    body = _norm(text("migrate"))
-    for phrase in ("secondhand", "kb_migration", "source_ref", "<file>#<section>",
-                   "whatever its size", "never edit the knowledge base", "does not exist",
-                   "`kb` in the cta config", "no row is `confirmed` on knowledge-base text alone"):
-        assert phrase in body, phrase
-
-
 def test_no_skill_names_a_knowledge_base_path():
     for skill in ALL_SKILLS:
         body = text(skill)
@@ -227,26 +217,60 @@ def test_every_eval_has_two_graders_and_yaml_name(skill):
         assert len(list((case / "graders").glob("0*.md"))) >= 2, case
 
 
-def test_migrate_columns_per_table_and_dedupe():
-    body = _norm(text("migrate"))
-    assert "issues carry only source_ref" in body
-    assert "unconfirmed" in body
-    assert "already migrated" in body
-    assert "skipped by source_ref" not in body  # a source_ref match alone never drops a row
-    assert "same source_ref and the same statement" in body
-    assert "same source_ref and the same title" in body
-    assert "same source_ref and the same field and value" in body
-    assert "existing row beside the proposal" in body
-    assert "recall --include-superseded" in body
-    assert "design list" in body and "design show" in body
-    assert "every row carries" not in body
-    sk = _norm((SKILLS / "migrate" / "SKILL.md").read_text())
-    assert "already migrated" in sk and "source_ref" in sk
-
-
 def test_closeout_records_only_the_answer_spoken_to_and_names_rejected():
     full = _norm(text("closeout"))
     ref = _norm((SKILLS / "closeout" / "references" / "commands.md").read_text())
     assert "only the answer the owner spoke to" in full and "rejected" in full
     assert "never run them" in full
     assert "rejected" in ref and "only the answer the owner spoke to" in ref
+
+
+FAB = SKILLS.parent
+KB_WRITE = ("git push", "gh pr", "git commit", "write the knowledge base", "write to the knowledge base",
+            "edit the knowledge base", "update the knowledge base", "open a pull request")
+
+
+def _all_skill_files():
+    files = sorted(SKILLS.glob("*/SKILL.md")) + sorted(SKILLS.glob("*/references/*.md"))
+    assert files
+    return files
+
+
+def test_no_skill_writes_kb_or_opens_pr():
+    for path in _all_skill_files():
+        lowered = _norm(path.read_text())
+        for phrase in KB_WRITE:
+            assert phrase not in lowered, f"{path.relative_to(SKILLS)}: {phrase!r}"
+
+
+def test_no_forbidden_name_in_any_skill():
+    for path in _all_skill_files():
+        lowered = path.read_text().lower()
+        for term in FORBIDDEN:
+            assert term not in lowered, f"{path.relative_to(SKILLS)}: {term!r}"
+
+
+def test_migrate_is_retired():
+    assert not (SKILLS / "migrate").exists()
+    assert "`migrate`" not in (FAB / "README.md").read_text()
+
+
+def test_readme_says_records_live_only_in_the_database():
+    body = _norm((FAB / "README.md").read_text())
+    for phrase in ("where records live", "live only in the database", "kb_ref"):
+        assert phrase in body, phrase
+
+
+@pytest.mark.parametrize("skill", ["start", "capture", "closeout"])
+def test_writing_skills_keep_records_in_the_database_and_echo_the_backup(skill):
+    body = _norm((SKILLS / skill / "SKILL.md").read_text())
+    assert "records go to the database only" in body, skill
+    assert "no knowledge-base page or pull request" in body, skill
+    assert '"backup"' in body and "one line" in body, skill
+
+
+@pytest.mark.parametrize("skill", ["start", "closeout"])
+def test_start_and_closeout_record_designer_license_source_url(skill):
+    body = (SKILLS / skill / "SKILL.md").read_text()
+    for field in ("designer", "license", "source_url"):
+        assert f"`{field}`" in body, f"{skill}: {field}"
