@@ -373,3 +373,28 @@ def test_design_update_clears_a_field(capsys):
     code, _, err = run(capsys, "design", "update", "2026-12-12-x", "--clear", "license",
                        "--license", "MIT")
     assert code == 2 and "license" in err
+
+
+@pytest.mark.parametrize("field", fab.DESIGN_CLEARABLE)
+def test_design_update_clears_every_clearable_field(capsys, field):
+    ok(capsys, "design", "add", "--id", "2026-12-12-x", "--title", "X", "--kind", "toy",
+       "--brief", "b", "--source-url", "https://example.com/m", "--license", "CC-BY",
+       "--kb-ref", "projects/x.md", "--designer", "D", "--notes", "n", "--purpose", "functional",
+       "--audience", "child", "--age-min", "6", "--priority", "quality")
+    clears = ["--clear", field] + (["--clear", "age_min"] if field == "audience" else [])
+    out = ok(capsys, "design", "update", "2026-12-12-x", *clears)
+    assert out["design"][field] is None
+    assert out["design"]["title"] == "X"
+
+
+def test_design_update_clear_twice_is_fine(capsys):
+    ok(capsys, "design", "add", "--id", "2026-12-12-x", "--title", "X", "--kind", "toy", "--brief", "b")
+    out = ok(capsys, "design", "update", "2026-12-12-x", "--clear", "brief", "--clear", "brief")
+    assert out["design"]["brief"] is None
+
+
+def test_design_update_clearing_audience_keeps_age_rule(capsys):
+    ok(capsys, "design", "add", "--id", "2026-12-12-x", "--title", "X", "--kind", "toy",
+       "--audience", "child", "--age-min", "6")
+    code, _, err = run(capsys, "design", "update", "2026-12-12-x", "--clear", "audience")
+    assert code == 2 and "age_min" in err

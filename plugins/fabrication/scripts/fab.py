@@ -1047,9 +1047,9 @@ def cmd_init(conn, a) -> dict:
 def _check_intent(values: dict, current: dict | None = None) -> None:
     """Validate intent fields in `values`; `current` is the stored row for an update."""
     for name, allowed in INTENT_VALUES.items():
-        if name in values and values[name] not in allowed:
+        if values.get(name) is not None and values[name] not in allowed:
             raise FabError(f"{name} must be one of {', '.join(allowed)}")
-    if "age_min" in values:
+    if values.get("age_min") is not None:
         raw = values["age_min"]
         try:
             age = int(raw)
@@ -1085,7 +1085,7 @@ def cmd_design_update(conn, a) -> dict:
     if a.status == "closed":
         raise FabError("a design is closed only by closeout close: use closeout close")
     values = {f: getattr(a, f) for f in DESIGN_FIELDS if getattr(a, f) is not None}
-    for f in a.clear or []:
+    for f in dict.fromkeys(a.clear or []):
         if f in values:
             raise FabError(f"{f} is both set and cleared")
         values[f] = None
