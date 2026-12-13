@@ -53,9 +53,9 @@ stricter purpose rules.
 
 ### 2. Printer
 
-Vulcan (the P2S) is the default. Daedalus (the H3C) for more than 4 filaments, TPU, or a part too
-large for Vulcan (the size limit is in `references/commands.md`). Leave `--printer` out and
-the answer's `printer_reasons` says why; show them.
+Vulcan (the P2S) is the default. Daedalus (the H3C) takes the jobs Vulcan cannot. The limits live
+in the database job rows, never here. Leave `--printer` out and the answer's `printer_reasons`
+says why; show them.
 The owner can name a printer, and then `--printer` carries it.
 
 ### 3. Baseline

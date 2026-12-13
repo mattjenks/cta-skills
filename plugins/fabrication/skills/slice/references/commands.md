@@ -6,8 +6,9 @@ outside `[A-Za-z0-9._/ -]` go as one JSON object on stdin with `--stdin-json` an
 (`<<'FAB_EOF'`). `fab.py slice <command> --help` lists every option. Labels and tokens are
 lowercase letters, digits, dots and single hyphens, at most 40 characters.
 
-Printer choice: Daedalus is the pick for a part over 256 mm in any axis, for more than 4 filaments
-and for TPU. Vulcan is the default.
+Printer choice: Vulcan is the default. The limits that send a job to Daedalus live in the database
+job rows `printer_max_filaments`, `printer_max_axis_mm` and `printer_alternate_materials`. The
+answer's `printer_reasons` says why a printer was chosen.
 
 ## Intent
 
@@ -43,7 +44,7 @@ Stdin keys for `slice run`, all optional:
 | Key | Holds |
 |---|---|
 | `input` | The path, when it has odd characters. Not together with `--input`. |
-| `overrides` | An object of setting keys and values the owner asked for, such as `{"sparse_infill_density": "20%"}`. Keys the printer's preset lacks, or that carry G-code, are dropped and listed. `curr_bed_type` names the plate: `Textured PEI Plate`, `Cool Plate`, `Engineering Plate`, `High Temp Plate` or `Supertack Plate`. |
+| `overrides` | An object of setting keys and values the owner asked for, such as the key `sparse_infill_density` with a value. Keys the printer's preset lacks, or that carry G-code, are dropped and listed. `curr_bed_type` names the plate: `Textured PEI Plate`, `Cool Plate`, `Engineering Plate`, `High Temp Plate` or `Supertack Plate`. |
 | `ranges` | A list of `{"min_z": 0, "max_z": 12.5, "layer_height": 0.12}`, mm, as approved by the owner. |
 | `count` | The number of filaments for a model-only file. |
 | `tokens` | Up to eight short words added to the file name, such as `["pla", "0.12"]`. |
@@ -118,7 +119,9 @@ FAB_EOF
 Stdin keys, both optional: `ams` (the `printer_ams` record) and `nozzle_mm` (the live nozzle, as a
 number). Leave out `nozzle_mm` when the printer is unreachable; the item reads `unverified`. The
 answer holds `items`, each with `id`, `item`, `expected`, `sliced` and `status` (`pass`, `warn`,
-`fail` or `unverified`). It writes nothing. Show the table and ask for a yes or no on each item.
+`fail` or `unverified`). It writes nothing.
+Each matched preview or send preset is one item with the id `preset-<id>`.
+Show the table and ask for a yes or no on each item.
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" slice confirm --design '2026-12-08-small-dragon' --label 'optimized' --stdin-json <<'FAB_EOF'

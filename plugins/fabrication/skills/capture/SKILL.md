@@ -76,8 +76,8 @@ with a nozzle, printer or filament reaches only that setup. `filament` holds a f
 name or a filament type such as PLA. A value that depends on another key uses `relative-to` (the
 key) and `relation` (`offset` or `factor`). `references/commands.md` has an example.
 
-**Changing a setting that already has a row.** Run `preset list`, add the new row, then
-run `preset supersede` to supersede the old row. Never add a second row at the same scope: two equal rows with
+**Changing a setting that already has a row.** Run `preset list` and add the new row. Then run
+`preset supersede` on the old row. Never add a second row at the same scope. Two such rows with
 different values stop the next slice.
 
 **A `before_slice` preset changes every later slice.** Always show the row, with its conditions,
@@ -85,7 +85,7 @@ and say that. The skill waits for the owner's yes before `preset add`, even when
 exact. A preset for `preview` or `send` is a checklist item and follows the same rule.
 
 Show the one record you will write (kind, fields, confidence) and wait for a yes unless the owner's sentence
-was already exact (a `before_slice` preset is the exception, above). Then write it and echo the row in one line. Link the design when one is named (`design`),
+was already exact (a `before_slice` preset always waits, see above). Then write it and echo the row in one line. Link the design when one is named (`design`),
 and the printer, nozzle, filament and plate when the sentence names them.
 
 ## 6. Register a produced file
