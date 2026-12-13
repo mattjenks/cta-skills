@@ -35,7 +35,8 @@ def count(table):
     conn = fab_db.connect()
     try:
         sql = {"design": "SELECT COUNT(*) FROM design", "asset": "SELECT COUNT(*) FROM asset",
-               "design_job": "SELECT COUNT(*) FROM design_job"}[table]
+               "design_job": "SELECT COUNT(*) FROM design_job",
+               "design_link": "SELECT COUNT(*) FROM design_link"}[table]
         return conn.execute(sql).fetchone()[0]
     finally:
         conn.close()
@@ -237,7 +238,7 @@ def test_export_csv_guards_formulas(capsys):
 
 def test_init_creates_database(capsys):
     out = ok(capsys, "init")
-    assert out["user_version"] == 6
+    assert out["user_version"] == 7
     assert fab_db.db_path().exists()
 
 
@@ -348,7 +349,7 @@ def test_designer_round_trips(capsys, monkeypatch):
     assert ok(capsys, "design", "show", "2026-12-12-x")["design"]["designer"] == "Other Maker"
     conn = fab_db.connect()
     try:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
     finally:
         conn.close()
 
@@ -398,3 +399,165 @@ def test_design_update_clearing_audience_keeps_age_rule(capsys):
        "--audience", "child", "--age-min", "6")
     code, _, err = run(capsys, "design", "update", "2026-12-12-x", "--clear", "audience")
     assert code == 2 and "age_min" in err
+
+
+# ------------------------------------------------------------------ design links
+
+URL = "https://example.com/models/dragon"
+
+
+def link_add(capsys, url=URL, design=DID, *extra):
+    return run(capsys, "design", "link", "add", design, "--url", url, *extra)
+
+
+def test_link_add_then_show(capsys):
+    ok(capsys, "design", "add", "--id", DID, "--title", "Test Dragon", "--kind", "toy",
+       "--source-url", "https://example.com/source")
+    out = ok(capsys, "design", "link", "add", DID, "--url", URL, "--label", "Body")
+    assert out["link"]["url"] == URL
+    shown = ok(capsys, "design", "show", DID)
+    assert len(shown["links"]) == 1
+    assert shown["links"][0]["url"] == URL
+    assert shown["links"][0]["label"] == "Body"
+    assert shown["links"][0]["role"] == "part"
+    assert shown["design"]["source_url"] == "https://example.com/source"
+
+
+def test_show_without_links_is_empty_list(capsys):
+    add_design(capsys)
+    assert ok(capsys, "design", "show", DID)["links"] == []
+
+
+def test_link_equal_to_source_url_refused(capsys):
+    ok(capsys, "design", "add", "--id", DID, "--title", "Test Dragon", "--kind", "toy", "--source-url", URL)
+    code, _, err = link_add(capsys)
+    assert code == 2 and "source_url" in err
+    assert count("design_link") == 0
+
+
+def test_link_twice_refused(capsys):
+    add_design(capsys)
+    ok(capsys, "design", "link", "add", DID, "--url", URL)
+    code, _, err = link_add(capsys)
+    assert code == 2 and "already linked" in err
+    assert count("design_link") == 1
+
+
+@pytest.mark.parametrize("url", [
+    "javascript:alert(1)", "https://example.com/a b", "https://example.com/it's",
+    "https://example.com/$(id)", 'https://example.com/"x', "https://example.com/`x`",
+    "https://example.com/a\\b", "https://example.com/a\tb", "ftp://example.com/x",
+    "https://example.com/" + "a" * 2000])
+def test_link_bad_url_refused(capsys, url):
+    add_design(capsys)
+    code, _, err = link_add(capsys, url)
+    assert code == 2, err
+    assert count("design_link") == 0
+
+
+def test_link_scheme_is_case_insensitive(capsys):
+    add_design(capsys)
+    assert link_add(capsys, "HTTPS://example.com/x")[0] == 0
+
+
+def test_link_stdin_only_url(capsys, monkeypatch):
+    add_design(capsys)
+    out = ok(capsys, "design", "link", "add", DID, "--stdin-json", monkeypatch=monkeypatch,
+             stdin=json.dumps({"url": URL, "label": "Body", "role": "remix_of"}))
+    assert out["link"]["role"] == "remix_of"
+
+
+@pytest.mark.parametrize("payload", [
+    {"url": 5}, {"url": URL, "role": "bogus"}, {"url": URL, "label": "x" * 201},
+    {"url": URL, "label": 7}, {"url": URL, "role": 3}, {"url": URL, "label": "a\nb"}, {"label": "no url"}])
+def test_link_bad_stdin_refused(capsys, monkeypatch, payload):
+    add_design(capsys)
+    code, _, err = run(capsys, "design", "link", "add", DID, "--stdin-json", monkeypatch=monkeypatch,
+                       stdin=json.dumps(payload))
+    assert code == 2, err
+    assert count("design_link") == 0
+
+
+def test_link_bad_role_flag_refused(capsys):
+    add_design(capsys)
+    assert link_add(capsys, URL, DID, "--role", "bogus")[0] == 2
+
+
+def test_link_unknown_design_refused(capsys):
+    assert link_add(capsys, URL, "2026-12-07-no-such")[0] == 2
+
+
+def test_link_list(capsys):
+    add_design(capsys)
+    ok(capsys, "design", "link", "add", DID, "--url", URL)
+    assert [r["url"] for r in ok(capsys, "design", "link", "list", DID)["links"]] == [URL]
+    code, _, _ = run(capsys, "design", "link", "list", "2026-12-07-no-such")
+    assert code == 2
+
+
+def test_link_undo_removes_row(capsys):
+    add_design(capsys)
+    ok(capsys, "design", "link", "add", DID, "--url", URL)
+    ok(capsys, "undo")
+    assert count("design_link") == 0
+
+
+def test_link_remove(capsys):
+    add_design(capsys)
+    link_id = ok(capsys, "design", "link", "add", DID, "--url", URL)["link"]["id"]
+    out = ok(capsys, "design", "link", "remove", str(link_id))
+    assert out["removed"]["url"] == URL
+    assert count("design_link") == 0
+    code, _, _ = run(capsys, "design", "link", "remove", str(link_id))
+    assert code == 2
+
+
+def test_dropped_design_takes_link(capsys):
+    add_design(capsys)
+    ok(capsys, "design", "drop", DID, "--reason", "test")
+    assert link_add(capsys)[0] == 0
+
+
+@pytest.mark.parametrize("label", ["a" + chr(0x202E) + "b", "a" + chr(0x2028) + "b", "a" + chr(0x2029) + "b", "a" + chr(0x85) + "b"])
+def test_link_label_refuses_format_and_separator_chars(capsys, label):
+    add_design(capsys)
+    code, _, err = link_add(capsys, URL, DID, "--label", label)
+    assert code == 2, err
+    assert count("design_link") == 0
+
+
+def test_link_url_refuses_bidi_override(capsys):
+    add_design(capsys)
+    code, _, err = link_add(capsys, "https://example.com/a" + chr(0x202E) + "b")
+    assert code == 2, err
+    assert count("design_link") == 0
+
+
+def test_export_design_link_table(capsys):
+    add_design(capsys)
+    ok(capsys, "design", "link", "add", DID, "--url", URL)
+    code, out, err = run(capsys, "export", "--table", "design_link")
+    assert code == 0, err
+    assert URL in out
+
+
+def test_undo_after_link_remove_restores_row(capsys):
+    add_design(capsys)
+    link_id = ok(capsys, "design", "link", "add", DID, "--url", URL)["link"]["id"]
+    ok(capsys, "design", "link", "remove", str(link_id))
+    assert count("design_link") == 0
+    ok(capsys, "undo")
+    assert count("design_link") == 1
+
+
+def test_link_empty_label_is_null(capsys):
+    add_design(capsys)
+    out = ok(capsys, "design", "link", "add", DID, "--url", URL, "--label", "")
+    assert out["link"]["label"] is None
+
+
+def test_link_empty_label_from_stdin_is_null(capsys, monkeypatch):
+    add_design(capsys)
+    out = ok(capsys, "design", "link", "add", DID, "--stdin-json", monkeypatch=monkeypatch,
+             stdin=json.dumps({"url": URL, "label": ""}))
+    assert out["link"]["label"] is None

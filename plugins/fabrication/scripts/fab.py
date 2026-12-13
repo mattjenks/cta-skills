@@ -65,6 +65,10 @@ INTENT_VALUES = {"purpose": ("decorative", "functional", "load_bearing"),
                  "priority": ("quality", "balanced", "speed")}
 DESIGN_ADD_KEYS = {"id", *DESIGN_FIELDS}
 DESIGN_UPDATE_KEYS = set(DESIGN_FIELDS)
+LINK_ROLES = ("original", "part", "remix_of", "reference")
+LINK_ADD_KEYS = {"url", "label", "role"}
+LINK_URL_MAX = 2000
+LINK_LABEL_MAX = 200
 DESIGN_CLEARABLE = ("brief", "source_url", "license", "kb_ref", "designer", "notes", "purpose", "audience",
                     "age_min", "priority")  # optional fields `design update --clear` sets back to empty
 ASSET_ADD_KEYS = {"design", "kind", "path", "view", "job", "prompt", "source", "photos_id",
@@ -1107,8 +1111,71 @@ def cmd_design_show(conn, a) -> dict:
     design = _design_row(conn, a.design_id)
     assets = conn.execute("SELECT * FROM asset WHERE design_id=? ORDER BY id", (a.design_id,)).fetchall()
     jobs = conn.execute("SELECT * FROM design_job WHERE design_id=? ORDER BY seq", (a.design_id,)).fetchall()
+    links = conn.execute("SELECT * FROM design_link WHERE design_id=? ORDER BY id", (a.design_id,)).fetchall()
     return {"design": design, "assets": [dict(r) for r in assets], "jobs": [dict(r) for r in jobs],
+            "links": [dict(r) for r in links],
             "missing_views": fab_db.missing_views(conn, a.design_id)}
+
+
+_URL_BAD_CHARS = set("'\"`\\$")
+_BAD_CATEGORIES = {"Cc", "Cf", "Zl", "Zp"}
+
+
+def _check_url(url: str) -> None:
+    if not isinstance(url, str):
+        raise FabError("url must be text")
+    if len(url) > LINK_URL_MAX:
+        raise FabError(f"url is longer than {LINK_URL_MAX} characters")
+    if not url.lower().startswith(("http://", "https://")):
+        raise FabError("url must start with http:// or https://")
+    for ch in url:
+        if (ch.isspace() or ord(ch) < 32 or ord(ch) == 127 or ch in _URL_BAD_CHARS
+                or unicodedata.category(ch) in _BAD_CATEGORIES):
+            raise FabError("url must not contain whitespace, control characters, quotes, backtick, backslash or $")
+
+
+def _check_label(label: str) -> None:
+    if not isinstance(label, str):
+        raise FabError("label must be text")
+    if len(label) > LINK_LABEL_MAX:
+        raise FabError(f"label is longer than {LINK_LABEL_MAX} characters")
+    if any(unicodedata.category(ch) in _BAD_CATEGORIES for ch in label):
+        raise FabError("label must not contain control characters")
+
+
+def cmd_design_link_add(conn, a) -> dict:
+    read_stdin_json(a, LINK_ADD_KEYS)
+    _need(a, "url")
+    _check_url(a.url)
+    role = a.role if a.role is not None else "part"
+    if not isinstance(role, str) or role not in LINK_ROLES:
+        raise FabError(f"role must be one of {', '.join(LINK_ROLES)}")
+    if a.label is not None:
+        _check_label(a.label)
+    design = _design_row(conn, a.design)
+    if design.get("source_url") == a.url:
+        raise FabError("that url is already the design's source_url; links hold other pages")
+    if conn.execute("SELECT 1 FROM design_link WHERE design_id=? AND url=?", (a.design, a.url)).fetchone():
+        raise FabError("that url is already linked to this design")
+    values = {"design_id": a.design, "url": a.url, "role": role}
+    if a.label:
+        values["label"] = a.label
+    row_id = fab_db.write(conn, "design_link", "insert", values)
+    return {"link": dict(conn.execute("SELECT * FROM design_link WHERE id=?", (row_id,)).fetchone())}
+
+
+def cmd_design_link_list(conn, a) -> dict:
+    _design_row(conn, a.design)
+    rows = conn.execute("SELECT * FROM design_link WHERE design_id=? ORDER BY id", (a.design,)).fetchall()
+    return {"links": [dict(r) for r in rows]}
+
+
+def cmd_design_link_remove(conn, a) -> dict:
+    row = conn.execute("SELECT * FROM design_link WHERE id=?", (a.link_id,)).fetchone()
+    if row is None:
+        raise FabError(f"no design link {a.link_id}")
+    fab_db.write(conn, "design_link", "delete", {}, a.link_id)
+    return {"removed": dict(row)}
 
 
 def cmd_design_list(conn, a) -> dict:
@@ -2460,6 +2527,18 @@ def build_parser() -> argparse.ArgumentParser:
     d = design.add_parser("list")
     _opts(d, "status", "kind")
     d.set_defaults(fn=cmd_design_list)
+    link = design.add_parser("link").add_subparsers(dest="link_sub", required=True)
+    d = link.add_parser("add")
+    d.add_argument("design")
+    _opts(d, "url", "label", flags=("stdin_json",))
+    d.add_argument("--role", choices=LINK_ROLES, default=None)
+    d.set_defaults(fn=cmd_design_link_add)
+    d = link.add_parser("list")
+    d.add_argument("design")
+    d.set_defaults(fn=cmd_design_link_list)
+    d = link.add_parser("remove")
+    d.add_argument("link_id", type=int)
+    d.set_defaults(fn=cmd_design_link_remove)
 
     asset = top.add_parser("asset").add_subparsers(dest="sub", required=True)
     d = asset.add_parser("add")

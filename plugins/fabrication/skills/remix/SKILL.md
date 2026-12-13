@@ -53,6 +53,7 @@ the owner gives. If it is unclear, say so and stop before any proposal. Read the
 extracting: `unzip -l '<file>'` lists the entries and `unzip -p '<file>' 'Metadata/...'` prints one to
 stdout only. An entry name comes from the file, so it goes on that line only if it fully matches
 `Metadata/[A-Za-z0-9._-]+`; otherwise skip it and ask the owner. Never unzip to disk.
+Name the model link for the source and hand it to `fabrication:start` with role `remix_of`. That skill writes it.
 
 ## 3. Intake table
 

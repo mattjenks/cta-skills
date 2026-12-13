@@ -60,6 +60,19 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" recall --printer 'P2S' --
 `recall` flags `dangling` references only among the rows it returns, and the list is empty when
 `inventory.db` is missing. Say so when it matters.
 
+## Add a model link
+
+Record the main source in `source_url`. Add each other model with its role (`part`, `remix_of`, `original`,
+`reference`). The url and label go on stdin.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design link add '2026-12-08-small-dragon' --role 'part' --stdin-json <<'FAB_EOF'
+{"url": "https://example.com/models/dragon-wing", "label": "Dragon wing"}
+FAB_EOF
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design link list '2026-12-08-small-dragon'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design link remove 3
+```
+
 ## Show the design
 
 ```
