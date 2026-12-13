@@ -1,3 +1,4 @@
+import json
 import os
 import sqlite3
 import sys
@@ -213,5 +214,9 @@ def test_migration_008_columns_and_seed():
     for r in rows:
         assert r["origin"] == "chat" and r["confidence"] == "assumed" and r["notes"]
         assert r["printer"] is None and r["nozzle_mm"] is None and r["filament"] is None
+    rules = json.loads((Path(__file__).resolve().parents[1] / "slice-rules.json").read_text())
+    assert quality[0]["notes"] == rules["priority"]["quality"]["reason"]
+    load = [r for r in rows if r["field"] == "wall_loops" and r["applies_when"] == '["load_bearing"]']
+    assert [r["notes"] for r in load] == [rules["purpose"]["load_bearing"]["reason"]]
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("INSERT INTO preset (name, tab, field, value, relation) VALUES ('x','t','f','1','ratio')")
