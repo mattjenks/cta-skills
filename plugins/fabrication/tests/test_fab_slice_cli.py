@@ -664,3 +664,167 @@ def test_as_is_project_bed_is_checked_against_the_fixed_list(env, capsys, monkey
         argv = slicer_argv(stub)
         assert bad not in argv
         assert any("curr_bed_type" in w or "bed" in w for w in json.loads(out)["warnings"])
+
+
+# --- settings from preset rows --------------------------------------------------------------
+
+def add_row(field, value, *, tab="Strength", when="[]", nozzle=None, relative_to=None,
+            relation=None, notes="test row"):
+    conn = fab_db.connect()
+    try:
+        cur = conn.execute(
+            "INSERT INTO preset (name, tab, field, value, applies_when, nozzle_mm, relative_to, "
+            "relation, origin, confidence, notes) VALUES (?,?,?,?,?,?,?,?,'chat','assumed',?)",
+            (f"row {field}", tab, field, value, when, nozzle, relative_to, relation, notes))
+        conn.commit()
+        return cur.lastrowid
+    finally:
+        conn.close()
+
+
+def flat_process(stub):
+    return json.loads((stub["copies"] / "process.json").read_text())
+
+
+def designer_project(env, **over):
+    keys = ";".join(["sparse_infill_density", *over])
+    return project_file(env, settings=project_settings(
+        different_settings_to_system=[keys, "", ""], **over))
+
+
+def test_slice_run_applies_preset_rows_with_ids(env, capsys, monkeypatch, stub):
+    code, out, err = go(capsys, monkeypatch)
+    assert code == 0, err
+    data = json.loads(out)
+    brim = next(e for e in data["applied"] if e["key"] == "brim_type")
+    assert brim["source"].startswith("preset #") and brim["reason"]
+    assert flat_process(stub)["brim_type"] == "auto_brim"
+    assert isinstance(data["skipped"], list)
+    stored = json.loads(rows()[0]["presets_json"])
+    assert int(brim["source"].split("#")[1]) in stored["matched"]
+
+
+def test_slice_run_keep_designer(env, capsys, monkeypatch, stub):
+    designer_project(env, wall_loops="6")
+    add_row("wall_loops", "3")
+    code, out, err = go(capsys, monkeypatch, input="models/card.3mf")
+    assert code == 0, err
+    assert flat_process(stub)["wall_loops"] == "3"
+    code, out, err = go(capsys, monkeypatch, "--stdin-json", label="keep", input=None,
+                        stdin={"input": "models/card.3mf", "keep_designer": True})
+    assert code == 0, err
+    assert flat_process(stub)["wall_loops"] == "6"
+    skipped = json.loads(out)["skipped"]
+    assert any(s["field"] == "wall_loops" and s["reason"] == "designer value kept"
+               for s in skipped)
+
+
+def test_keep_designer_must_be_bool(env, capsys, monkeypatch):
+    code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None,
+                        stdin={"input": "models/dragon.stl", "keep_designer": "yes"})
+    assert code == 2 and "keep_designer" in err
+    assert rows() == []
+
+
+def test_slice_run_conflict_exits_2(env, capsys, monkeypatch, stub):
+    common = Path(os.environ["CTA_BAMBU_PROFILES"]) / "process" / "fdm_process_common.json"
+    common.write_text(json.dumps({**json.loads(common.read_text()), "support_speed": "80"}))
+    old = add_row("support_speed", "100", tab="Support")
+    new = add_row("support_speed", "120", tab="Support")
+    code, out, err = go(capsys, monkeypatch)
+    assert code == 2 and f"#{old}" in err and f"#{new}" in err
+    assert rows() == [] and scratch() == []
+    code, out, err = cli(capsys, monkeypatch, "preset", "supersede", str(old), "--by", str(new))
+    assert code == 0, err
+    code, out, err = go(capsys, monkeypatch)
+    assert code == 0, err
+    assert flat_process(stub)["support_speed"] == "120"
+
+
+def test_skipped_lists_dormant_nozzle_row(env, capsys, monkeypatch):
+    rid = add_row("wall_loops", "5", nozzle=0.2)
+    code, out, err = go(capsys, monkeypatch)
+    assert code == 0, err
+    skipped = {s["id"]: s for s in json.loads(out)["skipped"]}
+    assert "nozzle 0.2" in skipped[rid]["reason"]
+
+
+def test_designer_supports_kept_with_seed_rows(env, capsys, monkeypatch, stub):
+    designer_project(env, enable_support="1")
+    code, out, err = go(capsys, monkeypatch, input="models/card.3mf")
+    assert code == 0, err
+    assert flat_process(stub)["enable_support"] == "1"
+
+
+def test_figure_token_turns_supports_on(env, capsys, monkeypatch, stub):
+    code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None,
+                        stdin={"input": "models/dragon.stl", "figure": True})
+    assert code == 0, err
+    process = flat_process(stub)
+    assert (process["enable_support"], process["support_type"]) == ("1", "tree(auto)")
+
+
+def test_bed_row_cannot_become_an_argument(env, capsys, monkeypatch, stub):
+    add_row("curr_bed_type", "--load-settings=/x", tab="Job", when='["balanced"]')
+    code, out, err = go(capsys, monkeypatch)
+    assert code == 0, err
+    assert "--curr-bed-type" not in slicer_argv(stub)
+    assert "--load-settings=/x" not in slicer_argv(stub)
+    assert any("known plates" in w for w in json.loads(out)["warnings"])
+
+
+def test_printer_must_be_a_known_printer(env, capsys, monkeypatch):
+    code, out, err = go(capsys, monkeypatch, "--printer", "Hermes")
+    assert code == 2 and "Vulcan" in err
+
+
+def test_drift_ignores_unmatched_rows(env, capsys, monkeypatch):
+    monkeypatch.setenv("STUB_EXTRA", json.dumps({"wall_loops": "2"}))
+    add_row("wall_loops", "5", when='["speed"]')
+    add_row("wall_loops", "6", when='["balanced"]', nozzle=0.2)
+    fab.main(["design", "update", DID, "--priority", "quality"])
+    capsys.readouterr()
+    assert go(capsys, monkeypatch)[0] == 0
+    code, out, err = cli(capsys, monkeypatch, "slice", "check", "--design", DID,
+                         "--label", "optimized")
+    assert code == 0, err
+    assert json.loads(out)["checks"]["drift"]["verdict"] == "pass"
+
+
+def test_drift_warns_on_a_matched_row_that_changed(env, capsys, monkeypatch):
+    monkeypatch.setenv("STUB_EXTRA", json.dumps({"wall_loops": "3"}))
+    rid = add_row("wall_loops", "3")
+    assert go(capsys, monkeypatch)[0] == 0
+    conn = fab_db.connect()
+    conn.execute("UPDATE preset SET value='5' WHERE id=?", (rid,))
+    conn.commit()
+    conn.close()
+    out = cli(capsys, monkeypatch, "slice", "check", "--design", DID, "--label", "optimized")[1]
+    check = json.loads(out)["checks"]["drift"]
+    assert check["verdict"] == "warn" and "wall_loops" in check["detail"]
+
+
+def test_drift_compares_relative_rows_by_computed_value(env, capsys, monkeypatch):
+    monkeypatch.setenv("STUB_EXTRA", json.dumps({"outer_wall_speed": ["100", "100", "100"]}))
+    add_row("outer_wall_speed", "0.5", tab="Speed", relative_to="outer_wall_speed",
+            relation="factor")
+    code, out, err = go(capsys, monkeypatch)
+    assert code == 0, err
+    out = cli(capsys, monkeypatch, "slice", "check", "--design", DID, "--label", "optimized")[1]
+    assert json.loads(out)["checks"]["drift"]["verdict"] == "pass"
+
+
+def test_old_slice_without_matched_uses_every_active_row(env, capsys, monkeypatch):
+    monkeypatch.setenv("STUB_EXTRA", json.dumps({"wall_loops": "3"}))
+    add_row("wall_loops", "3")
+    assert go(capsys, monkeypatch)[0] == 0
+    conn = fab_db.connect()
+    stored = json.loads(rows()[0]["presets_json"])
+    del stored["matched"]
+    conn.execute("UPDATE slice SET presets_json=?", (json.dumps(stored),))
+    conn.commit()
+    conn.close()
+    add_row("wall_loops", "9", when='["speed"]')
+    out = cli(capsys, monkeypatch, "slice", "check", "--design", DID, "--label", "optimized")[1]
+    check = json.loads(out)["checks"]["drift"]
+    assert check["verdict"] == "warn" and "wall_loops" in check["detail"]

@@ -383,9 +383,8 @@ def test_match_ams_never_reuses_a_slot():
 
 # --- printer choice ------------------------------------------------------------------------
 
-@pytest.fixture
-def rules():
-    return fab_slice.load_rules()
+JOB = {"printer_default": "Vulcan", "printer_alternate": "Daedalus", "printer_max_filaments": "4",
+       "printer_max_axis_mm": "256", "printer_alternate_materials": "TPU"}
 
 
 def needs(**over):
@@ -394,25 +393,25 @@ def needs(**over):
     return out
 
 
-def test_choose_printer_five_filaments_is_daedalus(rules):
-    got = fab_slice.choose_printer(needs(filaments=5), rules)
+def test_choose_printer_five_filaments_is_daedalus():
+    got = fab_slice.choose_printer(needs(filaments=5), JOB)
     assert got["printer"] == "Daedalus" and got["model"] == "N10"
     assert got["reasons"] and "5" in got["reasons"][0]
 
 
-def test_choose_printer_tpu_is_daedalus(rules):
-    got = fab_slice.choose_printer(needs(types=["PLA", "tpu"]), rules)
+def test_choose_printer_tpu_is_daedalus():
+    got = fab_slice.choose_printer(needs(types=["PLA", "tpu"]), JOB)
     assert got["printer"] == "Daedalus"
     assert any("TPU" in r for r in got["reasons"])
 
 
-def test_choose_printer_large_part_is_daedalus(rules):
-    assert fab_slice.choose_printer(needs(size_mm=[100, 257, 10]), rules)["printer"] == "Daedalus"
-    assert fab_slice.choose_printer(needs(size_mm=[256, 256, 256]), rules)["printer"] == "Vulcan"
+def test_choose_printer_large_part_is_daedalus():
+    assert fab_slice.choose_printer(needs(size_mm=[100, 257, 10]), JOB)["printer"] == "Daedalus"
+    assert fab_slice.choose_printer(needs(size_mm=[256, 256, 256]), JOB)["printer"] == "Vulcan"
 
 
-def test_choose_printer_default_vulcan(rules):
-    got = fab_slice.choose_printer(needs(filaments=4), rules)
+def test_choose_printer_default_vulcan():
+    got = fab_slice.choose_printer(needs(filaments=4), JOB)
     assert got == {"printer": "Vulcan", "model": "N7", "reasons": got["reasons"]}
     assert got["reasons"]
 

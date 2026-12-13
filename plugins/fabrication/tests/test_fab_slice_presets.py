@@ -468,132 +468,83 @@ def test_baseline_foreign_printer_uses_chosen(profiles, tmp_path):
     assert out["filaments"][0]["name"] == "Bambu PLA Basic @BBL H3C"
 
 
-# --- rules and intent -----------------------------------------------------------------------
-
-def applied(entries):
-    return {e["key"]: e for e in entries}
-
+# --- the seeded rows on a real process preset --------------------------------------------
 
 @pytest.fixture
 def base_process(profiles):
     return fab_slice.resolve_preset("process", "0.20mm Standard @BBL P2S")
 
 
-def test_rules_file_shape_and_reasons():
-    rules = fab_slice.load_rules()
-    assert rules["defaults"]["curr_bed_type"]["value"] == "Textured PEI Plate"
-    assert rules["defaults"]["process"]["value"] == "0.20mm Standard"
-    assert rules["defaults"]["brim_type"]["value"] == "auto_brim"
-    assert {k: v["value"] for k, v in rules["priority"].items()} == {
-        "quality": "0.16mm Standard", "balanced": "0.20mm Standard", "speed": "0.24mm Standard"}
-    assert rules["printers"]["Vulcan"] == {
-        "preset": "P2S", "model": "N7", "slots": 4, "external": 1,
-        "reason": rules["printers"]["Vulcan"]["reason"]}
-    assert (rules["printers"]["Daedalus"]["preset"], rules["printers"]["Daedalus"]["model"],
-            rules["printers"]["Daedalus"]["slots"]) == ("H3C", "N10", 9)
-    assert rules["choice"]["default"] == "Vulcan" and rules["choice"]["alternate"] == "Daedalus"
-    assert rules["choice"]["max_filaments"] == 4 and rules["choice"]["max_axis_mm"] == 256
-    entries = [*rules["defaults"].values(), *rules["priority"].values(),
-               *rules["purpose"].values(), *rules["printers"].values(),
-               *rules["supports"].values(), *rules["ironing"].values(),
-               rules["speed"], rules["choice"]]
-    assert all(e.get("reason") for e in entries)
+def seeded():
+    import fab_db
+    conn = fab_db.connect()
+    try:
+        return [dict(r) for r in conn.execute("SELECT * FROM preset")]
+    finally:
+        conn.close()
 
 
-def test_process_name_for_priority(profiles):
-    rules = fab_slice.load_rules()
-    assert fab_slice.process_name({"priority": "quality"}, "P2S", rules) == (
-        "0.16mm Standard @BBL P2S")
-    assert fab_slice.process_name({}, "H3C", rules) == "0.20mm Standard @BBL H3C"
-    assert fab_slice.process_name({"priority": "speed"}, "H3C", rules) == (
-        "0.24mm Standard @BBL H3C")
+def run_seed(process, tokens, *, kept=(), keep_designer=False):
+    ctx = {"names": {"vulcan", "p2s", "n7"}, "nozzle_mm": 0.4, "filaments": ["PLA"],
+           "tokens": set(tokens)}
+    matched, skipped = fab_slice.match_presets(seeded(), ctx)
+    out, applied, more = fab_slice.apply_presets(
+        process, matched, kept=list(kept), keep_designer=keep_designer, tokens=set(tokens))
+    return out, {e["key"]: e for e in applied}, skipped + more
 
 
-def test_apply_intent_priority_and_purpose(base_process):
-    rules = fab_slice.load_rules()
-    intent = {"purpose": "decorative", "priority": "quality"}
-    out, entries = fab_slice.apply_intent(base_process, intent, rules)
-    by_key = applied(entries)
-    assert by_key["process"]["value"] == "0.16mm Standard"
+def test_seed_decorative_quality(base_process):
+    out, by_key, _ = run_seed(base_process, {"quality", "decorative"})
     assert (out["wall_loops"], out["sparse_infill_pattern"], out["sparse_infill_density"]) == (
         "2", "gyroid", "15%")
-    for key in ("process", "wall_loops", "sparse_infill_pattern", "sparse_infill_density"):
-        assert by_key[key]["reason"] and by_key[key]["source"] == "rules"
+    assert all(by_key[k]["reason"] and by_key[k]["source"].startswith("preset #")
+               for k in ("wall_loops", "sparse_infill_pattern", "sparse_infill_density"))
     assert base_process["sparse_infill_pattern"] == "crosshatch"  # input untouched
 
 
-def test_load_bearing_never_lowers_walls(base_process):
-    rules = fab_slice.load_rules()
-    base_process["wall_loops"] = "6"
-    base_process["sparse_infill_density"] = "40%"
-    out, entries = fab_slice.apply_intent(base_process, {"purpose": "load_bearing"}, rules)
+def test_seed_load_bearing_never_lowers(base_process):
+    base_process["wall_loops"], base_process["sparse_infill_density"] = "6", "40%"
+    out, by_key, _ = run_seed(base_process, {"balanced", "load_bearing"})
     assert out["wall_loops"] == "6" and out["sparse_infill_density"] == "40%"
-    assert "wall_loops" not in applied(entries)
-    base_process["wall_loops"] = "2"
-    base_process["sparse_infill_density"] = "15%"
-    out, entries = fab_slice.apply_intent(base_process, {"purpose": "load_bearing"}, rules)
+    assert "wall_loops" not in by_key
+    base_process["wall_loops"], base_process["sparse_infill_density"] = "2", "15%"
+    out, by_key, _ = run_seed(base_process, {"balanced", "load_bearing"})
     assert (out["wall_loops"], out["sparse_infill_density"]) == ("4", "25%")
-    assert applied(entries)["wall_loops"]["reason"]
+    assert by_key["wall_loops"]["reason"]
 
 
-def test_designer_values_kept_unless_stricter(base_process):
-    rules = fab_slice.load_rules()
-    base_process["sparse_infill_pattern"] = "gyroid"
-    base_process["sparse_infill_density"] = "8%"
-    intent = {"purpose": "functional", "kept": ["sparse_infill_pattern", "sparse_infill_density",
-                                                "curr_bed_type"]}
-    out, _ = fab_slice.apply_intent(base_process, intent, rules)
-    assert out["sparse_infill_pattern"] == "gyroid"
-    assert out["wall_loops"] == "3"
-    intent = {"purpose": "load_bearing", "kept": ["sparse_infill_density"]}
-    out, _ = fab_slice.apply_intent(base_process, intent, rules)
-    assert out["sparse_infill_density"] == "25%"  # stricter than the designer's 8%
-
-
-def test_quality_slows_outer_wall_only(base_process):
-    rules = fab_slice.load_rules()
-    out, entries = fab_slice.apply_intent(base_process, {"priority": "quality"}, rules)
+def test_seed_quality_slows_outer_wall_only(base_process):
+    out, by_key, _ = run_seed(base_process, {"quality"})
     assert out["outer_wall_speed"] == ["160", "160", "160"]
     assert out["inner_wall_speed"] == ["300", "300", "300"]
-    assert applied(entries)["outer_wall_speed"]["reason"]
-    for priority in ("balanced", "speed"):
-        out, entries = fab_slice.apply_intent(base_process, {"priority": priority}, rules)
-        assert out["outer_wall_speed"] == ["200", "200", "200"]
-        assert "outer_wall_speed" not in applied(entries)
+    out, by_key, _ = run_seed(base_process, {"speed"})
+    assert out["outer_wall_speed"] == ["200", "200", "200"] and "outer_wall_speed" not in by_key
 
 
-def test_figure_gets_tree_supports_build_plate_only(base_process):
-    rules = fab_slice.load_rules()
-    out, entries = fab_slice.apply_intent(base_process, {"figure": True}, rules)
+def test_seed_figure_gets_tree_supports(base_process):
+    out, by_key, _ = run_seed(base_process, {"balanced", "figure"})
     assert (out["enable_support"], out["support_type"], out["support_on_build_plate_only"]) == (
         "1", "tree(auto)", "1")
-    by_key = applied(entries)
-    assert all(by_key[k]["reason"] for k in ("enable_support", "support_type",
-                                             "support_on_build_plate_only"))
-    out, entries = fab_slice.apply_intent(base_process, {}, rules)
-    assert out["enable_support"] == "0"
-    # a project keeps the designer's supports unless the owner says figure
+    assert all(by_key[k]["reason"] for k in ("enable_support", "support_type"))
+    out, by_key, _ = run_seed(base_process, {"balanced"})
+    assert out["enable_support"] == "0" and "enable_support" not in by_key
+
+
+def test_seed_keeps_designer_supports_without_figure(base_process):
     base_process["enable_support"] = "1"
-    out, _ = fab_slice.apply_intent(base_process, {"kept": ["enable_support"]}, rules)
+    out, _, _ = run_seed(base_process, {"balanced"}, kept=["enable_support"])
     assert out["enable_support"] == "1"
 
 
-def test_ironing_only_when_visible_top(base_process):
-    rules = fab_slice.load_rules()
-    out, entries = fab_slice.apply_intent(
-        base_process, {"priority": "quality", "visible_top": True}, rules)
-    assert out["ironing_type"] == "top" and applied(entries)["ironing_type"]["reason"]
-    for intent in ({"priority": "quality"}, {"priority": "speed", "visible_top": True},
-                   {"visible_top": True}):
-        out, _ = fab_slice.apply_intent(base_process, intent, rules)
-        assert out["ironing_type"] == "no ironing"
-
-
-def test_intent_never_adds_a_key_the_preset_lacks(base_process):
-    rules = fab_slice.load_rules()
+def test_seed_never_adds_a_key_the_preset_lacks(base_process):
     del base_process["support_type"]
-    out, entries = fab_slice.apply_intent(base_process, {"figure": True}, rules)
-    assert "support_type" not in out and "support_type" not in applied(entries)
+    out, by_key, _ = run_seed(base_process, {"balanced", "figure"})
+    assert "support_type" not in out and "support_type" not in by_key
+
+
+def test_seed_ironing_stays_off(base_process):
+    out, _, _ = run_seed(base_process, {"quality", "visible_top"})
+    assert out["ironing_type"] == "no ironing"
 
 
 # --- namespaces and entry-name case (review round 1, H1) ------------------------------------
@@ -656,25 +607,8 @@ def test_case_variant_ranges_reported(tmp_path):
 
 # --- list-valued settings (review round 1, H2) ----------------------------------------------
 
-def test_quality_scales_every_element_of_a_list(base_process):
-    rules = fab_slice.load_rules()
-    base_process["outer_wall_speed"] = ["200", "150", "100"]
-    out, entries = fab_slice.apply_intent(base_process, {"priority": "quality"}, rules)
-    assert out["outer_wall_speed"] == ["160", "120", "80"]
-    assert applied(entries)["outer_wall_speed"]["reason"]
-    base_process["outer_wall_speed"] = "200"  # a scalar still works
-    out, _ = fab_slice.apply_intent(base_process, {"priority": "quality"}, rules)
-    assert out["outer_wall_speed"] == "160"
 
 
-def test_purpose_rules_handle_list_values(base_process):
-    rules = fab_slice.load_rules()
-    base_process["wall_loops"] = ["2", "2"]
-    base_process["sparse_infill_density"] = ["40%", "40%"]
-    out, entries = fab_slice.apply_intent(base_process, {"purpose": "load_bearing"}, rules)
-    assert out["wall_loops"] == ["4", "4"]  # raised, shape kept
-    assert out["sparse_infill_density"] == ["40%", "40%"]  # stronger designer value kept
-    assert "sparse_infill_density" not in applied(entries)
 
 
 # --- bed and brim defaults on real preset shapes (review round 1, M1) -----------------------
@@ -683,23 +617,8 @@ def test_process_fixture_has_the_real_shape(base_process):
     assert "curr_bed_type" not in base_process and "brim_type" not in base_process
 
 
-def test_bed_and_brim_defaults_apply_without_preset_keys(base_process):
-    rules = fab_slice.load_rules()
-    out, entries = fab_slice.apply_intent(base_process, {}, rules)
-    by_key = applied(entries)
-    assert by_key["curr_bed_type"]["value"] == "Textured PEI Plate"
-    assert by_key["curr_bed_type"]["reason"] and by_key["curr_bed_type"]["source"] == "rules"
-    assert "curr_bed_type" not in out  # a plate goes to --curr-bed-type, not the process
-    assert out["brim_type"] == "auto_brim"
-    assert by_key["brim_type"]["value"] == "auto_brim" and by_key["brim_type"]["reason"]
-    assert not fab_slice.FORBIDDEN_KEY("brim_type")
 
 
-def test_designer_brim_is_kept(base_process):
-    rules = fab_slice.load_rules()
-    base_process["brim_type"] = "no_brim"
-    out, entries = fab_slice.apply_intent(base_process, {"kept": ["brim_type"]}, rules)
-    assert out["brim_type"] == "no_brim" and "brim_type" not in applied(entries)
 
 
 def test_retarget_keeps_designer_brim_the_preset_lacks(profiles, tmp_path):
@@ -717,21 +636,8 @@ def test_retarget_drops_an_unknown_brim_value(profiles, tmp_path):
     assert "brim_type" not in out["process"] and "brim_type" in out["dropped"]
 
 
-def test_decorative_keeps_designer_infill(base_process):
-    rules = fab_slice.load_rules()
-    base_process["sparse_infill_density"] = "8%"
-    intent = {"purpose": "decorative", "kept": ["sparse_infill_density"]}
-    out, entries = fab_slice.apply_intent(base_process, intent, rules)
-    assert out["sparse_infill_density"] == "8%"
-    assert "sparse_infill_density" not in applied(entries)
 
 
-def test_load_bearing_still_raises_designer_walls(base_process):
-    rules = fab_slice.load_rules()
-    base_process["wall_loops"] = "2"
-    intent = {"purpose": "load_bearing", "kept": ["wall_loops"]}
-    out, entries = fab_slice.apply_intent(base_process, intent, rules)
-    assert out["wall_loops"] == "4" and applied(entries)["wall_loops"]["reason"]
 
 
 # --- untrusted key names are cleaned (review round 1, M3) ------------------------------------

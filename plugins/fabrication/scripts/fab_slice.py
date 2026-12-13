@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.12"
 # ///
-"""Bambu Studio slicing helpers: preset lookup, project 3MF reading, retarget and intent rules.
+"""Bambu Studio slicing helpers: preset lookup, project 3MF reading, retarget and preset rows.
 
 Standard library only. Everything read from a 3MF is untrusted: archives are opened by named entry
 only, XML with a DOCTYPE or ENTITY is refused, sizes are capped, and anything that could carry
@@ -32,7 +32,6 @@ DEFAULT_APP = "/Applications/BambuStudio.app"
 TESTED_VERSION = "02.09.02.65"
 TIMEOUT_S = 600
 MAX_COPY_BYTES = 1024 ** 3
-RULES_PATH = Path(__file__).resolve().parent.parent / "slice-rules.json"
 
 MAX_ENTRIES = 20_000
 MAX_CONFIG_BYTES = 16 * 1024 * 1024
@@ -531,22 +530,7 @@ def retarget(project: dict | None, printer: str, process: str,
             "kept": kept, "dropped": dropped, "substituted": substituted}
 
 
-# --- intent rules --------------------------------------------------------------------------
-
-def load_rules() -> dict:
-    try:
-        return json.loads(RULES_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        raise SliceError("cannot read slice-rules.json") from e
-
-
-def process_name(intent: dict, printer: str, rules: dict) -> str:
-    """The system process preset the priority picks for this printer."""
-    entry = rules["priority"].get(intent.get("priority") or "balanced")
-    if entry is None:
-        raise SliceError(f"unknown priority {clean_text(intent.get('priority'))}")
-    return f"{entry['value']} @BBL {printer}"
-
+# --- value helpers ---------------------------------------------------------------------------
 
 def _number(value: object) -> float | None:
     try:
@@ -572,72 +556,6 @@ def _shown(value: object) -> str:
     items = value if isinstance(value, list) else [value]
     texts = [str(v) for v in items]
     return texts[0] if len(set(texts)) == 1 else ",".join(texts)
-
-
-def apply_intent(process: dict, intent: dict, rules: dict) -> tuple[dict, list[dict]]:
-    """Apply the owner's intent to a flat process. Returns the new process and what was applied.
-
-    Rules only touch keys the process already has. `intent["kept"]` lists keys the designer
-    changed: those keep their value unless a purpose rule is stricter or the owner asked.
-    """
-    out = dict(process)
-    entries: list[dict] = []
-    kept = set(intent.get("kept") or [])
-
-    def put(key: str, value: object, reason: str, force: bool = False) -> None:
-        if key not in out or FORBIDDEN_KEY(key) or (key in kept and not force):
-            return
-        out[key] = _shaped(out[key], value)
-        entries[:] = [e for e in entries if e["key"] != key]
-        entries.append({"key": key, "value": _shown(out[key]), "reason": reason,
-                        "source": "rules"})
-
-    priority = intent.get("priority") or "balanced"
-    layer = rules["priority"].get(priority)
-    if layer is None:
-        raise SliceError(f"unknown priority {clean_text(priority)}")
-    entries.append({"key": "process", "value": layer["value"], "reason": layer["reason"],
-                    "source": "rules"})
-    for key in ("brim_type", "enable_support"):
-        rule = rules["defaults"][key]
-        if key == "brim_type" and key not in out and key not in kept:
-            out[key] = rule["value"]  # a valid process key that presets often leave out
-        put(key, rule["value"], rule["reason"])
-    bed = rules["defaults"]["curr_bed_type"]
-    entries.append({"key": "curr_bed_type", "value": bed["value"], "reason": bed["reason"],
-                    "source": "rules"})  # a plate, not a process key: it goes to --curr-bed-type
-    purpose = rules["purpose"].get(intent.get("purpose") or "")
-    for key, value in (purpose or {}).get("settings", {}).items():
-        have_all = _numbers(out.get(key))
-        want, have = _number(value), max(have_all) if have_all else None
-        if want is not None and have is not None:
-            if want < have:
-                continue  # never lower a wall count or an infill density
-            if key in kept and (want == have or intent.get("purpose") == "decorative"):
-                continue  # a decorative part keeps the designer's value
-            put(key, value, purpose["reason"], force=True)
-        else:
-            put(key, value, purpose["reason"])
-    speed = rules["speed"]
-    if priority == "quality" and "outer_wall_speed" not in kept:
-        current = out.get("outer_wall_speed")
-        have_all = _numbers(current)
-        if have_all and len(have_all) == (len(current) if isinstance(current, list) else 1):
-            factor = speed["quality_outer_wall_factor"]
-            scaled = [_format(n * factor) for n in have_all]
-            if isinstance(out["outer_wall_speed"], list):
-                put("outer_wall_speed", scaled, speed["reason"])
-            else:
-                put("outer_wall_speed", scaled[0], speed["reason"])
-    if intent.get("figure"):
-        figure = rules["supports"]["figure"]
-        for key, value in figure["settings"].items():
-            put(key, value, figure["reason"], force=True)
-    ironing = rules["ironing"]
-    visible = priority == "quality" and bool(intent.get("visible_top"))
-    rule = ironing["visible_top"] if visible else ironing["otherwise"]
-    put("ironing_type", rule["value"], rule["reason"])
-    return out, entries
 
 
 # --- settings from preset rows ---------------------------------------------------------------
@@ -787,13 +705,19 @@ def _job_problem(field: str, value: str) -> str | None:
     return None
 
 
+def job_winners(matched: list[dict]) -> dict[str, dict]:
+    """The winning row for each job field among matched rows."""
+    out = {}
+    for field, rows in _by_field([r for r in matched if r.get("tab") == "Job"]).items():
+        if field in JOB_FIELDS:
+            out[field] = _winner(rows)
+    return out
+
+
 def job_values(matched: list[dict]) -> dict[str, str]:
     """The winning value for each job field among matched rows."""
     out = {}
-    for field, rows in _by_field([r for r in matched if r.get("tab") == "Job"]).items():
-        if field not in JOB_FIELDS:
-            continue
-        row = _winner(rows)
+    for field, row in job_winners(matched).items():
         value = str(row["value"]).strip()
         problem = _job_problem(field, value)
         if problem:
@@ -880,7 +804,7 @@ def apply_presets(process: dict, matched: list[dict], *, kept: list[str], keep_d
     return out, applied, skipped
 
 
-def process_name_for(job: dict[str, str], printer_preset: str) -> str:
+def process_name(job: dict[str, str], printer_preset: str) -> str:
     """The system process preset the job's `process_preset` row picks for this printer."""
     name = job.get("process_preset")
     if not name:
@@ -888,7 +812,7 @@ def process_name_for(job: dict[str, str], printer_preset: str) -> str:
     return f"{name} @BBL {printer_preset}"
 
 
-def choose_printer_from_job(needs: dict, job: dict[str, str]) -> dict:
+def choose_printer(needs: dict, job: dict[str, str]) -> dict:
     """The default printer unless the job needs more filaments, a listed material or more room."""
     for field in ("printer_default", "printer_alternate", "printer_max_filaments",
                   "printer_max_axis_mm"):
@@ -1522,31 +1446,6 @@ def match_ams(job: list[dict], ams: dict) -> list[dict]:
                         "colour": item["colour"],
                         "detail": f"load {item['type']} {shown} into a free slot"})
     return out
-
-
-def choose_printer(needs: dict, rules: dict) -> dict:
-    """Vulcan unless the job needs more filaments, a listed material or more room."""
-    choice, printers = rules["choice"], rules["printers"]
-    reasons = []
-    filaments = needs.get("filaments") or 0
-    if filaments > choice["max_filaments"]:
-        reasons.append(f"{filaments} filaments is more than the {choice['max_filaments']} "
-                       f"slots on {choice['default']}")
-    special = {m.upper() for m in choice["materials"]}
-    for kind in needs.get("types") or []:
-        if str(kind).upper() in special:
-            reasons.append(f"{str(kind).upper()} needs {choice['alternate']}")
-            break
-    size = [v for v in needs.get("size_mm") or [] if _is_number(v)]
-    if any(v > choice["max_axis_mm"] for v in size):
-        reasons.append(f"a part is longer than {choice['max_axis_mm']} mm in one axis")
-    if reasons:
-        name = choice["alternate"]
-    else:
-        name = choice["default"]
-        reasons.append(f"nothing needs more than {choice['default']}: "
-                       f"{printers[name]['reason']}")
-    return {"printer": name, "model": printers[name]["model"], "reasons": reasons}
 
 
 def compare(results: dict[str, dict]) -> list[dict]:

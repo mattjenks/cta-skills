@@ -1,5 +1,6 @@
 """Matching and applying preset rows (slice settings from the database)."""
 import json
+from pathlib import Path
 
 import pytest
 
@@ -166,19 +167,19 @@ JOB = {"printer_default": "Vulcan", "printer_alternate": "Daedalus", "printer_ma
        "printer_max_axis_mm": "256", "printer_alternate_materials": "TPU"}
 
 
-def test_choose_printer_from_job_values():
+def test_choose_printer_values():
     needs = {"filaments": 1, "types": ["PLA"], "size_mm": [50, 50, 50]}
-    got = fab_slice.choose_printer_from_job({**needs, "filaments": 5}, JOB)
+    got = fab_slice.choose_printer({**needs, "filaments": 5}, JOB)
     assert got["printer"] == "Daedalus" and got["model"] == "N10" and "5" in got["reasons"][0]
-    assert fab_slice.choose_printer_from_job({**needs, "types": ["PLA", "tpu"]}, JOB)["printer"] == "Daedalus"
-    assert fab_slice.choose_printer_from_job({**needs, "size_mm": [300, 1, 1]}, JOB)["printer"] == "Daedalus"
-    got = fab_slice.choose_printer_from_job({**needs, "filaments": 4, "size_mm": [256, 1, 1]}, JOB)
+    assert fab_slice.choose_printer({**needs, "types": ["PLA", "tpu"]}, JOB)["printer"] == "Daedalus"
+    assert fab_slice.choose_printer({**needs, "size_mm": [300, 1, 1]}, JOB)["printer"] == "Daedalus"
+    got = fab_slice.choose_printer({**needs, "filaments": 4, "size_mm": [256, 1, 1]}, JOB)
     assert got["printer"] == "Vulcan" and got["model"] == "N7" and got["reasons"]
 
 
 def test_choose_printer_missing_job_field_exits():
     with pytest.raises(SliceError, match="printer_max_axis_mm"):
-        fab_slice.choose_printer_from_job({"filaments": 1}, {k: v for k, v in JOB.items()
+        fab_slice.choose_printer({"filaments": 1}, {k: v for k, v in JOB.items()
                                                               if k != "printer_max_axis_mm"})
 
 
@@ -247,11 +248,11 @@ def test_bad_job_values_exit(field, value):
         fab_slice.job_values(matched)
 
 
-def test_process_name_for():
-    assert fab_slice.process_name_for({"process_preset": "0.16mm Standard"}, "P2S") == \
+def test_process_name():
+    assert fab_slice.process_name({"process_preset": "0.16mm Standard"}, "P2S") == \
         "0.16mm Standard @BBL P2S"
     with pytest.raises(SliceError, match="process_preset"):
-        fab_slice.process_name_for({}, "P2S")
+        fab_slice.process_name({}, "P2S")
 
 
 def test_constants():
@@ -288,3 +289,19 @@ def test_duplicate_tokens_count_once():
     one = row(2, "wall_loops", "4", when=["quality", "balanced"])
     out, _, _ = apply({"wall_loops": "1"}, [dup, one], tokens={"quality", "balanced"})
     assert out["wall_loops"] == "4"
+
+
+def test_no_rules_file():
+    root = Path(fab_slice.__file__).resolve().parent.parent
+    assert not (root / "slice-rules.json").exists()
+    for gone in ("load_rules", "apply_intent", "RULES_PATH", "process_name_for",
+                 "choose_printer_from_job"):
+        assert not hasattr(fab_slice, gone), gone
+
+
+def test_job_winners_returns_the_rows():
+    rows = [jobrow(1, "curr_bed_type", "Cool Plate"), row(2, "wall_loops", "3"),
+            jobrow(3, "process_preset", "0.20mm Standard", when=["balanced"])]
+    matched, _ = fab_slice.match_presets(rows, ctx(tokens={"balanced"}))
+    got = fab_slice.job_winners(matched)
+    assert {k: v["id"] for k, v in got.items()} == {"curr_bed_type": 1, "process_preset": 3}
