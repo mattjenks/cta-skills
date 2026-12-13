@@ -247,6 +247,7 @@ def cmd_asset_list(conn, a) -> dict:
 
 PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".webp"}
 PRINT_WORDS = {"print", "printed", "finished", "final"}
+WIP_WORDS = {"prototype", "wip", "progress"}  # a work-in-progress photo: kept, never sent to the gallery
 VIEW_WORDS = (("front", "front"), ("back", "back"), ("left", "left"), ("right", "right"), ("side", "right"),
               ("top", "top"), ("underside", "underside"), ("bottom", "underside"))
 
@@ -284,7 +285,7 @@ def cmd_asset_candidates(conn, a) -> dict:
             skipped += 1
             continue
         view = _file_view([w for w in re.split(r"[-_./ ]+", path.stem.lower()) if w])
-        kind = "other" if {"screen", "printer"} & set(words) else "prototype_photo" if "prototype" in words \
+        kind = "other" if {"screen", "printer"} & set(words) else "prototype_photo" if WIP_WORDS & set(words) \
             else "final_photo"
         why = _unsafe(rel)
         if why:
@@ -1580,22 +1581,12 @@ def cmd_feedback(conn, a) -> dict:
 
 # ------------------------------------------------------------------ close-out
 
-GALLERY_ORDER = {"reference": 0, "idea_photo": 0, "concept": 1, "prototype_photo": 2, "final_photo": 3}
-
-
 def _gallery_set(conn, design: dict) -> list[dict]:
-    rows = conn.execute(
-        "SELECT id, path, kind, view, approved, version, gallery_at FROM asset WHERE design_id=? "
-        "AND kind IN ('reference','idea_photo','concept','prototype_photo','final_photo') ORDER BY id",
-        (design["design_id"],)).fetchall()
-    latest: dict[str, sqlite3.Row] = {}
-    for r in rows:  # the latest approved concept per view: highest version, then newest
-        if r["kind"] == "concept" and r["approved"]:
-            best = latest.get(r["view"])
-            if best is None or (r["version"], r["id"]) > (best["version"], best["id"]):
-                latest[r["view"]] = r
-    keep = [r for r in rows if r["kind"] != "concept" or latest.get(r["view"]) is r]
-    keep.sort(key=lambda r: (GALLERY_ORDER[r["kind"]], r["id"]))
+    """The gallery takes final photos only; work-in-progress photos, ideas, references and concepts
+    stay in the database."""
+    keep = conn.execute(
+        "SELECT id, path, kind, view, gallery_at FROM asset WHERE design_id=? AND kind='final_photo' "
+        "ORDER BY id", (design["design_id"],)).fetchall()
     out = []
     for r in keep:
         keywords = [design["design_id"], r["kind"]] + ([] if r["view"] == "none" else [r["view"]])

@@ -1,6 +1,6 @@
 ---
 name: closeout
-description: Closes out a finished 3D-print design - links its print jobs, collects the final photos, records the one-shot and hand-tools answers, drafts the designer post for a remix, exports the gallery set to Photos and closes the design. Use when asked to "close out the dragon", "I'm done with this print", "finish this design", "export to the gallery".
+description: Closes out a finished 3D-print design - links its print jobs, collects the final photos, records the one-shot and hand-tools answers, drafts the designer post for a remix, exports the final photos to the Photos gallery and closes the design. Use when asked to "close out the dragon", "I'm done with this print", "finish this design", "export to the gallery".
 argument-hint: "<design id, or the design's name>"
 ---
 
@@ -61,6 +61,9 @@ Security, Automation, and rerun that step.
    then `asset add` for each candidate, with its kind and view (path inside the workspace, no `--copy`). Name each `rejected` item in one line and never run them. Use
    `asset update --view` to fix a view. Use `photos selection` only when the owner offers photos in Photos.
    Then run `closeout check` again.
+   **The gallery takes final photos only.** A work-in-progress photo (a file or folder named `wip`,
+   `progress` or `prototype`) is recorded as `prototype_photo`. It stays in the database and never goes to
+   the gallery. Record a photo as `final_photo` only when it shows the finished print.
 4. **Accept the gaps.** When views or a job are still missing, run `closeout accept` and say in one line
    what history stays incomplete. Do not ask: this is the owner's standing preference. Free text goes in
    the optional `note`.
@@ -74,7 +77,7 @@ Security, Automation, and rerun that step.
 6. **Remix post.** Only for a design whose origin is remix: draft the designer post for the owner, with the
    front, back and right photos (left optional), the filament maker, type and color, and a thank-you to the
    designer. The owner posts it; never post or send it.
-7. **Gallery.** Ask before `gallery export`; run it on a yes. It imports one file per call and stamps each,
+7. **Gallery.** Ask before `gallery export`; run it on a yes. It sends the final photos only. It imports one file per call and stamps each,
    so a failure part-way can be rerun and resumes. It returns `imported`, `already_exported`,
    `already_in_album` and `album`.
 8. **Close.** Run `closeout close`. It refuses a dropped or closed design, and names every missing piece.

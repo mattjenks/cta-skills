@@ -12,7 +12,7 @@ outside git. Skills are invoked as `/fabrication:<skill>`.
 | `capture` | Records a lesson, issue, experiment or preset, keeping observed and inferred apart. |
 | `recall` | Read-only lookup of lessons, presets and issues. |
 | `ideas` | Scans the ideas album, shows the numbered groups, imports each confirmed group as a design. |
-| `closeout` | Links jobs, collects final photos, records the one-shot and hand-tools answers, exports the gallery set and closes the design. |
+| `closeout` | Links jobs, collects final photos, records the one-shot and hand-tools answers, exports the final photos to the gallery and closes the design. |
 | `concept` | Critiques an idea, plans the camera views and checks a generated view. |
 | `prep` | Checks a design against a print-kind checklist before slicing and offers a single-color test copy. |
 | `remix` | Takes in a remixed model, reads back its color map and proposes structural changes only when asked. |

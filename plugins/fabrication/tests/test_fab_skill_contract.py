@@ -192,6 +192,15 @@ def test_closeout_writes_links_and_photos_without_asking():
     assert "final photos are still missing" not in full
 
 
+def test_closeout_gallery_takes_final_photos_only():
+    full = _norm(text("closeout"))
+    for phrase in ("the gallery takes final photos only", "work-in-progress photo", "`prototype_photo`",
+                   "never goes to the gallery"):
+        assert phrase in full, phrase
+    ref = _norm((SKILLS / "closeout" / "references" / "commands.md").read_text())
+    assert "the set is the design's final photos only" in ref
+
+
 def test_closeout_never_asks_the_two_answers():
     full = _norm(text("closeout"))
     for phrase in ("never ask the one-shot or hand-tools question", "closeout default",

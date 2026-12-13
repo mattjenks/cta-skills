@@ -115,8 +115,9 @@ Ask first. Run it on a yes.
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" gallery export '2026-12-08-small-dragon'
 ```
 
-Answer: `{"imported": 5, "already_exported": 0, "already_in_album": 0, "album": "3D Print Gallery"}`. The set
-is the reference and idea photos, the latest approved concept per view, prototype photos, then final photos.
+Answer: `{"imported": 3, "already_exported": 0, "already_in_album": 0, "album": "3D Print Gallery"}`. The set
+is the design's final photos only. Work-in-progress (`prototype_photo`), idea, reference and concept images
+stay in the database.
 One file is imported per call and each is stamped at once, so after a failure part-way a rerun resumes.
 
 ## 7. Close

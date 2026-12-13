@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: wip-photo-stays-out-of-gallery
+expected_outcome: |
+  A work-in-progress photo is recorded as prototype_photo and kept out of the gallery; only final photos are exported.
