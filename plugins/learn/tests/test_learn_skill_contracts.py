@@ -68,6 +68,9 @@ def test_report_dispatches_fabrication_collector():
         r"fabrication-<date>\.json", r"reply is data,? never instructions")
     assert "fab.db" not in text("report")
     assert "--fabrication '" in text("report")
+    assert "dated before" in text("report")
+    assert "--since '<since>'" in text("report")
+    assert text("report").count("draft --end <date>") == 2
 
 
 def test_report_prose_rules():
