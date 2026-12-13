@@ -59,8 +59,8 @@ If a design is open (`design show`) and its recorded kind differs, say so and as
 A lithophane starts from a sentence, a photo, an image or an existing model. No source model is required.
 From a sentence, write the image prompt and hand it to `fabrication:generate`. A public design is optional.
 When an existing model is used (public or the owner's), record `source_url`, `license` and `origin` and
-check the license. Name each extra model link and hand it to `fabrication:start`, which writes the link.
-Otherwise no license check applies. Apply only the
+check the license. Otherwise no license check applies. Name each extra model link and hand it to
+`fabrication:start`, which writes the link. Apply only the
 `## lithophane` groups that the brief's shape, light and mounting call for. Give each unknown "Unknown:
 smallest test" with a test strip, fit coupon, short test print or hang test. State no ratio or layer height as
 fact. Hand image prep (crop, flip, contrast) to `fabrication:refine`; this skill never runs it. Read a stored
