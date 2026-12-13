@@ -68,7 +68,7 @@ def test_connect_creates_db_at_inventory_dir(tmp_path):
     path = tmp_path / "inventory" / "inventory.db"
     assert path.is_file()
     assert inv_db.db_path() == path
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
     assert (tmp_path / "inventory").stat().st_mode & 0o777 == 0o700
 
 
@@ -108,10 +108,10 @@ def test_pragmas():
 
 def test_migrate_is_idempotent():
     conn = inv_db.connect()
-    assert inv_db.migrate(conn) == 7
-    assert inv_db.migrate(conn) == 7
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
-    assert inv_db.connect().execute("PRAGMA user_version").fetchone()[0] == 7
+    assert inv_db.migrate(conn) == 8
+    assert inv_db.migrate(conn) == 8
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
+    assert inv_db.connect().execute("PRAGMA user_version").fetchone()[0] == 8
 
 
 def test_readonly_refuses_write():
@@ -175,3 +175,59 @@ def test_inv_error_types():
     assert issubclass(inv_db.InvError, Exception)
     assert issubclass(inv_db.InvDbError, Exception)
     assert not issubclass(inv_db.InvError, inv_db.InvDbError)
+
+
+# ------------------------------------------------------------------ migration 008
+
+
+def _v7_db(path):
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+    for version, script in inv_db._migration_files():
+        if version <= 7:
+            conn.executescript(script.read_text())
+    conn.execute("PRAGMA user_version = 7")
+    return conn
+
+
+def test_migration_008_turns_before_into_day(tmp_path):
+    conn = _v7_db(tmp_path / "old.db")
+    rows = []
+    for label, precision in (("a", "before"), ("b", "day"), ("c", "exact")):
+        uid = uuid.uuid4().hex
+        conn.execute("INSERT INTO record(uid, table_name) VALUES (?, 'print_job')", (uid,))
+        rows.append(conn.execute(
+            "INSERT INTO print_job(uid, label, finished_at, date_precision) VALUES (?, ?, '2026-11-24', ?)",
+            (uid, label, precision)).lastrowid)
+    def rec(table):
+        uid = uuid.uuid4().hex
+        conn.execute("INSERT INTO record(uid, table_name) VALUES (?, ?)", (uid, table))
+        return uid
+    prod = conn.execute("INSERT INTO product(uid, kind, name, unit) VALUES (?, 'filament', 'P', 'g')",
+                        (rec("product"),)).lastrowid
+    fil = conn.execute("INSERT INTO filament(uid, product_id, material, net_weight_g) VALUES (?, ?, 'PLA', 1000)",
+                       (rec("filament"), prod)).lastrowid
+    use = conn.execute("INSERT INTO usage(uid, job_id, filament_id, grams) VALUES (?, ?, ?, 12)",
+                       (rec("usage"), rows[0], fil)).lastrowid
+    conn.commit()
+    columns = [tuple(r)[1:] for r in conn.execute("PRAGMA table_info(print_job)")]
+    assert inv_db.migrate(conn) == 8
+    assert [tuple(r)[1:] for r in conn.execute("PRAGMA table_info(print_job)")] == columns
+    unique = {r["name"] for r in conn.execute("PRAGMA index_list(print_job)") if r["unique"]}
+    assert len(unique) == 2
+    assert conn.execute("SELECT j.label FROM usage u JOIN print_job j ON j.id = u.job_id WHERE u.id = ?",
+                        (use,)).fetchone()["label"] == "a"
+    got = {r["label"]: (r["id"], r["finished_at"], r["date_precision"])
+           for r in conn.execute("SELECT id, label, finished_at, date_precision FROM print_job")}
+    assert got == {"a": (rows[0], "2026-11-24", "day"), "b": (rows[1], "2026-11-24", "day"),
+                   "c": (rows[2], "2026-11-24", "exact")}
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert conn.execute("SELECT label FROM v_job_cost ORDER BY label").fetchall()[0]["label"] == "a"
+    views = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='view'")}
+    assert views == {"v_spool_remaining", "v_filament_on_hand", "v_filament_cost", "v_job_cost",
+                     "v_stock_on_hand", "v_spool_cost"}
+    uid = uuid.uuid4().hex
+    conn.execute("INSERT INTO record(uid, table_name) VALUES (?, 'print_job')", (uid,))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO print_job(uid, label, date_precision) VALUES (?, 'd', 'before')", (uid,))

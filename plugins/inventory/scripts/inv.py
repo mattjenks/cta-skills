@@ -458,7 +458,7 @@ JOB_TEXT = ("project_ref", "file_ref", "variant", "process_profile", "filament_p
 JOB_REAL = ("nozzle_mm", "est_minutes", "est_grams", "actual_minutes", "actual_grams", "purge_g",
             "support_g", "tower_g")
 JOB_STATUS = ("printing", "completed", "failed", "cancelled")
-DATE_PRECISION = ("exact", "day", "before")
+DATE_PRECISION = ("exact", "day")
 
 
 def _job_values(conn, a) -> dict:
