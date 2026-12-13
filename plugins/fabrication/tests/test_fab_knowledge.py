@@ -332,3 +332,11 @@ def test_preset_add_conditions_by_stdin(capsys, bambu, monkeypatch):
         "name": "n", "tab": "Process", "field": "wall_loops", "value": "3",
         "applies_when": "functional", "relative_to": "wall_loops", "relation": "offset"}))["preset"]
     assert row["applies_when"] == '["functional"]' and row["relative_to"] == "wall_loops"
+
+
+@pytest.mark.parametrize("extra", [("--relation", "offset"), ("--relative-to", "Layer height"),
+                                   ("--relative-to", "layer_height", "--relation", "times")])
+@pytest.mark.parametrize("unverified", [(), ("--unverified",)])
+def test_preset_add_ui_label_relation_pair(capsys, bambu, extra, unverified):
+    code, _, err = padd(capsys, *extra, *unverified, field="Walls")
+    assert code == 2, err

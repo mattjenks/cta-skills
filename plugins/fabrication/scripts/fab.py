@@ -1479,6 +1479,9 @@ def _check_preset_row(a) -> int:
     a.value = _plain_text("--value", str(a.value), 200)
     row = {"field": a.field, "value": a.value, "tab": a.tab, "relative_to": a.relative_to or None,
            "relation": a.relation or None}
+    if (row["relative_to"] is None) != (row["relation"] is None) or row["relation"] not in (
+            None, "offset", "factor"):
+        raise FabError("--relation (offset or factor) and --relative-to go together")
     problem = fab_slice._text_problem(row)
     if problem == "not a process key":
         if not a.unverified:
@@ -1500,6 +1503,7 @@ def _check_preset_row(a) -> int:
             return 1
         raise FabError(f"cannot check the field against Bambu Studio's profiles ({exc}); "
                        "pass --unverified to store it anyway") from None
+    # Bambu process profiles omit brim_type, but the slicer accepts it.
     missing = [k for k in (a.field, a.relative_to) if k and k not in keys and k != "brim_type"]
     if missing and not a.unverified:
         raise FabError(f"{missing[0]!r} is not a Bambu Studio process key; "
