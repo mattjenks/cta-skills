@@ -237,6 +237,8 @@ def test_job_values_conflict():
 
 @pytest.mark.parametrize("field,value", [("printer_default", "Hermes"),
                                          ("printer_max_filaments", "four"),
+                                         ("printer_max_filaments", "\u00b2"),
+                                         ("printer_max_axis_mm", "\u0662\u0665\u0666"),
                                          ("printer_max_axis_mm", "-3"),
                                          ("curr_bed_type", "Glass")])
 def test_bad_job_values_exit(field, value):
@@ -261,3 +263,28 @@ def test_constants():
                               "High Temp Plate", "Supertack Plate")
     assert "supports_on" in fab_slice.CONDITION_TOKENS and len(fab_slice.CONDITION_TOKENS) == 10
     assert len(fab_slice.JOB_FIELDS) == 7
+
+
+def test_offset_never_uses_exponent():
+    r = row(1, "support_top_z_distance", "-0.19999", relative_to="layer_height", relation="offset")
+    out, _, _ = apply({"layer_height": "0.2", "support_top_z_distance": "0.2"}, [r])
+    assert out["support_top_z_distance"] == "0"
+    r = row(1, "support_top_z_distance", "-0.1995", relative_to="layer_height", relation="offset")
+    out, _, _ = apply({"layer_height": "0.2", "support_top_z_distance": "0.2"}, [r])
+    assert "e" not in out["support_top_z_distance"] and out["support_top_z_distance"] == "0.001"
+
+
+def test_supports_on_row_wins_over_plain_row_in_later_pass():
+    rows = [row(1, "support_speed", "80", tab="Support"),
+            row(2, "support_speed", "60", tab="Support", when=["supports_on"])]
+    out, applied, _ = apply({"enable_support": "1", "support_speed": "100"}, rows)
+    assert out["support_speed"] == "60" and applied[0]["source"] == "preset #2"
+    out, _, _ = apply({"enable_support": "0", "support_speed": "100"}, rows)
+    assert out["support_speed"] == "80"
+
+
+def test_duplicate_tokens_count_once():
+    dup = row(1, "wall_loops", "3", when=["quality", "quality"])
+    one = row(2, "wall_loops", "4", when=["quality", "balanced"])
+    out, _, _ = apply({"wall_loops": "1"}, [dup, one], tokens={"quality", "balanced"})
+    assert out["wall_loops"] == "4"

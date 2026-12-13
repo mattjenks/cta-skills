@@ -747,7 +747,7 @@ def match_presets(rows: list[dict], ctx: dict) -> tuple[list[dict], list[dict]]:
 
 def _specificity(row: dict) -> tuple[int, int, int, int]:
     return (row.get("nozzle_mm") is not None, bool(row.get("filament")), bool(row.get("printer")),
-            len(_tokens(row) or []))
+            len(set(_tokens(row) or [])))
 
 
 def _winner(rows: list[dict]) -> dict:
@@ -776,11 +776,11 @@ def _job_problem(field: str, value: str) -> str | None:
         return "is not a known printer"
     if field == "curr_bed_type" and value not in BEDS:
         return "is not a known plate"
-    if field == "printer_max_filaments" and not (value.isdigit() and int(value) > 0):
+    if field == "printer_max_filaments" and not (value.isascii() and value.isdigit() and int(value) > 0):
         return "is not a whole number"
     if field == "printer_max_axis_mm":
         n = _number(value)
-        if n is None or not math.isfinite(n) or n <= 0:
+        if not value.isascii() or n is None or not math.isfinite(n) or n <= 0:
             return "is not a positive number"
     if field == "process_preset" and not _NAME_RE.fullmatch(value):
         return "is not a preset name"
@@ -820,7 +820,7 @@ def _relative(process: dict, row: dict) -> tuple[object, str | None]:
     if len(set(base)) != 1:
         return None, f"{clean_text(base_key, 40)} has different values"
     if row["relation"] == "offset":
-        return f"{round(base[0] + amount, 3):g}", None
+        return format(round(base[0] + amount, 3), "f").rstrip("0").rstrip(".") or "0", None
     return _format(base[0] * amount), None
 
 
@@ -869,6 +869,7 @@ def apply_presets(process: dict, matched: list[dict], *, kept: list[str], keep_d
                             "reason": clean_text(row.get("notes") or row.get("name"), 200),
                             "source": f"preset #{row['id']}", "name": clean_text(row.get("name"), 80)})
 
+    # Two passes: a supports_on row runs after the plain rows, so it wins for the same field.
     plain = [r for r in rows if "supports_on" not in _tokens(r)]
     support = [r for r in rows if "supports_on" in _tokens(r)]
     run(plain)
