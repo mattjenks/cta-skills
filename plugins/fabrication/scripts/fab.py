@@ -2508,7 +2508,7 @@ def cmd_slice_run(conn, a) -> dict:
         stored = {"preset": preset, "as_is": run["as_is"], "types": kinds if all(kinds) else [],
                   "supports": supports, "magnet_recess": False, "priority": run["priority"],
                   "printer_name": name, "model": model, "matched": run["matched"],
-                  "computed": run["computed"], "tokens": run["tokens"], "machine": flat["machine"].get("name"), "process": flat["process"].get("name"),
+                  "computed": run["computed"], "tokens": run["tokens"], "bed": bed, "machine": flat["machine"].get("name"), "process": flat["process"].get("name"),
                   "filaments": [f.get("name") for f in flat["filaments"]],
                   "kept": plan["kept"], "dropped": run["dropped"],
                   "substituted": plan["substituted"], "reference": flat,
@@ -2675,18 +2675,23 @@ def _checklist(conn, row: dict, data: dict) -> list[dict]:
     items = []
     if isinstance(stored.get("matched"), list):
         for r in _checklist_rows(conn, row, stored):
-            have = settings.get(r["field"], process.get(r["field"]))
+            name = fab_slice.clean_text(f"{r['tab']} / {r['field']} ({r['when_set']})", 120)
+            if r.get("relation"):
+                how = f"{r['relation']} of {fab_slice.clean_text(r['relative_to'], 80)}"
+                items.append(_item(f"preset-{r['id']}", name,
+                                   f"relative: {how} by {fab_slice.clean_text(r['value'], 40)}",
+                                   "not checked", "unverified"))
+                continue
+            have = settings.get(r["field"])
             if have is None:
                 status, shown = "unverified", "not read from the file"
             else:
                 shown = fab_slice.clean_text(
                     ", ".join(map(str, have)) if isinstance(have, list) else have, 80)
                 status = "pass" if fab_slice._same_setting(r["value"], have) else "warn"
-            items.append(_item(
-                f"preset-{r['id']}",
-                fab_slice.clean_text(f"{r['tab']} / {r['field']} ({r['when_set']})", 120),
-                fab_slice.clean_text(r["value"], 80), shown, status))
-    plate = process.get("curr_bed_type", settings.get("curr_bed_type"))
+            items.append(_item(f"preset-{r['id']}", name,
+                               fab_slice.clean_text(r["value"], 80), shown, status))
+    plate = stored["bed"] if "bed" in stored else process.get("curr_bed_type")
     items.append(_item("plate", "build plate", fab_slice.clean_text(plate, 40) or "unknown",
                        fab_slice.clean_text(settings.get("curr_bed_type"), 40) or "not read",
                        "unverified" if plate is None or settings.get("curr_bed_type") is None
@@ -2715,18 +2720,18 @@ def _checklist(conn, row: dict, data: dict) -> list[dict]:
         same = sliced is not None and abs(sliced - wanted) < 1e-6
         items.append(_item("nozzle", "nozzle size", shown, f"{wanted:g} mm on the printer",
                            "pass" if same else "fail"))
-    plates = [p for p in stored.get("plates") or [] if isinstance(p, dict)]
-    seconds = row["seconds"] or 0
-    grams = sum(sum(g) for g in _json_field(row, "grams_json", list) if isinstance(g, list))
+    result = fab_slice.reparse(path, stored.get("plates") or [])
+    for plate_, own in zip(result["plates"], _row_result(row)["plates"]):
+        plate_["grams"] = own["grams"]
+    result["warnings"] = _json_field(row, "warnings_json", list)
+    expected, presets = _expected(
+        conn, row["design_id"], {**stored, "printer_name": row["printer"], "model": row["model"]})
+    estimate = fab_slice.check(result, expected, presets)["checks"]["estimate"]
     items.append(_item("time_grams", "time and filament in the slicer preview",
-                       f"{_seconds_text(seconds)}, {grams:.1f} g",
-                       "compare with the preview", "unverified" if not plates else "pass"))
+                       "the preview shows the same time and grams",
+                       fab_slice.clean_text(estimate["detail"], 300) + " (compare with the preview)",
+                       estimate["verdict"]))
     return items
-
-
-def _seconds_text(seconds: float) -> str:
-    minutes = int(round(seconds / 60))
-    return f"{minutes // 60} h {minutes % 60} min"
 
 
 def cmd_slice_checklist(conn, a) -> dict:

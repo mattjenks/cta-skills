@@ -924,3 +924,112 @@ def test_checklist_nozzle_must_be_in_range(env, capsys, monkeypatch):
     go(capsys, monkeypatch)
     for bad in (5, "0.4", True, 0.05):
         assert checklist(capsys, monkeypatch, {"nozzle_mm": bad})[0] == 2
+
+
+def items_of(capsys, monkeypatch, stdin=None):
+    code, out, err = checklist(capsys, monkeypatch, stdin)
+    assert code == 0, err
+    return {i["id"]: i for i in json.loads(out)["items"]}
+
+
+def update_slice(sql, *params):
+    conn = fab_db.connect()
+    conn.execute(sql, params)
+    conn.commit()
+    conn.close()
+
+
+def test_checklist_time_grams_uses_the_estimate_check(env, capsys, monkeypatch):
+    go(capsys, monkeypatch, "--as-is", label="base")
+    go(capsys, monkeypatch)
+    assert items_of(capsys, monkeypatch)["time_grams"]["status"] == "pass"
+    grams = json.loads(rows()[1]["grams_json"])
+    update_slice("UPDATE slice SET grams_json=? WHERE label='optimized'",
+                 json.dumps([[g * 3 for g in plate] for plate in grams]))
+    item = items_of(capsys, monkeypatch)["time_grams"]
+    assert item["status"] == "warn" and "25%" in item["sliced"]
+
+
+def test_checklist_time_grams_fails_with_no_time(env, capsys, monkeypatch):
+    go(capsys, monkeypatch)
+    stored = json.loads(rows()[0]["presets_json"])
+    for plate in stored["plates"]:
+        plate["seconds"] = 0
+    update_slice("UPDATE slice SET presets_json=?", json.dumps(stored))
+    item = items_of(capsys, monkeypatch)["time_grams"]
+    assert item["status"] == "fail" and "no time" in item["sliced"]
+
+
+def test_checklist_plate_from_job_row(env, capsys, monkeypatch):
+    conn = fab_db.connect()
+    conn.execute("INSERT INTO preset (name, tab, field, value, printer) "
+                 "VALUES ('plate', 'Job', 'curr_bed_type', 'Cool Plate', 'Vulcan')")
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("STUB_EXTRA", json.dumps({"curr_bed_type": "Cool Plate"}))
+    code, out, err = go(capsys, monkeypatch)
+    assert code == 0, err
+    plate = items_of(capsys, monkeypatch)["plate"]
+    assert plate["expected"] == "Cool Plate" and plate["status"] == "pass"
+    monkeypatch.setenv("STUB_EXTRA", json.dumps({"curr_bed_type": "Textured PEI Plate"}))
+    go(capsys, monkeypatch, label="other")
+    code, out, _ = cli(capsys, monkeypatch, "slice", "checklist", "--design", DID,
+                       "--label", "other")
+    plate = {i["id"]: i for i in json.loads(out)["items"]}["plate"]
+    assert plate["expected"] == "Cool Plate" and plate["status"] == "fail"
+
+
+def test_checklist_plate_from_owner_override(env, capsys, monkeypatch):
+    monkeypatch.setenv("STUB_EXTRA", json.dumps({"curr_bed_type": "Cool Plate"}))
+    code, _, err = go(capsys, monkeypatch, "--stdin-json", input=None,
+                      stdin={"input": "models/dragon.stl",
+                             "overrides": {"curr_bed_type": "Cool Plate"}})
+    assert code == 0, err
+    plate = items_of(capsys, monkeypatch)["plate"]
+    assert plate["expected"] == "Cool Plate" and plate["status"] == "pass"
+
+
+def test_checklist_preset_item_unverified_when_file_lacks_key(env, capsys, monkeypatch):
+    rid = add_late_row(field="initial_layer_speed")
+    go(capsys, monkeypatch)
+    update_slice("UPDATE slice SET presets_json=json_set(presets_json, "
+                 "'$.reference.process.initial_layer_speed', '50')")
+    item = items_of(capsys, monkeypatch)[f"preset-{rid}"]
+    assert item["status"] == "unverified"
+
+
+def test_checklist_relative_row_is_unverified(env, capsys, monkeypatch):
+    conn = fab_db.connect()
+    cur = conn.execute(
+        "INSERT INTO preset (name, tab, field, value, when_set, relation, relative_to) "
+        "VALUES ('rel', 'Speed', 'initial_layer_speed', '10', 'send', 'offset', 'layer_height')")
+    conn.commit()
+    rid = cur.lastrowid
+    conn.close()
+    go(capsys, monkeypatch)
+    item = items_of(capsys, monkeypatch)[f"preset-{rid}"]
+    assert item["status"] == "unverified" and "relative" in item["expected"]
+
+
+AMS_PLA = {"slot": 0, "status": "loaded", "material": "PLA", "color": "#000000"}
+AMS_PETG = {"slot": 1, "status": "loaded", "material": "PETG", "color": "#ff0000"}
+
+
+def test_checklist_ams_pass_and_warn(env, capsys, monkeypatch):
+    data = json.loads(go(capsys, monkeypatch)[1])
+    target = env / data["output"]
+    swapped = io.BytesIO()
+    with zipfile.ZipFile(target) as src, zipfile.ZipFile(swapped, "w") as dst:
+        for name in src.namelist():
+            body = src.read(name)
+            if name == "Metadata/project_settings.config":
+                settings = json.loads(body)
+                settings["filament_colour"] = ["#000000", "#ff0000"]
+                body = json.dumps(settings).encode()
+            dst.writestr(name, body)
+    target.write_bytes(swapped.getvalue())
+    update_slice("UPDATE slice SET output_sha256=?", hashlib.sha256(target.read_bytes()).hexdigest())
+    both = {"units": [{"id": 0, "slots": [AMS_PLA, AMS_PETG]}]}
+    assert items_of(capsys, monkeypatch, {"ams": both})["ams"]["status"] == "pass"
+    one = {"units": [{"id": 0, "slots": [AMS_PLA]}]}
+    assert items_of(capsys, monkeypatch, {"ams": one})["ams"]["status"] == "warn"
