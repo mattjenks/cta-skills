@@ -269,6 +269,12 @@ def test_writing_skills_keep_records_in_the_database_and_echo_the_backup(skill):
     assert '"backup"' in body and "one line" in body, skill
 
 
+@pytest.mark.parametrize("skill", ["ideas", "slice", "generate"])
+def test_other_writing_skills_echo_the_backup(skill):
+    body = _norm((SKILLS / skill / "SKILL.md").read_text())
+    assert '"backup"' in body and "one line" in body, skill
+
+
 @pytest.mark.parametrize("skill", ["start", "closeout"])
 def test_start_and_closeout_record_designer_license_source_url(skill):
     body = (SKILLS / skill / "SKILL.md").read_text()
