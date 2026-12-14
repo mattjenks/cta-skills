@@ -84,9 +84,10 @@ different values stop the next slice.
 and say that. The skill waits for the owner's yes before `preset add`, even when the sentence was
 exact. A preset for `preview` or `send` is a checklist item and follows the same rule.
 
-Show the one record you will write (kind, fields, confidence) and wait for a yes unless the owner's sentence
-was already exact (a `before_slice` preset always waits, see above). Then write it and echo the row in one line. Link the design when one is named (`design`),
-and the printer, nozzle, filament and plate when the sentence names them.
+Show the one record you will write (kind, fields, confidence). Wait for a yes, unless the owner's sentence
+was already exact. A `before_slice` preset always waits, see above. Then write the record and echo the row in
+one line. Link the design when one is named (`design`). Link the printer, nozzle, filament and plate when
+the sentence names them.
 
 ## 6. Register a produced file
 
