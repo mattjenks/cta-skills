@@ -138,8 +138,9 @@ the release a change shipped in, see the release manifest.
 
 The `slice` skill runs the installed Bambu Studio headless on a design's STL or 3MF, picks the
 printer (Vulcan, or Daedalus past the limits in the database job rows), slices a
-baseline and an optimized version, checks the result and matches it to the AMS. A project 3MF
-keeps its designer's settings; the owner's overrides and the stricter purpose rules win over them.
+baseline and an optimized version, checks the result and matches it to the AMS. Matching preset
+rows override a project 3MF's designer settings, unless the owner says to keep the
+designer's settings for that job.
 
 **Settings.** Slicer setting values live in preset rows in the fabrication database. An optimized
 slice applies every row that matches the printer, nozzle, filament and job, and the answer lists

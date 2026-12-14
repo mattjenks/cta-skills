@@ -263,3 +263,12 @@ def test_slice_skill_names_no_printer_choice_limits():
 
 def test_reference_names_checklist_preset_item_ids():
     assert "`preset-<id>`" in (SKILLS / "slice" / "references" / "commands.md").read_text()
+
+
+def test_designer_settings_do_not_win_by_default():
+    for name, body in (("slice", text("slice")), ("readme", README)):
+        flat = norm(body)
+        assert "designer's settings win" not in flat, name
+        assert "keeps its designer's settings" not in flat, name
+        assert "designer settings win" not in flat, name
+    assert "keep_designer: true" in norm(text("slice"))
