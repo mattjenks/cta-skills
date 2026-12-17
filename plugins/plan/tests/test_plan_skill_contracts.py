@@ -60,6 +60,11 @@ PRD_SECTIONS = [
     "## Users and needs",
     "## Product capabilities",
     "## Features",
+    "## What it records",
+    "## How work flows",
+    "## Questions it must answer",
+    "## Metrics",
+    "## Trust and limits",
     "## Success criteria",
     "## Non-goals",
     "## Open questions",
@@ -147,3 +152,10 @@ def test_prd_stages_the_folder_prdwork_reports():
     body = (PLUGIN / "skills" / "prd" / "SKILL.md").read_text(encoding="utf-8")
     assert 'add "<folder>"' in body
     assert "<projects_dir>/<slug>" not in body
+
+
+def test_prd_runs_the_review_checklist():
+    checklist = PLUGIN / "skills" / "prd" / "references" / "prd-review-checklist.md"
+    text = checklist.read_text(encoding="utf-8")
+    assert len(re.findall(r"^\d+\. \*\*", text, re.M)) == 15
+    assert "references/prd-review-checklist.md" in _skill("prd")

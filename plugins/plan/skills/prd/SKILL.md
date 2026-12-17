@@ -40,7 +40,10 @@ questions at a time, only for what the template needs. Whatever the owner has no
 ## 3. Write `prd.md`
 
 Use `references/prd-template.md`, with its sections in that order. Start with `Status: draft`. Each success
-criterion is measurable and says how it is measured. Branch on `found`:
+criterion is measurable and says how it is measured. The question table under Questions it must answer is
+required: each question in the user's words, with what a correct answer carries. When a `design.md`
+exists, carry every requirement-grade fact it settles (records, flows, questions, metrics, limits) into
+the PRD in the users' words. Branch on `found`:
 
 - `prd`: edit the existing `prd.md` in place. Keep every requirement ID; IDs are immutable and never
   reused. A new row takes the next free number (`F#` for functional requirements, `N#` for
@@ -53,8 +56,9 @@ criterion is measurable and says how it is measured. Branch on `found`:
 
 ## 4. Review stop
 
-Show the path and a short summary: the capabilities, the success criteria, the number of requirements and
-the open questions. The owner reviews; edit and ask again until they approve. Silence, or anything short of
+Before showing the draft, read `references/prd-review-checklist.md` and run its fifteen tests. Fill each
+gap, or mark it `TBD — needs owner` and add it to Open questions. Then show the path and a short summary: the capabilities, the success criteria, the number of questions and requirements,
+any checklist test left open, and the open questions. The owner reviews; edit and ask again until they approve. Silence, or anything short of
 a plain yes, is not approval: never mark it approved on silence.
 
 ## 5. On approval
