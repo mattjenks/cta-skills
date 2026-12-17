@@ -781,6 +781,8 @@ def apply_presets(process: dict, matched: list[dict], *, kept: list[str], keep_d
     def run(group: list[dict]) -> None:
         for field, same in _by_field(group).items():
             row = _winner(same)
+            skipped.extend(_skip(r, f"outranked by preset #{row['id']}")
+                           for r in same if r is not row)
             if field in kept_keys and keep_designer:
                 skipped.append(_skip(row, "designer value kept"))
                 continue
@@ -801,6 +803,11 @@ def apply_presets(process: dict, matched: list[dict], *, kept: list[str], keep_d
                     skipped.append(_skip(row, "designer value is higher"))
                     continue
             out[field] = _shaped(out[field], value) if field in out else str(value)
+            for old in [a for a in applied if a["key"] == field]:
+                if old["source"].startswith("preset #"):
+                    old_id = int(old["source"].split("#")[1])
+                    skipped.append({"id": old_id, "field": clean_text(field, 80),
+                                    "reason": f"replaced by supports_on preset #{row['id']}"})
             applied[:] = [a for a in applied if a["key"] != field]
             applied.append({"key": field, "value": _shown(out[field]),
                             "reason": clean_text(row.get("notes") or row.get("name"), 200),

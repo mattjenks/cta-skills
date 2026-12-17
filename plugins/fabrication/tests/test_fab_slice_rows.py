@@ -341,3 +341,18 @@ def test_zero_result_is_written_as_zero():
     r = row(1, "support_top_z_distance", "0", relative_to="layer_height", relation="factor")
     out, _, _ = apply({"layer_height": "0.2", "support_top_z_distance": "0.2"}, [r])
     assert out["support_top_z_distance"] == "0"
+
+
+def test_outranked_row_is_skipped_with_the_winner_id():
+    rows = [row(1, "wall_loops", "3"), row(2, "wall_loops", "4", when=["quality"])]
+    out, applied, skipped = apply({"wall_loops": "2"}, rows, tokens=["quality"])
+    assert out["wall_loops"] == "4" and applied[0]["source"] == "preset #2"
+    assert reasons(skipped) == {1: "outranked by preset #2"}
+
+
+def test_row_replaced_by_supports_on_row_is_skipped():
+    rows = [row(1, "support_speed", "80", tab="Support"),
+            row(2, "support_speed", "60", tab="Support", when=["supports_on"])]
+    out, applied, skipped = apply({"enable_support": "1", "support_speed": "100"}, rows)
+    assert out["support_speed"] == "60" and [a["source"] for a in applied] == ["preset #2"]
+    assert reasons(skipped) == {1: "replaced by supports_on preset #2"}
