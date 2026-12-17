@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.11.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.10.0...fabrication-v0.11.0) (2026-12-17)
+
+
+### Features
+
+* **fabrication:** match and apply slice settings from preset rows ([8cda91e](https://github.com/mattjenks/cta-skills/commit/8cda91ec9623e85f2b391667dda3c03e6e287f63))
+* **fabrication:** migration 008, preset conditions and seeded slice settings ([54de12c](https://github.com/mattjenks/cta-skills/commit/54de12ce7fbfb335e960b259e2eea41775fcbb79))
+* **fabrication:** preset add takes conditions and checks the field ([3e3c747](https://github.com/mattjenks/cta-skills/commit/3e3c74739745239f4d4cabd049713335f5220801))
+* **fabrication:** send checklist after slicing ([422da5a](https://github.com/mattjenks/cta-skills/commit/422da5a4cc881d9ce6f5b4831e0bd87b919b8ae3))
+* **fabrication:** slice run applies database presets ([0146d97](https://github.com/mattjenks/cta-skills/commit/0146d97aeba69e550ca5f7a2d6883a1a16aef659))
+* **fabrication:** slice settings come from the fab database ([caeddf9](https://github.com/mattjenks/cta-skills/commit/caeddf9ce7e5defb4d82c3071a9900efe62ec358))
+
+
+### Bug Fixes
+
+* **fabrication:** checklist uses the estimate check and the chosen plate ([f8a0c2a](https://github.com/mattjenks/cta-skills/commit/f8a0c2a40bd9b136207f08c3c2452fc2ddea6e9f))
+* **fabrication:** do not warn about drift on a job row the owner overrode ([3648042](https://github.com/mattjenks/cta-skills/commit/3648042ea2add7c7da6ed1673902dba68234b5e7))
+* **fabrication:** job numbers are ASCII, offsets never use exponents ([8e4f7e4](https://github.com/mattjenks/cta-skills/commit/8e4f7e4c42487e0e6a85d2214d7e85c72dd51e1a))
+* **fabrication:** keep three decimals on factor rows and skip negative results ([f86ceb7](https://github.com/mattjenks/cta-skills/commit/f86ceb7589c1751bb8963d1b62c1be5604272919))
+* **fabrication:** list outranked and replaced preset rows as skipped ([be00941](https://github.com/mattjenks/cta-skills/commit/be00941b7f8543ce3c9d0daece5ebda1a1472924))
+* **fabrication:** preset add checks the relation pair before anything else ([24392b7](https://github.com/mattjenks/cta-skills/commit/24392b71b4e9c456ccee3a40753dc1d03906b8f9))
+* **fabrication:** preset rows override designer settings by default ([c55b99d](https://github.com/mattjenks/cta-skills/commit/c55b99dc2e0e28548478dbfc7dc95ecc47d3563c))
+* **fabrication:** seed notes keep the old slice-rules reasons ([1d8c442](https://github.com/mattjenks/cta-skills/commit/1d8c442651d19a33a67db384ff9c55f4aae0b618))
+* **fabrication:** skills name no printer-choice limits ([ee8ecd6](https://github.com/mattjenks/cta-skills/commit/ee8ecd600b1b7caba24cd57a976a016acbd942eb))
+
 ## [0.10.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.9.0...fabrication-v0.10.0) (2026-12-13)
 
 
