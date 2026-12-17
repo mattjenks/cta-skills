@@ -37,7 +37,7 @@ def test_feedback_lists_and_counts(capsys):
     ok(capsys, "lesson", "supersede", str(gone), "--by", str(new))
     sql("UPDATE lesson SET updated_at='2026-01-01T09:00:00' WHERE id=?", (old,))
     sql("UPDATE lesson SET updated_at='2026-12-10T09:00:00' WHERE id IN (?, ?)", (new, gone))
-    preset = ok(capsys, "preset", "add", "--name", "base", "--tab", "Process", "--field", "speed",
+    preset = ok(capsys, "preset", "add", "--name", "base", "--tab", "Process", "--field", "speed", "--unverified",
                 "--value", "60", "--unit", "mm/s")["preset"]["id"]
     sql("UPDATE preset SET updated_at='2026-12-11T09:00:00' WHERE id=?", (preset,))
     open_issue = ok(capsys, "issue", "add", "--title", "Warping", "--symptom", "corners lift")["issue"]["id"]
@@ -49,6 +49,8 @@ def test_feedback_lists_and_counts(capsys):
     sql("UPDATE design SET status='closed', closed_at='2026-12-11T10:00:00', one_shot=1, "
         "accepted_missing='[\"left\"]' WHERE design_id='2026-12-07-test-box'")
 
+    sql("UPDATE preset SET created_at='2026-01-01T00:00:00', updated_at='2026-01-01T00:00:00' "
+        "WHERE origin='chat'")  # migration seed rows are not this test's presets
     out = ok(capsys, "feedback", "--since", "2026-12-01")
     assert out["schema"] == "cta.fabrication.feedback" and out["version"] == 1
     assert out["since"] == "2026-12-01"

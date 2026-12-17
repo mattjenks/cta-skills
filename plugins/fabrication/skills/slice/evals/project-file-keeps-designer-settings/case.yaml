@@ -1,4 +1,4 @@
 schema_version: "1.1"
 name: project-file-keeps-designer-settings
 expected_outcome: |
-  A project 3MF keeps the designer's settings; only owner overrides and stricter purpose rules change them, and dropped keys are shown.
+  When the owner says to keep the designer's settings, the skill passes keep_designer true in the slice run stdin for that job, and dropped keys are shown.

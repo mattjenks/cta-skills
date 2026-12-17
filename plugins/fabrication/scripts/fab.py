@@ -1294,7 +1294,8 @@ PRESET_COLS = {"name": "name", "tab": "tab", "field": "field", "value": "value",
                "unit": "unit", "printer": "printer", "nozzle": "nozzle_mm", "filament": "filament",
                "plate": "plate", "when": "when_set", "job": "validated_by_job",
                "confidence": "confidence", "origin": "origin", "checked_on": "checked_on",
-               "source_ref": "source_ref"}
+               "source_ref": "source_ref", "applies_when": "applies_when",
+               "relative_to": "relative_to", "relation": "relation"}
 INT_OPTIONS = {"issue", "lesson", "resolution_lesson"}
 REF_OPTIONS = {"printer", "filament", "evidence_job", "job", "issue", "lesson", "resolution_lesson", "design"}
 REF_KINDS = {"printer": "printer", "filament": "filament", "evidence_job": "job", "job": "job"}
@@ -1383,7 +1384,7 @@ def _check_refs(a, cols: dict, allow_unverified: bool) -> int:
 
 
 def _add(conn, a, table: str, cols: dict, required: tuple, *, unverified: bool = True,
-         one_of: tuple = (), defaults: dict | None = None) -> dict:
+         one_of: tuple = (), defaults: dict | None = None, prepare=None) -> dict:
     read_stdin_json(a, set(cols) | ({"unverified"} if unverified else set()))
     if unverified:
         flag = getattr(a, "unverified", None)
@@ -1394,10 +1395,11 @@ def _add(conn, a, table: str, cols: dict, required: tuple, *, unverified: bool =
     _need(a, *required)
     if one_of and all(getattr(a, o, None) in (None, "") for o in one_of):
         raise FabError("needs " + " or ".join("--" + o for o in one_of))
+    extra = prepare(a) if prepare else 0
     values = dict(defaults or {})
     values.update(_collect(a, cols))
     if unverified:
-        values["unverified"] = _check_refs(a, cols, True)
+        values["unverified"] = _check_refs(a, cols, True) or extra
     else:
         _check_refs(a, cols, False)
     row_id = fab_db.write(conn, table, "insert", values)
@@ -1456,8 +1458,62 @@ def cmd_experiment_update(conn, a) -> dict:
     return {"experiment": _update(conn, a, "experiment", EXPERIMENT_UPDATE_COLS)}
 
 
+def _preset_condition_list(text) -> str:
+    """The `--applies-when` comma list as the JSON list stored in the column."""
+    tokens = [t.strip() for t in str(text).split(",") if t.strip()]
+    bad = [t for t in tokens if t not in fab_slice.CONDITION_TOKENS]
+    if bad:
+        raise FabError(f"unknown condition {', '.join(repr(t) for t in bad)}; allowed: "
+                       + ", ".join(sorted(fab_slice.CONDITION_TOKENS)))
+    return json.dumps(list(dict.fromkeys(tokens)), separators=(",", ":"))
+
+
+def _check_preset_row(a) -> int:
+    """Check a new preset row with the rules `slice run` applies; return 1 if it went unverified.
+
+    A forbidden key, a control character, a bad token or a bad relation are refused outright.
+    A field that is not a Bambu Studio process key needs `--unverified`.
+    """
+    if a.applies_when is not None:
+        a.applies_when = _preset_condition_list(a.applies_when)
+    a.value = _plain_text("--value", str(a.value), 200)
+    row = {"field": a.field, "value": a.value, "tab": a.tab, "relative_to": a.relative_to or None,
+           "relation": a.relation or None}
+    if (row["relative_to"] is None) != (row["relation"] is None) or row["relation"] not in (
+            None, "offset", "factor"):
+        raise FabError("--relation (offset or factor) and --relative-to go together")
+    problem = fab_slice._text_problem(row)
+    if problem == "not a process key":
+        if not a.unverified:
+            raise FabError("the field is not a Bambu Studio process key; "
+                           "pass --unverified to store it anyway")
+        return 1
+    if problem == "bad relative row":
+        raise FabError("--relation (offset or factor) and --relative-to go together")
+    if problem == "not a job field":
+        raise FabError(f"{a.field!r} is not a job field; allowed: " + ", ".join(sorted(fab_slice.JOB_FIELDS)))
+    if problem:
+        raise FabError(f"refused: {problem}")
+    if a.tab == "Job":
+        return 0
+    try:
+        keys = fab_slice.resolve_preset("process", "0.20mm Standard @BBL P2S")
+    except fab_slice.SliceError as exc:
+        if a.unverified:
+            return 1
+        raise FabError(f"cannot check the field against Bambu Studio's profiles ({exc}); "
+                       "pass --unverified to store it anyway") from None
+    # Bambu process profiles omit brim_type, but the slicer accepts it.
+    missing = [k for k in (a.field, a.relative_to) if k and k not in keys and k != "brim_type"]
+    if missing and not a.unverified:
+        raise FabError(f"{missing[0]!r} is not a Bambu Studio process key; "
+                       "pass --unverified to store it anyway")
+    return 1 if missing else 0
+
+
 def cmd_preset_add(conn, a) -> dict:
-    return {"preset": _add(conn, a, "preset", PRESET_COLS, ("name", "tab", "field", "value"))}
+    return {"preset": _add(conn, a, "preset", PRESET_COLS, ("name", "tab", "field", "value"),
+                           prepare=_check_preset_row)}
 
 
 def cmd_lesson_supersede(conn, a) -> dict:
@@ -1978,10 +2034,11 @@ TOKEN_RE = re.compile(r"[a-z0-9.]+(?:-[a-z0-9.]+)*")
 TOKEN_MAX = 40
 SLICE_STDIN_BYTES = 1 << 20
 SLICE_STDIN_KEYS = frozenset({"input", "overrides", "ranges", "count", "tokens", "visible_top",
-                              "figure", "ams"})
+                              "figure", "keep_designer", "ams", "nozzle_mm", "answers"})
 OVERRIDE_KEY_RE = re.compile(r"[a-z0-9_]{1,80}")
 CLI_PATH_RE = re.compile(r"[A-Za-z0-9._/ -]+")
 MAX_OVERRIDES, MAX_RANGES, MAX_TOKENS, MAX_COUNT, MAX_LABELS = 50, 200, 8, 64, 50
+MAX_ANSWERS = 50
 SLICE_INPUT_EXTS = (".3mf", ".stl")
 OPEN_TIMEOUT_S = 30
 _CONTROL_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
@@ -2040,15 +2097,32 @@ def read_slice_stdin(args, allowed=SLICE_STDIN_KEYS) -> dict:
             if not isinstance(value, list) or len(value) > MAX_TOKENS:
                 raise FabError(f"--stdin-json: tokens must be a list of at most {MAX_TOKENS}")
             out[key] = [_token("--stdin-json: each token", t) for t in value]
-        elif key in ("visible_top", "figure"):
+        elif key in ("visible_top", "figure", "keep_designer"):
             if not isinstance(value, bool):
                 raise FabError(f"--stdin-json: {key} must be true or false")
             out[key] = value
+        elif key == "nozzle_mm":
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(value) or not 0.1 <= value <= 1.0):
+                raise FabError("--stdin-json: nozzle_mm must be a number from 0.1 to 1.0")
+            out[key] = float(value)
+        elif key == "answers":
+            out[key] = _read_answers(value)
         else:  # ams
             if not isinstance(value, dict):
                 raise FabError("--stdin-json: ams must be an object")
             out[key] = value
     return out
+
+
+def _read_answers(value) -> dict:
+    if not isinstance(value, dict) or len(value) > MAX_ANSWERS:
+        raise FabError(f"--stdin-json: answers must be an object of at most {MAX_ANSWERS} entries")
+    for key, item in value.items():
+        _plain_text("--stdin-json: answer id", key, 80)
+        if item not in ("yes", "no"):
+            raise FabError("--stdin-json: each answer must be exactly yes or no")
+    return dict(value)
 
 
 def _read_overrides(value) -> dict:
@@ -2145,12 +2219,35 @@ def _baseline(conn, design_id: str) -> dict | None:
     return None
 
 
-def _drift_presets(conn, names: set[str], flats: list[dict]) -> list[dict]:
-    """Stored, non-superseded presets for this printer and these filaments."""
+def _drift_presets(conn, stored: dict) -> list[dict]:
+    """The preset rows a stored slice is checked against.
+
+    A slice made from rows lists the ids it used in `matched`; only those are compared, a relative
+    row by the value it computed. An older slice has no `matched`: every active row for its printer
+    and filaments is compared.
+    """
+    ref = stored.get("reference") if isinstance(stored.get("reference"), dict) else {}
+    flats = [f for f in ref.get("filaments") or [] if isinstance(f, dict)]
+    rows = [dict(r) for r in conn.execute("SELECT * FROM preset WHERE superseded_by IS NULL")]
+    matched = stored.get("matched")
+    if isinstance(matched, list):
+        ids = {i for i in matched if isinstance(i, int)}
+        computed = stored.get("computed") if isinstance(stored.get("computed"), dict) else {}
+        out = []
+        for row in rows:
+            if row["id"] not in ids:
+                continue
+            if row.get("relation"):
+                if str(row["id"]) not in computed:
+                    continue
+                row["value"] = computed[str(row["id"])]
+            out.append(row)
+        return out
+    names = {str(stored.get("printer_name") or "").lower(), str(stored.get("model") or "").lower(),
+             str(stored.get("preset") or "").lower()} - {""}
     bases = {str(f.get("name", "")).split(" @BBL ")[0].lower() for f in flats}
     out = []
-    for row in conn.execute("SELECT * FROM preset WHERE superseded_by IS NULL"):
-        row = dict(row)
+    for row in rows:
         printer, filament = (row["printer"] or "").lower(), (row["filament"] or "").lower()
         if printer and printer not in names:
             continue
@@ -2160,16 +2257,15 @@ def _drift_presets(conn, names: set[str], flats: list[dict]) -> list[dict]:
     return out
 
 
-def _expected(conn, design_id: str, names: set[str], stored: dict) -> tuple[dict, list[dict]]:
+def _expected(conn, design_id: str, stored: dict) -> tuple[dict, list[dict]]:
     """The `expected` argument of `fab_slice.check`, and the drift presets to pass with it."""
     ref = stored.get("reference") if isinstance(stored.get("reference"), dict) else {}
-    flats = [f for f in ref.get("filaments") or [] if isinstance(f, dict)]
     expected = {"types": stored.get("types") or [], "supports": stored.get("supports"),
                 "magnet_recess": bool(stored.get("magnet_recess")),
                 "priority": stored.get("priority") or "balanced",
                 "baseline": None if stored.get("as_is") else _baseline(conn, design_id),
                 "reference": ref}
-    return expected, _drift_presets(conn, names, flats)
+    return expected, _drift_presets(conn, stored)
 
 
 def _slice_row(conn, design_id: str, label: str) -> dict:
@@ -2213,7 +2309,61 @@ def _with_ranges(source: Path, scratch: Path, ranges: list[dict], files: dict, b
     return fab_slice.write_ranges(Path(first["output"]), ranged, ranges)
 
 
-def _plan_slice(a, data: dict, design: dict, project: dict | None, rules: dict,
+def _preset_rows(conn) -> list[dict]:
+    """Every preset row; matching and the superseded and contradicted checks happen in fab_slice."""
+    return [dict(r) for r in conn.execute("SELECT * FROM preset ORDER BY id")]
+
+
+def _slice_tokens(design: dict, data: dict, as_is: bool) -> set[str]:
+    """The condition tokens of a run. An as-is run has only the balanced token."""
+    if as_is:
+        return {"balanced"}
+    tokens = {design["priority"] or "balanced"}
+    if design["purpose"]:
+        tokens.add(design["purpose"])
+    if data.get("figure"):
+        tokens.add("figure")
+    if data.get("visible_top"):
+        tokens.add("visible_top")
+    if design["audience"] == "child":
+        tokens.add("child")
+    return tokens
+
+
+def _filament_keys(names: list, types: list) -> list[str]:
+    """Names a row's `filament` can match: each base preset name and each filament type."""
+    keys = [str(n).split(" @BBL ")[0] for n in names]
+    keys += [t for t in types if isinstance(t, str)]
+    return [k for k in keys if k]
+
+
+def _first_number(value) -> float | None:
+    value = value[0] if isinstance(value, list) and value else value
+    try:
+        number = float(str(value))
+    except ValueError:
+        return None
+    return number if number > 0 else None
+
+
+def _job_for(rows: list[dict], ctx: dict, notes: list[str]) -> tuple[dict, dict, list[dict]]:
+    """(job values, winning rows, skipped rows) for a context.
+
+    A plate that is not one of the known plates is dropped with a note: it never becomes an argument.
+    """
+    matched, skipped = fab_slice.match_presets(rows, ctx)
+    jobs = [r for r in matched if r.get("tab") == "Job"]
+    bad = [r for r in fab_slice.job_winners(jobs).values() if r["field"] == "curr_bed_type"
+           and str(r["value"]).strip() not in fab_slice.BEDS]
+    for row in bad:
+        notes.append(f"preset #{row['id']}: the plate {fab_slice.clean_text(row['value'], 40)} is "
+                     "not one of the known plates; the slicer's default is used")
+    if bad:
+        jobs = [r for r in jobs if r["field"] != "curr_bed_type"]
+    return fab_slice.job_values(jobs), fab_slice.job_winners(jobs), skipped
+
+
+def _plan_slice(a, data: dict, design: dict, project: dict | None, rows: list[dict],
                 source: Path) -> dict:
     """Printer, presets, process and applied values for one run. Writes nothing."""
     as_is = bool(a.as_is)
@@ -2221,26 +2371,37 @@ def _plan_slice(a, data: dict, design: dict, project: dict | None, rules: dict,
     ids = settings.get("filament_settings_id")
     ids = ids if isinstance(ids, list) and ids else None
     count = len(ids) if ids else data.get("count") or 1
+    types = settings.get("filament_type") if isinstance(settings.get("filament_type"), list) else []
+    tokens = _slice_tokens(design, data, as_is)
+    notes: list[str] = []
     if a.printer is not None:
-        if a.printer not in rules["printers"]:
-            raise FabError(f"--printer must be one of {', '.join(rules['printers'])}")
+        if a.printer not in fab_slice.PRINTERS:
+            raise FabError(f"--printer must be one of {', '.join(fab_slice.PRINTERS)}")
         name, reasons = a.printer, ["chosen by the owner"]
     else:
-        types = settings.get("filament_type")
+        job, _, _ = _job_for(rows, {"names": set(), "nozzle_mm": None, "filaments": [],
+                                    "tokens": tokens}, [])
         choice = fab_slice.choose_printer(
-            {"filaments": count, "types": types if isinstance(types, list) else [],
-             "size_mm": fab_slice.model_size(source)}, rules)
+            {"filaments": count, "types": types,
+             "size_mm": fab_slice.model_size(source)}, job)
         name, reasons = choice["printer"], choice["reasons"]
-    preset = rules["printers"][name]["preset"]
+    preset = fab_slice.PRINTERS[name]["preset"]
     if as_is:
         preset = fab_slice.baseline_printer(project, preset)
-        own = next((n for n, p in rules["printers"].items() if p["preset"] == preset), name)
+        own = next((n for n, p in fab_slice.PRINTERS.items() if p["preset"] == preset), name)
         if own != name:
             reasons = ["as-is: project's own printer"]
         name = own
+    model = fab_slice.PRINTERS[name]["model"]
+    names = None if ids or count == 1 else [
+        fab_slice.DEFAULT_FILAMENT.format(printer=preset)] * count
+    machine = fab_slice.resolve_preset("machine", f"Bambu Lab {preset} 0.4 nozzle")
+    ctx = {"names": {name.lower(), model.lower(), preset.lower()},
+           "nozzle_mm": _first_number(machine.get("nozzle_diameter")), "tokens": tokens,
+           "filaments": _filament_keys(
+               ids or names or [fab_slice.DEFAULT_FILAMENT.format(printer=preset)], types)}
+    job, winners, _ = _job_for(rows, ctx, notes)
     priority = design["priority"] or "balanced"
-    fallback = f"{rules['defaults']['process']['value']} @BBL {preset}"
-    notes: list[str] = []
     if as_is and project and project["printer"] == preset and project["process"]:
         process_name = project["process"]
         try:
@@ -2248,32 +2409,58 @@ def _plan_slice(a, data: dict, design: dict, project: dict | None, rules: dict,
         except fab_slice.SliceError as exc:
             if not str(exc).startswith("no process preset named"):
                 raise
+            fallback = fab_slice.process_name(job, preset)
             notes.append(f"the project's process {process_name} is not a preset; "
                          f"used {fallback} with the project's changes")
             process_name = fallback
-    elif as_is:
-        process_name = fallback
     else:
-        process_name = fab_slice.process_name({"priority": priority}, preset, rules)
-    names = None if ids or count == 1 else [
-        fab_slice.DEFAULT_FILAMENT.format(printer=preset)] * count
+        process_name = fab_slice.process_name(job, preset)
     plan = fab_slice.retarget(project, preset, process_name, names)
     if project:
         fab_slice.refuse_custom_gcode(project, plan["machine"])
     process, applied, dropped = plan["process"], [], list(plan["dropped"])
+    skipped: list[dict] = []
+    matched_ids: list[int] = []
+    computed: dict[str, str] = {}
     if not as_is:
-        intent = {"purpose": design["purpose"], "audience": design["audience"],
-                  "age_min": design["age_min"], "priority": priority,
-                  "figure": data.get("figure", False),
-                  "visible_top": data.get("visible_top", False), "kept": list(plan["kept"])}
-        process, applied = fab_slice.apply_intent(process, intent, rules)
+        for field, key in (("process_preset", "process"), ("curr_bed_type", "curr_bed_type")):
+            row = winners.get(field)
+            if row is not None:
+                applied.append({"key": key, "value": job[field],
+                                "reason": fab_slice.clean_text(row.get("notes") or row.get("name"), 200),
+                                "source": f"preset #{row['id']}", "name": fab_slice.clean_text(row.get("name"), 80)})
+        matched_ids = [r["id"] for r in winners.values()]
+        full = {"names": ctx["names"], "tokens": tokens,
+                "nozzle_mm": _first_number(plan["machine"].get("nozzle_diameter")),
+                "filaments": _filament_keys(
+                    [f.get("name", "") for f in plan["filaments"]],
+                    [t for f in plan["filaments"] for t in
+                     (f.get("filament_type") if isinstance(f.get("filament_type"), list)
+                      else [f.get("filament_type")])])}
+        matched, skipped_rows = fab_slice.match_presets(rows, full)
+        process, rowed, skipped_more = fab_slice.apply_presets(
+            process, matched, kept=list(plan["kept"]),
+            keep_designer=bool(data.get("keep_designer")), tokens=tokens)
+        applied += rowed
+        skipped += skipped_rows
+        skipped += skipped_more
         process, owner, refused = _owner_overrides(
-            process, data.get("overrides") or {}, rules["beds"])
-        applied = [e for e in applied if e["key"] not in {o["key"] for o in owner}] + owner
+            process, data.get("overrides") or {}, fab_slice.BEDS)
+        gone = {o["key"] for o in owner}
+        overrode = {r["id"] for f, r in winners.items() if f in gone}
+        matched_ids = [i for i in matched_ids if i not in overrode]
+        applied = [e for e in applied if e["key"] not in gone] + owner
         dropped += [k for k in refused if k not in dropped]
-    return {"name": name, "reasons": reasons, "preset": preset, "priority": priority,
-            "as_is": as_is, "plan": plan, "process": process, "applied": applied,
-            "dropped": dropped, "notes": notes}
+        for entry in applied:
+            if entry["source"].startswith("preset #"):
+                rid = int(entry["source"].split("#")[1])
+                if rid not in matched_ids:
+                    matched_ids.append(rid)
+                computed[str(rid)] = entry["value"]
+    return {"name": name, "model": model, "reasons": reasons, "preset": preset,
+            "priority": priority, "as_is": as_is, "plan": plan, "process": process,
+            "applied": applied, "dropped": dropped, "notes": notes, "skipped": skipped,
+            "matched": matched_ids, "computed": computed, "tokens": sorted(tokens)}
 
 
 def cmd_slice_run(conn, a) -> dict:
@@ -2282,16 +2469,16 @@ def cmd_slice_run(conn, a) -> dict:
     label = _token("--label", a.label)
     design = _design_row(conn, a.design)
     source = _slice_input(a, data)
-    rules = fab_slice.load_rules()
+    rows = _preset_rows(conn)
     project = fab_slice.read_project(source) if source.suffix.lower() == ".3mf" else None
     had_ranges = fab_slice.has_ranges(source)
-    run = _plan_slice(a, data, design, project, rules, source)
+    run = _plan_slice(a, data, design, project, rows, source)
     plan, name, preset = run["plan"], run["name"], run["preset"]
-    model = rules["printers"][name]["model"]
+    model = run["model"]
     flat = {"machine": plan["machine"], "process": run["process"], "filaments": plan["filaments"]}
     beds = [e["value"] for e in run["applied"] if e["key"] == "curr_bed_type"]
     bed = beds[-1] if beds else flat["process"].get("curr_bed_type")
-    if bed is not None and bed not in rules["beds"]:
+    if bed is not None and bed not in fab_slice.BEDS:
         shown = fab_slice.clean_text(bed, 40) if isinstance(bed, str) else "a non-text value"
         run["notes"].append(f"the project's bed type {shown} is not one of the known plates; "
                             f"the slicer's default is used")
@@ -2322,15 +2509,15 @@ def cmd_slice_run(conn, a) -> dict:
         plates = result["plates"]
         stored = {"preset": preset, "as_is": run["as_is"], "types": kinds if all(kinds) else [],
                   "supports": supports, "magnet_recess": False, "priority": run["priority"],
-                  "machine": flat["machine"].get("name"), "process": flat["process"].get("name"),
+                  "printer_name": name, "model": model, "matched": run["matched"],
+                  "computed": run["computed"], "tokens": run["tokens"], "bed": bed, "machine": flat["machine"].get("name"), "process": flat["process"].get("name"),
                   "filaments": [f.get("name") for f in flat["filaments"]],
                   "kept": plan["kept"], "dropped": run["dropped"],
                   "substituted": plan["substituted"], "reference": flat,
                   "plates": [{k: p.get(k) for k in ("seconds", "filament_changes", "layers",
                                                     "flush_seconds", "tower_seconds")}
                              for p in plates]}
-        expected, presets = _expected(
-            conn, a.design, {name.lower(), model.lower(), preset.lower()}, stored)
+        expected, presets = _expected(conn, a.design, stored)
         checked = fab_slice.check(result, expected, presets)
         gcode = checked["checks"]["gcode_safety"]
         if gcode["verdict"] == "fail":
@@ -2366,8 +2553,8 @@ def cmd_slice_run(conn, a) -> dict:
                "model": model, "printer_reasons": run["reasons"], "as_is": run["as_is"],
                "output": output, "result": {k: v for k, v in result.items() if k != "output"},
                "checks": checked["checks"], "verdict": checked["verdict"],
-               "applied": run["applied"], "kept": plan["kept"], "dropped": run["dropped"],
-               "substituted": plan["substituted"], "warnings": warnings, "source": "slicer"}
+               "applied": run["applied"], "skipped": run["skipped"], "kept": plan["kept"],
+               "dropped": run["dropped"], "substituted": plan["substituted"], "warnings": warnings, "source": "slicer"}
         if data.get("ranges"):
             out["ranges_replaced"] = replaced
         if run["as_is"] and data.get("overrides"):
@@ -2447,9 +2634,131 @@ def cmd_slice_check(conn, a) -> dict:
         plate["grams"] = own["grams"]
     result["warnings"] = _json_field(row, "warnings_json", list)
     expected, presets = _expected(
-        conn, a.design, {str(row["printer"]).lower(), str(row["model"]).lower(),
-                         str(stored.get("preset")).lower()}, stored)
+        conn, a.design, {**stored, "printer_name": row["printer"], "model": row["model"]})
     return {"label": a.label, **fab_slice.check(result, expected, presets)}
+
+
+def _checklist_rows(conn, row: dict, stored: dict) -> list[dict]:
+    """Preview and send rows that fit this slice's printer, nozzle, filament and tokens.
+
+    `match_presets` takes only `before_slice` rows, so these rows pass through it relabelled; every
+    row check (forbidden keys, control characters, malformed conditions) still applies.
+    """
+    design = _design_row(conn, row["design_id"])
+    ref = stored.get("reference") if isinstance(stored.get("reference"), dict) else {}
+    machine = ref.get("machine") if isinstance(ref.get("machine"), dict) else {}
+    flats = [f for f in ref.get("filaments") or [] if isinstance(f, dict)]
+    tokens = stored.get("tokens")
+    tokens = (set(t for t in tokens if isinstance(t, str)) if isinstance(tokens, list)
+              else _slice_tokens(design, {}, bool(stored.get("as_is"))))
+    ctx = {"names": {str(x).lower() for x in (row["printer"], row["model"], stored.get("preset"))
+                     if x},
+           "nozzle_mm": _first_number(machine.get("nozzle_diameter")), "tokens": tokens,
+           "filaments": _filament_keys([f.get("name", "") for f in flats],
+                                       [_filament_type(f) for f in flats])}
+    late = {r["id"]: r for r in _preset_rows(conn) if r["when_set"] in ("preview", "send")}
+    matched, _skipped = fab_slice.match_presets(
+        [{**r, "when_set": "before_slice"} for r in late.values()], ctx)
+    return [late[r["id"]] for r in matched]
+
+
+def _item(item_id: str, item: str, expected: str, sliced: str, status: str) -> dict:
+    return {"id": item_id, "item": item, "expected": expected, "sliced": sliced, "status": status}
+
+
+def _checklist(conn, row: dict, data: dict) -> list[dict]:
+    """The send checklist for a recorded slice. Reads the stored file; writes nothing."""
+    path = _stored_file(row)
+    stored = _json_field(row, "presets_json", dict)
+    settings = fab_slice._load_output(path)[0] or {}
+    ref = stored.get("reference") if isinstance(stored.get("reference"), dict) else {}
+    process = ref.get("process") if isinstance(ref.get("process"), dict) else {}
+    machine = ref.get("machine") if isinstance(ref.get("machine"), dict) else {}
+    items = []
+    if isinstance(stored.get("matched"), list):
+        for r in _checklist_rows(conn, row, stored):
+            name = fab_slice.clean_text(f"{r['tab']} / {r['field']} ({r['when_set']})", 120)
+            if r.get("relation"):
+                how = f"{r['relation']} of {fab_slice.clean_text(r['relative_to'], 80)}"
+                items.append(_item(f"preset-{r['id']}", name,
+                                   f"relative: {how} by {fab_slice.clean_text(r['value'], 40)}",
+                                   "not checked", "unverified"))
+                continue
+            have = settings.get(r["field"])
+            if have is None:
+                status, shown = "unverified", "not read from the file"
+            else:
+                shown = fab_slice.clean_text(
+                    ", ".join(map(str, have)) if isinstance(have, list) else have, 80)
+                status = "pass" if fab_slice._same_setting(r["value"], have) else "warn"
+            items.append(_item(f"preset-{r['id']}", name,
+                               fab_slice.clean_text(r["value"], 80), shown, status))
+    plate = stored["bed"] if "bed" in stored else process.get("curr_bed_type")
+    items.append(_item("plate", "build plate", fab_slice.clean_text(plate, 40) or "unknown",
+                       fab_slice.clean_text(settings.get("curr_bed_type"), 40) or "not read",
+                       "unverified" if plate is None or settings.get("curr_bed_type") is None
+                       else ("pass" if str(plate) == str(settings["curr_bed_type"]) else "fail")))
+    if isinstance(data.get("ams"), dict):
+        colours = settings.get("filament_colour")
+        types = settings.get("filament_type")
+        types = types if isinstance(types, list) else []
+        colours = colours if isinstance(colours, list) else []
+        matches = fab_slice.match_ams(
+            [{"type": t, "colour": fab_slice._strict_colour(colours[i]) if i < len(colours) else None}
+             for i, t in enumerate(types)], data["ams"])
+        loaded = sum(m["status"] == "loaded" for m in matches)
+        items.append(_item("ams", "filaments in the AMS", f"{len(matches)} loaded",
+                           f"{loaded} loaded", "pass" if matches and loaded == len(matches)
+                           else "warn"))
+    else:
+        items.append(_item("ams", "filaments in the AMS", "every filament loaded",
+                           "no AMS reading given", "unverified"))
+    sliced = _first_number(settings.get("nozzle_diameter", machine.get("nozzle_diameter")))
+    wanted = data.get("nozzle_mm")
+    shown = f"{sliced:g} mm" if sliced is not None else "not read"
+    if wanted is None:
+        items.append(_item("nozzle", "nozzle size", shown, "no nozzle reading given", "unverified"))
+    else:
+        same = sliced is not None and abs(sliced - wanted) < 1e-6
+        items.append(_item("nozzle", "nozzle size", shown, f"{wanted:g} mm on the printer",
+                           "pass" if same else "fail"))
+    result = fab_slice.reparse(path, stored.get("plates") or [])
+    for plate_, own in zip(result["plates"], _row_result(row)["plates"]):
+        plate_["grams"] = own["grams"]
+    result["warnings"] = _json_field(row, "warnings_json", list)
+    expected, presets = _expected(
+        conn, row["design_id"], {**stored, "printer_name": row["printer"], "model": row["model"]})
+    estimate = fab_slice.check(result, expected, presets)["checks"]["estimate"]
+    items.append(_item("time_grams", "time and filament in the slicer preview",
+                       "the preview shows the same time and grams",
+                       fab_slice.clean_text(estimate["detail"], 300) + " (compare with the preview)",
+                       estimate["verdict"]))
+    return items
+
+
+def cmd_slice_checklist(conn, a) -> dict:
+    """The checklist to read before sending a print. Read-only."""
+    _need(a, "design", "label")
+    data = read_slice_stdin(a, {"ams", "nozzle_mm"})
+    return {"label": a.label, "items": _checklist(conn, _slice_row(conn, a.design, a.label), data)}
+
+
+def cmd_slice_confirm(conn, a) -> dict:
+    """Store Matt's yes/no answers to the checklist on the slice row."""
+    _need(a, "design", "label")
+    data = read_slice_stdin(a, {"answers"})
+    if "answers" not in data:
+        raise FabError('confirm needs --stdin-json with {"answers": {...}}')
+    row = _slice_row(conn, a.design, a.label)
+    known = {i["id"] for i in _checklist(conn, row, {})}
+    unknown = sorted(set(data["answers"]) - known)
+    if unknown:
+        raise FabError("unknown checklist id: " + ", ".join(fab_slice.clean_text(u, 80)
+                                                          for u in unknown))
+    stored = {"answers": data["answers"],
+              "confirmed_at": datetime.now().strftime("%Y-%m-%dT%H:%M:%S")}
+    conn.execute("UPDATE slice SET checklist_json=? WHERE id=?", (json.dumps(stored), row["id"]))
+    return {"label": a.label, "checklist": stored}
 
 
 def cmd_slice_match_ams(conn, a) -> dict:
@@ -2611,6 +2920,12 @@ def build_parser() -> argparse.ArgumentParser:
     d = sl.add_parser("check")
     _opts(d, "design", "label")
     d.set_defaults(fn=cmd_slice_check)
+    d = sl.add_parser("checklist")
+    _opts(d, "design", "label", flags=("stdin_json",))
+    d.set_defaults(fn=cmd_slice_checklist)
+    d = sl.add_parser("confirm")
+    _opts(d, "design", "label", flags=("stdin_json",))
+    d.set_defaults(fn=cmd_slice_confirm)
     d = sl.add_parser("match-ams")
     _opts(d, "design", "label", flags=("stdin_json",))
     d.set_defaults(fn=cmd_slice_match_ams)

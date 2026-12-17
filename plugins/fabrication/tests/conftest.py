@@ -18,3 +18,6 @@ def _isolated_fabrication(tmp_path, monkeypatch):
     monkeypatch.setenv("CTA_INVENTORY_DIR", str(tmp_path / "inventory"))
     monkeypatch.setenv("CTA_CONFIG", str(tmp_path / "missing-config.toml"))
     monkeypatch.delenv("CTA_FABRICATION_BACKUP_DIR", raising=False)
+    # No test reads the real Bambu Studio install; a test that needs profiles sets its own.
+    monkeypatch.setenv("CTA_BAMBU_PROFILES", str(tmp_path / "no-bambu-profiles"))
+    monkeypatch.setenv("CTA_BAMBU_USER", str(tmp_path / "no-bambu-user"))

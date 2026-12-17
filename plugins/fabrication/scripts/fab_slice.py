@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.12"
 # ///
-"""Bambu Studio slicing helpers: preset lookup, project 3MF reading, retarget and intent rules.
+"""Bambu Studio slicing helpers: preset lookup, project 3MF reading, retarget and preset rows.
 
 Standard library only. Everything read from a 3MF is untrusted: archives are opened by named entry
 only, XML with a DOCTYPE or ENTITY is refused, sizes are capped, and anything that could carry
@@ -32,7 +32,6 @@ DEFAULT_APP = "/Applications/BambuStudio.app"
 TESTED_VERSION = "02.09.02.65"
 TIMEOUT_S = 600
 MAX_COPY_BYTES = 1024 ** 3
-RULES_PATH = Path(__file__).resolve().parent.parent / "slice-rules.json"
 
 MAX_ENTRIES = 20_000
 MAX_CONFIG_BYTES = 16 * 1024 * 1024
@@ -531,22 +530,7 @@ def retarget(project: dict | None, printer: str, process: str,
             "kept": kept, "dropped": dropped, "substituted": substituted}
 
 
-# --- intent rules --------------------------------------------------------------------------
-
-def load_rules() -> dict:
-    try:
-        return json.loads(RULES_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        raise SliceError("cannot read slice-rules.json") from e
-
-
-def process_name(intent: dict, printer: str, rules: dict) -> str:
-    """The system process preset the priority picks for this printer."""
-    entry = rules["priority"].get(intent.get("priority") or "balanced")
-    if entry is None:
-        raise SliceError(f"unknown priority {clean_text(intent.get('priority'))}")
-    return f"{entry['value']} @BBL {printer}"
-
+# --- value helpers ---------------------------------------------------------------------------
 
 def _number(value: object) -> float | None:
     try:
@@ -574,70 +558,310 @@ def _shown(value: object) -> str:
     return texts[0] if len(set(texts)) == 1 else ",".join(texts)
 
 
-def apply_intent(process: dict, intent: dict, rules: dict) -> tuple[dict, list[dict]]:
-    """Apply the owner's intent to a flat process. Returns the new process and what was applied.
+# --- settings from preset rows ---------------------------------------------------------------
 
-    Rules only touch keys the process already has. `intent["kept"]` lists keys the designer
-    changed: those keep their value unless a purpose rule is stricter or the owner asked.
-    """
+CONDITION_TOKENS = frozenset({"quality", "balanced", "speed", "decorative", "functional",
+                              "load_bearing", "figure", "visible_top", "supports_on", "child"})
+JOB_FIELDS = frozenset({"process_preset", "curr_bed_type", "printer_default", "printer_alternate",
+                        "printer_max_filaments", "printer_max_axis_mm",
+                        "printer_alternate_materials"})
+BEDS = ("Textured PEI Plate", "Cool Plate", "Engineering Plate", "High Temp Plate",
+        "Supertack Plate")
+PRINTERS: dict[str, dict] = {
+    "Vulcan": {"preset": "P2S", "model": "N7", "slots": 4, "external": 1,
+               "reason": "The P2S: four AMS slots and one external spool; the default printer."},
+    "Daedalus": {"preset": "H3C", "model": "N10", "slots": 9, "external": 0,
+                 "reason": "The H3C: nine slots and a larger build volume; "
+                           "used for big or many-colour jobs."},
+}
+_KEY_RE = re.compile(r"[a-z][a-z0-9_]*(?:@[A-Za-z0-9_ ]+)?")
+_GUARDED = ("wall_loops", "sparse_infill_density")
+_STRICT = frozenset({"functional", "load_bearing"})
+
+
+class PresetConflict(SliceError):
+    """Two preset rows of equal specificity disagree; the run stops."""
+
+
+def _tokens(row: dict) -> list[str] | None:
+    """The row's `applies_when` tokens, or None when it is malformed."""
+    try:
+        data = json.loads(row.get("applies_when") if row.get("applies_when") is not None else "[]")
+    except (TypeError, ValueError):
+        return None
+    if (not isinstance(data, list) or not all(isinstance(t, str) for t in data)
+            or not set(data) <= CONDITION_TOKENS):
+        return None
+    return data
+
+
+def _text_problem(row: dict) -> str | None:
+    """Why a row can never be used, whatever the job: a forbidden or malformed key or value."""
+    field, value, rel = row.get("field"), row.get("value"), row.get("relative_to")
+    if not isinstance(field, str) or value is None or isinstance(value, (list, dict)):
+        return "bad row"
+    for key in (field, rel):
+        if key is not None and (not isinstance(key, str) or FORBIDDEN_KEY(key)
+                                or key in ("name", "inherits")):
+            return "forbidden key"
+    if any(_has_control(str(x)) for x in (field, value, rel) if x is not None):
+        return "control character in row"
+    if row.get("tab") == "Job":
+        return None if field in JOB_FIELDS else "not a job field"
+    if not _KEY_RE.fullmatch(field) or (rel is not None and not _KEY_RE.fullmatch(rel)):
+        return "not a process key"
+    if (rel is None) != (row.get("relation") is None) or row.get("relation") not in (
+            None, "offset", "factor"):
+        return "bad relative row"
+    return None
+
+
+def _skip(row: dict, reason: str) -> dict:
+    return {"id": row.get("id"), "field": clean_text(row.get("field"), 80), "reason": reason}
+
+
+def match_presets(rows: list[dict], ctx: dict) -> tuple[list[dict], list[dict]]:
+    """Split preset rows into those that fit this job and those skipped with a reason."""
+    matched, skipped = [], []
+    names = {str(n).lower() for n in ctx.get("names") or ()}
+    filaments = {str(f).lower() for f in ctx.get("filaments") or ()}
+    have = ctx.get("tokens") or set()
+    loaded = ctx.get("nozzle_mm")
+    for row in rows:
+        if (row.get("when_set") != "before_slice" or row.get("superseded_by") is not None
+                or row.get("confidence") == "contradicted"):
+            continue
+        problem = _text_problem(row)
+        if problem:
+            skipped.append(_skip(row, problem))
+            continue
+        tokens = _tokens(row)
+        if tokens is None:
+            skipped.append(_skip(row, "bad applies_when"))
+            continue
+        if row.get("printer") and str(row["printer"]).lower() not in names:
+            continue
+        if row.get("filament") and str(row["filament"]).lower() not in filaments:
+            continue
+        want = row.get("nozzle_mm")
+        if want is not None:
+            try:
+                same = loaded is not None and abs(float(want) - float(loaded)) < 1e-6
+                label = f"{float(want):g}"
+            except (TypeError, ValueError):
+                skipped.append(_skip(row, "bad nozzle"))
+                continue
+            if not same:
+                now = f"{float(loaded):g} mm" if loaded is not None else "unknown"
+                skipped.append(_skip(row, f"nozzle {label} mm is not the loaded nozzle ({now})"))
+                continue
+        needed = set(tokens) - {"supports_on"}  # supports_on depends on the process, not the job
+        if not needed <= have:
+            skipped.append(_skip(row, "needs " + ", ".join(sorted(needed - have))))
+            continue
+        matched.append(row)
+    return matched, skipped
+
+
+def _specificity(row: dict) -> tuple[int, int, int, int]:
+    return (row.get("nozzle_mm") is not None, bool(row.get("filament")), bool(row.get("printer")),
+            len(set(_tokens(row) or [])))
+
+
+def _winner(rows: list[dict]) -> dict:
+    """The most specific row; equal specificity with different values is a conflict."""
+    best = max(_specificity(r) for r in rows)
+    top = [r for r in rows if _specificity(r) == best]
+    first = top[0]
+    for other in top[1:]:
+        if ((str(other["value"]), other.get("relative_to"), other.get("relation"))
+                != (str(first["value"]), first.get("relative_to"), first.get("relation"))):
+            ids = ", ".join(f"#{r['id']}" for r in top)
+            raise PresetConflict(f"preset rows {ids} disagree on {clean_text(first['field'], 80)}; "
+                                 "supersede one of them")
+    return first
+
+
+def _by_field(rows: list[dict]) -> dict[str, list[dict]]:
+    groups: dict[str, list[dict]] = {}
+    for row in rows:
+        groups.setdefault(row["field"], []).append(row)
+    return groups
+
+
+def _job_problem(field: str, value: str) -> str | None:
+    if field in ("printer_default", "printer_alternate") and value not in PRINTERS:
+        return "is not a known printer"
+    if field == "curr_bed_type" and value not in BEDS:
+        return "is not a known plate"
+    if field == "printer_max_filaments" and not (value.isascii() and value.isdigit() and int(value) > 0):
+        return "is not a whole number"
+    if field == "printer_max_axis_mm":
+        n = _number(value)
+        if not value.isascii() or n is None or not math.isfinite(n) or n <= 0:
+            return "is not a positive number"
+    if field == "process_preset" and not _NAME_RE.fullmatch(value):
+        return "is not a preset name"
+    return None
+
+
+def job_winners(matched: list[dict]) -> dict[str, dict]:
+    """The winning row for each job field among matched rows."""
+    out = {}
+    for field, rows in _by_field([r for r in matched if r.get("tab") == "Job"]).items():
+        if field in JOB_FIELDS:
+            out[field] = _winner(rows)
+    return out
+
+
+def job_values(matched: list[dict]) -> dict[str, str]:
+    """The winning value for each job field among matched rows."""
+    out = {}
+    for field, row in job_winners(matched).items():
+        value = str(row["value"]).strip()
+        problem = _job_problem(field, value)
+        if problem:
+            raise SliceError(f"preset #{row['id']}: {clean_text(field, 40)} "
+                             f"{clean_text(value, 40)} {problem}")
+        out[field] = value
+    return out
+
+
+def _result(number: float) -> str | None:
+    """A computed value as text: 3 decimals, no exponent, no trailing zeros; None below 0."""
+    rounded = round(number, 3)
+    if rounded < 0:
+        return None
+    if rounded == 0:
+        return "0"
+    return format(rounded, "f").rstrip("0").rstrip(".")
+
+
+def _relative(process: dict, row: dict) -> tuple[object, str | None]:
+    """(new value, None) for a relative row, or (None, reason) when the base cannot be used."""
+    key, base_key = row["field"], row["relative_to"]
+    amount = _number(row["value"])
+    if amount is None or not math.isfinite(amount):
+        return None, "bad number"
+    raw = process.get(base_key)
+    items = raw if isinstance(raw, list) else [raw]
+    base = _numbers(raw) if raw is not None else []
+    if not items or len(base) != len(items):
+        return None, f"{clean_text(base_key, 40)} is missing or not a number"
+    if row["relation"] == "factor" and base_key == key:
+        scaled = [_result(n * amount) for n in base]
+        if None in scaled:
+            return None, "result would be below 0"
+        return (scaled if isinstance(raw, list) else scaled[0]), None
+    if len(set(base)) != 1:
+        return None, f"{clean_text(base_key, 40)} has different values"
+    result = _result(base[0] + amount if row["relation"] == "offset" else base[0] * amount)
+    if result is None:
+        return None, "result would be below 0"
+    return result, None
+
+
+def apply_presets(process: dict, matched: list[dict], *, kept: list[str], keep_designer: bool,
+                  tokens: set[str]) -> tuple[dict, list[dict], list[dict]]:
+    """Apply matched rows to a flat process. Returns the process, what applied and what skipped."""
     out = dict(process)
-    entries: list[dict] = []
-    kept = set(intent.get("kept") or [])
-
-    def put(key: str, value: object, reason: str, force: bool = False) -> None:
-        if key not in out or FORBIDDEN_KEY(key) or (key in kept and not force):
-            return
-        out[key] = _shaped(out[key], value)
-        entries[:] = [e for e in entries if e["key"] != key]
-        entries.append({"key": key, "value": _shown(out[key]), "reason": reason,
-                        "source": "rules"})
-
-    priority = intent.get("priority") or "balanced"
-    layer = rules["priority"].get(priority)
-    if layer is None:
-        raise SliceError(f"unknown priority {clean_text(priority)}")
-    entries.append({"key": "process", "value": layer["value"], "reason": layer["reason"],
-                    "source": "rules"})
-    for key in ("brim_type", "enable_support"):
-        rule = rules["defaults"][key]
-        if key == "brim_type" and key not in out and key not in kept:
-            out[key] = rule["value"]  # a valid process key that presets often leave out
-        put(key, rule["value"], rule["reason"])
-    bed = rules["defaults"]["curr_bed_type"]
-    entries.append({"key": "curr_bed_type", "value": bed["value"], "reason": bed["reason"],
-                    "source": "rules"})  # a plate, not a process key: it goes to --curr-bed-type
-    purpose = rules["purpose"].get(intent.get("purpose") or "")
-    for key, value in (purpose or {}).get("settings", {}).items():
-        have_all = _numbers(out.get(key))
-        want, have = _number(value), max(have_all) if have_all else None
-        if want is not None and have is not None:
-            if want < have:
-                continue  # never lower a wall count or an infill density
-            if key in kept and (want == have or intent.get("purpose") == "decorative"):
-                continue  # a decorative part keeps the designer's value
-            put(key, value, purpose["reason"], force=True)
+    applied: list[dict] = []
+    skipped: list[dict] = []
+    kept_keys = set(kept)
+    rows = []
+    for row in matched:
+        if row.get("tab") == "Job":
+            continue  # job rows are read by job_values, not written to the process
+        problem = _text_problem(row)
+        if problem or _tokens(row) is None:
+            skipped.append(_skip(row, problem or "bad applies_when"))
         else:
-            put(key, value, purpose["reason"])
-    speed = rules["speed"]
-    if priority == "quality" and "outer_wall_speed" not in kept:
-        current = out.get("outer_wall_speed")
-        have_all = _numbers(current)
-        if have_all and len(have_all) == (len(current) if isinstance(current, list) else 1):
-            factor = speed["quality_outer_wall_factor"]
-            scaled = [_format(n * factor) for n in have_all]
-            if isinstance(out["outer_wall_speed"], list):
-                put("outer_wall_speed", scaled, speed["reason"])
+            rows.append(row)
+
+    def run(group: list[dict]) -> None:
+        for field, same in _by_field(group).items():
+            row = _winner(same)
+            skipped.extend(_skip(r, f"outranked by preset #{row['id']}")
+                           for r in same if r is not row)
+            if field in kept_keys and keep_designer:
+                skipped.append(_skip(row, "designer value kept"))
+                continue
+            if field not in out and field != "brim_type":
+                skipped.append(_skip(row, "not in this process"))
+                continue
+            if row.get("relation"):
+                value, why = _relative(out, row)
+                if why:
+                    skipped.append(_skip(row, why))
+                    continue
             else:
-                put("outer_wall_speed", scaled[0], speed["reason"])
-    if intent.get("figure"):
-        figure = rules["supports"]["figure"]
-        for key, value in figure["settings"].items():
-            put(key, value, figure["reason"], force=True)
-    ironing = rules["ironing"]
-    visible = priority == "quality" and bool(intent.get("visible_top"))
-    rule = ironing["visible_top"] if visible else ironing["otherwise"]
-    put("ironing_type", rule["value"], rule["reason"])
-    return out, entries
+                value = row["value"]
+            row_tokens = set(_tokens(row) or []) | tokens
+            if field in _GUARDED and row_tokens & _STRICT:
+                have, want = _numbers(out.get(field)), _number(value)
+                if want is not None and have and want < max(have):
+                    skipped.append(_skip(row, "designer value is higher"))
+                    continue
+            out[field] = _shaped(out[field], value) if field in out else str(value)
+            for old in [a for a in applied if a["key"] == field]:
+                if old["source"].startswith("preset #"):
+                    old_id = int(old["source"].split("#")[1])
+                    skipped.append({"id": old_id, "field": clean_text(field, 80),
+                                    "reason": f"replaced by supports_on preset #{row['id']}"})
+            applied[:] = [a for a in applied if a["key"] != field]
+            applied.append({"key": field, "value": _shown(out[field]),
+                            "reason": clean_text(row.get("notes") or row.get("name"), 200),
+                            "source": f"preset #{row['id']}", "name": clean_text(row.get("name"), 80)})
+
+    # Two passes: a supports_on row runs after the plain rows, so it wins for the same field.
+    plain = [r for r in rows if "supports_on" not in _tokens(r)]
+    support = [r for r in rows if "supports_on" in _tokens(r)]
+    run(plain)
+    if str(out.get("enable_support")).strip() == "1":
+        run(support)
+    else:
+        skipped.extend(_skip(r, "supports are off") for r in support)
+    return out, applied, skipped
+
+
+def process_name(job: dict[str, str], printer_preset: str) -> str:
+    """The system process preset the job's `process_preset` row picks for this printer."""
+    name = job.get("process_preset")
+    if not name:
+        raise SliceError("no process_preset row matches this run")
+    return f"{name} @BBL {printer_preset}"
+
+
+def choose_printer(needs: dict, job: dict[str, str]) -> dict:
+    """The default printer unless the job needs more filaments, a listed material or more room."""
+    for field in ("printer_default", "printer_alternate", "printer_max_filaments",
+                  "printer_max_axis_mm"):
+        if not job.get(field):
+            raise SliceError(f"no {field} row matches this run")
+    default, alternate = job["printer_default"], job["printer_alternate"]
+    for name in (default, alternate):
+        if name not in PRINTERS:
+            raise SliceError(f"unknown printer {clean_text(name, 40)}")
+    limit, axis = int(job["printer_max_filaments"]), float(job["printer_max_axis_mm"])
+    reasons = []
+    filaments = needs.get("filaments") or 0
+    if filaments > limit:
+        reasons.append(f"{filaments} filaments is more than the {limit} slots on {default}")
+    special = {m.strip().upper() for m in (job.get("printer_alternate_materials") or "").split(",")
+               if m.strip()}
+    for kind in needs.get("types") or []:
+        if str(kind).upper() in special:
+            reasons.append(f"{str(kind).upper()} needs {alternate}")
+            break
+    size = [v for v in needs.get("size_mm") or [] if _is_number(v)]
+    if any(v > axis for v in size):
+        reasons.append(f"a part is longer than {axis:g} mm in one axis")
+    if reasons:
+        name = alternate
+    else:
+        name = default
+        reasons.append(f"nothing needs more than {default}: {PRINTERS[name]['reason']}")
+    return {"printer": name, "model": PRINTERS[name]["model"], "reasons": reasons}
 
 
 # --- running the slicer --------------------------------------------------------------------
@@ -1242,31 +1466,6 @@ def match_ams(job: list[dict], ams: dict) -> list[dict]:
                         "colour": item["colour"],
                         "detail": f"load {item['type']} {shown} into a free slot"})
     return out
-
-
-def choose_printer(needs: dict, rules: dict) -> dict:
-    """Vulcan unless the job needs more filaments, a listed material or more room."""
-    choice, printers = rules["choice"], rules["printers"]
-    reasons = []
-    filaments = needs.get("filaments") or 0
-    if filaments > choice["max_filaments"]:
-        reasons.append(f"{filaments} filaments is more than the {choice['max_filaments']} "
-                       f"slots on {choice['default']}")
-    special = {m.upper() for m in choice["materials"]}
-    for kind in needs.get("types") or []:
-        if str(kind).upper() in special:
-            reasons.append(f"{str(kind).upper()} needs {choice['alternate']}")
-            break
-    size = [v for v in needs.get("size_mm") or [] if _is_number(v)]
-    if any(v > choice["max_axis_mm"] for v in size):
-        reasons.append(f"a part is longer than {choice['max_axis_mm']} mm in one axis")
-    if reasons:
-        name = choice["alternate"]
-    else:
-        name = choice["default"]
-        reasons.append(f"nothing needs more than {choice['default']}: "
-                       f"{printers[name]['reason']}")
-    return {"printer": name, "model": printers[name]["model"], "reasons": reasons}
 
 
 def compare(results: dict[str, dict]) -> list[dict]:
