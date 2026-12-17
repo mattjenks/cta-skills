@@ -727,6 +727,16 @@ def job_values(matched: list[dict]) -> dict[str, str]:
     return out
 
 
+def _result(number: float) -> str | None:
+    """A computed value as text: 3 decimals, no exponent, no trailing zeros; None below 0."""
+    rounded = round(number, 3)
+    if rounded < 0:
+        return None
+    if rounded == 0:
+        return "0"
+    return format(rounded, "f").rstrip("0").rstrip(".")
+
+
 def _relative(process: dict, row: dict) -> tuple[object, str | None]:
     """(new value, None) for a relative row, or (None, reason) when the base cannot be used."""
     key, base_key = row["field"], row["relative_to"]
@@ -739,13 +749,16 @@ def _relative(process: dict, row: dict) -> tuple[object, str | None]:
     if not items or len(base) != len(items):
         return None, f"{clean_text(base_key, 40)} is missing or not a number"
     if row["relation"] == "factor" and base_key == key:
-        scaled = [_format(n * amount) for n in base]
+        scaled = [_result(n * amount) for n in base]
+        if None in scaled:
+            return None, "result would be below 0"
         return (scaled if isinstance(raw, list) else scaled[0]), None
     if len(set(base)) != 1:
         return None, f"{clean_text(base_key, 40)} has different values"
-    if row["relation"] == "offset":
-        return format(round(base[0] + amount, 3), "f").rstrip("0").rstrip(".") or "0", None
-    return _format(base[0] * amount), None
+    result = _result(base[0] + amount if row["relation"] == "offset" else base[0] * amount)
+    if result is None:
+        return None, "result would be below 0"
+    return result, None
 
 
 def apply_presets(process: dict, matched: list[dict], *, kept: list[str], keep_designer: bool,

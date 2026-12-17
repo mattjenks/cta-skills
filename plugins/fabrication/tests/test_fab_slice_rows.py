@@ -305,3 +305,39 @@ def test_job_winners_returns_the_rows():
     matched, _ = fab_slice.match_presets(rows, ctx(tokens={"balanced"}))
     got = fab_slice.job_winners(matched)
     assert {k: v["id"] for k, v in got.items()} == {"curr_bed_type": 1, "process_preset": 3}
+
+
+def test_factor_keeps_three_decimals():
+    r = row(1, "support_top_z_distance", "0.8", relative_to="layer_height", relation="factor")
+    out, _, _ = apply({"layer_height": "0.2", "support_top_z_distance": "0.2"}, [r])
+    assert out["support_top_z_distance"] == "0.16"
+
+
+def test_self_factor_keeps_three_decimals():
+    r = row(1, "outer_wall_speed", "0.8", tab="Speed", relative_to="outer_wall_speed",
+            relation="factor")
+    out, _, _ = apply({"outer_wall_speed": ["0.2", "0.25"]}, [r])
+    assert out["outer_wall_speed"] == ["0.16", "0.2"]
+
+
+@pytest.mark.parametrize("relation, value", [("offset", "-0.3"), ("factor", "-1")])
+def test_negative_relative_result_is_skipped(relation, value):
+    r = row(1, "support_top_z_distance", value, relative_to="layer_height", relation=relation)
+    process = {"layer_height": "0.2", "support_top_z_distance": "0.2"}
+    out, applied, skipped = apply(process, [r])
+    assert out == process and applied == []
+    assert "below 0" in reasons(skipped)[1]
+
+
+def test_self_factor_negative_result_is_skipped():
+    r = row(1, "outer_wall_speed", "-1", tab="Speed", relative_to="outer_wall_speed",
+            relation="factor")
+    process = {"outer_wall_speed": ["200", "200"]}
+    out, applied, skipped = apply(process, [r])
+    assert out == process and applied == [] and "below 0" in reasons(skipped)[1]
+
+
+def test_zero_result_is_written_as_zero():
+    r = row(1, "support_top_z_distance", "0", relative_to="layer_height", relation="factor")
+    out, _, _ = apply({"layer_height": "0.2", "support_top_z_distance": "0.2"}, [r])
+    assert out["support_top_z_distance"] == "0"
