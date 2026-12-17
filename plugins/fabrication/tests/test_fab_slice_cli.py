@@ -814,6 +814,22 @@ def test_drift_compares_relative_rows_by_computed_value(env, capsys, monkeypatch
     assert json.loads(out)["checks"]["drift"]["verdict"] == "pass"
 
 
+def test_drift_ignores_job_row_the_owner_overrode(env, capsys, monkeypatch):
+    conn = fab_db.connect()
+    conn.execute("INSERT INTO preset (name, tab, field, value, printer) "
+                 "VALUES ('plate', 'Job', 'curr_bed_type', 'Textured PEI Plate', 'Vulcan')")
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("STUB_EXTRA", json.dumps({"curr_bed_type": "Cool Plate"}))
+    code, _, err = go(capsys, monkeypatch, "--stdin-json", input=None,
+                      stdin={"input": "models/dragon.stl",
+                             "overrides": {"curr_bed_type": "Cool Plate"}})
+    assert code == 0, err
+    out = cli(capsys, monkeypatch, "slice", "check", "--design", DID, "--label", "optimized")[1]
+    check = json.loads(out)["checks"]["drift"]
+    assert check["verdict"] == "pass" and "curr_bed_type" not in check["detail"]
+
+
 def test_old_slice_without_matched_uses_every_active_row(env, capsys, monkeypatch):
     monkeypatch.setenv("STUB_EXTRA", json.dumps({"wall_loops": "3"}))
     add_row("wall_loops", "3")

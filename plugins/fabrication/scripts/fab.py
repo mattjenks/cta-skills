@@ -2447,6 +2447,8 @@ def _plan_slice(a, data: dict, design: dict, project: dict | None, rows: list[di
         process, owner, refused = _owner_overrides(
             process, data.get("overrides") or {}, fab_slice.BEDS)
         gone = {o["key"] for o in owner}
+        overrode = {r["id"] for f, r in winners.items() if f in gone}
+        matched_ids = [i for i in matched_ids if i not in overrode]
         applied = [e for e in applied if e["key"] not in gone] + owner
         dropped += [k for k in refused if k not in dropped]
         for entry in applied:
