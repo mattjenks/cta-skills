@@ -3509,7 +3509,24 @@ def _answer_value(item: dict) -> str:
                        or isinstance(item.get("value"), bool) else str(item["value"]), SENT_VALUE_LIMIT)
 
 
-def _answer_one(conn, ctx: dict, item: dict, notes: list[str]) -> None:
+def _replace_fact(conn, ctx: dict, old: dict, value: str, extra) -> int:
+    """Supersede, never overwrite: a new observation with the old key and conditions replaces `old`.
+    The old fact keeps its level and its evidence."""
+    conds = [{"key": c["key"], "role": c["role"], "value": c["value"]} for c in conn.execute(
+        "SELECT key, role, value FROM fact_condition WHERE fact_id=? ORDER BY id", (old["id"],))]
+    note = f"replaced fact {old['id']} from job {ctx['job_label']}"
+    data = {k: old[k] for k in ("config_key", "unit", "tab", "section", "when_set", "relative_to",
+                                "relation", "name") if old[k] is not None}
+    data.update({"kind": "setting", "value": value, "conditions": conds, "origin": "personal_test",
+                 "maturity": "observation", "notes": f"{extra}; {note}" if extra else note})
+    new_id = _fact_add(conn, data)["fact"]["id"]
+    if old["label"] is not None:
+        fab_db.write(conn, "fact", "update", {"label": old["label"]}, new_id)
+    fab_db.write(conn, "fact", "update", {"superseded_by": new_id}, old["id"])
+    return new_id
+
+
+def _answer_one(conn, ctx: dict, item: dict, notes: list[str]) -> dict | None:
     key, action = item.get("config_key"), item.get("action")
     if action not in AFTER_PRINT_ACTIONS:
         raise FabError("action must be one of: " + ", ".join(AFTER_PRINT_ACTIONS))
@@ -3533,18 +3550,18 @@ def _answer_one(conn, ctx: dict, item: dict, notes: list[str]) -> None:
         data.update({"kind": "setting", "value": value, "conditions": conds,
                      "origin": "personal_test", "maturity": "observation"})
         _fact_add(conn, data)
-        return
+        return None
     fact_id = item.get("fact")
-    row = (conn.execute("SELECT config_key FROM fact WHERE id=?", (fact_id,)).fetchone()
+    row = (conn.execute("SELECT * FROM fact WHERE id=?", (fact_id,)).fetchone()
            if isinstance(fact_id, int) and not isinstance(fact_id, bool) else None)
     if row is None:
         raise FabError(f"no fact {fact_id!r}")
     if row["config_key"] != key:
         raise FabError(f"fact {fact_id} is not about {fab_slice.clean_text(key, 80)}")
-    update = {"value": value}
-    if item.get("notes") is not None:
-        update["notes"] = item["notes"]
-    _fact_update(conn, fact_id, update)
+    if row["superseded_by"] is not None:
+        raise FabError(f"fact {fact_id} is already superseded by fact {row['superseded_by']}")
+    extra = _fact_text("notes", item["notes"]) if item.get("notes") is not None else None
+    return {"old": fact_id, "new": _replace_fact(conn, ctx, dict(row), value, extra)}
 
 
 def cmd_job_answer(conn, a) -> dict:
@@ -3564,14 +3581,18 @@ def cmd_job_answer(conn, a) -> dict:
             if key != "conditions" and value is not None and not isinstance(value, (str, int, float, bool)):
                 raise FabError(f"--stdin-json: {key!r} must be text or a number")
     notes: list[str] = []
+    replaced: list[dict] = []
     with fab_db.write_group(conn):
         for item in items:
-            _answer_one(conn, ctx, item, notes)
+            done = _answer_one(conn, ctx, item, notes)
+            if done is not None:
+                replaced.append(done)
         values = {"status": "sent", "source": "both" if ctx["source"] in ("file", "both") else "matt"}
         if notes:
             values["notes"] = "; ".join(([ctx["notes"]] if ctx["notes"] else []) + notes)
         fab_db.write(conn, "job_context", "update", values, ctx["id"])
-    return {"job": ctx["job_label"], "answered": len(items), "source": values["source"]}
+    return {"job": ctx["job_label"], "answered": len(items), "source": values["source"],
+            "replaced": replaced}
 
 
 def cmd_job_context(conn, a) -> dict:

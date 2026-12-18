@@ -214,7 +214,10 @@ def test_answer_writes_facts_and_records_matt(env, capsys, monkeypatch):
         {"config_key": "sparse_infill_density", "action": "skip"}])
     new = sql("SELECT * FROM fact WHERE config_key='wall_loops' ORDER BY id DESC")[0]
     assert (new["origin"], new["maturity"], new["value"]) == ("personal_test", "observation", "4")
-    assert sql("SELECT value FROM fact WHERE id=?", (env["fact"],))[0]["value"] == "0"
+    assert sql("SELECT value FROM fact WHERE id=?", (env["fact"],))[0]["value"] == "0.16"
+    (repl,) = sql("SELECT * FROM fact WHERE superseded_by IS NULL AND config_key="
+                  "'support_top_z_distance'")
+    assert repl["value"] == "0" and repl["id"] != env["fact"]
     ctx = sql("SELECT * FROM job_context")[0]
     assert ctx["source"] == "matt" and ctx["status"] == "sent" and "layer_height" in ctx["notes"]
     ok(capsys, monkeypatch, "undo")
@@ -326,3 +329,57 @@ def test_test_open_writes_no_technique_rows(env, capsys, monkeypatch):
     _technique_slice()
     ok(capsys, monkeypatch, "slice", "open", "--design", DID, "--label", "tech")
     assert sql("SELECT COUNT(*) AS n FROM job_technique")[0]["n"] == 0
+
+
+def _validated_fact(capsys, monkeypatch):
+    fact = ok(capsys, monkeypatch, "fact", "add", "--stdin-json", stdin={
+        "kind": "setting", "config_key": "bridge_speed", "value": "3", "origin": "personal_test",
+        "notes": "first note",
+        "conditions": [{"key": "printer", "value": "Vulcan"}, {"key": "nozzle_mm", "value": "0.4"}]})["fact"]
+    conn = fab_db.connect()
+    conn.execute("UPDATE fact SET maturity='validated', evidence_text='held twice' WHERE id=?",
+                 (fact["id"],))
+    ctx = conn.execute("INSERT INTO job_context (design_id, job_label) VALUES (?,?)",
+                       (DID, "J0")).lastrowid
+    conn.execute("INSERT INTO evidence (job_context_id, fact_id, direction) VALUES (?,?,?)",
+                 (ctx, fact["id"], "supports"))
+    conn.commit()
+    conn.close()
+    return fact["id"]
+
+
+def test_update_fact_supersedes_instead_of_overwriting(env, capsys, monkeypatch):
+    old = _validated_fact(capsys, monkeypatch)
+    open_job(capsys, monkeypatch)
+    before = sql("SELECT * FROM fact WHERE id=?", (old,))[0]
+    out = ok(capsys, monkeypatch, "job", "answer", "--design", DID, "--job", "J1", "--stdin-json",
+             stdin=[{"config_key": "bridge_speed", "action": "update_fact", "fact": old, "value": "4"}])
+    (new,) = sql("SELECT * FROM fact WHERE config_key='bridge_speed' AND id != ?", (old,))
+    assert out["replaced"] == [{"old": old, "new": new["id"]}]
+    after = sql("SELECT * FROM fact WHERE id=?", (old,))[0]
+    changed = {k for k in before if before[k] != after[k]} - {"updated_at"}
+    assert changed == {"superseded_by"} and after["superseded_by"] == new["id"]
+    assert (new["value"], new["maturity"], new["superseded_by"]) == ("4", "observation", None)
+    assert f"fact {old}" in new["notes"] and "J1" in new["notes"]
+    conds = "SELECT key, value FROM fact_condition WHERE fact_id=? ORDER BY key"
+    assert sql(conds, (new["id"],)) == sql(conds, (old,)) != []
+    assert sql("SELECT COUNT(*) AS n FROM evidence WHERE fact_id=?", (new["id"],))[0]["n"] == 0
+    assert sql("SELECT COUNT(*) AS n FROM evidence WHERE fact_id=?", (old,))[0]["n"] == 1
+    live = [r["id"] for r in sql("SELECT id FROM fact WHERE config_key='bridge_speed' "
+                                 "AND superseded_by IS NULL")]
+    assert live == [new["id"]]
+    ok(capsys, monkeypatch, "undo")
+    assert sql("SELECT * FROM fact WHERE id=?", (old,))[0]["superseded_by"] is None
+    assert sql("SELECT COUNT(*) AS n FROM fact WHERE config_key='bridge_speed'")[0]["n"] == 1
+    assert sql("SELECT COUNT(*) AS n FROM fact_condition WHERE fact_id=?", (new["id"],))[0]["n"] == 0
+    assert len(sql(conds, (old,))) == 2
+
+
+def test_update_fact_refuses_a_superseded_fact(env, capsys, monkeypatch):
+    old = _validated_fact(capsys, monkeypatch)
+    open_job(capsys, monkeypatch)
+    item = [{"config_key": "bridge_speed", "action": "update_fact", "fact": old, "value": "4"}]
+    ok(capsys, monkeypatch, "job", "answer", "--design", DID, "--job", "J1", "--stdin-json", stdin=item)
+    code, _, err = cli(capsys, monkeypatch, "job", "answer", "--design", DID, "--job", "J1",
+                       "--stdin-json", stdin=item)
+    assert code == 2 and "superseded" in err
