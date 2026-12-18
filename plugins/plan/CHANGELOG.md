@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/mattjenks/cta-skills/compare/plan-v0.2.0...plan-v0.3.0) (2026-12-18)
+
+
+### Features
+
+* **plan:** add records, flows, questions, metrics and limits to the PRD template ([c3aa420](https://github.com/mattjenks/cta-skills/commit/c3aa420df357f943d88c0ee27d088b42388099ed))
+* **plan:** add records, flows, questions, metrics and limits to the PRD template ([457c973](https://github.com/mattjenks/cta-skills/commit/457c9732946fa61cc801135515d47d88961672c9))
+
 ## [0.2.0](https://github.com/mattjenks/cta-skills/compare/plan-v0.1.0...plan-v0.2.0) (2026-12-01)
 
 
