@@ -108,6 +108,14 @@ def test_write_update_and_delete_undo():
     assert conn.execute("SELECT count(*) FROM design").fetchone()[0] == 1
 
 
+_COUNT_SQL = {"fact": "SELECT count(*) FROM fact", "fact_condition": "SELECT count(*) FROM fact_condition",
+              "change_log": "SELECT count(*) FROM change_log"}
+
+
+def _count(conn, table):
+    return conn.execute(_COUNT_SQL[table]).fetchone()[0]
+
+
 def _fact_group(conn):
     with fab_db.write_group(conn) as batch:
         fid = fab_db.write(conn, "fact", "insert", {"kind": "lesson", "statement": "demo"})
@@ -119,33 +127,34 @@ def _fact_group(conn):
 
 def test_undo_reverts_whole_group():
     conn = fab_db.connect()
+    base = (_count(conn, "fact"), _count(conn, "fact_condition"), _count(conn, "change_log"))
     batch = _fact_group(conn)
     assert batch == 1
     assert conn.execute("SELECT DISTINCT batch FROM change_log").fetchall()[0][0] == 1
     out = fab_db.undo(conn)
     assert out["batch"] == 1 and len(out["rows"]) == 4
     assert [r["table_name"] for r in out["rows"]] == ["fact_condition"] * 3 + ["fact"]
-    assert conn.execute("SELECT count(*) FROM fact").fetchone()[0] == 0
-    assert conn.execute("SELECT count(*) FROM fact_condition").fetchone()[0] == 0
-    assert conn.execute("SELECT count(*) FROM change_log").fetchone()[0] == 0
+    assert (_count(conn, "fact"), _count(conn, "fact_condition"), _count(conn, "change_log")) == base
 
 
 def test_undo_single_write_unchanged():
     conn = fab_db.connect()
+    facts = _count(conn, "fact")
     _fact_group(conn)
     rid = _design(conn)
     assert conn.execute("SELECT batch FROM change_log ORDER BY id DESC").fetchone()[0] is None
     out = fab_db.undo(conn)
     assert out["batch"] is None and [r["row_id"] for r in out["rows"]] == [rid]
-    assert conn.execute("SELECT count(*) FROM fact").fetchone()[0] == 1
+    assert _count(conn, "fact") == facts + 1
 
 
 def test_group_numbers_increase_and_undo_takes_newest():
     conn = fab_db.connect()
+    facts = _count(conn, "fact")
     assert _fact_group(conn) == 1
     assert _fact_group(conn) == 2
     assert fab_db.undo(conn)["batch"] == 2
-    assert conn.execute("SELECT count(*) FROM fact").fetchone()[0] == 1
+    assert _count(conn, "fact") == facts + 1
 
 
 def test_write_after_group_is_ungrouped():
