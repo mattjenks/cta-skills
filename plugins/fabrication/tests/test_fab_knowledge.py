@@ -150,7 +150,8 @@ def test_recall_text_is_parameterized(capsys, monkeypatch):
     lesson(capsys, monkeypatch, "t", "plain 100% lesson")
     assert ok(capsys, "recall", "--text", "x' OR 1=1 --")["facts"] == []
     assert len(ok(capsys, "recall", "--text", "PLAIN")["facts"]) == 1
-    assert ok(capsys, "recall", "--text", "%")["facts"][0]["statement"] == "plain 100% lesson"
+    got = ok(capsys, "recall", "--topic", "t", "--text", "%")["facts"]
+    assert [f["statement"] for f in got] == ["plain 100% lesson"]
     assert ok(capsys, "recall", "--text", "_____")["facts"] == []
 
 
@@ -169,7 +170,7 @@ def test_stdin_unverified_must_be_a_real_flag(capsys, monkeypatch):
     code, _, err = run(capsys, "fact", "add", "--stdin-json", monkeypatch=monkeypatch,
                        stdin=json.dumps({**base, "unverified": "false"}))
     assert code == 2 and "unverified" in err
-    assert ok(capsys, "recall", "--include-superseded")["facts"] == []
+    assert ok(capsys, "fact", "list", "--kind", "lesson", "--include-superseded")["facts"] == []
     assert fact(capsys, monkeypatch, {**base, "unverified": True})["unverified"] == 1
 
 

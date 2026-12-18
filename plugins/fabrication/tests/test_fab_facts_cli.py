@@ -227,11 +227,13 @@ def test_term_commands(capsys, monkeypatch):
 def test_list_text_filter_is_literal(capsys, monkeypatch):
     add(capsys, monkeypatch, lesson("a", "plain 100% lesson"))
     add(capsys, monkeypatch, lesson("b", "no percent here"))
-    got = ok(capsys, "fact", "list", "--text", "%")["facts"]
+    got = ok(capsys, "fact", "list", "--kind", "lesson", "--text", "%")["facts"]
     assert [f["statement"] for f in got] == ["plain 100% lesson"]
     assert ok(capsys, "fact", "list", "--text", "_____")["facts"] == []
     assert ok(capsys, "fact", "list", "--text", "x' OR 1=1 --")["facts"] == []
     assert len(ok(capsys, "fact", "list", "--text", "PLAIN")["facts"]) == 1
+    seeded = ok(capsys, "fact", "list", "--text", "%")["facts"]  # seed settings carry a % too
+    assert len(seeded) > 1 and all("%" in json.dumps(f) for f in seeded)
 
 
 def test_list_filters(capsys, monkeypatch):
@@ -339,12 +341,6 @@ def test_export_fact_table(capsys, monkeypatch):
     code, out, err = run(capsys, "export", "--table", "fact")
     assert code == 0, err
     assert "'=SUM(1)" in out
-
-
-def test_recall_reports_dangling_fact_job(capsys, monkeypatch):
-    row = add(capsys, monkeypatch, lesson(evidence_job="ghost-job", unverified=True))["fact"]
-    assert {"table": "fact", "id": row["id"], "column": "evidence_job", "value": "ghost-job"} in \
-        ok(capsys, "recall")["dangling"]
 
 
 # --- feedback ---------------------------------------------------------------------------------

@@ -1273,14 +1273,9 @@ def cmd_export(conn, a) -> str:
     return buf.getvalue()
 
 
-# ------------------------------------------------------------------ knowledge: lessons, issues, experiments, presets
+# ------------------------------------------------------------------ knowledge: issues, experiments
 
 # option name -> column, per table
-LESSON_COLS = {"topic": "topic", "statement": "statement", "printer": "printer", "nozzle": "nozzle_mm",
-               "filament": "filament", "plate": "plate", "firmware": "firmware",
-               "confidence": "confidence", "origin": "origin", "evidence": "evidence",
-               "evidence_job": "evidence_job", "checked_on": "checked_on", "design": "design_id",
-               "source_ref": "source_ref"}
 ISSUE_COLS = {"title": "title", "symptom": "symptom", "observed": "observed", "inferred": "inferred",
               "printer": "printer", "design": "design_id", "status": "status", "source_ref": "source_ref"}
 ISSUE_UPDATE_COLS = {"status": "status", "observed": "observed", "inferred": "inferred",
@@ -1290,28 +1285,12 @@ EXPERIMENT_COLS = {"variable": "variable", "issue": "issue_id", "design": "desig
                    "observed": "observed", "verdict": "verdict", "job": "job_label", "lesson": "lesson_id"}
 EXPERIMENT_UPDATE_COLS = {"observed": "observed", "verdict": "verdict", "job": "job_label",
                           "lesson": "lesson_id"}
-PRESET_COLS = {"name": "name", "tab": "tab", "field": "field", "value": "value", "section": "section",
-               "unit": "unit", "printer": "printer", "nozzle": "nozzle_mm", "filament": "filament",
-               "plate": "plate", "when": "when_set", "job": "validated_by_job",
-               "confidence": "confidence", "origin": "origin", "checked_on": "checked_on",
-               "source_ref": "source_ref", "applies_when": "applies_when",
-               "relative_to": "relative_to", "relation": "relation"}
 INT_OPTIONS = {"issue", "lesson", "resolution_lesson"}
 REF_OPTIONS = {"printer", "filament", "evidence_job", "job", "issue", "lesson", "resolution_lesson", "design"}
 REF_KINDS = {"printer": "printer", "filament": "filament", "evidence_job": "job", "job": "job"}
 
-# Fixed statements with named parameters; recall and list bind every value, none is spliced in.
-_SCOPE = ("(:printer IS NULL OR printer IS NULL OR printer = :printer COLLATE NOCASE) "
-          "AND (:nozzle IS NULL OR nozzle_mm IS NULL OR nozzle_mm = :nozzle) "
-          "AND (:filament IS NULL OR filament IS NULL OR filament = :filament COLLATE NOCASE) "
-          "AND (:plate IS NULL OR plate IS NULL OR plate = :plate COLLATE NOCASE) ")
+# Fixed statements with named parameters; recall binds every value, none is spliced in.
 _RECALL_SQL = {
-    "lesson": "SELECT * FROM lesson WHERE " + _SCOPE +
-              "AND (:topic IS NULL OR topic = :topic COLLATE NOCASE) "
-              "AND (:design IS NULL OR design_id IS NULL OR design_id = :design) "
-              "AND (:superseded OR superseded_by IS NULL) "
-              "AND (:pat IS NULL OR topic LIKE :pat ESCAPE '\\' OR statement LIKE :pat ESCAPE '\\' "
-              "OR evidence LIKE :pat ESCAPE '\\' OR firmware LIKE :pat ESCAPE '\\') ORDER BY id",
     "issue": "SELECT * FROM issue WHERE (:printer IS NULL OR printer IS NULL OR printer = :printer COLLATE NOCASE) "
              "AND (:design IS NULL OR design_id IS NULL OR design_id = :design) "
              "AND (:pat IS NULL OR title LIKE :pat ESCAPE '\\' OR symptom LIKE :pat ESCAPE '\\' "
@@ -1320,17 +1299,12 @@ _RECALL_SQL = {
                   "AND (:pat IS NULL OR variable LIKE :pat ESCAPE '\\' OR before_value LIKE :pat ESCAPE '\\' "
                   "OR after_value LIKE :pat ESCAPE '\\' OR expected LIKE :pat ESCAPE '\\' "
                   "OR observed LIKE :pat ESCAPE '\\') ORDER BY id",
-    "preset": "SELECT * FROM preset WHERE " + _SCOPE +
-              "AND (:superseded OR superseded_by IS NULL) "
-              "AND (:pat IS NULL OR name LIKE :pat ESCAPE '\\' OR tab LIKE :pat ESCAPE '\\' "
-              "OR section LIKE :pat ESCAPE '\\' OR field LIKE :pat ESCAPE '\\' "
-              "OR value LIKE :pat ESCAPE '\\') ORDER BY id",
 }
+
 _DANGLING_COLUMNS = {
-    "lesson": (("printer", "printer"), ("filament", "filament"), ("evidence_job", "job")),
+    "fact": (("evidence_job", "job"),),
     "issue": (("printer", "printer"),),
     "experiment": (("job_label", "job"),),
-    "preset": (("printer", "printer"), ("filament", "filament"), ("validated_by_job", "job")),
 }
 _ROW_SQL = {t: "SELECT * FROM " + fab_db._quote(t) + " WHERE id=?" for t in fab_db.TABLES}
 
@@ -1436,10 +1410,6 @@ def _supersede(conn, a, table: str) -> dict:
     return {table: dict(conn.execute(_ROW_SQL[table], (a.id,)).fetchone())}
 
 
-def cmd_lesson_add(conn, a) -> dict:
-    return {"lesson": _add(conn, a, "lesson", LESSON_COLS, ("topic", "statement"))}
-
-
 def cmd_issue_add(conn, a) -> dict:
     return {"issue": _add(conn, a, "issue", ISSUE_COLS, ("title", "symptom"),
                           defaults={"opened_on": datetime.now().date().isoformat()})}
@@ -1458,70 +1428,525 @@ def cmd_experiment_update(conn, a) -> dict:
     return {"experiment": _update(conn, a, "experiment", EXPERIMENT_UPDATE_COLS)}
 
 
-def _preset_condition_list(text) -> str:
-    """The `--applies-when` comma list as the JSON list stored in the column."""
-    tokens = [t.strip() for t in str(text).split(",") if t.strip()]
-    bad = [t for t in tokens if t not in fab_slice.CONDITION_TOKENS]
-    if bad:
-        raise FabError(f"unknown condition {', '.join(repr(t) for t in bad)}; allowed: "
-                       + ", ".join(sorted(fab_slice.CONDITION_TOKENS)))
-    return json.dumps(list(dict.fromkeys(tokens)), separators=(",", ":"))
+# ------------------------------------------------------------------ facts and terms
+
+MATURITY = ("observation", "hypothesis", "correlation", "validated", "best_practice")
+FACT_ORIGINS = ("manufacturer", "personal_test", "community", "chat", "kb_migration")
+CONDITION_KEYS = ("printer", "toolheads", "nozzle_mm", "material", "filament", "shared_nozzle",
+                  "technique", "job")
+# input name -> column; `fact add` and `fact update` take these and nothing else
+FACT_FIELDS = {"name": "name", "topic": "topic", "statement": "statement", "config_key": "config_key",
+               "value": "value", "unit": "unit", "tab": "tab", "section": "section",
+               "when_set": "when_set", "relative_to": "relative_to", "relation": "relation",
+               "origin": "origin", "checked_on": "checked_on", "source_ref": "source_ref",
+               "design": "design_id", "notes": "notes", "evidence_text": "evidence_text",
+               "evidence_job": "evidence_job"}
+FACT_ADD_KEYS = {"kind", "maturity", "unverified", "conditions"} | set(FACT_FIELDS)
+FACT_UPDATE_KEYS = {"unverified", "conditions"} | set(FACT_FIELDS)
+_FACT_TEXT_LIMIT = {"name": 200, "config_key": 80, "value": 200, "unit": 40, "tab": 80, "section": 80,
+                    "relative_to": 80, "source_ref": 500, "design": 100, "evidence_job": 200,
+                    "checked_on": 10, "when_set": 20, "relation": 20, "origin": 30}
+_FACT_LONG_TEXT = {"topic": 200, "statement": 4000, "notes": 4000, "evidence_text": 4000}
+TERM_KEYS = {"config_key", "label", "tab", "section", "confirmed_by", "notes"}
+REVIEW_KEYS = {"id", "config_key", "conditions", "technique", "label", "tab", "section"}
+
+# Fixed statement, every value bound; no column or operator comes from input.
+_FACT_LIST_SQL = (
+    "SELECT f.id FROM fact f WHERE (:kind IS NULL OR f.kind = :kind) "
+    "AND (:printer IS NULL "
+    "OR NOT EXISTS (SELECT 1 FROM fact_condition c WHERE c.fact_id = f.id AND c.key = 'printer') "
+    "OR EXISTS (SELECT 1 FROM fact_condition c WHERE c.fact_id = f.id AND c.key = 'printer' "
+    "AND c.value = :printer COLLATE NOCASE)) "
+    "AND (:nozzle IS NULL "
+    "OR NOT EXISTS (SELECT 1 FROM fact_condition c WHERE c.fact_id = f.id AND c.key = 'nozzle_mm') "
+    "OR EXISTS (SELECT 1 FROM fact_condition c WHERE c.fact_id = f.id AND c.key = 'nozzle_mm' "
+    "AND CAST(c.value AS REAL) = :nozzle)) "
+    "AND (:material IS NULL OR EXISTS (SELECT 1 FROM fact_condition c WHERE c.fact_id = f.id "
+    "AND c.key = 'material' AND c.value = :material COLLATE NOCASE AND (:role IS NULL OR c.role = :role))) "
+    "AND (:filament IS NULL OR EXISTS (SELECT 1 FROM fact_condition c WHERE c.fact_id = f.id "
+    "AND c.key = 'filament' AND c.value = :filament COLLATE NOCASE AND (:role IS NULL OR c.role = :role))) "
+    "AND (:role IS NULL OR :material IS NOT NULL OR :filament IS NOT NULL "
+    "OR EXISTS (SELECT 1 FROM fact_condition c WHERE c.fact_id = f.id AND c.role = :role)) "
+    "AND (:technique IS NULL OR EXISTS (SELECT 1 FROM fact_condition c WHERE c.fact_id = f.id "
+    "AND c.key = 'technique' AND c.value = :technique COLLATE NOCASE)) "
+    "AND (:topic IS NULL OR f.topic = :topic COLLATE NOCASE) "
+    "AND (:design IS NULL OR f.design_id IS NULL OR f.design_id = :design) "
+    "AND (:maturity IS NULL OR f.maturity = :maturity) "
+    "AND (:needs_review IS NULL OR f.needs_review = :needs_review) "
+    "AND (:superseded OR f.superseded_by IS NULL) "
+    "AND (:pat IS NULL OR f.topic LIKE :pat ESCAPE '\\' OR f.statement LIKE :pat ESCAPE '\\' "
+    "OR f.name LIKE :pat ESCAPE '\\' OR f.config_key LIKE :pat ESCAPE '\\' OR f.value LIKE :pat ESCAPE '\\' "
+    "OR f.tab LIKE :pat ESCAPE '\\' OR f.section LIKE :pat ESCAPE '\\' OR f.label LIKE :pat ESCAPE '\\' "
+    "OR f.evidence_text LIKE :pat ESCAPE '\\' OR f.notes LIKE :pat ESCAPE '\\') ORDER BY f.id")
 
 
-def _check_preset_row(a) -> int:
-    """Check a new preset row with the rules `slice run` applies; return 1 if it went unverified.
+def _printer_name(text) -> str | None:
+    """A printer's name for its name or its Bambu model (P2S, H3C), or None."""
+    low = str(text).strip().lower()
+    for name, spec in fab_slice.PRINTERS.items():
+        if low in (name.lower(), spec["preset"].lower()):
+            return name
+    return None
 
-    A forbidden key, a control character, a bad token or a bad relation are refused outright.
-    A field that is not a Bambu Studio process key needs `--unverified`.
+
+def _fact_text(opt: str, value) -> str | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise FabError(f"{opt} must be text")
+    if isinstance(value, (int, float)):
+        value = str(value)
+    if opt in _FACT_TEXT_LIMIT:
+        return _plain_text(opt, value, _FACT_TEXT_LIMIT[opt])
+    if not isinstance(value, str) or len(value) > _FACT_LONG_TEXT[opt]:
+        raise FabError(f"{opt} must be text of at most {_FACT_LONG_TEXT[opt]} characters")
+    return value
+
+
+def _stdin_object(a, allowed: set[str]) -> dict:
+    """The one JSON object on stdin when `--stdin-json` is set. An unknown key is refused by name."""
+    if not getattr(a, "stdin_json", False):
+        return {}
+    try:
+        data = json.loads(sys.stdin.read())
+    except json.JSONDecodeError as exc:
+        raise FabError(f"--stdin-json: not valid JSON: {exc}") from None
+    if not isinstance(data, dict):
+        raise FabError("--stdin-json: expected one JSON object")
+    for key, value in data.items():
+        if key not in allowed:
+            raise FabError(f"--stdin-json: unknown key {key!r}")
+        if getattr(a, key, None) is not None:
+            raise FabError(f"--stdin-json: {key!r} is also given on the command line")
+        if key != "conditions" and value is not None and not isinstance(value, (str, int, float, bool)):
+            raise FabError(f"--stdin-json: {key!r} must be text, a number or a boolean")
+    return data
+
+
+def _fact_input(a, allowed: set[str]) -> dict:
+    data = {k: getattr(a, k) for k in allowed if getattr(a, k, None) is not None}
+    data.update(_stdin_object(a, allowed))
+    flag = data.get("unverified")
+    if flag is not None:
+        if isinstance(flag, bool) or (isinstance(flag, int) and flag in (0, 1)):
+            data["unverified"] = bool(flag)
+        else:
+            raise FabError("--stdin-json: 'unverified' must be true, false, 1 or 0")
+    return data
+
+
+def _clean_conditions(raw) -> list[tuple]:
+    """(key, role, value) for each condition; a bad one is refused by name."""
+    if not isinstance(raw, list):
+        raise FabError("conditions must be a list of {key, role, value}")
+    out: list[tuple] = []
+    for cond in raw:
+        if (not isinstance(cond, dict) or set(cond) - {"key", "role", "value"}
+                or "key" not in cond or "value" not in cond):
+            raise FabError("each condition needs key and value, and may carry role")
+        key, role, value = cond["key"], cond.get("role") or None, cond["value"]
+        if key not in CONDITION_KEYS:
+            raise FabError(f"unknown condition key {key!r}; allowed: " + ", ".join(CONDITION_KEYS))
+        if role is not None and (key not in ("material", "filament") or role not in fab_slice.ROLES):
+            raise FabError(f"role {role!r} is not allowed here; material and filament take: "
+                           + ", ".join(fab_slice.ROLES))
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            value = str(value)
+        value = _plain_text(f"condition {key}", value, 80)
+        if key == "printer":
+            name = _printer_name(value)
+            if name is None:
+                raise FabError(f"unknown printer {value!r}; allowed: " + ", ".join(fab_slice.PRINTERS))
+            value = name
+        elif key == "toolheads":
+            if value not in ("one", "per_slot"):
+                raise FabError("toolheads must be one or per_slot")
+        elif key == "nozzle_mm":
+            try:
+                number = float(value)
+            except ValueError:
+                number = float("nan")
+            if not math.isfinite(number) or number <= 0:
+                raise FabError(f"nozzle_mm must be a positive number, not {value!r}")
+            value = f"{number:g}"
+        elif key == "job" and value not in fab_slice.CONDITION_TOKENS:
+            raise FabError(f"unknown job token {value!r}; allowed: "
+                           + ", ".join(sorted(fab_slice.CONDITION_TOKENS)))
+        item = (key, role, value)
+        if item not in out:
+            out.append(item)
+    return out
+
+
+def _term_known(conn, config_key) -> bool:
+    return conn.execute("SELECT 1 FROM term WHERE config_key=?", (config_key,)).fetchone() is not None
+
+
+def _check_setting(row: dict) -> int:
+    """Refuse a row that can never be used; return 1 when its key is not a process key.
+
+    A forbidden key is refused for every kind of fact and every write.
     """
-    if a.applies_when is not None:
-        a.applies_when = _preset_condition_list(a.applies_when)
-    a.value = _plain_text("--value", str(a.value), 200)
-    row = {"field": a.field, "value": a.value, "tab": a.tab, "relative_to": a.relative_to or None,
-           "relation": a.relation or None}
-    if (row["relative_to"] is None) != (row["relation"] is None) or row["relation"] not in (
-            None, "offset", "factor"):
-        raise FabError("--relation (offset or factor) and --relative-to go together")
+    for key in (row.get("config_key"), row.get("relative_to")):
+        if key is not None and fab_slice.FORBIDDEN_KEY(key):
+            raise FabError("refused: forbidden key")
+    if row.get("kind") != "setting":
+        return 0
+    if (row.get("relative_to") is None) != (row.get("relation") is None):
+        raise FabError("relation (offset or factor) and relative_to go together")
     problem = fab_slice._text_problem(row)
     if problem == "not a process key":
-        if not a.unverified:
-            raise FabError("the field is not a Bambu Studio process key; "
-                           "pass --unverified to store it anyway")
         return 1
-    if problem == "bad relative row":
-        raise FabError("--relation (offset or factor) and --relative-to go together")
     if problem == "not a job field":
-        raise FabError(f"{a.field!r} is not a job field; allowed: " + ", ".join(sorted(fab_slice.JOB_FIELDS)))
+        raise FabError(f"{row['config_key']!r} is not a job field; allowed: "
+                       + ", ".join(sorted(fab_slice.JOB_FIELDS)))
     if problem:
         raise FabError(f"refused: {problem}")
-    if a.tab == "Job":
-        return 0
+    return 0
+
+
+def _unconfirmed(conn, row: dict, key_problem: int) -> bool:
+    return row.get("kind") == "setting" and (
+        bool(key_problem) or (row.get("tab") != "Job" and not _term_known(conn, row.get("config_key"))))
+
+
+def _fact_columns(data: dict, *, clear: bool) -> dict:
+    values = {}
+    for opt, col in FACT_FIELDS.items():
+        if opt not in data:
+            continue
+        text = _fact_text(opt, data[opt])
+        if text is None and not clear:
+            continue
+        values[col] = text
+    if values.get("origin") not in (None, *FACT_ORIGINS):
+        raise FabError("origin must be one of: " + ", ".join(FACT_ORIGINS))
+    if values.get("when_set") not in (None, "before_slice", "preview", "send"):
+        raise FabError("when_set must be before_slice, preview or send")
+    if values.get("relation") not in (None, "offset", "factor"):
+        raise FabError("relation must be offset or factor")
+    if values.get("checked_on") is not None:
+        try:
+            date.fromisoformat(values["checked_on"])
+        except ValueError:
+            raise FabError("checked_on must be a date as YYYY-MM-DD") from None
+    return values
+
+
+def _fact_unverified(values: dict, data: dict) -> int:
+    ns = argparse.Namespace(evidence_job=values.get("evidence_job"), unverified=data.get("unverified"))
+    return _check_refs(ns, {"evidence_job": "evidence_job"}, True)
+
+
+def _fact_view(conn, fact_id: int) -> dict:
+    row = conn.execute("SELECT * FROM fact WHERE id=?", (fact_id,)).fetchone()
+    if row is None:
+        raise FabError(f"no fact {fact_id}")
+    out = dict(row)
+    out["conditions"] = [dict(c) for c in conn.execute(
+        "SELECT key, role, value FROM fact_condition WHERE fact_id=? ORDER BY id", (fact_id,))]
+    counts = dict(conn.execute(
+        "SELECT direction, COUNT(*) FROM evidence WHERE fact_id=? GROUP BY direction", (fact_id,)).fetchall())
+    out["evidence"] = {"supports": counts.get("supports", 0), "contradicts": counts.get("contradicts", 0)}
+    term = (conn.execute("SELECT label FROM term WHERE config_key=?", (out["config_key"],)).fetchone()
+            if out["config_key"] else None)
+    out["label"] = term["label"] if term else out["label"]
+    return out
+
+
+def _put_conditions(conn, fact_id: int, conds: list[tuple]) -> None:
+    for key, role, value in conds:
+        fab_db.write(conn, "fact_condition", "insert",
+                     {"fact_id": fact_id, "key": key, "role": role, "value": value})
+
+
+def _replace_conditions(conn, fact_id: int, conds: list[tuple]) -> None:
+    for row in conn.execute("SELECT id FROM fact_condition WHERE fact_id=? ORDER BY id",
+                            (fact_id,)).fetchall():
+        fab_db.write(conn, "fact_condition", "delete", {}, row["id"])
+    _put_conditions(conn, fact_id, conds)
+
+
+def _fact_add(conn, data: dict) -> dict:
+    kind = data.get("kind")
+    if kind not in ("setting", "lesson"):
+        raise FabError("kind must be setting or lesson")
+    need = ("config_key", "value") if kind == "setting" else ("topic", "statement")
+    missing = [n for n in need if data.get(n) in (None, "")]
+    if missing:
+        raise FabError(f"{missing[0]} is required for a {kind}")
+    maturity = data.get("maturity", "observation")
+    if maturity not in ("observation", "hypothesis"):
+        raise FabError("maturity can only start as observation or hypothesis; promotion is a separate step")
+    values = _fact_columns(data, clear=False)
+    values.update({"kind": kind, "maturity": maturity, "level_changed_at": fab_db._now()})
+    conds = _clean_conditions(data["conditions"]) if "conditions" in data else []
+    problem = _check_setting(values)
+    unconfirmed = _unconfirmed(conn, values, problem)
+    values["needs_review"] = 1 if unconfirmed else 0
+    values["unverified"] = _fact_unverified(values, data)
+    with fab_db.write_group(conn):
+        fact_id = fab_db.write(conn, "fact", "insert", values)
+        _put_conditions(conn, fact_id, conds)
+    out = {"fact": _fact_view(conn, fact_id)}
+    if unconfirmed:
+        out["term"] = out["fact"]["term"] = "unconfirmed"
+    return out
+
+
+def cmd_fact_add(conn, a) -> dict:
+    return _fact_add(conn, _fact_input(a, FACT_ADD_KEYS))
+
+
+def cmd_fact_update(conn, a) -> dict:
+    data = _fact_input(a, FACT_UPDATE_KEYS)
+    row = conn.execute("SELECT * FROM fact WHERE id=?", (a.id,)).fetchone()
+    if row is None:
+        raise FabError(f"no fact {a.id}")
+    values = _fact_columns(data, clear=True)
+    if not values and "conditions" not in data:
+        raise FabError("nothing to update")
+    merged = {**dict(row), **values}
+    problem = _check_setting(merged)
+    if ("config_key" in values and values["config_key"] != row["config_key"]
+            and _unconfirmed(conn, merged, problem)):
+        values["needs_review"] = 1  # a new key is judged again; only `fact review --apply` clears it
+    if "evidence_job" in values:
+        values["unverified"] = _fact_unverified(values, data) or row["unverified"]
+    conds = _clean_conditions(data["conditions"]) if "conditions" in data else None
+    with fab_db.write_group(conn):
+        if values:
+            fab_db.write(conn, "fact", "update", values, a.id)
+        if conds is not None:
+            _replace_conditions(conn, a.id, conds)
+    return {"fact": _fact_view(conn, a.id)}
+
+
+def cmd_fact_show(conn, a) -> dict:
+    return {"fact": _fact_view(conn, a.id)}
+
+
+def cmd_fact_supersede(conn, a) -> dict:
+    _supersede(conn, a, "fact")
+    return {"fact": _fact_view(conn, a.id)}
+
+
+def cmd_fact_demote(conn, a) -> dict:
+    if a.to not in MATURITY:
+        raise FabError("--to must be one of: " + ", ".join(MATURITY))
+    if not a.note:
+        raise FabError("--note is required")
+    note = _plain_text("--note", a.note, 500)
+    row = conn.execute("SELECT maturity, notes FROM fact WHERE id=?", (a.id,)).fetchone()
+    if row is None:
+        raise FabError(f"no fact {a.id}")
+    if MATURITY.index(a.to) >= MATURITY.index(row["maturity"]):
+        raise FabError(f"{a.to} is not lower than {row['maturity']}: "
+                       "a fact can only be demoted to a lower level")
+    notes = f"{row['notes']}; {note}" if row["notes"] else note
+    fab_db.write(conn, "fact", "update", {"maturity": a.to, "level_changed_at": fab_db._now(),
+                                          "notes": notes}, a.id)
+    return {"fact": _fact_view(conn, a.id)}
+
+
+def _fact_params(a) -> dict:
+    printer = getattr(a, "printer", None)
+    if printer is not None:
+        printer = _printer_name(printer) or printer
+    role = getattr(a, "role", None)
+    if role is not None and role not in fab_slice.ROLES:
+        raise FabError("--role must be one of: " + ", ".join(fab_slice.ROLES))
+    maturity = getattr(a, "maturity", None)
+    if maturity is not None and maturity not in MATURITY:
+        raise FabError("--maturity must be one of: " + ", ".join(MATURITY))
+    kind = getattr(a, "kind", None)
+    if kind is not None and kind not in ("setting", "lesson"):
+        raise FabError("--kind must be setting or lesson")
+    return {"kind": kind, "printer": printer, "nozzle": _coerce("nozzle", getattr(a, "nozzle", None)),
+            "material": getattr(a, "material", None), "filament": getattr(a, "filament", None),
+            "role": role, "technique": getattr(a, "technique", None), "topic": getattr(a, "topic", None),
+            "design": getattr(a, "design", None), "maturity": maturity,
+            "needs_review": 1 if getattr(a, "needs_review", None) else None,
+            "superseded": 1 if getattr(a, "include_superseded", None) else 0,
+            "pat": _like(getattr(a, "text", None))}
+
+
+def _fact_rows(conn, a) -> list[dict]:
+    ids = [r["id"] for r in conn.execute(_FACT_LIST_SQL, _fact_params(a)).fetchall()]
+    return [_fact_view(conn, i) for i in ids]
+
+
+def cmd_fact_list(conn, a) -> dict:
+    return {"facts": _fact_rows(conn, a)}
+
+
+def cmd_fact_review(conn, a) -> dict:
+    if not a.apply:
+        a.needs_review = True
+        a.include_superseded = True
+        return {"facts": _fact_rows(conn, a)}
+    if not a.stdin_json:
+        raise FabError("--apply needs --stdin-json")
     try:
-        keys = fab_slice.resolve_preset("process", "0.20mm Standard @BBL P2S")
-    except fab_slice.SliceError as exc:
-        if a.unverified:
-            return 1
-        raise FabError(f"cannot check the field against Bambu Studio's profiles ({exc}); "
-                       "pass --unverified to store it anyway") from None
-    # Bambu process profiles omit brim_type, but the slicer accepts it.
-    missing = [k for k in (a.field, a.relative_to) if k and k not in keys and k != "brim_type"]
-    if missing and not a.unverified:
-        raise FabError(f"{missing[0]!r} is not a Bambu Studio process key; "
-                       "pass --unverified to store it anyway")
-    return 1 if missing else 0
+        items = json.loads(sys.stdin.read())
+    except json.JSONDecodeError as exc:
+        raise FabError(f"--stdin-json: not valid JSON: {exc}") from None
+    if not isinstance(items, list) or not items or not all(isinstance(i, dict) for i in items):
+        raise FabError("--stdin-json: expected a list of objects")
+    with fab_db.write_group(conn):
+        done = [_review_one(conn, item) for item in items]
+    return {"facts": [_fact_view(conn, i) for i in done]}
 
 
-def cmd_preset_add(conn, a) -> dict:
-    return {"preset": _add(conn, a, "preset", PRESET_COLS, ("name", "tab", "field", "value"),
-                           prepare=_check_preset_row)}
+def _review_one(conn, item: dict) -> int:
+    for key, value in item.items():
+        if key not in REVIEW_KEYS:
+            raise FabError(f"--stdin-json: unknown key {key!r}")
+        if key != "conditions" and value is not None and not isinstance(value, (str, int)):
+            raise FabError(f"--stdin-json: {key!r} must be text or a number")
+    fact_id = item.get("id")
+    row = (conn.execute("SELECT * FROM fact WHERE id=?", (fact_id,)).fetchone()
+           if isinstance(fact_id, int) and not isinstance(fact_id, bool) else None)
+    if row is None:
+        raise FabError(f"no fact {fact_id!r}")
+    if not row["needs_review"]:
+        raise FabError(f"fact {fact_id} is not waiting for review")
+    values = {opt: _fact_text(opt, item[opt]) for opt in ("config_key", "tab", "section")
+              if item.get(opt) is not None}
+    label = _plain_text("label", item["label"], 80) if item.get("label") is not None else None
+    merged = {**dict(row), **values}
+    if _check_setting(merged):
+        raise FabError(f"{merged['config_key']!r} is not a process key: the flag stays until it is")
+    conds = _clean_conditions(item["conditions"]) if "conditions" in item else None
+    if item.get("technique") is not None:
+        name = _plain_text("technique", item["technique"], 80)
+        if conn.execute("SELECT 1 FROM technique WHERE name=?", (name,)).fetchone() is None:
+            raise FabError(f"no technique named {name!r}")
+        if conds is None:
+            conds = [(c["key"], c["role"], c["value"]) for c in conn.execute(
+                "SELECT key, role, value FROM fact_condition WHERE fact_id=? ORDER BY id", (fact_id,))]
+        conds = conds + [("technique", None, name)]
+    key = merged["config_key"]
+    existing = conn.execute("SELECT * FROM term WHERE config_key=?", (key,)).fetchone() if key else None
+    if label is not None or (existing is not None and ("tab" in values or "section" in values)):
+        if not key:
+            raise FabError("a label needs a config_key")
+        _term_upsert(conn, {"config_key": key, "label": label or existing["label"],
+                            "tab": merged["tab"], "section": merged["section"], "confirmed_by": "matt"})
+    if label is not None:
+        values["label"] = label
+    values["needs_review"] = 0
+    fab_db.write(conn, "fact", "update", values, fact_id)
+    if conds is not None:
+        _replace_conditions(conn, fact_id, list(dict.fromkeys(conds)))
+    return fact_id
 
 
-def cmd_lesson_supersede(conn, a) -> dict:
-    return _supersede(conn, a, "lesson")
+def cmd_fact_legacy(conn, a) -> dict:
+    row = conn.execute("SELECT id FROM fact WHERE legacy_table=? AND legacy_id=?",
+                       (a.table, a.id)).fetchone()
+    if row is None:
+        raise FabError(f"no fact came from {a.table} {a.id}")
+    return {"fact_id": row["id"]}
 
 
-def cmd_preset_supersede(conn, a) -> dict:
-    return _supersede(conn, a, "preset")
+def _term_upsert(conn, values: dict) -> dict:
+    existing = conn.execute("SELECT id FROM term WHERE config_key=?", (values["config_key"],)).fetchone()
+    if existing:
+        fab_db.write(conn, "term", "update", {k: v for k, v in values.items() if k != "config_key"},
+                     existing["id"])
+        term_id = existing["id"]
+    else:
+        term_id = fab_db.write(conn, "term", "insert", values)
+    return dict(conn.execute("SELECT * FROM term WHERE id=?", (term_id,)).fetchone())
+
+
+def cmd_term_add(conn, a) -> dict:
+    data = _stdin_object(a, TERM_KEYS)
+    if not data:
+        raise FabError("term add needs --stdin-json")
+    key = data.get("config_key")
+    if not isinstance(key, str):
+        raise FabError("config_key is required")
+    if fab_slice.FORBIDDEN_KEY(key):
+        raise FabError("refused: forbidden key")
+    if not fab_slice._KEY_RE.fullmatch(key) or len(key) > 80:
+        raise FabError(f"{key!r} is not a process key")
+    if data.get("confirmed_by") not in ("matt", "source"):
+        raise FabError("confirmed_by must be matt or source")
+    values = {"config_key": key, "label": _plain_text("label", data.get("label"), 80),
+              "confirmed_by": data["confirmed_by"]}
+    for opt in ("tab", "section"):
+        values[opt] = _plain_text(opt, data[opt], 80) if data.get(opt) is not None else None
+    if data.get("notes") is not None:
+        values["notes"] = _fact_text("notes", data["notes"])
+    return {"term": _term_upsert(conn, values)}
+
+
+def cmd_term_lookup(conn, a) -> dict:
+    rows = conn.execute("SELECT * FROM term WHERE config_key = :t COLLATE NOCASE OR label = :t COLLATE NOCASE "
+                        "ORDER BY id", {"t": a.text}).fetchall()
+    return {"terms": [dict(r) for r in rows]}
+
+
+def cmd_term_list(conn, a) -> dict:
+    return {"terms": [dict(r) for r in conn.execute("SELECT * FROM term ORDER BY id")]}
+
+
+# -- the renamed commands: `lesson` and `preset` run the matching `fact` command
+
+ALIAS_ADD_KEYS = {"lesson": ("topic", "statement", "origin", "checked_on", "design", "source_ref",
+                             "evidence_job", "printer", "nozzle", "filament", "evidence"),
+                  "preset": ("name", "tab", "field", "value", "section", "unit", "origin", "checked_on",
+                             "source_ref", "when", "relative_to", "relation", "printer", "nozzle",
+                             "filament")}
+_ALIAS_RENAMES = {"field": "config_key", "when": "when_set", "evidence": "evidence_text"}
+_ALIAS_KIND = {"lesson": "lesson", "preset": "setting"}
+
+
+def _alias_notice(verb: str, kind: str | None = None) -> None:
+    tail = f" --kind {kind}" if kind else ""
+    print(json.dumps({"notice": f"renamed: use fact {verb}{tail}"}), file=sys.stderr)
+
+
+def _alias_add(alias: str):
+    keys = set(ALIAS_ADD_KEYS[alias]) | {"unverified", "conditions"}
+
+    def run(conn, a) -> dict:
+        _alias_notice("add", _ALIAS_KIND[alias])
+        raw = {k: getattr(a, k) for k in keys if getattr(a, k, None) is not None}
+        raw.update(_stdin_object(a, keys))
+        data = {_ALIAS_RENAMES.get(k, k): v for k, v in raw.items()}
+        conds = list(data.pop("conditions", None) or [])
+        for opt, key in (("printer", "printer"), ("nozzle", "nozzle_mm"), ("filament", "filament")):
+            if data.get(opt) not in (None, ""):
+                conds.append({"key": key, "value": data[opt]})
+            data.pop(opt, None)
+        data["kind"] = _ALIAS_KIND[alias]
+        if conds:
+            data["conditions"] = conds
+        if "unverified" in data:
+            flag = data["unverified"]
+            if not (isinstance(flag, bool) or (isinstance(flag, int) and flag in (0, 1))):
+                raise FabError("--stdin-json: 'unverified' must be true, false, 1 or 0")
+            data["unverified"] = bool(flag)
+        return _fact_add(conn, data)
+    return run
+
+
+def _alias_list(alias: str):
+    def run(conn, a) -> dict:
+        _alias_notice("list")
+        a.kind = _ALIAS_KIND[alias]
+        return cmd_fact_list(conn, a)
+    return run
+
+
+def _alias_supersede(alias: str):
+    def run(conn, a) -> dict:
+        _alias_notice("supersede")
+        return cmd_fact_supersede(conn, a)
+    return run
 
 
 # ------------------------------------------------------------------ lights
@@ -1624,26 +2049,13 @@ def _like(text: str | None) -> str | None:
 
 
 def _params(a) -> dict:
-    return {"printer": a.printer, "nozzle": _coerce("nozzle", a.nozzle), "filament": a.filament,
-            "plate": a.plate, "topic": a.topic, "design": a.design,
-            "superseded": 1 if a.include_superseded else 0, "pat": _like(a.text)}
-
-
-def _fetch(conn, a, *tables: str) -> dict:
-    params = _params(a)
-    return {t: [dict(r) for r in conn.execute(_RECALL_SQL[t], params)] for t in tables}
-
-
-def cmd_lesson_list(conn, a) -> dict:
-    return {"lessons": _fetch(conn, a, "lesson")["lesson"]}
-
-
-def cmd_preset_list(conn, a) -> dict:
-    return {"presets": _fetch(conn, a, "preset")["preset"]}
+    return {"printer": getattr(a, "printer", None), "design": getattr(a, "design", None),
+            "pat": _like(getattr(a, "text", None))}
 
 
 def cmd_recall(conn, a) -> dict:
-    got = _fetch(conn, a, "lesson", "issue", "experiment", "preset")
+    got = {t: [dict(r) for r in conn.execute(_RECALL_SQL[t], _params(a))] for t in ("issue", "experiment")}
+    got["fact"] = _fact_rows(conn, a)
     dangling = []
     cache: dict[tuple[str, str], bool | None] = {}
     for table, columns in _DANGLING_COLUMNS.items():
@@ -1656,8 +2068,8 @@ def cmd_recall(conn, a) -> dict:
                     cache[(kind, value)] = fab_db.resolve(kind, value)
                 if cache[(kind, value)] is False:
                     dangling.append({"table": table, "id": row["id"], "column": column, "value": value})
-    return {"lessons": got["lesson"], "issues": got["issue"], "experiments": got["experiment"],
-            "presets": got["preset"], "dangling": dangling}
+    return {"facts": got["fact"], "issues": got["issue"], "experiments": got["experiment"],
+            "dangling": dangling}
 
 
 # ------------------------------------------------------------------ feedback
@@ -1665,13 +2077,10 @@ def cmd_recall(conn, a) -> dict:
 SINCE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 # Fixed statements; the date is bound as a parameter, never formatted in. Timestamps are ISO text.
 FEEDBACK_SQL = {
-    "lessons": (
-        "SELECT COUNT(*) FROM lesson WHERE updated_at >= ? AND superseded_by IS NULL",
-        "SELECT id, topic, statement, printer, filament, confidence, origin, updated_at FROM lesson "
-        "WHERE updated_at >= ? AND superseded_by IS NULL ORDER BY updated_at DESC, id DESC LIMIT 50"),
-    "presets": (
-        "SELECT COUNT(*) FROM preset WHERE updated_at >= ? AND superseded_by IS NULL",
-        "SELECT id, name, printer, filament, tab, field, value, unit, confidence, updated_at FROM preset "
+    "facts": (
+        "SELECT COUNT(*) FROM fact WHERE updated_at >= ? AND superseded_by IS NULL",
+        "SELECT id, kind, name, topic, statement, config_key, value, unit, tab, maturity, origin, "
+        "needs_review, updated_at FROM fact "
         "WHERE updated_at >= ? AND superseded_by IS NULL ORDER BY updated_at DESC, id DESC LIMIT 50"),
     "issues_open": (
         "SELECT COUNT(*) FROM issue WHERE status IN ('open','testing')",
@@ -1696,7 +2105,7 @@ def cmd_feedback(conn, a) -> dict:
         since = date.fromisoformat(since).isoformat()
     except ValueError:
         raise FabError("--since must be a real date as YYYY-MM-DD") from None
-    out: dict = {"schema": "cta.fabrication.feedback", "version": 1, "since": since, "counts": {}}
+    out: dict = {"schema": "cta.fabrication.feedback", "version": 2, "since": since, "counts": {}}
     for name, (count_sql, rows_sql) in FEEDBACK_SQL.items():
         params = (since,) if "?" in count_sql else ()
         out["counts"][name] = conn.execute(count_sql, params).fetchone()[0]
@@ -1704,7 +2113,7 @@ def cmd_feedback(conn, a) -> dict:
         out[name] = [dict(r) for r in rows]
     for row in out["designs_closed"]:
         row["accepted_missing"] = _json_list(row["accepted_missing"])
-    return {key: out[key] for key in ("schema", "version", "since", "counts", "lessons", "presets",
+    return {key: out[key] for key in ("schema", "version", "since", "counts", "facts",
                                       "issues_open", "issues_changed", "designs_closed")}
 
 
@@ -2961,10 +3370,33 @@ def build_parser() -> argparse.ArgumentParser:
         sp.set_defaults(fn=fn)
 
     scope = ("printer", "nozzle", "filament", "plate", "topic", "design")
-    lesson = top.add_parser("lesson").add_subparsers(dest="sub", required=True)
-    add_cmd(lesson, "add", cmd_lesson_add, opts=tuple(LESSON_COLS), flags=("unverified", "stdin_json"))
-    add_cmd(lesson, "supersede", cmd_lesson_supersede, positional=("id",), opts=("by",))
-    add_cmd(lesson, "list", cmd_lesson_list, opts=scope + ("text",), flags=("include_superseded",))
+    fact = top.add_parser("fact").add_subparsers(dest="sub", required=True)
+    add_cmd(fact, "add", cmd_fact_add, opts=("kind", "maturity") + tuple(FACT_FIELDS),
+            flags=("unverified", "stdin_json"))
+    add_cmd(fact, "update", cmd_fact_update, positional=("id",), opts=tuple(FACT_FIELDS),
+            flags=("unverified", "stdin_json"))
+    add_cmd(fact, "show", cmd_fact_show, positional=("id",))
+    add_cmd(fact, "list", cmd_fact_list, opts=("kind", "printer", "nozzle", "material", "filament", "role",
+                                               "technique", "topic", "design", "text", "maturity"),
+            flags=("needs_review", "include_superseded"))
+    add_cmd(fact, "supersede", cmd_fact_supersede, positional=("id",), opts=("by",))
+    add_cmd(fact, "demote", cmd_fact_demote, positional=("id",), opts=("to", "note"))
+    add_cmd(fact, "review", cmd_fact_review, flags=("apply", "stdin_json"))
+    d = fact.add_parser("legacy")
+    d.add_argument("table", choices=["preset", "lesson"])
+    d.add_argument("id", type=int)
+    d.set_defaults(fn=cmd_fact_legacy)
+    term = top.add_parser("term").add_subparsers(dest="sub", required=True)
+    add_cmd(term, "add", cmd_term_add, flags=("stdin_json",))
+    d = term.add_parser("lookup")
+    d.add_argument("text")
+    d.set_defaults(fn=cmd_term_lookup)
+    add_cmd(term, "list", cmd_term_list)
+    for alias, verbs in (("lesson", ALIAS_ADD_KEYS["lesson"]), ("preset", ALIAS_ADD_KEYS["preset"])):
+        group = top.add_parser(alias).add_subparsers(dest="sub", required=True)
+        add_cmd(group, "add", _alias_add(alias), opts=verbs, flags=("unverified", "stdin_json"))
+        add_cmd(group, "supersede", _alias_supersede(alias), positional=("id",), opts=("by",))
+        add_cmd(group, "list", _alias_list(alias), opts=scope + ("text",), flags=("include_superseded",))
     issue = top.add_parser("issue").add_subparsers(dest="sub", required=True)
     add_cmd(issue, "add", cmd_issue_add, opts=tuple(ISSUE_COLS), flags=("unverified", "stdin_json"))
     add_cmd(issue, "update", cmd_issue_update, positional=("id",), opts=tuple(ISSUE_UPDATE_COLS),
@@ -2973,10 +3405,6 @@ def build_parser() -> argparse.ArgumentParser:
     add_cmd(experiment, "add", cmd_experiment_add, opts=tuple(EXPERIMENT_COLS), flags=("stdin_json",))
     add_cmd(experiment, "update", cmd_experiment_update, positional=("id",),
             opts=tuple(EXPERIMENT_UPDATE_COLS), flags=("stdin_json",))
-    preset = top.add_parser("preset").add_subparsers(dest="sub", required=True)
-    add_cmd(preset, "add", cmd_preset_add, opts=tuple(PRESET_COLS), flags=("unverified", "stdin_json"))
-    add_cmd(preset, "supersede", cmd_preset_supersede, positional=("id",), opts=("by",))
-    add_cmd(preset, "list", cmd_preset_list, opts=scope + ("text",), flags=("include_superseded",))
     light = top.add_parser("light").add_subparsers(dest="sub", required=True)
     add_cmd(light, "add", cmd_light_add, opts=tuple(LIGHT_COLS) + ("measured",), flags=("stdin_json",))
     add_cmd(light, "update", cmd_light_update, positional=("id",),
@@ -2988,7 +3416,9 @@ def build_parser() -> argparse.ArgumentParser:
     d = top.add_parser("feedback")
     _opts(d, "since")
     d.set_defaults(fn=cmd_feedback)
-    add_cmd(top, "recall", cmd_recall, opts=scope + ("text",), flags=("include_superseded",))
+    add_cmd(top, "recall", cmd_recall, opts=("printer", "nozzle", "material", "filament", "role",
+                                             "technique", "topic", "design", "text", "maturity"),
+            flags=("needs_review", "include_superseded"))
 
     closeout = top.add_parser("closeout").add_subparsers(dest="sub", required=True)
     for name, fn in (("check", cmd_closeout_check), ("close", cmd_closeout_close)):
