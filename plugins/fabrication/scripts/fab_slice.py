@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.12"
 # ///
-"""Bambu Studio slicing helpers: preset lookup, project 3MF reading, retarget and preset rows.
+"""Bambu Studio slicing helpers: preset lookup, project 3MF reading, retarget and fact rows.
 
 Standard library only. Everything read from a 3MF is untrusted: archives are opened by named entry
 only, XML with a DOCTYPE or ENTITY is refused, sizes are capped, and anything that could carry
@@ -565,7 +565,7 @@ def _shown(value: object) -> str:
     return texts[0] if len(set(texts)) == 1 else ",".join(texts)
 
 
-# --- settings from preset rows ---------------------------------------------------------------
+# --- settings from facts ---------------------------------------------------------------
 
 CONDITION_TOKENS = frozenset({"quality", "balanced", "speed", "decorative", "functional",
                               "load_bearing", "figure", "visible_top", "supports_on", "child"})
@@ -595,21 +595,9 @@ class FactConflict(SliceError):
 PresetConflict = FactConflict
 
 
-def _tokens(row: dict) -> list[str] | None:
-    """The row's `applies_when` tokens, or None when it is malformed."""
-    try:
-        data = json.loads(row.get("applies_when") if row.get("applies_when") is not None else "[]")
-    except (TypeError, ValueError):
-        return None
-    if (not isinstance(data, list) or not all(isinstance(t, str) for t in data)
-            or not set(data) <= CONDITION_TOKENS):
-        return None
-    return data
-
-
 def _text_problem(row: dict) -> str | None:
     """Why a row can never be used, whatever the job: a forbidden or malformed key or value."""
-    field = row["config_key"] if "config_key" in row else row.get("field")
+    field = row.get("config_key")
     value, rel = row.get("value"), row.get("relative_to")
     if not isinstance(field, str) or value is None or isinstance(value, (list, dict)):
         return "bad row"
@@ -728,7 +716,8 @@ def _unmet(cond: dict, ctx: dict) -> str | None:
     elif key == "technique":
         ok = value in (ctx.get("techniques") or ())
     elif key == "job":
-        ok = value in (ctx.get("tokens") or ())
+        # supports_on depends on the process, not the job: apply_facts decides it
+        ok = value == "supports_on" or value in (ctx.get("tokens") or ())
     else:
         return "unknown condition"
     if ok:
@@ -739,7 +728,7 @@ def _unmet(cond: dict, ctx: dict) -> str | None:
 
 def _skip(row: dict, reason: str) -> dict:
     return {"id": row.get("id"),
-            "field": clean_text(row.get("config_key", row.get("field")), 80), "reason": reason}
+            "field": clean_text(row.get("config_key"), 80), "reason": reason}
 
 
 def match_facts(facts: list[dict], conditions: dict[int, list[dict]],
@@ -788,7 +777,7 @@ def _pick(rows: list[dict], rank) -> dict:
         if ((str(other["value"]), other.get("relative_to"), other.get("relation"))
                 != (str(first["value"]), first.get("relative_to"), first.get("relation"))):
             ids = ", ".join(f"#{r['id']}" for r in top)
-            key = clean_text(first.get("config_key", first.get("field")), 80)
+            key = clean_text(first.get("config_key"), 80)
             raise FactConflict(f"facts {ids} disagree on {key}; supersede one of them")
     return first
 
@@ -801,16 +790,24 @@ def winners(matched: list[dict], conditions: dict[int, list[dict]]) -> dict[str,
     return {key: _pick(rows, lambda r: _weight(r, conditions)) for key, rows in groups.items()}
 
 
-def _winner(rows: list[dict]) -> dict:
-    """Legacy preset-row winner; Task 6 replaces its callers with `winners`."""
-    return _pick(rows, lambda r: 0)
+def _is_supports_on(row: dict, conditions: dict[int, list[dict]]) -> bool:
+    return any(c.get("key") == "job" and c.get("value") == "supports_on"
+               for c in conditions.get(row.get("id"), ()))
 
 
-def _by_field(rows: list[dict]) -> dict[str, list[dict]]:
-    groups: dict[str, list[dict]] = {}
-    for row in rows:
-        groups.setdefault(row["field"], []).append(row)
-    return groups
+def slice_winners(matched: list[dict], conditions: dict[int, list[dict]]) -> dict[str, dict]:
+    """The process facts `apply_facts` runs: one winner per config_key.
+
+    A fact with the condition `job supports_on` is picked among its own kind. It keeps the plain
+    winner for the same key as `fallback`, which applies when supports are off.
+    """
+    process = [r for r in matched if r.get("tab") != "Job"]
+    plain = [r for r in process if not _is_supports_on(r, conditions)]
+    out = winners(plain, conditions)
+    for key, row in winners([r for r in process if _is_supports_on(r, conditions)],
+                            conditions).items():
+        out[key] = {**row, "supports_on": True, "fallback": out.get(key)}
+    return out
 
 
 def _job_problem(field: str, value: str) -> str | None:
@@ -829,23 +826,20 @@ def _job_problem(field: str, value: str) -> str | None:
     return None
 
 
-def job_winners(matched: list[dict]) -> dict[str, dict]:
-    """The winning row for each job field among matched rows."""
-    out = {}
-    for field, rows in _by_field([r for r in matched if r.get("tab") == "Job"]).items():
-        if field in JOB_FIELDS:
-            out[field] = _winner(rows)
-    return out
+def job_winners(matched: list[dict], conditions: dict[int, list[dict]]) -> dict[str, dict]:
+    """The winning fact for each job field among matched facts."""
+    return winners([r for r in matched if r.get("tab") == "Job" and r["config_key"] in JOB_FIELDS],
+                   conditions)
 
 
-def job_values(matched: list[dict]) -> dict[str, str]:
-    """The winning value for each job field among matched rows."""
+def job_values(chosen: dict[str, dict]) -> dict[str, str]:
+    """The value of each winning job fact, checked."""
     out = {}
-    for field, row in job_winners(matched).items():
+    for field, row in chosen.items():
         value = str(row["value"]).strip()
         problem = _job_problem(field, value)
         if problem:
-            raise SliceError(f"preset #{row['id']}: {clean_text(field, 40)} "
+            raise SliceError(f"fact #{row['id']}: {clean_text(field, 40)} "
                              f"{clean_text(value, 40)} {problem}")
         out[field] = value
     return out
@@ -863,7 +857,7 @@ def _result(number: float) -> str | None:
 
 def _relative(process: dict, row: dict) -> tuple[object, str | None]:
     """(new value, None) for a relative row, or (None, reason) when the base cannot be used."""
-    key, base_key = row["field"], row["relative_to"]
+    key, base_key = row["config_key"], row["relative_to"]
     amount = _number(row["value"])
     if amount is None or not math.isfinite(amount):
         return None, "bad number"
@@ -885,28 +879,46 @@ def _relative(process: dict, row: dict) -> tuple[object, str | None]:
     return result, None
 
 
-def apply_presets(process: dict, matched: list[dict], *, kept: list[str], keep_designer: bool,
-                  tokens: set[str]) -> tuple[dict, list[dict], list[dict]]:
-    """Apply matched rows to a flat process. Returns the process, what applied and what skipped."""
+def _applied_entry(row: dict, key: str, value: object) -> dict:
+    return {"key": key, "value": _shown(value),
+            "reason": clean_text(row.get("notes") or row.get("name"), 200),
+            "source": f"fact #{row['id']}", "name": clean_text(row.get("name"), 80),
+            "fact": row["id"], "config_key": key, "label": clean_text(row.get("label"), 80),
+            "maturity": row.get("maturity")}
+
+
+def apply_facts(process: dict, winners: dict[str, dict], *, kept: list[str], keep_designer: bool,
+                tokens: set[str] = frozenset()) -> tuple[dict, list[dict], list[dict]]:
+    """Apply the winning facts to a flat process. Returns the process, what applied, what skipped.
+
+    `tokens` are the run's condition tokens; a fact under `functional` or `load_bearing` never
+    lowers a designer's wall count or infill.
+    """
     out = dict(process)
     applied: list[dict] = []
     skipped: list[dict] = []
     kept_keys = set(kept)
-    rows = []
-    for row in matched:
-        if row.get("tab") == "Job":
-            continue  # job rows are read by job_values, not written to the process
+    plain: list[dict] = []
+    support: list[dict] = []
+
+    def admit(row: dict, into: list[dict]) -> None:
         problem = _text_problem(row)
-        if problem or _tokens(row) is None:
-            skipped.append(_skip(row, problem or "bad applies_when"))
+        if problem:
+            skipped.append(_skip(row, problem))
+        elif row.get("tab") != "Job":  # job facts are read by job_values, not written here
+            into.append(row)
+
+    for row in winners.values():
+        if row.get("supports_on"):
+            admit(row, support)
+            if row.get("fallback") is not None:
+                admit(row["fallback"], plain)
         else:
-            rows.append(row)
+            admit(row, plain)
 
     def run(group: list[dict]) -> None:
-        for field, same in _by_field(group).items():
-            row = _winner(same)
-            skipped.extend(_skip(r, f"outranked by preset #{row['id']}")
-                           for r in same if r is not row)
+        for row in group:
+            field = row["config_key"]
             if field in kept_keys and keep_designer:
                 skipped.append(_skip(row, "designer value kept"))
                 continue
@@ -920,26 +932,19 @@ def apply_presets(process: dict, matched: list[dict], *, kept: list[str], keep_d
                     continue
             else:
                 value = row["value"]
-            row_tokens = set(_tokens(row) or []) | tokens
-            if field in _GUARDED and row_tokens & _STRICT:
+            if field in _GUARDED and set(tokens) & _STRICT:
                 have, want = _numbers(out.get(field)), _number(value)
                 if want is not None and have and want < max(have):
                     skipped.append(_skip(row, "designer value is higher"))
                     continue
             out[field] = _shaped(out[field], value) if field in out else str(value)
             for old in [a for a in applied if a["key"] == field]:
-                if old["source"].startswith("preset #"):
-                    old_id = int(old["source"].split("#")[1])
-                    skipped.append({"id": old_id, "field": clean_text(field, 80),
-                                    "reason": f"replaced by supports_on preset #{row['id']}"})
+                skipped.append({"id": old["fact"], "field": clean_text(field, 80),
+                                "reason": f"replaced by supports_on fact #{row['id']}"})
             applied[:] = [a for a in applied if a["key"] != field]
-            applied.append({"key": field, "value": _shown(out[field]),
-                            "reason": clean_text(row.get("notes") or row.get("name"), 200),
-                            "source": f"preset #{row['id']}", "name": clean_text(row.get("name"), 80)})
+            applied.append(_applied_entry(row, field, out[field]))
 
-    # Two passes: a supports_on row runs after the plain rows, so it wins for the same field.
-    plain = [r for r in rows if "supports_on" not in _tokens(r)]
-    support = [r for r in rows if "supports_on" in _tokens(r)]
+    # Two passes: a supports_on fact runs after the plain facts, so it wins for the same key.
     run(plain)
     if str(out.get("enable_support")).strip() == "1":
         run(support)
@@ -1517,7 +1522,7 @@ def check(result: dict, expected: dict, presets: list[dict] | None) -> dict:
 
     drift = []
     for row in presets or []:
-        field = row.get("field")
+        field = row.get("config_key")
         if (row.get("superseded_by") is not None or not isinstance(field, str)
                 or field not in sliced):
             continue
