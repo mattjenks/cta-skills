@@ -359,3 +359,32 @@ def test_feedback_version_2(capsys, monkeypatch):
 @pytest.mark.parametrize("argv", [("fact",), ("term",), ("fact", "legacy")])
 def test_groups_need_a_subcommand(capsys, argv):
     assert run(capsys, *argv)[0] == 2
+
+
+# --- fix round 1 -------------------------------------------------------------------------------
+
+def test_update_evidence_keys(capsys, monkeypatch):
+    fid = add(capsys, monkeypatch, lesson())["fact"]["id"]
+    code, _, err = run(capsys, "fact", "update", str(fid), "--stdin-json", monkeypatch=monkeypatch,
+                       stdin={"evidence_job": "ghost-job"})
+    assert code == 2 and "ghost-job" in err
+    got = ok(capsys, "fact", "update", str(fid), "--stdin-json", monkeypatch=monkeypatch,
+             stdin={"evidence_job": "ghost-job", "unverified": True})["fact"]
+    assert got["unverified"] == 1 and got["evidence_job"] == "ghost-job"
+    got = ok(capsys, "fact", "update", str(fid), "--stdin-json", monkeypatch=monkeypatch,
+             stdin={"evidence_text": "saw it twice"})["fact"]
+    assert got["evidence_text"] == "saw it twice"
+
+
+def test_update_unverified_alone(capsys, monkeypatch):
+    fid = add(capsys, monkeypatch, lesson())["fact"]["id"]
+    got = ok(capsys, "fact", "update", str(fid), "--unverified")["fact"]
+    assert got["unverified"] == 1
+
+
+def test_review_apply_tab_without_label_needs_term(capsys, monkeypatch):
+    fid = add(capsys, monkeypatch, setting("Walls"))["fact"]["id"]
+    code, _, err = run(capsys, "fact", "review", "--apply", "--stdin-json", monkeypatch=monkeypatch,
+                       stdin=[{"id": fid, "config_key": "wall_loops", "tab": "Strength"}])
+    assert code == 2 and "a label is needed to write the term" in err
+    assert ok(capsys, "fact", "review")["facts"][0]["id"] == fid

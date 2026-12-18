@@ -1704,6 +1704,8 @@ def cmd_fact_update(conn, a) -> dict:
     if row is None:
         raise FabError(f"no fact {a.id}")
     values = _fact_columns(data, clear=True)
+    if "unverified" in data:
+        values["unverified"] = int(data["unverified"])
     if not values and "conditions" not in data:
         raise FabError("nothing to update")
     merged = {**dict(row), **values}
@@ -1712,7 +1714,7 @@ def cmd_fact_update(conn, a) -> dict:
             and _unconfirmed(conn, merged, problem)):
         values["needs_review"] = 1  # a new key is judged again; only `fact review --apply` clears it
     if "evidence_job" in values:
-        values["unverified"] = _fact_unverified(values, data) or row["unverified"]
+        values["unverified"] = _fact_unverified(values, data) or values.get("unverified", row["unverified"])
     conds = _clean_conditions(data["conditions"]) if "conditions" in data else None
     with fab_db.write_group(conn):
         if values:
@@ -1828,9 +1830,11 @@ def _review_one(conn, item: dict) -> int:
         conds = conds + [("technique", None, name)]
     key = merged["config_key"]
     existing = conn.execute("SELECT * FROM term WHERE config_key=?", (key,)).fetchone() if key else None
-    if label is not None or (existing is not None and ("tab" in values or "section" in values)):
+    if label is not None or "tab" in values or "section" in values:
         if not key:
             raise FabError("a label needs a config_key")
+        if label is None and existing is None:
+            raise FabError("a label is needed to write the term")
         _term_upsert(conn, {"config_key": key, "label": label or existing["label"],
                             "tab": merged["tab"], "section": merged["section"], "confirmed_by": "matt"})
     if label is not None:
