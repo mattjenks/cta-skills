@@ -203,3 +203,9 @@ def test_missing_extruder_means_slot_one():
     only["objects"] = [{"id": 1, "name": "bare", "extruder": None}]
     ctx = fab_slice.job_context(only, "Vulcan", set(), set())
     assert "model" in slot(ctx, 1)["roles"]
+
+
+def test_supports_on_condition_is_left_to_the_process():
+    conds = {1: [cond("job", "supports_on")]}
+    matched, _ = fab_slice.match_facts([fact(1)], conds, vulcan())
+    assert [f["id"] for f in matched] == [1]

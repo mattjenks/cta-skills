@@ -204,7 +204,7 @@ def test_slicer_warning_warns_with_text(tmp_path):
 # --- drift ---------------------------------------------------------------------------------
 
 def test_drift_warns_when_stored_value_differs(tmp_path):
-    presets = [{"field": "sparse_infill_density", "value": "15%", "printer": "Vulcan",
+    presets = [{"config_key": "sparse_infill_density", "value": "15%", "printer": "Vulcan",
                 "filament": "PLA", "superseded_by": None}]
     answer = run(tmp_path, settings=settings(sparse_infill_density="20%"), presets=presets)
     check = answer["checks"]["drift"]
@@ -215,11 +215,11 @@ def test_drift_warns_when_stored_value_differs(tmp_path):
 
 def test_drift_normalises_numbers_lists_and_percent(tmp_path):
     presets = [
-        {"field": "wall_loops", "value": "4", "superseded_by": None},
-        {"field": "sparse_infill_density", "value": "15%", "superseded_by": None},
-        {"field": "nozzle_temperature_initial_layer", "value": "220.0", "superseded_by": None},
-        {"field": "not_a_setting", "value": "9", "superseded_by": None},
-        {"field": "wall_loops", "value": "9", "superseded_by": 7},
+        {"config_key": "wall_loops", "value": "4", "superseded_by": None},
+        {"config_key": "sparse_infill_density", "value": "15%", "superseded_by": None},
+        {"config_key": "nozzle_temperature_initial_layer", "value": "220.0", "superseded_by": None},
+        {"config_key": "not_a_setting", "value": "9", "superseded_by": None},
+        {"config_key": "wall_loops", "value": "9", "superseded_by": 7},
     ]
     answer = run(tmp_path, settings=settings(
         wall_loops=["4"], sparse_infill_density="15%", nozzle_temperature_initial_layer="220"),

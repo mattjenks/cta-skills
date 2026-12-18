@@ -475,21 +475,21 @@ def base_process(profiles):
     return fab_slice.resolve_preset("process", "0.20mm Standard @BBL P2S")
 
 
-def seeded():
+def run_seed(process, tokens, *, kept=(), keep_designer=False):
+    import fab
     import fab_db
     conn = fab_db.connect()
     try:
-        return [dict(r) for r in conn.execute("SELECT * FROM preset")]
+        facts, conds = fab._fact_rows(conn)
     finally:
         conn.close()
-
-
-def run_seed(process, tokens, *, kept=(), keep_designer=False):
-    ctx = {"names": {"vulcan", "p2s", "n7"}, "nozzle_mm": 0.4, "filaments": ["PLA"],
-           "tokens": set(tokens)}
-    matched, skipped = fab_slice.match_presets(seeded(), ctx)
-    out, applied, more = fab_slice.apply_presets(
-        process, matched, kept=list(kept), keep_designer=keep_designer, tokens=set(tokens))
+    project = {"settings": {"nozzle_diameter": ["0.4"], "filament_type": ["PLA"],
+                            "filament_settings_id": ["Bambu PLA Basic @BBL P2S"]}, "objects": []}
+    ctx = fab_slice.job_context(project, "Vulcan", set(tokens), set())
+    matched, skipped = fab_slice.match_facts(facts, conds, ctx)
+    chosen = fab_slice.slice_winners(matched, conds)
+    out, applied, more = fab_slice.apply_facts(
+        process, chosen, kept=list(kept), keep_designer=keep_designer, tokens=set(tokens))
     return out, {e["key"]: e for e in applied}, skipped + more
 
 
@@ -497,7 +497,7 @@ def test_seed_decorative_quality(base_process):
     out, by_key, _ = run_seed(base_process, {"quality", "decorative"})
     assert (out["wall_loops"], out["sparse_infill_pattern"], out["sparse_infill_density"]) == (
         "2", "gyroid", "15%")
-    assert all(by_key[k]["reason"] and by_key[k]["source"].startswith("preset #")
+    assert all(by_key[k]["reason"] and by_key[k]["source"].startswith("fact #")
                for k in ("wall_loops", "sparse_infill_pattern", "sparse_infill_density"))
     assert base_process["sparse_infill_pattern"] == "crosshatch"  # input untouched
 
