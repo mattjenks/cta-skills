@@ -45,10 +45,10 @@ def test_workspace_and_albums(tmp_path, monkeypatch):
     assert fab_db.albums() == {"ideas": "I", "gallery": "G"}
 
 
-def test_migrate_sets_user_version_8():
+def test_migrate_sets_user_version_9():
     conn = fab_db.connect()
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
-    assert fab_db.migrate(conn) == 8
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
+    assert fab_db.migrate(conn) == 9
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
 
 
@@ -200,23 +200,27 @@ def test_resolve_reads_inventory_readonly(tmp_path):
 
 def test_migration_008_columns_and_seed():
     conn = fab_db.connect()
-    preset_cols = {r["name"] for r in conn.execute("PRAGMA table_info(preset)")}
-    assert {"applies_when", "relative_to", "relation"} <= preset_cols
+    fact_cols = {r["name"] for r in conn.execute("PRAGMA table_info(fact)")}
+    assert {"config_key", "relative_to", "relation", "maturity"} <= fact_cols
     assert "checklist_json" in {r["name"] for r in conn.execute("PRAGMA table_info(slice)")}
-    rows = conn.execute("SELECT * FROM preset").fetchall()
+    rows = conn.execute("SELECT * FROM fact WHERE kind='setting'").fetchall()
     assert len(rows) == 21
-    quality = [r for r in rows if r["field"] == "process_preset" and r["applies_when"] == '["quality"]']
+
+    def conds(row):
+        return {(c["key"], c["value"]) for c in
+                conn.execute("SELECT key, value FROM fact_condition WHERE fact_id=?", (row["id"],))}
+    quality = [r for r in rows if r["config_key"] == "process_preset" and ("job", "quality") in conds(r)]
     assert [r["value"] for r in quality] == ["0.16mm Standard"]
-    speed = [r for r in rows if r["field"] == "outer_wall_speed"]
+    speed = [r for r in rows if r["config_key"] == "outer_wall_speed"]
     assert len(speed) == 1
     assert speed[0]["relation"] == "factor" and speed[0]["relative_to"] == "outer_wall_speed"
     for r in rows:
-        assert r["origin"] == "chat" and r["confidence"] == "assumed" and r["notes"]
-        assert r["printer"] is None and r["nozzle_mm"] is None and r["filament"] is None
+        assert r["origin"] == "chat" and r["maturity"] == "hypothesis" and r["notes"]
+        assert not {k for k, _ in conds(r)} & {"printer", "nozzle_mm", "filament"}
     assert quality[0]["notes"] == "Quality priority: finer 0.16 mm layers."
-    load = [r for r in rows if r["field"] == "wall_loops" and r["applies_when"] == '["load_bearing"]']
+    load = [r for r in rows if r["config_key"] == "wall_loops" and ("job", "load_bearing") in conds(r)]
     assert [r["notes"] for r in load] == [
         "Load-bearing part: four walls and 25% infill carry load; "
         "a stronger designer value is never lowered."]
     with pytest.raises(sqlite3.IntegrityError):
-        conn.execute("INSERT INTO preset (name, tab, field, value, relation) VALUES ('x','t','f','1','ratio')")
+        conn.execute("INSERT INTO fact (kind, config_key, value, relation) VALUES ('setting','f','1','ratio')")
