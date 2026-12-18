@@ -91,7 +91,8 @@ def test_write_logs_and_undo_reverts():
     assert log["table_name"] == "design" and log["op"] == "insert" and log["before_json"] is None
     assert "2026-01-01-demo" in log["after_json"]
     out = fab_db.undo(conn)
-    assert out["row_id"] == rid
+    assert out["batch"] is None
+    assert [r["row_id"] for r in out["rows"]] == [rid]
     assert conn.execute("SELECT count(*) FROM design").fetchone()[0] == 0
     assert conn.execute("SELECT count(*) FROM change_log").fetchone()[0] == 0
 
@@ -105,6 +106,53 @@ def test_write_update_and_delete_undo():
     fab_db.write(conn, "design", "delete", {}, rid)
     fab_db.undo(conn)
     assert conn.execute("SELECT count(*) FROM design").fetchone()[0] == 1
+
+
+def _fact_group(conn):
+    with fab_db.write_group(conn) as batch:
+        fid = fab_db.write(conn, "fact", "insert", {"kind": "lesson", "statement": "demo"})
+        for value in ("a", "b", "c"):
+            fab_db.write(conn, "fact_condition", "insert",
+                         {"fact_id": fid, "key": "material", "value": value})
+    return batch
+
+
+def test_undo_reverts_whole_group():
+    conn = fab_db.connect()
+    batch = _fact_group(conn)
+    assert batch == 1
+    assert conn.execute("SELECT DISTINCT batch FROM change_log").fetchall()[0][0] == 1
+    out = fab_db.undo(conn)
+    assert out["batch"] == 1 and len(out["rows"]) == 4
+    assert [r["table_name"] for r in out["rows"]] == ["fact_condition"] * 3 + ["fact"]
+    assert conn.execute("SELECT count(*) FROM fact").fetchone()[0] == 0
+    assert conn.execute("SELECT count(*) FROM fact_condition").fetchone()[0] == 0
+    assert conn.execute("SELECT count(*) FROM change_log").fetchone()[0] == 0
+
+
+def test_undo_single_write_unchanged():
+    conn = fab_db.connect()
+    _fact_group(conn)
+    rid = _design(conn)
+    assert conn.execute("SELECT batch FROM change_log ORDER BY id DESC").fetchone()[0] is None
+    out = fab_db.undo(conn)
+    assert out["batch"] is None and [r["row_id"] for r in out["rows"]] == [rid]
+    assert conn.execute("SELECT count(*) FROM fact").fetchone()[0] == 1
+
+
+def test_group_numbers_increase_and_undo_takes_newest():
+    conn = fab_db.connect()
+    assert _fact_group(conn) == 1
+    assert _fact_group(conn) == 2
+    assert fab_db.undo(conn)["batch"] == 2
+    assert conn.execute("SELECT count(*) FROM fact").fetchone()[0] == 1
+
+
+def test_write_after_group_is_ungrouped():
+    conn = fab_db.connect()
+    _fact_group(conn)
+    _design(conn)
+    assert conn.execute("SELECT batch FROM change_log ORDER BY id DESC").fetchone()[0] is None
 
 
 def test_write_refuses_unknown_table():

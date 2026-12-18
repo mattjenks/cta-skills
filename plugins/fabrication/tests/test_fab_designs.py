@@ -204,7 +204,7 @@ def test_job_link_requires_resolvable_label(capsys):
 def test_undo_reverts_last_write(capsys):
     add_design(capsys)
     out = ok(capsys, "undo")
-    assert out["undone"]["table_name"] == "design"
+    assert out["undone"]["rows"][0]["table_name"] == "design"
     assert count("design") == 0
     code, _, _ = run(capsys, "undo")
     assert code == 2
