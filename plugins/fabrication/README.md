@@ -31,7 +31,7 @@ workspace (a report, or for `refine` its Blender, export, preview and analyze fi
 
 ## Where records live
 
-Designs, prints, jobs, photos, facts, issues, experiments and jobs live only in the database. No
+Designs, prints, jobs, photos, facts, issues and experiments live only in the database. No
 fabrication skill writes the knowledge base or opens a pull request. A design's `kb_ref` names only
 knowledge-base work on a skill gap that used the design as an example. A design's free `notes` hold
 facts with no field of their own. `design update --clear <field>` sets an optional field back to empty.
