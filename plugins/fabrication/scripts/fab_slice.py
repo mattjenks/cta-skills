@@ -666,7 +666,9 @@ def job_context(project: dict | None, printer: str, tokens: set[str],
         if slot is not None and role not in roles.setdefault(slot, []):
             roles[slot].append(role)
 
-    models = {_slot_index(o.get("extruder"), count) for o in objects if o.get("extruder") is not None}
+    # An object with no extruder metadata prints on slot 1.
+    models = {_slot_index(1 if o.get("extruder") is None else o["extruder"], count)
+              for o in objects}
     models.discard(None)
     if not models and count:
         models = {1}
