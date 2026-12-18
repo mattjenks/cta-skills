@@ -1897,6 +1897,61 @@ def cmd_term_list(conn, a) -> dict:
     return {"terms": [dict(r) for r in conn.execute("SELECT * FROM term ORDER BY id")]}
 
 
+# -- techniques
+
+TECHNIQUE_KEYS = {"name", "description", "caveats", "conditions"}
+
+
+def _technique_view(conn, tid: int) -> dict:
+    out = dict(conn.execute("SELECT * FROM technique WHERE id=?", (tid,)).fetchone())
+    out["conditions"] = [dict(c) for c in conn.execute(
+        "SELECT key, role, value FROM technique_condition WHERE technique_id=? ORDER BY id", (tid,))]
+    return out
+
+
+def cmd_technique_add(conn, a) -> dict:
+    data = _stdin_object(a, TECHNIQUE_KEYS)
+    name = _plain_text("name", data.get("name"), 80)
+    values = {"name": name}
+    for key in ("description", "caveats"):
+        if data.get(key) is not None:
+            if not isinstance(data[key], str) or len(data[key]) > 4000:
+                raise FabError(f"{key} must be text of at most 4000 characters")
+            values[key] = data[key]
+    conds = _clean_conditions(data["conditions"]) if "conditions" in data else []
+    if conn.execute("SELECT 1 FROM technique WHERE name=?", (name,)).fetchone():
+        raise FabError(f"technique {name!r} already exists")
+    with fab_db.write_group(conn):
+        tid = fab_db.write(conn, "technique", "insert", values)
+        for key, role, value in conds:
+            fab_db.write(conn, "technique_condition", "insert",
+                         {"technique_id": tid, "key": key, "role": role, "value": value})
+    return {"technique": _technique_view(conn, tid)}
+
+
+# Fixed statement, every value bound.
+_TECHNIQUE_FACTS_SQL = (
+    "SELECT f.id FROM fact f WHERE f.kind = ? AND f.superseded_by IS NULL "
+    "AND EXISTS (SELECT 1 FROM fact_condition c WHERE c.fact_id = f.id "
+    "AND c.key = 'technique' AND c.value = ? COLLATE NOCASE) ORDER BY f.id")
+
+
+def cmd_technique_show(conn, a) -> dict:
+    row = conn.execute("SELECT id, name FROM technique WHERE name=? COLLATE NOCASE", (a.name,)).fetchone()
+    if row is None:
+        raise FabError(f"no technique named {a.name!r}")
+    out = _technique_view(conn, row["id"])
+    for label, kind in (("settings", "setting"), ("lessons", "lesson")):
+        out[label] = [_fact_view(conn, r["id"])
+                      for r in conn.execute(_TECHNIQUE_FACTS_SQL, (kind, row["name"])).fetchall()]
+    return {"technique": out}
+
+
+def cmd_technique_list(conn, a) -> dict:
+    return {"techniques": [_technique_view(conn, r["id"])
+                           for r in conn.execute("SELECT id FROM technique ORDER BY id")]}
+
+
 # -- the renamed commands: `lesson` and `preset` run the matching `fact` command
 
 ALIAS_ADD_KEYS = {"lesson": ("topic", "statement", "origin", "checked_on", "design", "source_ref",
@@ -3396,6 +3451,12 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("text")
     d.set_defaults(fn=cmd_term_lookup)
     add_cmd(term, "list", cmd_term_list)
+    technique = top.add_parser("technique").add_subparsers(dest="sub", required=True)
+    add_cmd(technique, "add", cmd_technique_add, flags=("stdin_json",))
+    d = technique.add_parser("show")
+    d.add_argument("name")
+    d.set_defaults(fn=cmd_technique_show)
+    add_cmd(technique, "list", cmd_technique_list)
     for alias, verbs in (("lesson", ALIAS_ADD_KEYS["lesson"]), ("preset", ALIAS_ADD_KEYS["preset"])):
         group = top.add_parser(alias).add_subparsers(dest="sub", required=True)
         add_cmd(group, "add", _alias_add(alias), opts=verbs, flags=("unverified", "stdin_json"))
