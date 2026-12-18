@@ -24,7 +24,7 @@ import sqlite3
 import subprocess
 import sys
 import unicodedata
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -3569,6 +3569,122 @@ def cmd_job_pending(conn, a) -> dict:
     return {"pending": [dict(r) for r in rows]}
 
 
+# -- outcome, the after-print check, evidence and promotion
+
+OUTCOMES = ("succeeded", "succeeded_with_fixes", "failed", "cancelled", "unknown")
+EVIDENCE_KEYS = {"job", "design", "fact", "direction", "note"}
+EVIDENCE_NOTE_LIMIT = 500
+PROMOTE_AT = 3
+CHECK_LIMIT = 3
+
+
+def cmd_job_outcome(conn, a) -> dict:
+    ctx = _job_context_row(conn, a.design, a.job)
+    if a.outcome not in OUTCOMES:
+        raise FabError("--outcome must be one of: " + ", ".join(OUTCOMES))
+    values = {"outcome": a.outcome}
+    if a.note is not None:
+        values["outcome_note"] = _plain_text("--note", a.note, EVIDENCE_NOTE_LIMIT)
+    fab_db.write(conn, "job_context", "update", values, ctx["id"])
+    return {"job": ctx["job_label"], "outcome": a.outcome, "note": values.get("outcome_note")}
+
+
+def cmd_job_check(conn, a) -> dict:
+    """At most 3 applied facts for the after-print question: least mature, then least evidence."""
+    ctx = _job_context_row(conn, a.design, a.job)
+    rows = conn.execute(
+        "SELECT f.id, f.config_key, f.label, f.maturity, j.value_applied, "
+        "(SELECT COUNT(*) FROM evidence e WHERE e.fact_id = f.id) AS evidence "
+        "FROM job_fact j JOIN fact f ON f.id = j.fact_id WHERE j.job_context_id=? "
+        "ORDER BY CASE f.maturity WHEN 'observation' THEN 0 WHEN 'hypothesis' THEN 1 "
+        "WHEN 'correlation' THEN 2 WHEN 'validated' THEN 3 ELSE 4 END, evidence, f.id LIMIT ?",
+        (ctx["id"], CHECK_LIMIT)).fetchall()
+    return {"job": ctx["job_label"], "facts": [{
+        "fact": r["id"], "config_key": fab_slice.clean_text(r["config_key"], 80),
+        "label": fab_slice.clean_text(r["label"], 80), "maturity": r["maturity"],
+        "applied": fab_slice.clean_text(r["value_applied"], SENT_VALUE_LIMIT),
+        "evidence": r["evidence"]} for r in rows]}
+
+
+def _promote(conn, fact_id: int, printer: str | None, since: str | None = None) -> dict | None:
+    """Raise the fact one level when 3 supports on this printer came since its last level change."""
+    fact = conn.execute("SELECT maturity, level_changed_at FROM fact WHERE id=?", (fact_id,)).fetchone()
+    if fact is None or not printer or fact["maturity"] not in MATURITY[:-1]:
+        return None
+    count = conn.execute(
+        "SELECT COUNT(*) FROM evidence WHERE fact_id=? AND direction='supports' AND printer=? "
+        "AND created_at >= ?", (fact_id, printer, fact["level_changed_at"] or "")).fetchone()[0]
+    if count < PROMOTE_AT:
+        return None
+    new = MATURITY[MATURITY.index(fact["maturity"]) + 1]
+    # one microsecond after the newest evidence, so that row does not count toward the next level
+    stamp = since or datetime.now().isoformat(timespec="microseconds")
+    changed = (datetime.fromisoformat(stamp) + timedelta(microseconds=1)).isoformat(timespec="microseconds")
+    fab_db.write(conn, "fact", "update", {"maturity": new, "level_changed_at": changed}, fact_id)
+    return {"fact": fact_id, "from": fact["maturity"], "to": new}
+
+
+def _check_evidence_item(conn, item: dict, seen: set) -> tuple[dict, dict]:
+    if not isinstance(item, dict):
+        raise FabError("--stdin-json: expected a list of objects")
+    for key, value in item.items():
+        if key not in EVIDENCE_KEYS:
+            raise FabError(f"--stdin-json: unknown key {key!r}")
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (str, int, float))):
+            raise FabError(f"--stdin-json: {key!r} must be text or a number")
+    if item.get("direction") not in ("supports", "contradicts"):
+        raise FabError("direction must be supports or contradicts")
+    fact_id = item.get("fact")
+    if not isinstance(fact_id, int):
+        raise FabError("fact must be a fact id")
+    ctx = _job_context_row(conn, item.get("design"), item.get("job"))
+    if ctx["status"] != "sent":
+        raise FabError(f"job {ctx['job_label']!r} is not sent yet: evidence needs a sent job")
+    if conn.execute("SELECT 1 FROM job_fact WHERE job_context_id=? AND fact_id=?",
+                    (ctx["id"], fact_id)).fetchone() is None:
+        raise FabError(f"fact {fact_id} was not applied to job {ctx['job_label']!r}")
+    if (ctx["id"], fact_id) in seen or conn.execute(
+            "SELECT 1 FROM evidence WHERE job_context_id=? AND fact_id=?", (ctx["id"], fact_id)).fetchone():
+        raise FabError(f"job {ctx['job_label']!r} already has evidence for fact {fact_id}")
+    seen.add((ctx["id"], fact_id))
+    note = item.get("note")
+    if note is not None:
+        note = _plain_text("note", note, EVIDENCE_NOTE_LIMIT)
+    return ctx, {"fact_id": fact_id, "direction": item["direction"], "note": note}
+
+
+def cmd_evidence_add(conn, a) -> dict:
+    if not a.stdin_json:
+        raise FabError("evidence add needs --stdin-json")
+    try:
+        items = json.loads(sys.stdin.read())
+    except json.JSONDecodeError as exc:
+        raise FabError(f"--stdin-json: not valid JSON: {exc}") from None
+    if not isinstance(items, list) or not items:
+        raise FabError("--stdin-json: expected a list of objects")
+    seen: set = set()
+    checked = [_check_evidence_item(conn, item, seen) for item in items]
+    results = []
+    with fab_db.write_group(conn):
+        for ctx, row in checked:
+            stamp = datetime.now().isoformat(timespec="microseconds")
+            fab_db.write(conn, "evidence", "insert", dict(
+                row, job_context_id=ctx["id"], printer=ctx["printer"], created_at=stamp))
+            out = {"job": ctx["job_label"], "fact": row["fact_id"], "direction": row["direction"]}
+            if row["direction"] == "supports":
+                promoted = _promote(conn, row["fact_id"], ctx["printer"], stamp)
+                if promoted:
+                    out["promoted"] = promoted
+            else:
+                out["issue"] = fab_db.write(conn, "issue", "insert", {
+                    "title": f"Fact {row['fact_id']} contradicted by {ctx['job_label']}",
+                    "symptom": row["note"] or f"Job {ctx['job_label']} contradicted fact {row['fact_id']}",
+                    "printer": ctx["printer"], "design_id": ctx["design_id"], "status": "open",
+                    "opened_on": datetime.now().date().isoformat()})
+            results.append(out)
+    return {"results": results}
+
+
 # ------------------------------------------------------------------ parser and main
 
 def _opts(p, *names, flags=()):
@@ -3847,6 +3963,16 @@ def build_parser() -> argparse.ArgumentParser:
     d = job.add_parser("pending")
     _opts(d, "design")
     d.set_defaults(fn=cmd_job_pending)
+    d = job.add_parser("outcome")
+    _opts(d, "design", "job", "outcome", "note")
+    d.set_defaults(fn=cmd_job_outcome)
+    d = job.add_parser("check")
+    _opts(d, "design", "job")
+    d.set_defaults(fn=cmd_job_check)
+    ev = top.add_parser("evidence").add_subparsers(dest="sub", required=True)
+    d = ev.add_parser("add")
+    _opts(d, flags=("stdin_json",))
+    d.set_defaults(fn=cmd_evidence_add)
     return p
 
 
