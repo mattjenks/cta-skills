@@ -1699,10 +1699,13 @@ def cmd_fact_add(conn, a) -> dict:
 
 
 def cmd_fact_update(conn, a) -> dict:
-    data = _fact_input(a, FACT_UPDATE_KEYS)
-    row = conn.execute("SELECT * FROM fact WHERE id=?", (a.id,)).fetchone()
+    return _fact_update(conn, a.id, _fact_input(a, FACT_UPDATE_KEYS))
+
+
+def _fact_update(conn, fact_id: int, data: dict) -> dict:
+    row = conn.execute("SELECT * FROM fact WHERE id=?", (fact_id,)).fetchone()
     if row is None:
-        raise FabError(f"no fact {a.id}")
+        raise FabError(f"no fact {fact_id}")
     values = _fact_columns(data, clear=True)
     if "unverified" in data:
         values["unverified"] = int(data["unverified"])
@@ -1718,10 +1721,10 @@ def cmd_fact_update(conn, a) -> dict:
     conds = _clean_conditions(data["conditions"]) if "conditions" in data else None
     with fab_db.write_group(conn):
         if values:
-            fab_db.write(conn, "fact", "update", values, a.id)
+            fab_db.write(conn, "fact", "update", values, fact_id)
         if conds is not None:
-            _replace_conditions(conn, a.id, conds)
-    return {"fact": _fact_view(conn, a.id)}
+            _replace_conditions(conn, fact_id, conds)
+    return {"fact": _fact_view(conn, fact_id)}
 
 
 def cmd_fact_show(conn, a) -> dict:
@@ -3336,6 +3339,14 @@ def cmd_slice_open(conn, a) -> dict:
     path = fab_db.inside_workspace(row["output_path"] or "")
     if path.suffix != ".3mf" or not path.is_file():
         raise FabError("the recorded sliced file is missing")
+    job = a.job
+    if job is not None:  # a test open (no --job) writes nothing
+        _need(a, "role")
+        if not isinstance(job, str) or not job or len(job) > 200 or _unsafe(job):
+            raise FabError("--job must be a job label of at most 200 plain characters")
+        if conn.execute("SELECT 1 FROM job_context WHERE design_id=? AND job_label=?",
+                        (a.design, job)).fetchone():
+            raise FabError(f"job {job!r} already has a context for design {a.design!r}")
     app = Path(os.environ.get("CTA_BAMBU_STUDIO") or fab_slice.DEFAULT_APP)
     try:
         proc = subprocess.run(["open", "-a", str(app), str(path)], shell=False, check=False,
@@ -3344,7 +3355,220 @@ def cmd_slice_open(conn, a) -> dict:
         raise FabDbError(f"could not run open: {exc}") from None
     if proc.returncode != 0:
         raise FabDbError(f"open failed (exit {proc.returncode})")
-    return {"opened": str(path)}
+    out = {"opened": str(path)}
+    if job is not None:
+        out["job_context"] = _open_job(conn, a, row, path)
+    return out
+
+
+def _open_job(conn, a, row: dict, path: Path) -> dict:
+    """The design_job link, the job_context and one job_fact per applied fact, as one undo step."""
+    found = fab_db.resolve("job", a.job)
+    applied = {}
+    for entry in _json_field(row, "overrides_json", dict).get("applied") or []:
+        fact_id = entry.get("fact") if isinstance(entry, dict) else None
+        if (isinstance(fact_id, int) and not isinstance(fact_id, bool)
+                and conn.execute("SELECT 1 FROM fact WHERE id=?", (fact_id,)).fetchone()):
+            applied[fact_id] = fab_slice.clean_text(entry.get("value"), 40)
+    with fab_db.write_group(conn):
+        if conn.execute("SELECT 1 FROM design_job WHERE design_id=? AND job_label=?",
+                        (a.design, a.job)).fetchone() is None:
+            seq = conn.execute("SELECT COALESCE(MAX(seq), 0) + 1 FROM design_job WHERE design_id=?",
+                               (a.design,)).fetchone()[0]
+            fab_db.write(conn, "design_job", "insert", {
+                "design_id": a.design, "job_label": a.job, "role": a.role, "seq": seq,
+                "unverified": 0 if found is True else 1})
+        ctx_id = fab_db.write(conn, "job_context", "insert", {
+            "design_id": a.design, "job_label": a.job, "printer": row["printer"],
+            "file_path": _relative(path), "file_sha256": _sha256(path), "status": "opened"})
+        for fact_id, value in applied.items():
+            fab_db.write(conn, "job_fact", "insert", {
+                "job_context_id": ctx_id, "fact_id": fact_id, "value_applied": value})
+    return {"id": ctx_id, "status": "opened", "facts": sorted(applied),
+            "unverified": 0 if found is True else 1}
+
+
+# -- sent-file check
+
+SENT_VALUE_LIMIT = 40
+AFTER_PRINT_ACTIONS = ("new_fact", "update_fact", "one_off", "skip")
+ANSWER_KEYS = {"config_key", "action", "fact", "value", "notes", "conditions", "tab", "section",
+               "unit", "name"}
+
+
+def _job_context_row(conn, design_id, job) -> dict:
+    _need_text = (design_id, job)
+    if not all(isinstance(t, str) and t for t in _need_text):
+        raise FabError("--design and --job are required")
+    row = conn.execute("SELECT * FROM job_context WHERE design_id=? AND job_label=?",
+                       (design_id, job)).fetchone()
+    if row is None:
+        raise FabError(f"no job context for job {job!r} of design {design_id!r}")
+    return dict(row)
+
+
+def _sent_path(raw) -> Path:
+    """A path inside the workspace that is not a symlink and ends in .3mf, or exit 2."""
+    if not isinstance(raw, str) or not raw:
+        raise FabError("the job has no recorded file; pass --path")
+    root = fab_db.workspace().resolve()
+    if (root / raw).is_symlink():
+        raise FabError("the file is a symlink")
+    path = fab_db.inside_workspace(raw)
+    if path.suffix.lower() != ".3mf":
+        raise FabError("the file must be a .3mf")
+    return path
+
+
+def _asks(ctx: dict, reason: str) -> dict:
+    return {"job": ctx["job_label"], "status": ctx["status"], "asks": reason}
+
+
+def _same_value(applied, sent) -> bool:
+    if applied == sent:
+        return True
+    try:
+        return float(applied) == float(sent)
+    except (TypeError, ValueError):
+        return False
+
+
+def cmd_job_sent(conn, a) -> dict:
+    ctx = _job_context_row(conn, a.design, a.job)
+    path = _sent_path(a.path if a.path is not None else ctx["file_path"])
+    if not path.is_file():
+        return _asks(ctx, "the file is gone or moved; ask Matt where it is or what he sent")
+    try:
+        project = fab_slice.read_project(path)
+    except fab_slice.SliceError as exc:
+        if str(exc).endswith("is not a readable 3MF"):
+            return _asks(ctx, "the file is no longer a readable 3MF; ask Matt what he sent")
+        raise
+    if project is None:
+        return _asks(ctx, "no settings in this file; ask Matt what he sent")
+    digest = _sha256(path)
+    unchanged = digest == ctx["file_sha256"] and _relative(path) == ctx["file_path"]
+    printer = _printer_name(project["printer"]) if project["printer"] else None
+    seen = fab_slice.job_context(project, printer or ctx["printer"] or "", set(), set())
+    settings = project["settings"]
+    differences = []
+    for r in conn.execute(
+            "SELECT f.id, f.config_key, f.label, j.value_applied FROM job_fact j "
+            "JOIN fact f ON f.id = j.fact_id WHERE j.job_context_id=? ORDER BY j.id", (ctx["id"],)):
+        key = r["config_key"]
+        if not key or fab_slice.FORBIDDEN_KEY(key) or key not in settings:
+            continue
+        sent = fab_slice._shown(settings[key])
+        if not _same_value(r["value_applied"], sent):
+            differences.append({
+                "fact": r["id"], "config_key": fab_slice.clean_text(key, 80),
+                "label": fab_slice.clean_text(r["label"], 80),
+                "applied": fab_slice.clean_text(r["value_applied"], SENT_VALUE_LIMIT),
+                "sent": fab_slice.clean_text(sent, SENT_VALUE_LIMIT)})
+    with fab_db.write_group(conn):
+        fab_db.write(conn, "job_context", "update", {
+            "file_path": _relative(path), "file_sha256": digest, "printer": seen["printer"] or None,
+            "nozzle_mm": seen["nozzle_mm"], "status": "sent",
+            "source": "both" if ctx["source"] in ("matt", "both") else "file"}, ctx["id"])
+        for old in conn.execute("SELECT id FROM job_material WHERE job_context_id=?",
+                                (ctx["id"],)).fetchall():
+            fab_db.write(conn, "job_material", "delete", {}, old["id"])
+        for m in seen["materials"]:
+            fab_db.write(conn, "job_material", "insert", {
+                "job_context_id": ctx["id"], "slot": str(m["slot"]), "preset": m["preset"],
+                "material": m["material"], "vendor": m["vendor"], "filament": m["filament"],
+                "roles": ",".join(m["roles"]), "head": str(m["head"])})
+    return {"job": ctx["job_label"], "status": "sent", "source": "file", "printer": seen["printer"],
+            "nozzle_mm": seen["nozzle_mm"], "materials": seen["materials"],
+            "differences": differences, "unchanged": unchanged}
+
+
+def _answer_value(item: dict) -> str:
+    return _plain_text("value", item.get("value") if not isinstance(item.get("value"), (int, float))
+                       or isinstance(item.get("value"), bool) else str(item["value"]), SENT_VALUE_LIMIT)
+
+
+def _answer_one(conn, ctx: dict, item: dict, notes: list[str]) -> None:
+    key, action = item.get("config_key"), item.get("action")
+    if action not in AFTER_PRINT_ACTIONS:
+        raise FabError("action must be one of: " + ", ".join(AFTER_PRINT_ACTIONS))
+    if not isinstance(key, str) or not key:
+        raise FabError("config_key is required")
+    if fab_slice.FORBIDDEN_KEY(key):
+        raise FabError("refused: forbidden key")
+    if action == "skip":
+        return
+    value = _answer_value(item)
+    if action == "one_off":
+        notes.append(f"one-off {fab_slice.clean_text(key, 80)}: {value}")
+        return
+    if action == "new_fact":
+        conds = item.get("conditions")
+        if conds is None:
+            conds = [{"key": "printer", "value": ctx["printer"]}] if ctx["printer"] else []
+            if ctx["nozzle_mm"]:
+                conds.append({"key": "nozzle_mm", "value": f"{ctx['nozzle_mm']:g}"})
+        data = {k: v for k, v in item.items() if k not in ("action", "fact")}
+        data.update({"kind": "setting", "value": value, "conditions": conds,
+                     "origin": "personal_test", "maturity": "observation"})
+        _fact_add(conn, data)
+        return
+    fact_id = item.get("fact")
+    row = (conn.execute("SELECT config_key FROM fact WHERE id=?", (fact_id,)).fetchone()
+           if isinstance(fact_id, int) and not isinstance(fact_id, bool) else None)
+    if row is None:
+        raise FabError(f"no fact {fact_id!r}")
+    if row["config_key"] != key:
+        raise FabError(f"fact {fact_id} is not about {fab_slice.clean_text(key, 80)}")
+    update = {"value": value}
+    if item.get("notes") is not None:
+        update["notes"] = item["notes"]
+    _fact_update(conn, fact_id, update)
+
+
+def cmd_job_answer(conn, a) -> dict:
+    ctx = _job_context_row(conn, a.design, a.job)
+    if not a.stdin_json:
+        raise FabError("job answer needs --stdin-json")
+    try:
+        items = json.loads(sys.stdin.read())
+    except json.JSONDecodeError as exc:
+        raise FabError(f"--stdin-json: not valid JSON: {exc}") from None
+    if not isinstance(items, list) or not items or not all(isinstance(i, dict) for i in items):
+        raise FabError("--stdin-json: expected a list of objects")
+    for item in items:
+        for key, value in item.items():
+            if key not in ANSWER_KEYS:
+                raise FabError(f"--stdin-json: unknown key {key!r}")
+            if key != "conditions" and value is not None and not isinstance(value, (str, int, float, bool)):
+                raise FabError(f"--stdin-json: {key!r} must be text or a number")
+    notes: list[str] = []
+    with fab_db.write_group(conn):
+        for item in items:
+            _answer_one(conn, ctx, item, notes)
+        values = {"status": "sent", "source": "both" if ctx["source"] in ("file", "both") else "matt"}
+        if notes:
+            values["notes"] = "; ".join(([ctx["notes"]] if ctx["notes"] else []) + notes)
+        fab_db.write(conn, "job_context", "update", values, ctx["id"])
+    return {"job": ctx["job_label"], "answered": len(items), "source": values["source"]}
+
+
+def cmd_job_context(conn, a) -> dict:
+    ctx = _job_context_row(conn, a.design, a.job)
+    ctx["materials"] = [dict(r) for r in conn.execute(
+        "SELECT slot, preset, material, vendor, filament, roles, head FROM job_material "
+        "WHERE job_context_id=? ORDER BY id", (ctx["id"],))]
+    ctx["facts"] = [dict(r) for r in conn.execute(
+        "SELECT fact_id, value_applied FROM job_fact WHERE job_context_id=? ORDER BY id", (ctx["id"],))]
+    return {"context": ctx}
+
+
+def cmd_job_pending(conn, a) -> dict:
+    rows = conn.execute(
+        "SELECT id, design_id, job_label, file_path, created_at FROM job_context "
+        "WHERE status='opened' AND (? IS NULL OR design_id=?) ORDER BY id",
+        (a.design, a.design)).fetchall()
+    return {"pending": [dict(r) for r in rows]}
 
 
 # ------------------------------------------------------------------ parser and main
@@ -3491,7 +3715,8 @@ def build_parser() -> argparse.ArgumentParser:
     _opts(d, "design")
     d.set_defaults(fn=cmd_slice_list)
     d = sl.add_parser("open")
-    _opts(d, "design", "label")
+    _opts(d, "design", "label", "job")
+    d.add_argument("--role", choices=["test", "prototype", "final"], default=None)
     d.set_defaults(fn=cmd_slice_open)
 
     blender = top.add_parser("blender").add_subparsers(dest="sub", required=True)
@@ -3612,6 +3837,18 @@ def build_parser() -> argparse.ArgumentParser:
     d = job.add_parser("candidates")
     d.add_argument("--design", required=True)
     d.set_defaults(fn=cmd_job_candidates)
+    d = job.add_parser("sent")
+    _opts(d, "design", "job", "path")
+    d.set_defaults(fn=cmd_job_sent)
+    d = job.add_parser("answer")
+    _opts(d, "design", "job", flags=("stdin_json",))
+    d.set_defaults(fn=cmd_job_answer)
+    d = job.add_parser("context")
+    _opts(d, "design", "job")
+    d.set_defaults(fn=cmd_job_context)
+    d = job.add_parser("pending")
+    _opts(d, "design")
+    d.set_defaults(fn=cmd_job_pending)
     return p
 
 

@@ -212,13 +212,14 @@ def test_answer_writes_facts_and_records_matt(env, capsys, monkeypatch):
          "value": "0"},
         {"config_key": "layer_height", "action": "one_off", "value": "0.12"},
         {"config_key": "sparse_infill_density", "action": "skip"}])
-    new = sql("SELECT * FROM fact WHERE config_key='wall_loops'")[0]
+    new = sql("SELECT * FROM fact WHERE config_key='wall_loops' ORDER BY id DESC")[0]
     assert (new["origin"], new["maturity"], new["value"]) == ("personal_test", "observation", "4")
     assert sql("SELECT value FROM fact WHERE id=?", (env["fact"],))[0]["value"] == "0"
     ctx = sql("SELECT * FROM job_context")[0]
     assert ctx["source"] == "matt" and ctx["status"] == "sent" and "layer_height" in ctx["notes"]
     ok(capsys, monkeypatch, "undo")
-    assert sql("SELECT COUNT(*) AS n FROM fact WHERE config_key='wall_loops'")[0]["n"] == 0
+    assert sql("SELECT COUNT(*) AS n FROM fact WHERE id=?", (new["id"],))[0]["n"] == 0
+    assert sql("SELECT value FROM fact WHERE id=?", (env["fact"],))[0]["value"] == "0.16"
 
 
 def test_answer_refuses_bad_action(env, capsys, monkeypatch):
