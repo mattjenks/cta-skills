@@ -124,7 +124,8 @@ Stdin keys, both optional: `ams` (the `printer_ams` record) and `nozzle_mm` (the
 number). Leave out `nozzle_mm` when the printer is unreachable; the item reads `unverified`. The
 answer holds `items`, each with `id`, `item`, `expected`, `sliced` and `status` (`pass`, `warn`,
 `fail` or `unverified`). It writes nothing.
-Each matched preview or send fact is one item with the id `fact-<id>`.
+Each matched preview or send fact is one item with the id `fact-<id>` and a `maturity`; keep that
+label when you show the table.
 Show the table and ask for a yes or no on each item.
 
 ```

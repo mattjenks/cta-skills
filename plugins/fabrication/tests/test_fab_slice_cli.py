@@ -980,7 +980,8 @@ def test_checklist_items_and_statuses(env, capsys, monkeypatch):
     items = {i["id"]: i for i in json.loads(out)["items"]}
     assert list(items) == [f"fact-{rid}", "plate", "ams", "nozzle", "time_grams"]
     assert items["nozzle"]["status"] == "unverified" and items["ams"]["status"] == "unverified"
-    assert set(items[f"fact-{rid}"]) == {"id", "item", "expected", "sliced", "status"}
+    assert set(items[f"fact-{rid}"]) == {"id", "item", "expected", "sliced", "status", "maturity"}
+    assert "maturity" not in items["plate"]
     assert "initial_layer_speed" in items[f"fact-{rid}"]["item"]
     code, out, err = checklist(capsys, monkeypatch, {"nozzle_mm": 0.2})
     assert code == 0, err
@@ -1114,6 +1115,15 @@ def test_checklist_relative_row_is_unverified(env, capsys, monkeypatch):
     go(capsys, monkeypatch)
     item = items_of(capsys, monkeypatch)[f"fact-{rid}"]
     assert item["status"] == "unverified" and "relative" in item["expected"]
+
+
+def test_checklist_item_carries_the_fact_maturity(env, capsys, monkeypatch):
+    rid = add_late_row()
+    update_slice("UPDATE fact SET maturity='hypothesis' WHERE id=?", rid)
+    go(capsys, monkeypatch)
+    assert items_of(capsys, monkeypatch)[f"fact-{rid}"]["maturity"] == "hypothesis"
+    update_slice("UPDATE fact SET maturity='validated' WHERE id=?", rid)
+    assert items_of(capsys, monkeypatch)[f"fact-{rid}"]["maturity"] == "validated"
 
 
 def test_checklist_ids_use_fact(env, capsys, monkeypatch):

@@ -3227,8 +3227,12 @@ def _checklist_rows(conn, row: dict, stored: dict) -> list[dict]:
     return [late[r["id"]] for r in matched]
 
 
-def _item(item_id: str, item: str, expected: str, sliced: str, status: str) -> dict:
-    return {"id": item_id, "item": item, "expected": expected, "sliced": sliced, "status": status}
+def _item(item_id: str, item: str, expected: str, sliced: str, status: str,
+          maturity: str | None = None) -> dict:
+    out = {"id": item_id, "item": item, "expected": expected, "sliced": sliced, "status": status}
+    if maturity is not None:  # a fact item keeps its label so a hypothesis stays visible at send
+        out["maturity"] = maturity
+    return out
 
 
 def _checklist(conn, row: dict, data: dict) -> list[dict]:
@@ -3247,7 +3251,7 @@ def _checklist(conn, row: dict, data: dict) -> list[dict]:
                 how = f"{r['relation']} of {fab_slice.clean_text(r['relative_to'], 80)}"
                 items.append(_item(f"fact-{r['id']}", name,
                                    f"relative: {how} by {fab_slice.clean_text(r['value'], 40)}",
-                                   "not checked", "unverified"))
+                                   "not checked", "unverified", r["maturity"]))
                 continue
             have = settings.get(r["config_key"])
             if have is None:
@@ -3257,7 +3261,7 @@ def _checklist(conn, row: dict, data: dict) -> list[dict]:
                     ", ".join(map(str, have)) if isinstance(have, list) else have, 80)
                 status = "pass" if fab_slice._same_setting(r["value"], have) else "warn"
             items.append(_item(f"fact-{r['id']}", name,
-                               fab_slice.clean_text(r["value"], 80), shown, status))
+                               fab_slice.clean_text(r["value"], 80), shown, status, r["maturity"]))
     plate = stored["bed"] if "bed" in stored else process.get("curr_bed_type")
     items.append(_item("plate", "build plate", fab_slice.clean_text(plate, 40) or "unknown",
                        fab_slice.clean_text(settings.get("curr_bed_type"), 40) or "not read",
