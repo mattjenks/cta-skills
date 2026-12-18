@@ -10,7 +10,7 @@ The search word is one word the owner typed, never a sentence.
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" recall --text 'lifting'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" recall --printer 'P2S' --nozzle '0.4' --filament '<slug>'
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" lesson list --printer 'P2S' --filament '<slug>'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" fact list --printer 'Vulcan' --filament '<slug>'
 ```
 
 ## An open design
