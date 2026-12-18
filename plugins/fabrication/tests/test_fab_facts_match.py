@@ -102,6 +102,20 @@ def test_technique_wins():
     assert fab_slice.winners(matched, conds)["wall_loops"]["id"] == 1
 
 
+def test_general_supports_on_fact_does_not_beat_technique_fact():
+    facts = [fact(1, key="support_top_z_distance", value="0"),
+             fact(2, key="support_top_z_distance", value="0.2")]
+    conds = {1: [cond("technique", "tree")], 2: [cond("job", "supports_on")]}
+    ctx = fab_slice.job_context(project(), "Vulcan", set(), {"tree"})
+    matched, _ = fab_slice.match_facts(facts, conds, ctx)
+    chosen = fab_slice.slice_winners(matched, conds)
+    process = {"support_top_z_distance": "0.1", "enable_support": "1"}
+    out, applied, skipped = fab_slice.apply_facts(process, chosen, kept=[], keep_designer=False)
+    assert out["support_top_z_distance"] == "0"
+    assert [a["fact"] for a in applied] == [1]
+    assert not any("replaced by supports_on" in s["reason"] for s in skipped)
+
+
 def test_technique_tie_conflicts():
     facts = [fact(7, value="2"), fact(8, value="4")]
     conds = {7: [cond("technique", "tree")], 8: [cond("technique", "tree")]}

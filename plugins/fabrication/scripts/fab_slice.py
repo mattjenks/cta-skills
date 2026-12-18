@@ -810,7 +810,10 @@ def slice_winners(matched: list[dict], conditions: dict[int, list[dict]]) -> dic
     out = winners(plain, conditions)
     for key, row in winners([r for r in process if _is_supports_on(r, conditions)],
                             conditions).items():
-        out[key] = {**row, "supports_on": True, "fallback": out.get(key)}
+        plain_row = out.get(key)
+        if plain_row is not None and _weight(row, conditions)[0] < _weight(plain_row, conditions)[0]:
+            continue  # a lower tier never replaces the plain winner (a technique outranks it)
+        out[key] = {**row, "supports_on": True, "fallback": plain_row}
     return out
 
 
