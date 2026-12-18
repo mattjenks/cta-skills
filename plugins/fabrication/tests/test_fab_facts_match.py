@@ -192,3 +192,14 @@ def test_model_settings_keeps_extruder():
     objects, _ = fab_slice._check_model_settings(root)
     assert objects[0] == {"id": 3, "name": "Cube", "extruder": 2}
     assert objects[1]["extruder"] is None
+
+
+def test_missing_extruder_means_slot_one():
+    p = project(extruders=(2,))
+    p["objects"].append({"id": 9, "name": "bare", "extruder": None})
+    ctx = fab_slice.job_context(p, "Vulcan", set(), set())
+    assert "model" in slot(ctx, 1)["roles"] and "model" in slot(ctx, 2)["roles"]
+    only = project()
+    only["objects"] = [{"id": 1, "name": "bare", "extruder": None}]
+    ctx = fab_slice.job_context(only, "Vulcan", set(), set())
+    assert "model" in slot(ctx, 1)["roles"]
