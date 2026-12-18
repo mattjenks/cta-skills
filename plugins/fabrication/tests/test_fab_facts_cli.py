@@ -254,6 +254,17 @@ def test_list_filters(capsys, monkeypatch):
     assert run(capsys, "fact", "list", "--role", "wheel")[0] == 2
 
 
+def test_filament_filter_keeps_general_facts(capsys, monkeypatch):
+    general = add(capsys, monkeypatch, lesson("g", "general"))["fact"]["id"]
+    mine = add(capsys, monkeypatch, lesson("m", "mine", conditions=[
+        {"key": "filament", "value": "pla-basic"}]))["fact"]["id"]
+    other = add(capsys, monkeypatch, lesson("o", "other", conditions=[
+        {"key": "filament", "value": "petg-hf"}]))["fact"]["id"]
+    for argv in (("fact", "list", "--kind", "lesson"), ("recall",)):
+        got = {f["id"] for f in ok(capsys, *argv, "--filament", "pla-basic")["facts"]}
+        assert general in got and mine in got and other not in got
+
+
 def test_recall_by_role(capsys, monkeypatch):
     sup = add(capsys, monkeypatch, lesson("support", "PETG interface", conditions=[
         {"key": "material", "role": "support_interface", "value": "PETG"}]))["fact"]["id"]
@@ -261,7 +272,11 @@ def test_recall_by_role(capsys, monkeypatch):
         {"key": "material", "role": "model", "value": "PETG"}]))["fact"]["id"]
     out = ok(capsys, "recall", "--material", "PETG", "--role", "support_interface")
     assert [f["id"] for f in out["facts"]] == [sup]
-    assert {f["id"] for f in ok(capsys, "recall", "--material", "petg")["facts"]} == {sup, model}
+    petg = {f["id"] for f in ok(capsys, "recall", "--material", "petg")["facts"]}
+    assert {sup, model} <= petg  # general facts (no material condition) are kept too
+    other = add(capsys, monkeypatch, lesson("pla", "PLA only", conditions=[
+        {"key": "material", "role": "model", "value": "PLA"}]))["fact"]["id"]
+    assert other not in {f["id"] for f in ok(capsys, "recall", "--material", "petg")["facts"]}
     assert [f["id"] for f in ok(capsys, "recall", "--role", "model")["facts"]] == [model]
     fact = out["facts"][0]
     assert fact["maturity"] == "observation" and "origin" in fact
