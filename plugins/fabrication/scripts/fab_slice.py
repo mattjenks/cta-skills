@@ -276,11 +276,18 @@ def _check_model_settings(root: ET.Element) -> tuple[list[dict], int]:
             oid = int(obj.get("id", ""))
         except ValueError as e:
             raise SliceError("model_settings.config has an object without a numeric id") from e
-        name = ""
+        name, extruder, has_extruder = "", None, False
         for meta in obj.findall("metadata"):
             if meta.get("key") == "name":
                 name = meta.get("value", "")
-        objects.append({"id": oid, "name": clean_text(name)})
+            elif meta.get("key") == "extruder":
+                text = meta.get("value", "").strip()
+                extruder = int(text) if text.isascii() and text.isdigit() else None
+                has_extruder = True
+        entry = {"id": oid, "name": clean_text(name)}
+        if has_extruder:
+            entry["extruder"] = extruder
+        objects.append(entry)
     return objects, len(root.findall("plate"))
 
 
@@ -569,8 +576,10 @@ BEDS = ("Textured PEI Plate", "Cool Plate", "Engineering Plate", "High Temp Plat
         "Supertack Plate")
 PRINTERS: dict[str, dict] = {
     "Vulcan": {"preset": "P2S", "model": "N7", "slots": 4, "external": 1,
+               "toolheads": "one",
                "reason": "The P2S: four AMS slots and one external spool; the default printer."},
     "Daedalus": {"preset": "H3C", "model": "N10", "slots": 9, "external": 0,
+                 "toolheads": "per_slot",
                  "reason": "The H3C: nine slots and a larger build volume; "
                            "used for big or many-colour jobs."},
 }
@@ -579,8 +588,11 @@ _GUARDED = ("wall_loops", "sparse_infill_density")
 _STRICT = frozenset({"functional", "load_bearing"})
 
 
-class PresetConflict(SliceError):
-    """Two preset rows of equal specificity disagree; the run stops."""
+class FactConflict(SliceError):
+    """Two facts of equal weight disagree; the run stops."""
+
+
+PresetConflict = FactConflict
 
 
 def _tokens(row: dict) -> list[str] | None:
@@ -597,7 +609,8 @@ def _tokens(row: dict) -> list[str] | None:
 
 def _text_problem(row: dict) -> str | None:
     """Why a row can never be used, whatever the job: a forbidden or malformed key or value."""
-    field, value, rel = row.get("field"), row.get("value"), row.get("relative_to")
+    field = row["config_key"] if "config_key" in row else row.get("field")
+    value, rel = row.get("value"), row.get("relative_to")
     if not isinstance(field, str) or value is None or isinstance(value, (list, dict)):
         return "bad row"
     for key in (field, rel):
@@ -616,70 +629,179 @@ def _text_problem(row: dict) -> str | None:
     return None
 
 
+KNOWN_MATERIALS = ["PLA", "PETG", "ABS", "ASA", "TPU", "PC", "PA", "PVA", "HIPS", "PET",
+                   "PLA-CF", "PETG-CF", "PA-CF"]
+ROLES = ("model", "support", "support_interface", "prime_tower")
+
+
+def _setting_list(settings: dict, key: str) -> list:
+    value = settings.get(key)
+    return value if isinstance(value, list) else [] if value is None else [value]
+
+
+def _slot_index(value: object, count: int) -> int | None:
+    text = str(value).strip()
+    n = int(text) if text.isascii() and text.isdigit() else 0
+    return n if 1 <= n <= count else None
+
+
+def job_context(project: dict | None, printer: str, tokens: set[str],
+                techniques: set[str]) -> dict:
+    """What a job is, as the matcher sees it: printer, nozzle, material per slot and role."""
+    settings = (project or {}).get("settings") or {}
+    objects = (project or {}).get("objects") or []
+    name = clean_text(printer, 80) or ""
+    toolheads = (PRINTERS.get(name) or {}).get("toolheads")
+    nozzle = None
+    for item in _setting_list(settings, "nozzle_diameter")[:1]:
+        n = _number(item)
+        nozzle = n if n is not None and math.isfinite(n) and n > 0 else None
+    presets = _setting_list(settings, "filament_settings_id")
+    types = _setting_list(settings, "filament_type")
+    vendors = _setting_list(settings, "filament_vendor")
+    count = len(presets)
+    roles: dict[int, list[str]] = {}
+
+    def give(slot: int | None, role: str) -> None:
+        if slot is not None and role not in roles.setdefault(slot, []):
+            roles[slot].append(role)
+
+    models = {_slot_index(o.get("extruder"), count) for o in objects if o.get("extruder") is not None}
+    models.discard(None)
+    if not models and count:
+        models = {1}
+    for slot in models:
+        give(slot, "model")
+    for role, key in (("support", "support_filament"),
+                      ("support_interface", "support_interface_filament")):
+        own = str(settings.get(key, "0")).strip() in ("", "0")
+        for slot in sorted(models) if own else [_slot_index(settings.get(key), count)]:
+            give(slot, role)
+    if str(settings.get("enable_prime_tower", "0")).strip() == "1":
+        for slot in sorted(roles):
+            give(slot, "prime_tower")
+    materials = []
+    for slot in sorted(roles):
+        kind = clean_text(types[slot - 1], 40) if slot <= len(types) else None
+        preset = clean_text(presets[slot - 1], 80)
+        materials.append({
+            "slot": slot, "preset": preset, "filament": preset,
+            "material": kind if kind in KNOWN_MATERIALS else "unknown",
+            "vendor": clean_text(vendors[slot - 1], 80) if slot <= len(vendors) else None,
+            "roles": roles[slot], "head": 1 if toolheads != "per_slot" else slot})
+    shared = set()
+    for i, one in enumerate(materials):
+        for two in materials[i + 1:]:
+            if one["head"] == two["head"] and one["filament"] != two["filament"]:
+                for r1 in one["roles"]:
+                    for r2 in two["roles"]:
+                        shared.add("+".join(sorted((r1, r2))))
+    return {"printer": name, "toolheads": toolheads, "nozzle_mm": nozzle, "materials": materials,
+            "shared": shared, "techniques": set(techniques), "tokens": set(tokens)}
+
+
+def _unmet(cond: dict, ctx: dict) -> str | None:
+    """Why one condition does not hold for this job, or None when it holds."""
+    key, role = cond.get("key"), cond.get("role")
+    value = str(cond.get("value"))
+    low = value.lower()
+    if key == "printer":
+        ok = str(ctx.get("printer") or "").lower() == low
+    elif key == "toolheads":
+        ok = str(ctx.get("toolheads") or "").lower() == low
+    elif key == "nozzle_mm":
+        loaded = ctx.get("nozzle_mm")
+        n = _number(value)
+        if n is None or not math.isfinite(n):
+            return "bad nozzle"
+        if loaded is not None and abs(n - loaded) < 1e-6:
+            return None
+        now = f"{loaded:g} mm" if loaded is not None else "unknown"
+        return f"nozzle {n:g} mm is not the loaded nozzle ({now})"
+    elif key in ("material", "filament"):
+        ok = any(str(m.get(key) or "").lower() == low and (role is None or role in m["roles"])
+                 for m in ctx.get("materials") or ())
+    elif key == "shared_nozzle":
+        ok = value in (ctx.get("shared") or ())
+    elif key == "technique":
+        ok = value in (ctx.get("techniques") or ())
+    elif key == "job":
+        ok = value in (ctx.get("tokens") or ())
+    else:
+        return "unknown condition"
+    if ok:
+        return None
+    where = f" {role}" if role else ""
+    return f"needs {clean_text(key, 40)}{where} {clean_text(value, 80)}"
+
+
 def _skip(row: dict, reason: str) -> dict:
-    return {"id": row.get("id"), "field": clean_text(row.get("field"), 80), "reason": reason}
+    return {"id": row.get("id"),
+            "field": clean_text(row.get("config_key", row.get("field")), 80), "reason": reason}
 
 
-def match_presets(rows: list[dict], ctx: dict) -> tuple[list[dict], list[dict]]:
-    """Split preset rows into those that fit this job and those skipped with a reason."""
+def match_facts(facts: list[dict], conditions: dict[int, list[dict]],
+                ctx: dict) -> tuple[list[dict], list[dict]]:
+    """Split facts into those that fit this job and those skipped with a reason."""
     matched, skipped = [], []
-    names = {str(n).lower() for n in ctx.get("names") or ()}
-    filaments = {str(f).lower() for f in ctx.get("filaments") or ()}
-    have = ctx.get("tokens") or set()
-    loaded = ctx.get("nozzle_mm")
-    for row in rows:
-        if (row.get("when_set") != "before_slice" or row.get("superseded_by") is not None
-                or row.get("confidence") == "contradicted"):
+    for row in facts:
+        if (row.get("kind") != "setting" or row.get("when_set") != "before_slice"
+                or row.get("superseded_by") is not None):
+            continue
+        if row.get("needs_review"):
+            skipped.append(_skip(row, "needs review"))
             continue
         problem = _text_problem(row)
         if problem:
             skipped.append(_skip(row, problem))
             continue
-        tokens = _tokens(row)
-        if tokens is None:
-            skipped.append(_skip(row, "bad applies_when"))
-            continue
-        if row.get("printer") and str(row["printer"]).lower() not in names:
-            continue
-        if row.get("filament") and str(row["filament"]).lower() not in filaments:
-            continue
-        want = row.get("nozzle_mm")
-        if want is not None:
-            try:
-                same = loaded is not None and abs(float(want) - float(loaded)) < 1e-6
-                label = f"{float(want):g}"
-            except (TypeError, ValueError):
-                skipped.append(_skip(row, "bad nozzle"))
-                continue
-            if not same:
-                now = f"{float(loaded):g} mm" if loaded is not None else "unknown"
-                skipped.append(_skip(row, f"nozzle {label} mm is not the loaded nozzle ({now})"))
-                continue
-        needed = set(tokens) - {"supports_on"}  # supports_on depends on the process, not the job
-        if not needed <= have:
-            skipped.append(_skip(row, "needs " + ", ".join(sorted(needed - have))))
+        reasons = [r for c in conditions.get(row["id"], ()) if (r := _unmet(c, ctx))]
+        if reasons:
+            skipped.append(_skip(row, reasons[0]))
             continue
         matched.append(row)
     return matched, skipped
 
 
-def _specificity(row: dict) -> tuple[int, int, int, int]:
-    return (row.get("nozzle_mm") is not None, bool(row.get("filament")), bool(row.get("printer")),
-            len(set(_tokens(row) or [])))
+def candidate_techniques(techniques: list[dict], conditions: dict[int, list[dict]],
+                         ctx: dict) -> list[dict]:
+    """Techniques whose own conditions (not the technique itself) hold for this job."""
+    return [t for t in techniques
+            if not any(_unmet(c, ctx) for c in conditions.get(t["id"], ())
+                       if c.get("key") != "technique")]
 
 
-def _winner(rows: list[dict]) -> dict:
-    """The most specific row; equal specificity with different values is a conflict."""
-    best = max(_specificity(r) for r in rows)
-    top = [r for r in rows if _specificity(r) == best]
+def _weight(row: dict, conditions: dict[int, list[dict]]) -> tuple[int, int]:
+    conds = conditions.get(row.get("id"), ())
+    return (int(any(c.get("key") == "technique" for c in conds)),
+            sum(2 if c.get("key") == "filament" else 1 for c in conds))
+
+
+def _pick(rows: list[dict], rank) -> dict:
+    """The highest-ranked row; equal rank with different values is a conflict."""
+    best = max(rank(r) for r in rows)
+    top = [r for r in rows if rank(r) == best]
     first = top[0]
     for other in top[1:]:
         if ((str(other["value"]), other.get("relative_to"), other.get("relation"))
                 != (str(first["value"]), first.get("relative_to"), first.get("relation"))):
             ids = ", ".join(f"#{r['id']}" for r in top)
-            raise PresetConflict(f"preset rows {ids} disagree on {clean_text(first['field'], 80)}; "
-                                 "supersede one of them")
+            key = clean_text(first.get("config_key", first.get("field")), 80)
+            raise FactConflict(f"facts {ids} disagree on {key}; supersede one of them")
     return first
+
+
+def winners(matched: list[dict], conditions: dict[int, list[dict]]) -> dict[str, dict]:
+    """The winning fact for each config_key: technique facts first, then the heaviest."""
+    groups: dict[str, list[dict]] = {}
+    for row in matched:
+        groups.setdefault(row["config_key"], []).append(row)
+    return {key: _pick(rows, lambda r: _weight(r, conditions)) for key, rows in groups.items()}
+
+
+def _winner(rows: list[dict]) -> dict:
+    """Legacy preset-row winner; Task 6 replaces its callers with `winners`."""
+    return _pick(rows, lambda r: 0)
 
 
 def _by_field(rows: list[dict]) -> dict[str, list[dict]]:
