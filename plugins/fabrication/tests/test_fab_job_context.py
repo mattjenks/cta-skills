@@ -290,3 +290,39 @@ def test_unchanged_ignores_the_path(env, capsys, monkeypatch):
     out = ok(capsys, monkeypatch, "job", "sent", "--design", DID, "--job", "J1",
              "--path", "copy.3mf")
     assert out["unchanged"] is True
+
+
+def _technique_slice(label="tech"):
+    marks = {"detected": ["Alpha Fill"], "stated": ["Beta Wrap"]}
+    conn = fab_db.connect()
+    for name in ("Alpha Fill", "Beta Wrap"):
+        conn.execute("INSERT INTO technique (name) VALUES (?)", (name,))
+    conn.execute(
+        "INSERT INTO slice (design_id, label, printer, model, output_path, presets_json, "
+        "overrides_json, status) VALUES (?,?,?,?,?,?,?,'ok')",
+        (DID, label, "Vulcan", "N7", OUT,
+         json.dumps({"techniques": ["Alpha Fill", "Beta Wrap"], "technique_marks": marks}),
+         json.dumps({"applied": []})))
+    conn.commit()
+    conn.close()
+
+
+def test_open_job_writes_one_row_per_technique(env, capsys, monkeypatch):
+    _technique_slice()
+    code, _, err = cli(capsys, monkeypatch, "slice", "open", "--design", DID, "--label", "tech",
+                       "--job", "J1", "--role", "test")
+    assert code == 0, err
+    rows = sql("SELECT t.name, j.how FROM job_technique j JOIN technique t ON t.id = j.technique_id "
+               "ORDER BY t.name")
+    assert rows == [{"name": "Alpha Fill", "how": "detected"}, {"name": "Beta Wrap", "how": "stated"}]
+    ctx = sql("SELECT id FROM job_context")[0]["id"]
+    assert {r["job_context_id"] for r in sql("SELECT job_context_id FROM job_technique")} == {ctx}
+    ok(capsys, monkeypatch, "undo")
+    assert sql("SELECT COUNT(*) AS n FROM job_technique")[0]["n"] == 0
+    assert sum(counts().values()) == 0
+
+
+def test_test_open_writes_no_technique_rows(env, capsys, monkeypatch):
+    _technique_slice()
+    ok(capsys, monkeypatch, "slice", "open", "--design", DID, "--label", "tech")
+    assert sql("SELECT COUNT(*) AS n FROM job_technique")[0]["n"] == 0

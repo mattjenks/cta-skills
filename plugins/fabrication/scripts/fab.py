@@ -3071,7 +3071,9 @@ def cmd_slice_run(conn, a) -> dict:
         stored = {"preset": preset, "as_is": run["as_is"], "types": kinds if all(kinds) else [],
                   "supports": supports, "magnet_recess": False, "priority": run["priority"],
                   "printer_name": name, "model": model, "matched": run["matched"], "ids": "fact",
-                  "techniques": run["active_techniques"], "computed": run["computed"], "tokens": run["tokens"], "bed": bed, "machine": flat["machine"].get("name"), "process": flat["process"].get("name"),
+                  "techniques": run["active_techniques"],
+                  "technique_marks": {k: run["techniques"][k] for k in ("detected", "stated")},
+                  "computed": run["computed"], "tokens": run["tokens"], "bed": bed, "machine": flat["machine"].get("name"), "process": flat["process"].get("name"),
                   "filaments": [f.get("name") for f in flat["filaments"]],
                   "kept": plan["kept"], "dropped": run["dropped"],
                   "substituted": plan["substituted"], "reference": flat,
@@ -3375,6 +3377,15 @@ def _open_job(conn, a, row: dict, path: Path) -> dict:
         if (isinstance(fact_id, int) and not isinstance(fact_id, bool)
                 and conn.execute("SELECT 1 FROM fact WHERE id=?", (fact_id,)).fetchone()):
             applied[fact_id] = fab_slice.clean_text(entry.get("value"), 40)
+    marks = _json_field(row, "presets_json", dict).get("technique_marks")
+    marked: dict[int, str] = {}
+    for how in ("stated", "detected"):  # detected wins when a name is in both
+        names = marks.get(how) if isinstance(marks, dict) else None
+        for name in names if isinstance(names, list) else []:
+            found_t = (conn.execute("SELECT id FROM technique WHERE name=?", (name,)).fetchone()
+                       if isinstance(name, str) else None)
+            if found_t is not None:
+                marked[found_t["id"]] = how
     with fab_db.write_group(conn):
         if conn.execute("SELECT 1 FROM design_job WHERE design_id=? AND job_label=?",
                         (a.design, a.job)).fetchone() is None:
@@ -3389,6 +3400,9 @@ def _open_job(conn, a, row: dict, path: Path) -> dict:
         for fact_id, value in applied.items():
             fab_db.write(conn, "job_fact", "insert", {
                 "job_context_id": ctx_id, "fact_id": fact_id, "value_applied": value})
+        for technique_id, how in marked.items():
+            fab_db.write(conn, "job_technique", "insert", {
+                "job_context_id": ctx_id, "technique_id": technique_id, "how": how})
     return {"id": ctx_id, "status": "opened", "facts": sorted(applied),
             "unverified": 0 if found is True else 1}
 
