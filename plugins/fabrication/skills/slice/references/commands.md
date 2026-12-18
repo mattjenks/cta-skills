@@ -178,8 +178,9 @@ empty, ask: "Did you change anything in Bambu Studio?"
 
 Ask the owner what to do with each difference or change, then record only those answers. `action`
 is `new_fact` (a setting fact, origin `personal_test`, maturity `observation`, with printer and
-nozzle conditions unless `conditions` is given), `update_fact` (needs `fact`; adds a new observation fact with the
-new `value` and supersedes the old one, listed in `replaced`), `one_off` (kept as a note on the job) or `skip` (writes nothing).
+nozzle conditions unless `conditions` is given), `update_fact` (needs `fact`; adds a new
+observation fact with the new `value` and supersedes the old one, listed in `replaced`),
+`one_off` (kept as a note on the job) or `skip` (writes nothing).
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" job answer --design '2026-12-08-small-dragon' --job '<job-label>' --stdin-json <<'FAB_EOF'
