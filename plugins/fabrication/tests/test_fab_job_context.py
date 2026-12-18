@@ -243,3 +243,50 @@ def test_pending_and_context(env, capsys, monkeypatch):
 def test_sent_for_an_unknown_job_is_refused(env, capsys, monkeypatch):
     code, _, _ = sent(capsys, monkeypatch, job="nope")
     assert code == 2
+
+
+def test_unreadable_3mf_asks(env, capsys, monkeypatch):
+    open_job(capsys, monkeypatch)
+    (env["ws"] / OUT).write_bytes(b"this is not a zip file")
+    code, out, err = sent(capsys, monkeypatch)
+    assert code == 0, err
+    assert json.loads(out)["asks"]
+    assert sql("SELECT status FROM job_context")[0]["status"] == "opened"
+    assert counts()["job_material"] == 0
+
+
+def test_new_fact_defaults_to_printer_and_nozzle(env, capsys, monkeypatch):
+    open_job(capsys, monkeypatch)
+    ok(capsys, monkeypatch, "job", "sent", "--design", DID, "--job", "J1")
+    ok(capsys, monkeypatch, "job", "answer", "--design", DID, "--job", "J1", "--stdin-json",
+       stdin=[{"config_key": "wall_loops", "action": "new_fact", "value": "4"}])
+    fact = sql("SELECT id FROM fact WHERE config_key='wall_loops' ORDER BY id DESC")[0]["id"]
+    rows = sql("SELECT key, value FROM fact_condition WHERE fact_id=? ORDER BY key", (fact,))
+    assert rows == [{"key": "nozzle_mm", "value": "0.4"}, {"key": "printer", "value": "Vulcan"}]
+
+
+def test_update_fact_refuses_a_mismatched_key(env, capsys, monkeypatch):
+    open_job(capsys, monkeypatch)
+    code, _, err = cli(capsys, monkeypatch, "job", "answer", "--design", DID, "--job", "J1",
+                       "--stdin-json", stdin=[{"config_key": "wall_loops", "action": "update_fact",
+                                               "fact": env["fact"], "value": "9"}])
+    assert code == 2 and "not about" in err
+    assert sql("SELECT value FROM fact WHERE id=?", (env["fact"],))[0]["value"] == "0.16"
+    assert sql("SELECT status FROM job_context")[0]["status"] == "opened"
+
+
+def test_sent_returns_the_stored_source(env, capsys, monkeypatch):
+    open_job(capsys, monkeypatch)
+    ok(capsys, monkeypatch, "job", "answer", "--design", DID, "--job", "J1", "--stdin-json",
+       stdin=[{"config_key": "wall_loops", "action": "skip"}])
+    out = ok(capsys, monkeypatch, "job", "sent", "--design", DID, "--job", "J1")
+    assert out["source"] == "both"
+
+
+def test_unchanged_ignores_the_path(env, capsys, monkeypatch):
+    open_job(capsys, monkeypatch)
+    data = (env["ws"] / OUT).read_bytes()
+    (env["ws"] / "copy.3mf").write_bytes(data)
+    out = ok(capsys, monkeypatch, "job", "sent", "--design", DID, "--job", "J1",
+             "--path", "copy.3mf")
+    assert out["unchanged"] is True

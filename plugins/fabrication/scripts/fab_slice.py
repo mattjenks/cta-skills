@@ -50,6 +50,10 @@ class SliceError(Exception):
     """Bad input or a slicer failure; the CLI exits 2."""
 
 
+class UnreadableProject(SliceError):
+    """The file is not a readable 3MF archive."""
+
+
 # --- profile folders and presets -----------------------------------------------------------
 
 def profiles_root() -> Path:
@@ -341,7 +345,7 @@ def read_project(path: Path) -> dict | None:
     try:
         zf = zipfile.ZipFile(path)
     except (OSError, zipfile.BadZipFile) as e:
-        raise SliceError(f"{clean_text(Path(path).name, 80)} is not a readable 3MF") from e
+        raise UnreadableProject(f"{clean_text(Path(path).name, 80)} is not a readable 3MF") from e
     with zf:
         by_name = _check_archive(zf)
         budget, total = [MAX_MODELS_TOTAL], [0]
@@ -1634,7 +1638,7 @@ def _mesh_from_3mf(path: Path) -> Mesh:
     try:
         zf = zipfile.ZipFile(path)
     except (OSError, zipfile.BadZipFile) as e:
-        raise SliceError(f"{clean_text(Path(path).name, 80)} is not a readable 3MF") from e
+        raise UnreadableProject(f"{clean_text(Path(path).name, 80)} is not a readable 3MF") from e
     vertices: list[tuple[float, float, float]] = []
     faces: list[tuple[int, int, int]] = []
     with zf:
@@ -1754,7 +1758,7 @@ def has_ranges(path: Path) -> bool:
         with zipfile.ZipFile(path) as zf:
             return _RANGES_ENTRY in _check_archive(zf)
     except (OSError, zipfile.BadZipFile) as e:
-        raise SliceError(f"{clean_text(Path(path).name, 80)} is not a readable 3MF") from e
+        raise UnreadableProject(f"{clean_text(Path(path).name, 80)} is not a readable 3MF") from e
 
 
 def _is_number(value: object) -> bool:

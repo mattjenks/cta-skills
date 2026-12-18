@@ -3440,14 +3440,12 @@ def cmd_job_sent(conn, a) -> dict:
         return _asks(ctx, "the file is gone or moved; ask Matt where it is or what he sent")
     try:
         project = fab_slice.read_project(path)
-    except fab_slice.SliceError as exc:
-        if str(exc).endswith("is not a readable 3MF"):
-            return _asks(ctx, "the file is no longer a readable 3MF; ask Matt what he sent")
-        raise
+    except fab_slice.UnreadableProject:
+        return _asks(ctx, "the file is no longer a readable 3MF; ask Matt what he sent")
     if project is None:
         return _asks(ctx, "no settings in this file; ask Matt what he sent")
     digest = _sha256(path)
-    unchanged = digest == ctx["file_sha256"] and _relative(path) == ctx["file_path"]
+    unchanged = digest == ctx["file_sha256"]
     printer = _printer_name(project["printer"]) if project["printer"] else None
     seen = fab_slice.job_context(project, printer or ctx["printer"] or "", set(), set())
     settings = project["settings"]
@@ -3465,11 +3463,11 @@ def cmd_job_sent(conn, a) -> dict:
                 "label": fab_slice.clean_text(r["label"], 80),
                 "applied": fab_slice.clean_text(r["value_applied"], SENT_VALUE_LIMIT),
                 "sent": fab_slice.clean_text(sent, SENT_VALUE_LIMIT)})
+    source = "both" if ctx["source"] in ("matt", "both") else "file"
     with fab_db.write_group(conn):
         fab_db.write(conn, "job_context", "update", {
             "file_path": _relative(path), "file_sha256": digest, "printer": seen["printer"] or None,
-            "nozzle_mm": seen["nozzle_mm"], "status": "sent",
-            "source": "both" if ctx["source"] in ("matt", "both") else "file"}, ctx["id"])
+            "nozzle_mm": seen["nozzle_mm"], "status": "sent", "source": source}, ctx["id"])
         for old in conn.execute("SELECT id FROM job_material WHERE job_context_id=?",
                                 (ctx["id"],)).fetchall():
             fab_db.write(conn, "job_material", "delete", {}, old["id"])
@@ -3478,7 +3476,7 @@ def cmd_job_sent(conn, a) -> dict:
                 "job_context_id": ctx["id"], "slot": str(m["slot"]), "preset": m["preset"],
                 "material": m["material"], "vendor": m["vendor"], "filament": m["filament"],
                 "roles": ",".join(m["roles"]), "head": str(m["head"])})
-    return {"job": ctx["job_label"], "status": "sent", "source": "file", "printer": seen["printer"],
+    return {"job": ctx["job_label"], "status": "sent", "source": source, "printer": seen["printer"],
             "nozzle_mm": seen["nozzle_mm"], "materials": seen["materials"],
             "differences": differences, "unchanged": unchanged}
 
