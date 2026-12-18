@@ -1,6 +1,6 @@
 ---
 name: slice
-description: Slices a design's model with the installed Bambu Studio, picks the printer, compares a baseline with an optimized slice, checks the result and matches it to the AMS. Use when asked to "slice this", "slice the dragon", "optimize the slice", "which printer for this", "check the slice", "open it in Bambu Studio".
+description: Slices a design's model with the installed Bambu Studio, picks the printer, compares a baseline with an optimized slice, checks the result and matches it to the AMS. Use when asked to "slice this", "slice the dragon", "optimize the slice", "which printer for this", "check the slice", "open it in Bambu Studio", "did I send it", "how did the print go", "the print finished".
 argument-hint: "<the design and the model file to slice>"
 ---
 
@@ -136,15 +136,15 @@ add: "Final photos are still missing: <views>."
 
 ### 12. Did you send it?
 
-Run `job pending` when the owner returns to a design with an opened job. Ask: "Did you send it?"
-On a yes, run `job sent`; it lists `differences` from what was applied. Ask about each in chat
-(new fact, update the fact, one-off or skip), then run `job answer`. On `asks` or `unchanged`, ask
-what the owner changed. Nothing is written from the file alone.
+List jobs with `job pending --design`. Ask about each once per session: "Did you send it?" On a
+yes, run `job sent`; it lists `differences` from what was applied. Ask about each in chat (new
+fact, update the fact, one-off or skip), then run `job answer`. On `asks` or `unchanged`, ask what
+the owner changed. Nothing is written from the file alone.
 
 ### 13. After the print
 
 When the owner reports the result, or `fabrication:printer` reports a finished job, run `job
-context`. If its status is `sent` and it has no outcome, ask for the outcome and run `job
-outcome`. Then run `job check` and ask about its facts (at most three facts, least mature first)
-in one message: held, failed or skip. Run one `evidence add` for the answers. A skip writes
+context`. If it is `opened`, run step 12 first. If `sent` with no outcome, ask for the outcome and
+run `job outcome`. Then run `job check` and ask about its facts (at most three facts, least mature
+first) in one message: held, failed or skip. Run one `evidence add` for the answers. A skip writes
 nothing. Say each `promoted` and `issue` in the answer.

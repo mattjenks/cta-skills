@@ -252,7 +252,7 @@ def test_recall_shows_conditions_and_dormant_rows():
 
 def test_readme_says_settings_live_in_the_database():
     low = norm(slice_section())
-    for phrase in ("preset rows", "slice checklist", "keep_designer"):
+    for phrase in ("setting facts", "slice checklist", "keep_designer"):
         assert phrase in low, phrase
 
 
