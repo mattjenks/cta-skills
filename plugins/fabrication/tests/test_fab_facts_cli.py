@@ -274,10 +274,10 @@ def test_recall_by_role(capsys, monkeypatch):
     assert [f["id"] for f in out["facts"]] == [sup]
     petg = {f["id"] for f in ok(capsys, "recall", "--material", "petg")["facts"]}
     assert {sup, model} <= petg  # general facts (no material condition) are kept too
+    assert [f["id"] for f in ok(capsys, "recall", "--role", "model")["facts"]] == [model]
     other = add(capsys, monkeypatch, lesson("pla", "PLA only", conditions=[
         {"key": "material", "role": "model", "value": "PLA"}]))["fact"]["id"]
     assert other not in {f["id"] for f in ok(capsys, "recall", "--material", "petg")["facts"]}
-    assert [f["id"] for f in ok(capsys, "recall", "--role", "model")["facts"]] == [model]
     fact = out["facts"][0]
     assert fact["maturity"] == "observation" and "origin" in fact
     assert fact["evidence"] == {"supports": 0, "contradicts": 0}
