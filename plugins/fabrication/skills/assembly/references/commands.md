@@ -45,12 +45,14 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" assembly run --design '20
 ## Record after a good print
 
 Needs a job with outcome `succeeded` or `succeeded_with_fixes`, the owner's yes, and `--confirmed` only
-after that yes. `--name` sets a display name. `--from` names the assembly this one derives from.
-`--supersedes` retires that parent.
+after that yes. `--name` is required: a short plain display name, at most 80 characters. Record needs an
+earlier `assembly run --path` on the same folder with the same `part.py`; run it again if `part.py`
+changed. The folder name becomes the recorded slug, and record refuses a slug already recorded.
+`--from` names the assembly this one derives from. `--supersedes` retires that parent.
 
 ```
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" assembly record --design '2026-12-08-small-dragon' --path 'cad/2026-12-08-small-dragon/snap-hinge' --job '<job id>' --confirmed
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" assembly record --design '2026-12-08-small-dragon' --path 'cad/2026-12-08-small-dragon/snap-hinge-wide' --job '<job id>' --from 'snap-hinge' --supersedes --confirmed
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" assembly record --design '2026-12-08-small-dragon' --path 'cad/2026-12-08-small-dragon/snap-hinge' --job '<job id>' --name 'Snap hinge' --confirmed
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" assembly record --design '2026-12-08-small-dragon' --path 'cad/2026-12-08-small-dragon/snap-hinge-wide' --job '<job id>' --name 'Wide snap hinge' --from 'snap-hinge' --supersedes --confirmed
 ```
 
 ## Read back
