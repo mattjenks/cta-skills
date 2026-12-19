@@ -229,7 +229,8 @@ def unit_row(item) -> dict:
         "Order": clean(item.get("order_number") or item.get("order")), "Status": clean(item.get("status"), 40),
         "Shipment": ship, "When": clean(item.get("delivered_at") or item.get("eta")),
         "Age": f"{int(age)}h" if isinstance(age, (int, float)) and not isinstance(age, bool) else "",
-        "url": None,
+        "shipment_uid": clean(item.get("shipment_uid"), 80),
+        "url": None,  # set only from the board's package URL, in status_sections
     }
 
 
@@ -363,6 +364,10 @@ def board_unit_row(r: dict) -> dict:
 def status_sections(status: dict, board) -> list[tuple]:
     """(title, columns, rows, empty text) for the seven sections, in order."""
     linked = status["shipment_uids"]
+    urls = {r["uid"]: r["url"] for r in (board["en_route"] + board["arrived"] if board else []) if r["uid"]}
+    for key in ("ordered", "to_me", "delivered", "not_received", "exceptions"):
+        for r in status[key]:
+            r["url"] = urls.get(r["shipment_uid"]) if r["shipment_uid"] else None
     inbound = [r for r in (board["en_route"] if board else []) if r["direction"] not in ("out", "return") and r["uid"] not in linked]
     outbound = [r for r in (board["en_route"] if board else []) if r["direction"] in ("out", "return")]
     arrived = [r for r in (board["arrived"] if board else [])

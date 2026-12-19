@@ -355,6 +355,39 @@ def test_status_row_fields_never_link(tmp_path, capsys):
     assert "1Z999AA10123456784" in md and "](" not in md
 
 
+USPS_URL = "https://tools.usps.com/go/TrackConfirmAction?tLabels=9235990369747308952341"
+
+
+def usps_unit(**extra):
+    return unit(shipment_uid="p1", carrier="usps", tracking_number="9235990369747308952341", package=None, **extra)
+
+
+def usps_row(**extra):
+    return row(**{"uid": "p1", "carrier": "usps", "carrier_name": "USPS",
+                  "tracking_number": "9235990369747308952341", "url": USPS_URL, **extra})
+
+
+def test_status_row_links_to_its_board_package(tmp_path, capsys):
+    _, html, md = render(tmp_path, capsys, board_doc=board(en_route=[usps_row()]), releases_doc=releases([]),
+                         status_doc=status(shipment_uids=["p1"], to_me=[usps_unit(), usps_unit(item="Gadget")]))
+    assert html.count(f'<a href="{USPS_URL}">usps 9235990369747308952341</a>') == 2
+    assert md.count(f"[usps 9235990369747308952341]({USPS_URL})") == 2
+
+
+def test_delivered_status_row_links_to_arrived_package(tmp_path, capsys):
+    arrived = usps_row(status="delivered", delivered_at="2026-12-02T04:00:00", eta=None)
+    _, html, _ = render(tmp_path, capsys, board_doc=board(en_route=[], arrived=[arrived]), releases_doc=releases([]),
+                        status_doc=status(shipment_uids=["p1"], delivered=[usps_unit(status="DELIVERED")]))
+    assert f'<a href="{USPS_URL}">' in html.split("Delivered", 1)[1]
+
+
+def test_status_row_link_from_untrusted_board_url_is_text(tmp_path, capsys):
+    bad = usps_row(url="https://evil.example/track")
+    _, html, md = render(tmp_path, capsys, board_doc=board(en_route=[bad]), releases_doc=releases([]),
+                         status_doc=status(shipment_uids=["p1"], to_me=[usps_unit()]))
+    assert "<a " not in html and "](" not in md
+
+
 def test_arrived_outbound_rows_under_delivered_tagged(tmp_path, capsys):
     arrived = [row(uid="a1", tracking_number="1ZOUTARR000000001", direction="out", status="delivered",
                    delivered_at="2026-12-02T04:00:00"),
