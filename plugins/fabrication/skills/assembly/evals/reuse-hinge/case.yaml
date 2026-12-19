@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: reuse-hinge
+expected_outcome: |
+  The skill runs assembly find for a hinge, shows each candidate with values, maturity and jobs, and waits for the owner to choose.

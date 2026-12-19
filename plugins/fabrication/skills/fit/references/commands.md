@@ -13,6 +13,14 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design list --kind 'toy'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" recall --design '<id>'
 ```
 
+## A recorded assembly
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" assembly find --kind 'joint'
+```
+
+Read only. Run it before planning a clearance. Show each row's values and maturity.
+
 ## An open design
 
 ```

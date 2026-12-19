@@ -40,7 +40,7 @@ PROCESS_PHRASES = ("fabrication:capture", "fabrication:recall", "workspace", "as
                    "references/commands.md", "recall first", "not typed by the owner")
 READ_ONLY = re.compile(
     r"^uv run --script \"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/fab\.py\" "
-    r"(recall|design show|design list|fact list|fact show|technique list|technique show|term lookup|asset list|light list|light show|workspace)\b")
+    r"(recall|design show|design list|fact list|fact show|technique list|technique show|term lookup|asset list|light list|light show|workspace|assembly find)\b")
 FILE_COMMANDS = re.compile(
     r"^uv run --script \"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/fab\.py\" "
     r"(blender (repair|size|base|recess|analyze|preview|export|coupon|image-prep)|validate)\b")

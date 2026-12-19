@@ -125,6 +125,8 @@ a model). Register it as an **asset** of the design. It is not a fact, issue or 
 - Register only a file a skill just wrote or the owner named. Echo it in one line, such as
   `asset:31 registered (report): validation-reports/<id>/<id>-concept-plan-1.md`.
 
+Parameter facts (kind `parameter`) come from `assembly record`, not from this skill. Do not add one by hand.
+
 ## 7. Store a light
 
 A light source is a record, not a fact. Add one with `light add`, and change one with `light update`. Free
