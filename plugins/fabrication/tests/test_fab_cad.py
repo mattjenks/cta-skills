@@ -436,6 +436,30 @@ def test_killpg_errors_after_exit_are_ignored(fake, part, out, monkeypatch):
     assert fab_cad.run("build", part, {}, out)["ok"]
 
 
+def test_huge_output_is_bounded(fake, part, out, monkeypatch):
+    monkeypatch.setattr(fab_cad, "OUTPUT_CAP", 4096)
+    fake("""
+    for _ in range(80):
+        print("x" * 65535)
+        print("x" * 65535, file=sys.stderr)
+    sys.exit(3)
+    """)
+    with pytest.raises(FabDbError) as info:
+        fab_cad.run("build", part, {}, out)
+    assert len(str(info.value)) <= fab_cad.ERROR_MAX + 100
+    assert "exit 3" in str(info.value)
+
+
+def test_result_line_survives_noise_before_it(fake, part, out, monkeypatch):
+    monkeypatch.setattr(fab_cad, "OUTPUT_CAP", 4096)
+    fake("""
+    for _ in range(50):
+        print("y" * 65535)
+    emit(good({"p": write_part()}))
+    """)
+    assert fab_cad.run("build", part, {}, out)["ok"]
+
+
 # --- _pyhome and the venv guard ----------------------------------------------------------------
 
 @pytest.fixture

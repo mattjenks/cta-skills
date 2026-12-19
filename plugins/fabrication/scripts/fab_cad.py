@@ -16,6 +16,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 import fab_blender
@@ -37,6 +38,7 @@ UNITS = ("mm", "deg", "count")
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 MISSING = "CAD environment missing; run assembly setup"
 KILL_WAIT_S = 5
+OUTPUT_CAP = 64 * 1024   # bytes kept from the end of each of stdout and stderr
 ERROR_MAX = 500
 _clean = fab_blender._clean
 
@@ -200,18 +202,28 @@ def _check_result(result: dict, mode: str, out_root: Path | None) -> dict:
     return checked
 
 
-def _kill_group(proc: subprocess.Popen) -> None:
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        proc.kill()
-    try:
-        proc.communicate(timeout=KILL_WAIT_S)
-    except subprocess.TimeoutExpired:
-        pass
-    for pipe in (proc.stdout, proc.stderr):
-        if pipe is not None:
-            pipe.close()
+class _Tail:
+    """Read a pipe to its end and keep only the last OUTPUT_CAP bytes."""
+
+    def __init__(self, pipe) -> None:
+        self.pipe, self.data = pipe, b""
+        self.thread = threading.Thread(target=self._pump, daemon=True)
+        self.thread.start()
+
+    def _pump(self) -> None:
+        try:
+            while chunk := self.pipe.read1(65536):
+                self.data = (self.data + chunk)[-OUTPUT_CAP:]
+        except (OSError, ValueError):
+            pass
+
+    def finish(self) -> str:
+        self.thread.join(KILL_WAIT_S)
+        try:
+            self.pipe.close()
+        except OSError:
+            pass
+        return self.data.decode("utf-8", errors="replace")
 
 
 def _end_group(proc: subprocess.Popen) -> None:
@@ -226,17 +238,22 @@ def _execute(payload: dict, out_dir: Path, tmp_dir: Path) -> tuple[int, str, str
     env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_dir), "TMPDIR": str(tmp_dir)}
     argv = build_command(payload, out_dir, tmp_dir)
     try:
-        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 env=env, cwd=tmp_dir, start_new_session=True)
     except (OSError, subprocess.SubprocessError) as exc:
         raise FabDbError(f"could not run the CAD runner: {_clean(exc)}") from None
+    out_tail, err_tail = _Tail(proc.stdout), _Tail(proc.stderr)
     try:
-        stdout, stderr = proc.communicate(timeout=TIMEOUT_S)
+        proc.wait(timeout=TIMEOUT_S)
     except subprocess.TimeoutExpired:
-        _kill_group(proc)
+        _end_group(proc)
+        proc.kill()
+        proc.wait()
+        out_tail.finish()
+        err_tail.finish()
         raise FabDbError(f"CAD runner timed out after {TIMEOUT_S} s") from None
     _end_group(proc)
-    return proc.returncode, stdout, stderr
+    return proc.returncode, out_tail.finish(), err_tail.finish()
 
 
 def run(mode: str, part: Path, values: dict, out_dir: Path) -> dict:
