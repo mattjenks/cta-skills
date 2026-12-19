@@ -24,6 +24,7 @@ outside git. Skills are invoked as `/fabrication:<skill>`.
 | `generate` | Generates concept images and meshes with Meshy; each credit spend is quoted and called only after the owner types the approval. |
 | `fit` | Plans a magnet pocket, press fit, NFC recess or interlock with a stepped coupon before the full print. |
 | `printer` | Reads a printer's live status, AMS filament and nozzles, compares models, and sets a printer up; reads only. |
+| `assembly` | Finds, reuses, designs and records parametric build123d assemblies (hinge, spring, clip, latch, joint); records one only after a good print and the owner's yes. |
 | `slice` | Slices a model headless with Bambu Studio, compares a baseline with an optimized slice, checks it, matches it to the AMS and opens it for the owner; sends nothing. |
 
 The process skills (`concept` through `fit`, including `refine`, `validate` and `generate`) read records, write only the files they name under the

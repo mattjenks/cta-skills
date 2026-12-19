@@ -36,6 +36,15 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" fact legacy 'preset' '3'
 `--needs-review` lists the facts waiting for the owner's yes. `fact legacy` answers the fact an old preset or
 lesson id became.
 
+## Parameter facts of an assembly
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" recall --assembly 'snap-hinge' --printer 'P2S' --material 'PLA'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" fact list --kind 'parameter' --assembly 'snap-hinge'
+```
+
+`--assembly` takes a slug. A parameter fact names the parameter in `config_key` and never reaches the slicer.
+
 ## Techniques and terms
 
 ```

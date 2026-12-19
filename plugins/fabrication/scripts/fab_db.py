@@ -31,7 +31,8 @@ DESIGN_ID_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$")
 REQUIRED_VIEWS = ("front", "back", "right")
 TABLES = frozenset({"design", "design_job", "design_link", "asset", "issue", "experiment", "light_source",
                     "fact", "fact_condition", "technique", "technique_condition", "term", "job_context",
-                    "job_material", "job_technique", "job_fact", "evidence"})
+                    "job_material", "job_technique", "job_fact", "evidence", "assembly", "assembly_param",
+                    "design_assembly", "job_assembly"})
 IDENTITY_COLUMNS = frozenset({"id", "created_at"})  # never rewritten by an update
 
 
@@ -369,7 +370,8 @@ def write(conn: sqlite3.Connection, table: str, op: Literal["insert", "update", 
             if before is None:
                 raise FabError(f"{table} row {row_id} not found")
             new = dict(values)
-            new.setdefault("updated_at", _now())
+            if "updated_at" in _columns(conn, table):  # design_assembly has no such column
+                new.setdefault("updated_at", _now())
             ucols = list(new)
             conn.execute(_update_sql(table, ucols), [new[c] for c in ucols] + [row_id])
             _log(conn, table, row_id, "update", before, _row(conn, table, row_id))

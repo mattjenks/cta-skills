@@ -29,6 +29,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 import fab_blender
+import fab_cad
 import fab_db
 import fab_mesh
 import fab_meshy
@@ -932,6 +933,374 @@ def cmd_blender(conn, a) -> dict:
             "metrics": metrics}
 
 
+# ------------------------------------------------------------------ assemblies
+
+TEMPLATE_PART = Path(__file__).parent / "cad" / "template_part.py"
+TEMPLATE_README = "# {slug}\n\nA {kind} assembly. Describe what it does, how it prints and what was learned.\n"
+RUN_OPTS = ("design", "slug", "path", "printer", "material", "nozzle")
+
+
+def _check_slug(slug: str, what: str = "slug") -> str:
+    if not isinstance(slug, str) or len(slug) > SLUG_MAX or not SLUG_RE.fullmatch(slug):
+        raise FabError(f"{what} must be a slug of at most {SLUG_MAX} characters, not {slug!r}")
+    return slug
+
+
+def _cad_design_folder(design_id: str) -> Path:
+    folder = fab_db.workspace().resolve() / "cad" / design_id
+    fab_db.inside_workspace(folder)  # before mkdir, so a symlinked folder writes nothing outside
+    folder.mkdir(parents=True, exist_ok=True)
+    fab_db.inside_workspace(folder)  # after mkdir, so a symlinked folder is caught
+    return folder
+
+
+def _plain_file(path: Path, what: str) -> Path:
+    if path.is_symlink():
+        raise FabError(f"{what} must not be a symlink")
+    if not path.is_file():
+        raise FabError(f"{what} is missing")
+    return path
+
+
+def _assembly_row(conn, slug: str) -> dict:
+    row = conn.execute("SELECT * FROM assembly WHERE slug = ?", (slug,)).fetchone()
+    if row is None:
+        raise FabError(f"no recorded assembly {slug!r}")
+    return dict(row)
+
+
+def cmd_assembly_setup(conn, a) -> dict:
+    return fab_cad.setup()
+
+
+def cmd_assembly_new(conn, a) -> dict:
+    _need(a, "design", "kind", "slug")
+    _check_design_id(a.design)
+    _design_row(conn, a.design)
+    _check_slug(a.slug)
+    if a.kind not in fab_cad.KINDS:
+        raise FabError("--kind must be one of: " + ", ".join(fab_cad.KINDS))
+    code, readme = None, TEMPLATE_README.format(slug=a.slug, kind=a.kind)
+    if a.from_slug is not None:
+        source = fab_db.inside_workspace(_assembly_row(conn, a.from_slug)["path"])
+        code = _plain_file(source / "part.py", "the recorded part.py").read_bytes()
+        if (source / "README.md").is_file() and not (source / "README.md").is_symlink():
+            readme = (source / "README.md").read_text()
+    else:
+        text = TEMPLATE_PART.read_text()
+        if 'KIND = "other"' not in text:
+            raise FabError("the part template has no KIND line")
+        code = text.replace('KIND = "other"', f'KIND = "{a.kind}"', 1).encode()
+    folder = _cad_design_folder(a.design) / a.slug
+    fab_db.inside_workspace(folder)
+    try:
+        folder.mkdir()
+    except FileExistsError:
+        raise FabError(f"assembly folder cad/{a.design}/{a.slug} already exists") from None
+    try:
+        fab_db.inside_workspace(folder)
+        (folder / "part.py").write_bytes(code)
+        (folder / "README.md").write_text(readme)
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    return {"path": folder.relative_to(fab_db.workspace().resolve()).as_posix()}
+
+
+def _parse_sets(items) -> dict[str, float]:
+    sets: dict[str, float] = {}
+    for item in items or []:
+        name, sep, raw = str(item).partition("=")
+        if not sep or not PARAM_NAME_RE.fullmatch(name) or not raw.strip():
+            raise FabError(f"--set must look like name=number, not {item!r}")
+        try:
+            value = float(raw)
+        except ValueError:
+            raise FabError(f"--set {name}: {raw!r} is not a number") from None
+        if not math.isfinite(value):
+            raise FabError(f"--set {name}: {raw!r} is not a finite number")
+        if name in sets:
+            raise FabError(f"--set {name} is given twice")
+        sets[name] = value
+    return sets
+
+
+def _check_range(name: str, value: float, lo: float, hi: float) -> None:
+    if not lo <= value <= hi:
+        raise FabError(f"{name} = {value:g} is outside {lo:g} to {hi:g}")
+
+
+def _assembly_target(conn, a, sets: dict) -> tuple[dict | None, Path, str, Path]:
+    """The recorded row (slug only), the work folder, the slug and the part.py to run."""
+    root = fab_db.workspace().resolve()
+    design_folder = root / "cad" / a.design
+    if (a.slug is None) == (a.path is None):
+        raise FabError("give exactly one of --slug and --path")
+    if a.path is not None:
+        raw = root / a.path
+        if raw.is_symlink():
+            raise FabError("--path must not be a symlink")
+        folder = fab_db.inside_workspace(a.path)
+        if folder.parent != design_folder:
+            raise FabError(f"--path must sit directly under cad/{a.design}/")
+        slug = _check_slug(folder.name, "the folder name")
+        if not folder.is_dir():
+            raise FabError(f"no folder {a.path!r}")
+        return None, folder, slug, _plain_file(folder / "part.py", "part.py")
+    slug = _check_slug(a.slug)
+    row = _assembly_row(conn, slug)
+    if row["superseded_by"] is not None:
+        raise FabError(f"assembly {slug!r} is superseded; use its replacement")
+    part = _plain_file(fab_db.inside_workspace(row["path"]) / "part.py", "part.py")
+    if _sha256(part) != row["code_sha256"]:
+        raise FabError("part.py changed since it was recorded")
+    for name, value in sets.items():
+        p = conn.execute("SELECT min_value, max_value FROM assembly_param WHERE assembly_id = ? "
+                         "AND name = ?", (row["id"], name)).fetchone()
+        if p is None:
+            raise FabError(f"assembly {slug!r} has no parameter {name!r}")
+        _check_range(name, value, p["min_value"], p["max_value"])
+    folder = _cad_design_folder(a.design) / slug
+    fab_db.inside_workspace(folder)
+    folder.mkdir(exist_ok=True)
+    fab_db.inside_workspace(folder)
+    return row, folder, slug, part
+
+
+def _fill_values(conn, params: list[dict], sets: dict, slug: str | None, a) -> dict[str, dict]:
+    known = {p["name"]: p for p in params}
+    for name in sets:
+        if name not in known:
+            raise FabError(f"no parameter {name!r}; the assembly has: " + ", ".join(known))
+    facts = {}
+    if slug is not None:
+        nozzle = _coerce("nozzle", a.nozzle)
+        facts = parameter_values(conn, slug, a.printer, a.material, nozzle)
+    values = {}
+    for name, p in known.items():
+        if name in sets:
+            entry = {"value": sets[name], "source": "set"}
+        elif name in facts:
+            try:
+                fv = float(facts[name]["value"])
+            except ValueError:
+                raise FabError(f"parameter fact {facts[name]['fact']} for {name} is not a number") from None
+            if not math.isfinite(fv):
+                raise FabError(f"parameter fact {facts[name]['fact']} for {name} is not finite")
+            entry = {"value": fv, "source": "fact", "fact": facts[name]["fact"]}
+        else:
+            entry = {"value": p["default"], "source": "default"}
+        _check_range(name, entry["value"], p["min"], p["max"])
+        values[name] = entry
+    return values
+
+
+def _next_out(folder: Path) -> Path:
+    n = 1
+    while True:
+        out = folder / f"out-{n}"
+        fab_db.inside_workspace(out)  # before mkdir
+        try:
+            out.mkdir()
+        except FileExistsError:
+            n += 1
+            continue
+        if out.is_symlink() or fab_db.inside_workspace(out).parent != folder.resolve():
+            shutil.rmtree(out, ignore_errors=True)
+            raise FabError("the output folder is not a plain folder in the workspace")
+        return out
+
+
+def cmd_assembly_run(conn, a) -> dict:
+    _need(a, "design")
+    _check_design_id(a.design)
+    _design_row(conn, a.design)
+    sets = _parse_sets(a.set_values)
+    row, folder, slug, part = _assembly_target(conn, a, sets)
+    code_sha = _sha256(part)
+    contract = fab_cad.run("contract", part, {}, folder)
+    if not contract["ok"]:
+        raise FabError(contract["reason"] or "part.py failed its contract")
+    values = _fill_values(conn, contract["params"], sets, slug if row else None, a)
+    root = fab_db.workspace().resolve()
+    out = _next_out(folder)
+    try:
+        result = fab_cad.run("build", part, {k: v["value"] for k, v in values.items()}, out)
+        if not result["ok"]:
+            raise FabError(result["reason"] or "part.py failed to build")
+        if _sha256(part) != code_sha:
+            raise FabError("part.py changed while it ran")
+        parts = {name: {"step": Path(p["step"]).relative_to(root).as_posix(),
+                        "stl": Path(p["stl"]).relative_to(root).as_posix(),
+                        "bbox": p["bbox"], "volume": p["volume"]}
+                 for name, p in result["parts"].items()}
+        with fab_db.write_group(conn):
+            row_id = fab_db.write(conn, "design_assembly", "insert", {
+                "design_id": a.design, "assembly_id": row["id"] if row else None,
+                "part_path": part.relative_to(root).as_posix(),
+                "values_json": json.dumps(values), "code_sha256": code_sha,
+                "outputs_json": json.dumps(parts)})
+    except BaseException:
+        shutil.rmtree(out, ignore_errors=True)
+        raise
+    shown = {k: dict(v, note="default, untested") if v["source"] == "default" else v
+             for k, v in values.items()}
+    return {"design_assembly": row_id, "values": shown, "parts": parts}
+
+
+RECORD_OUTCOMES = ("succeeded", "succeeded_with_fixes")
+
+
+def _record_conditions(conn, ctx: dict, slug: str) -> list[dict]:
+    conds = [{"key": "assembly", "value": slug}]
+    if ctx["printer"]:
+        conds.append({"key": "printer", "value": ctx["printer"]})
+    seen: list[str] = []
+    for r in conn.execute("SELECT material, roles FROM job_material WHERE job_context_id = ? "
+                          "ORDER BY id", (ctx["id"],)):
+        if r["material"] and "model" in (r["roles"] or "").split(",") and r["material"] not in seen:
+            seen.append(r["material"])
+    conds += [{"key": "material", "role": "model", "value": m} for m in seen]
+    if ctx["nozzle_mm"] is not None:
+        conds.append({"key": "nozzle_mm", "value": ctx["nozzle_mm"]})
+    return conds
+
+
+def _record_copy(source: Path, slug: str, sha: str) -> Path:
+    """Copy part.py and README.md to <ws>/assemblies/<slug>/; the caller removes it on failure."""
+    root = fab_db.workspace().resolve()
+    readme = source / "README.md"
+    if readme.is_symlink():
+        raise FabError("README.md must not be a symlink")
+    shelf = root / "assemblies"
+    fab_db.inside_workspace(shelf)
+    shelf.mkdir(exist_ok=True)
+    fab_db.inside_workspace(shelf)
+    target = shelf / slug
+    try:
+        target.mkdir()
+    except FileExistsError:
+        raise FabError(f"assembly folder assemblies/{slug} already exists") from None
+    try:
+        fab_db.inside_workspace(target)
+        (target / "part.py").write_bytes((source / "part.py").read_bytes())
+        if readme.is_file():
+            (target / "README.md").write_bytes(readme.read_bytes())
+        if _sha256(target / "part.py") != sha:
+            raise FabError("part.py changed while it was copied")
+    except BaseException:
+        shutil.rmtree(target, ignore_errors=True)
+        raise
+    return target
+
+
+def cmd_assembly_record(conn, a) -> dict:
+    if not a.confirmed:
+        raise FabError("Matt's yes is required to record an assembly; ask, then pass --confirmed")
+    _need(a, "design", "path", "job", "name")
+    _check_design_id(a.design)
+    _design_row(conn, a.design)
+    name = _plain_text("--name", a.name, 80)
+    if a.supersedes and a.from_slug is None:
+        raise FabError("--supersedes needs --from")
+    parent = _assembly_row(conn, a.from_slug) if a.from_slug is not None else None
+    if parent is not None and a.supersedes and parent["superseded_by"] is not None:
+        raise FabError(f"assembly {a.from_slug!r} is already superseded")
+    ctx = _job_context_row(conn, a.design, a.job)
+    if ctx["status"] != "sent" or ctx["outcome"] not in RECORD_OUTCOMES:
+        raise FabError(f"job {a.job!r} must be sent with outcome succeeded or succeeded_with_fixes")
+    _, folder, slug, part = _assembly_target(
+        conn, argparse.Namespace(design=a.design, slug=None, path=a.path), {})
+    root = fab_db.workspace().resolve()
+    run_row = conn.execute(
+        "SELECT * FROM design_assembly WHERE design_id = ? AND part_path = ? ORDER BY id DESC LIMIT 1",
+        (a.design, part.relative_to(root).as_posix())).fetchone()
+    if run_row is None:
+        raise FabError(f"no `assembly run --path {a.path}` for design {a.design}; run it first")
+    if _sha256(part) != run_row["code_sha256"]:
+        raise FabError("part.py changed since it ran; run it again")
+    if conn.execute("SELECT 1 FROM assembly WHERE slug = ?", (slug,)).fetchone():
+        raise FabError(f"assembly {slug!r} already exists")
+    try:
+        values = json.loads(run_row["values_json"])
+    except ValueError:
+        values = None
+    if not isinstance(values, dict):
+        raise FabError("the run's values are unreadable")
+    target = _record_copy(folder, slug, run_row["code_sha256"])
+    try:
+        contract = fab_cad.run("contract", target / "part.py", {}, target)
+        if not contract["ok"]:
+            raise FabError(contract["reason"] or "part.py failed its contract")
+        used = {}
+        for p in contract["params"]:
+            entry = values.get(p["name"])
+            value = entry.get("value") if isinstance(entry, dict) else None
+            if not _is_number(value):
+                raise FabError(f"the run has no number for parameter {p['name']!r}")
+            used[p["name"]] = (value, p["unit"])
+        conds = _record_conditions(conn, ctx, slug)
+        facts = []
+        with fab_db.write_group(conn):
+            aid = fab_db.write(conn, "assembly", "insert", {
+                "slug": slug, "kind": contract["kind"], "name": name,
+                "path": f"assemblies/{slug}", "code_sha256": run_row["code_sha256"],
+                "derived_from": parent["id"] if parent else None, "source_design_id": a.design})
+            for p in contract["params"]:
+                fab_db.write(conn, "assembly_param", "insert", {
+                    "assembly_id": aid, "name": p["name"], "unit": p["unit"],
+                    "default_value": p["default"], "min_value": p["min"], "max_value": p["max"],
+                    "doc": p["doc"]})
+            if parent is not None and a.supersedes:
+                fab_db.write(conn, "assembly", "update", {"superseded_by": aid}, parent["id"])
+            fab_db.write(conn, "design_assembly", "update", {"assembly_id": aid}, run_row["id"])
+            fab_db.write(conn, "job_assembly", "insert", {
+                "job_context_id": ctx["id"], "assembly_id": aid, "how": "detected"})
+            for pname, (value, unit) in used.items():
+                text = format(value, ".10g")
+                fact_id = _fact_add(conn, {
+                    "kind": "parameter", "config_key": pname, "value": text, "unit": unit,
+                    "origin": "personal_test", "conditions": conds})["fact"]["id"]
+                facts.append(fact_id)
+                fab_db.write(conn, "job_fact", "insert", {
+                    "job_context_id": ctx["id"], "fact_id": fact_id, "value_applied": text})
+                fab_db.write(conn, "evidence", "insert", {
+                    "job_context_id": ctx["id"], "fact_id": fact_id, "direction": "supports",
+                    "printer": ctx["printer"],
+                    "created_at": datetime.now().isoformat(timespec="microseconds")})
+    except BaseException:
+        shutil.rmtree(target, ignore_errors=True)
+        raise
+    return {"slug": slug, "path": f"assemblies/{slug}", "assembly": aid, "facts": facts,
+            "superseded": parent["slug"] if parent is not None and a.supersedes else None}
+
+
+def cmd_assembly_find(conn, a) -> dict:
+    _need(a, "kind")
+    if a.kind not in fab_cad.KINDS:
+        raise FabError("--kind must be one of: " + ", ".join(fab_cad.KINDS))
+    nozzle = _coerce("nozzle", a.nozzle)
+    pat = _like(a.text)
+    rows = conn.execute(
+        "SELECT * FROM assembly WHERE kind = :kind AND superseded_by IS NULL AND (:pat IS NULL "
+        "OR name LIKE :pat ESCAPE '\\' OR slug LIKE :pat ESCAPE '\\' OR notes LIKE :pat ESCAPE '\\') "
+        "ORDER BY slug", {"kind": a.kind, "pat": pat}).fetchall()
+    found = []
+    for row in rows:
+        params = [dict(p) for p in conn.execute(
+            "SELECT name, unit, default_value, min_value, max_value, doc FROM assembly_param "
+            "WHERE assembly_id = ? ORDER BY id", (row["id"],))]
+        jobs = conn.execute("SELECT COUNT(*) FROM job_assembly WHERE assembly_id = ?",
+                            (row["id"],)).fetchone()[0]
+        found.append({"slug": row["slug"], "name": row["name"], "notes": row["notes"],
+                      "path": row["path"], "params": params, "jobs": jobs,
+                      "values": parameter_values(conn, row["slug"], a.printer, a.material, nozzle)})
+    out = {"assemblies": found}
+    if not found:
+        out["note"] = "no recorded assembly fits"
+    return out
+
+
 # ------------------------------------------------------------------ validate
 
 VALIDATE_OPTS = ("path", "target_mm", "recess_diameter", "recess_depth", "recess_x", "recess_y",
@@ -1433,7 +1802,12 @@ def cmd_experiment_update(conn, a) -> dict:
 MATURITY = ("observation", "hypothesis", "correlation", "validated", "best_practice")
 FACT_ORIGINS = ("manufacturer", "personal_test", "community", "chat", "kb_migration")
 CONDITION_KEYS = ("printer", "toolheads", "nozzle_mm", "material", "filament", "shared_nozzle",
-                  "technique", "job")
+                  "technique", "job", "assembly")
+PARAM_UNITS = ("mm", "deg", "count")
+PARAM_NAME_RE = re.compile(r"[a-z][a-z0-9_]*")
+SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+SLUG_MAX = 40
+FACT_KINDS = ("setting", "lesson", "parameter")
 # input name -> column; `fact add` and `fact update` take these and nothing else
 FACT_FIELDS = {"name": "name", "topic": "topic", "statement": "statement", "config_key": "config_key",
                "value": "value", "unit": "unit", "tab": "tab", "section": "section",
@@ -1477,6 +1851,8 @@ _FACT_LIST_SQL = (
     "AND (:topic IS NULL OR f.topic = :topic COLLATE NOCASE) "
     "AND (:design IS NULL OR f.design_id IS NULL OR f.design_id = :design) "
     "AND (:maturity IS NULL OR f.maturity = :maturity) "
+    "AND (:assembly IS NULL OR EXISTS (SELECT 1 FROM fact_condition c WHERE c.fact_id = f.id "
+    "AND c.key = 'assembly' AND c.value = :assembly)) "
     "AND (:needs_review IS NULL OR f.needs_review = :needs_review) "
     "AND (:superseded OR f.superseded_by IS NULL) "
     "AND (:pat IS NULL OR f.topic LIKE :pat ESCAPE '\\' OR f.statement LIKE :pat ESCAPE '\\' "
@@ -1552,6 +1928,8 @@ def _clean_conditions(raw) -> list[tuple]:
         key, role, value = cond["key"], cond.get("role") or None, cond["value"]
         if key not in CONDITION_KEYS:
             raise FabError(f"unknown condition key {key!r}; allowed: " + ", ".join(CONDITION_KEYS))
+        if key == "assembly" and role is not None:
+            raise FabError("an assembly condition takes no role")
         if role is not None and (key not in ("material", "filament") or role not in fab_slice.ROLES):
             raise FabError(f"role {role!r} is not allowed here; material and filament take: "
                            + ", ".join(fab_slice.ROLES))
@@ -1563,6 +1941,9 @@ def _clean_conditions(raw) -> list[tuple]:
             if name is None:
                 raise FabError(f"unknown printer {value!r}; allowed: " + ", ".join(fab_slice.PRINTERS))
             value = name
+        elif key == "assembly":
+            if len(value) > SLUG_MAX or not SLUG_RE.fullmatch(value):
+                raise FabError(f"assembly must be a slug of at most {SLUG_MAX} characters, not {value!r}")
         elif key == "toolheads":
             if value not in ("one", "per_slot"):
                 raise FabError("toolheads must be one or per_slot")
@@ -1672,11 +2053,29 @@ def _replace_conditions(conn, fact_id: int, conds: list[tuple]) -> None:
     _put_conditions(conn, fact_id, conds)
 
 
+def _check_parameter(values: dict, conds: list[tuple]) -> None:
+    """A parameter is a named number for one assembly; the slicer never reads it."""
+    if not PARAM_NAME_RE.fullmatch(values["config_key"]):
+        raise FabError("a parameter name is lowercase letters, digits and underscores, "
+                       "starting with a letter")
+    if values["unit"] not in PARAM_UNITS:
+        raise FabError("unit must be one of: " + ", ".join(PARAM_UNITS))
+    try:
+        number = float(values["value"])
+    except ValueError:
+        number = float("nan")
+    if not math.isfinite(number):
+        raise FabError(f"a parameter value must be a finite number, not {values['value']!r}")
+    if sum(1 for c in conds if c[0] == "assembly") != 1:
+        raise FabError("a parameter needs exactly one assembly condition")
+
+
 def _fact_add(conn, data: dict) -> dict:
     kind = data.get("kind")
-    if kind not in ("setting", "lesson"):
-        raise FabError("kind must be setting or lesson")
-    need = ("config_key", "value") if kind == "setting" else ("topic", "statement")
+    if kind not in FACT_KINDS:
+        raise FabError("kind must be setting, lesson or parameter")
+    need = {"setting": ("config_key", "value"), "lesson": ("topic", "statement"),
+            "parameter": ("config_key", "value", "unit")}[kind]
     missing = [n for n in need if data.get(n) in (None, "")]
     if missing:
         raise FabError(f"{missing[0]} is required for a {kind}")
@@ -1686,6 +2085,8 @@ def _fact_add(conn, data: dict) -> dict:
     values = _fact_columns(data, clear=False)
     values.update({"kind": kind, "maturity": maturity, "level_changed_at": fab_db._now()})
     conds = _clean_conditions(data["conditions"]) if "conditions" in data else []
+    if kind == "parameter":
+        _check_parameter(values, conds)
     problem = _check_setting(values)
     unconfirmed = _unconfirmed(conn, values, problem)
     values["needs_review"] = 1 if unconfirmed else 0
@@ -1770,9 +2171,12 @@ def _fact_params(a) -> dict:
     if maturity is not None and maturity not in MATURITY:
         raise FabError("--maturity must be one of: " + ", ".join(MATURITY))
     kind = getattr(a, "kind", None)
-    if kind is not None and kind not in ("setting", "lesson"):
-        raise FabError("--kind must be setting or lesson")
-    return {"kind": kind, "printer": printer, "nozzle": _coerce("nozzle", getattr(a, "nozzle", None)),
+    if kind is not None and kind not in FACT_KINDS:
+        raise FabError("--kind must be one of: " + ", ".join(FACT_KINDS))
+    assembly = getattr(a, "assembly", None)
+    if assembly is not None and (len(assembly) > SLUG_MAX or not SLUG_RE.fullmatch(assembly)):
+        raise FabError("--assembly must be a slug")
+    return {"kind": kind, "assembly": assembly, "printer": printer, "nozzle": _coerce("nozzle", getattr(a, "nozzle", None)),
             "material": getattr(a, "material", None), "filament": getattr(a, "filament", None),
             "role": role, "technique": getattr(a, "technique", None), "topic": getattr(a, "topic", None),
             "design": getattr(a, "design", None), "maturity": maturity,
@@ -1784,6 +2188,46 @@ def _fact_params(a) -> dict:
 def _fact_list_rows(conn, a) -> list[dict]:
     ids = [r["id"] for r in conn.execute(_FACT_LIST_SQL, _fact_params(a)).fetchall()]
     return [_fact_view(conn, i) for i in ids]
+
+
+def _condition_holds(cond: dict, ctx: dict) -> bool:
+    want = ctx.get(cond["key"])
+    if want is None:
+        return False
+    if cond["key"] == "nozzle_mm":
+        try:
+            return float(cond["value"]) == want
+        except ValueError:
+            return False
+    return str(cond["value"]).casefold() == str(want).casefold()
+
+
+def parameter_values(conn, slug: str, printer: str | None, material: str | None,
+                     nozzle_mm: float | None) -> dict[str, dict]:
+    """The winning value of each parameter of an assembly for this printer, material and nozzle."""
+    printer = (_printer_name(printer) or printer) if printer is not None else None
+    ctx = {"assembly": slug, "printer": printer, "material": material, "nozzle_mm": nozzle_mm}
+    facts = [dict(r) for r in conn.execute(
+        "SELECT * FROM fact WHERE kind = 'parameter' AND superseded_by IS NULL ORDER BY id")]
+    conds = _grouped(conn.execute("SELECT * FROM fact_condition ORDER BY id"), "fact_id")
+    groups: dict[str, list[dict]] = {}
+    for row in facts:
+        mine = conds.get(row["id"], [])
+        if (any(c["key"] == "assembly" and c["value"] == slug for c in mine)
+                and all(_condition_holds(c, ctx) for c in mine)):
+            groups.setdefault(row["config_key"], []).append(row)
+    out = {}
+    for name, rows in groups.items():
+        try:
+            won = fab_slice.winners(rows, conds)[name]
+        except fab_slice.FactConflict as exc:
+            ids = re.findall(r"#(\d+)", str(exc))
+            raise FabError(f"parameter {name}: facts " + " and ".join(ids) + " disagree") from None
+        jobs = conn.execute("SELECT COUNT(*) FROM evidence WHERE fact_id = ? AND direction = 'supports'",
+                            (won["id"],)).fetchone()[0]
+        out[name] = {"value": won["value"], "fact": won["id"], "maturity": won["maturity"],
+                     "jobs": jobs}
+    return out
 
 
 def cmd_fact_list(conn, a) -> dict:
@@ -2121,7 +2565,9 @@ def _params(a) -> dict:
 
 
 def cmd_recall(conn, a) -> dict:
-    got = {t: [dict(r) for r in conn.execute(_RECALL_SQL[t], _params(a))] for t in ("issue", "experiment")}
+    narrowed = getattr(a, "assembly", None) is not None or getattr(a, "kind", None) == "parameter"
+    got = {t: [] if narrowed else [dict(r) for r in conn.execute(_RECALL_SQL[t], _params(a))]
+           for t in ("issue", "experiment")}
     got["fact"] = _fact_list_rows(conn, a)
     dangling = []
     cache: dict[tuple[str, str], bool | None] = {}
@@ -2145,10 +2591,11 @@ SINCE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 # Fixed statements; the date is bound as a parameter, never formatted in. Timestamps are ISO text.
 FEEDBACK_SQL = {
     "facts": (
-        "SELECT COUNT(*) FROM fact WHERE updated_at >= ? AND superseded_by IS NULL",
+        "SELECT COUNT(*) FROM fact f WHERE updated_at >= ? AND superseded_by IS NULL "
+        "AND f.kind <> 'parameter'",
         "SELECT id, kind, name, topic, statement, config_key, value, unit, tab, maturity, origin, "
-        "needs_review, updated_at FROM fact "
-        "WHERE updated_at >= ? AND superseded_by IS NULL ORDER BY updated_at DESC, id DESC LIMIT 50"),
+        "needs_review, updated_at FROM fact f "
+        "WHERE updated_at >= ? AND superseded_by IS NULL AND f.kind <> 'parameter' ORDER BY updated_at DESC, id DESC LIMIT 50"),
     "issues_open": (
         "SELECT COUNT(*) FROM issue WHERE status IN ('open','testing')",
         "SELECT id, title, printer, status, opened_on FROM issue WHERE status IN ('open','testing') "
@@ -3390,6 +3837,9 @@ def _open_job(conn, a, row: dict, path: Path) -> dict:
                        if isinstance(name, str) else None)
             if found_t is not None:
                 marked[found_t["id"]] = how
+    assemblies = [dict(r) for r in conn.execute(
+        "SELECT DISTINCT a.id, a.slug FROM design_assembly d JOIN assembly a ON a.id = d.assembly_id "
+        "WHERE d.design_id = ? ORDER BY a.id", (a.design,))]
     with fab_db.write_group(conn):
         if conn.execute("SELECT 1 FROM design_job WHERE design_id=? AND job_label=?",
                         (a.design, a.job)).fetchone() is None:
@@ -3407,8 +3857,11 @@ def _open_job(conn, a, row: dict, path: Path) -> dict:
         for technique_id, how in marked.items():
             fab_db.write(conn, "job_technique", "insert", {
                 "job_context_id": ctx_id, "technique_id": technique_id, "how": how})
+        for item in assemblies:
+            fab_db.write(conn, "job_assembly", "insert", {
+                "job_context_id": ctx_id, "assembly_id": item["id"], "how": "detected"})
     return {"id": ctx_id, "status": "opened", "facts": sorted(applied),
-            "unverified": 0 if found is True else 1}
+            "unverified": 0 if found is True else 1, "assemblies": [i["slug"] for i in assemblies]}
 
 
 # -- sent-file check
@@ -3602,6 +4055,9 @@ def cmd_job_context(conn, a) -> dict:
         "WHERE job_context_id=? ORDER BY id", (ctx["id"],))]
     ctx["facts"] = [dict(r) for r in conn.execute(
         "SELECT fact_id, value_applied FROM job_fact WHERE job_context_id=? ORDER BY id", (ctx["id"],))]
+    ctx["assemblies"] = [r["slug"] for r in conn.execute(
+        "SELECT a.slug FROM job_assembly j JOIN assembly a ON a.id = j.assembly_id "
+        "WHERE j.job_context_id = ? ORDER BY j.id", (ctx["id"],))]
     return {"context": ctx}
 
 
@@ -3887,6 +4343,24 @@ def build_parser() -> argparse.ArgumentParser:
             _opts(d, "design", *BLEND_OPTS)
         d.set_defaults(fn=cmd_blender)
 
+    asm = top.add_parser("assembly").add_subparsers(dest="sub", required=True)
+    asm.add_parser("setup").set_defaults(fn=cmd_assembly_setup)
+    d = asm.add_parser("new")
+    _opts(d, "design", "kind", "slug")
+    d.add_argument("--from", dest="from_slug", default=None)
+    d.set_defaults(fn=cmd_assembly_new)
+    d = asm.add_parser("run")
+    _opts(d, *RUN_OPTS)
+    d.add_argument("--set", dest="set_values", action="append", default=None)
+    d.set_defaults(fn=cmd_assembly_run)
+    d = asm.add_parser("record")
+    _opts(d, "design", "path", "job", "name", flags=("confirmed", "supersedes"))
+    d.add_argument("--from", dest="from_slug", default=None)
+    d.set_defaults(fn=cmd_assembly_record)
+    d = asm.add_parser("find")
+    _opts(d, "kind", "printer", "material", "nozzle", "text")
+    d.set_defaults(fn=cmd_assembly_find)
+
     d = top.add_parser("validate")
     _opts(d, "design", *VALIDATE_OPTS)
     d.set_defaults(fn=cmd_validate)
@@ -3905,8 +4379,9 @@ def build_parser() -> argparse.ArgumentParser:
     add_cmd(fact, "update", cmd_fact_update, positional=("id",), opts=tuple(FACT_FIELDS),
             flags=("unverified", "stdin_json"))
     add_cmd(fact, "show", cmd_fact_show, positional=("id",))
-    add_cmd(fact, "list", cmd_fact_list, opts=("kind", "printer", "nozzle", "material", "filament", "role",
-                                               "technique", "topic", "design", "text", "maturity"),
+    add_cmd(fact, "list", cmd_fact_list, opts=("kind", "assembly", "printer", "nozzle", "material",
+                                               "filament", "role", "technique", "topic", "design",
+                                               "text", "maturity"),
             flags=("needs_review", "include_superseded"))
     add_cmd(fact, "supersede", cmd_fact_supersede, positional=("id",), opts=("by",))
     add_cmd(fact, "demote", cmd_fact_demote, positional=("id",), opts=("to", "note"))
@@ -3951,8 +4426,9 @@ def build_parser() -> argparse.ArgumentParser:
     d = top.add_parser("feedback")
     _opts(d, "since")
     d.set_defaults(fn=cmd_feedback)
-    add_cmd(top, "recall", cmd_recall, opts=("printer", "nozzle", "material", "filament", "role",
-                                             "technique", "topic", "design", "text", "maturity"),
+    add_cmd(top, "recall", cmd_recall, opts=("kind", "assembly", "printer", "nozzle", "material",
+                                             "filament", "role", "technique", "topic", "design",
+                                             "text", "maturity"),
             flags=("needs_review", "include_superseded"))
 
     closeout = top.add_parser("closeout").add_subparsers(dest="sub", required=True)
