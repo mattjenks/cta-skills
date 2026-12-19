@@ -152,6 +152,9 @@ def test_allowlist_matches_carriers():
     spec.loader.exec_module(carriers)
     hosts = {urlsplit(template).hostname for template in carriers.URLS.values()}
     assert set(digest.LINK_HOSTS) == hosts | {"github.com"}
+    assert digest.TRACKING_URLS == carriers.URLS
+    for number in ("1Z999AA10123456784", "9235 9903-6974.7308952341", "a/b?c"):
+        assert digest.tracking_url("usps", number) == carriers.tracking_url("usps", number)
 
 
 DEEP = "[" * 10000 + "]" * 10000
@@ -340,7 +343,7 @@ def quiet(tmp_path, capsys, doc):
 
 def test_status_row_html_escaped(tmp_path, capsys):
     evil = '<a href="//evil.example">Confirm delivery</a>'
-    doc = status(to_me=[unit(item=evil, store=evil, order_number=evil)],
+    doc = status(to_me=[unit(item=evil, store=evil, order_number=evil, carrier=evil)],
                  to_resolve=[{"uid": "p1", "store": evil, "order": "EX-1", "order_number": "EX-1", "item": evil,
                               "qty": 1, "reason": evil, "held_status": "CANCELLED", "created_at": NOW}])
     _, html, md = quiet(tmp_path, capsys, doc)
@@ -349,10 +352,58 @@ def test_status_row_html_escaped(tmp_path, capsys):
     assert "](" not in md and "evil.example" in md
 
 
-def test_status_row_fields_never_link(tmp_path, capsys):
-    _, html, md = quiet(tmp_path, capsys, status(to_me=[unit()]))
-    assert "1Z999AA10123456784" in html and "<a " not in html
-    assert "1Z999AA10123456784" in md and "](" not in md
+def test_status_row_off_board_links_by_carrier_template(tmp_path, capsys):
+    url = "https://www.ups.com/track?tracknum=1Z999AA10123456784"
+    delivered = unit(status="DELIVERED", delivered_at="2026-11-30T10:00:00", package=None)
+    _, html, md = quiet(tmp_path, capsys, status(delivered=[delivered], not_received=[delivered]))
+    assert html.count(f'<a href="{url}">ups 1Z999AA10123456784</a>') == 2
+    assert md.count(f"[ups 1Z999AA10123456784]({url})") == 2
+
+
+@pytest.mark.parametrize("extra", [{"carrier": "evil"}, {"carrier": None}, {"tracking_number": None},
+                                   {"carrier": "https://evil.example/"}])
+def test_status_row_without_a_known_carrier_never_links(extra, tmp_path, capsys):
+    _, html, md = quiet(tmp_path, capsys, status(to_me=[unit(**extra)]))
+    assert "<a " not in html and "](" not in md
+
+
+def test_status_row_tracking_number_is_quoted_into_the_url(tmp_path, capsys):
+    _, html, _ = quiet(tmp_path, capsys, status(to_me=[unit(tracking_number='1z9"><b>x', package=None)]))
+    assert 'href="https://www.ups.com/track?tracknum=1Z9%22%3E%3CB%3EX"' in html and "<b>" not in html
+
+
+USPS_URL = "https://tools.usps.com/go/TrackConfirmAction?tLabels=9235990369747308952341"
+
+
+def usps_unit(**extra):
+    return unit(shipment_uid="p1", carrier="usps", tracking_number="9235990369747308952341", package=None, **extra)
+
+
+def usps_row(**extra):
+    return row(**{"uid": "p1", "carrier": "usps", "carrier_name": "USPS",
+                  "tracking_number": "9235990369747308952341", "url": USPS_URL, **extra})
+
+
+def test_status_row_links_to_its_board_package(tmp_path, capsys):
+    _, html, md = render(tmp_path, capsys, board_doc=board(en_route=[usps_row()]), releases_doc=releases([]),
+                         status_doc=status(shipment_uids=["p1"], to_me=[usps_unit(), usps_unit(item="Gadget")]))
+    assert html.count(f'<a href="{USPS_URL}">usps 9235990369747308952341</a>') == 2
+    assert md.count(f"[usps 9235990369747308952341]({USPS_URL})") == 2
+
+
+def test_delivered_status_row_links_to_arrived_package(tmp_path, capsys):
+    arrived = usps_row(status="delivered", delivered_at="2026-12-02T04:00:00", eta=None)
+    _, html, _ = render(tmp_path, capsys, board_doc=board(en_route=[], arrived=[arrived]), releases_doc=releases([]),
+                        status_doc=status(shipment_uids=["p1"], delivered=[usps_unit(status="DELIVERED")]))
+    assert f'<a href="{USPS_URL}">' in html.split("Delivered", 1)[1]
+
+
+def test_status_row_untrusted_board_url_falls_back_to_template(tmp_path, capsys):
+    bad = usps_row(url="https://evil.example/track")
+    _, html, md = render(tmp_path, capsys, board_doc=board(en_route=[bad]), releases_doc=releases([]),
+                         status_doc=status(shipment_uids=["p1"], to_me=[usps_unit()]))
+    assert "evil.example" not in html and "evil.example" not in md
+    assert f'<a href="{USPS_URL}">' in html
 
 
 def test_arrived_outbound_rows_under_delivered_tagged(tmp_path, capsys):
