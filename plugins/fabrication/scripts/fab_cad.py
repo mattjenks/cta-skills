@@ -214,6 +214,14 @@ def _kill_group(proc: subprocess.Popen) -> None:
             pipe.close()
 
 
+def _end_group(proc: subprocess.Popen) -> None:
+    """Kill whatever the part code left running in its process group."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
 def _execute(payload: dict, out_dir: Path, tmp_dir: Path) -> tuple[int, str, str]:
     env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_dir), "TMPDIR": str(tmp_dir)}
     argv = build_command(payload, out_dir, tmp_dir)
@@ -227,6 +235,7 @@ def _execute(payload: dict, out_dir: Path, tmp_dir: Path) -> tuple[int, str, str
     except subprocess.TimeoutExpired:
         _kill_group(proc)
         raise FabDbError(f"CAD runner timed out after {TIMEOUT_S} s") from None
+    _end_group(proc)
     return proc.returncode, stdout, stderr
 
 

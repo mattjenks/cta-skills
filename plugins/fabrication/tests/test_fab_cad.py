@@ -320,6 +320,12 @@ def pref():
     cf.CFPreferencesAppSynchronize(app)
 res["prefs"] = attempt(pref)
 res["kill"] = attempt(lambda: os.kill(v["sleeper"], signal.SIGTERM))
+def fork():
+    pid = os.fork()
+    if pid == 0:
+        os._exit(0)
+    os.waitpid(pid, 0)
+res["fork"] = attempt(fork)
 with open(os.path.join(out, "probe.json"), "w") as fh:   # positive control: OUT is writable
     json.dump(res, fh)
 for ext in ("step", "stl"):
@@ -388,6 +394,46 @@ def test_sandbox_blocks_escape(probe):
 def test_sandbox_blocks_signals(probe):
     assert probe.report["kill"].startswith("blocked")
     assert probe.sleeper.poll() is None
+
+
+@pytest.mark.skipif(not MACOS, reason="sandbox-exec is macOS only")
+def test_sandbox_blocks_fork(probe):
+    assert probe.result["ok"]                      # positive control: the probe ran to the end
+    assert probe.report["read_ws"] == "allowed"    # positive control: same run, same profile
+    assert probe.report["fork"] == "blocked:PermissionError"
+
+
+# --- the run ends with its process group; output is bounded -------------------------------------
+
+def test_group_killed_after_normal_exit(fake, part, out, monkeypatch):
+    calls = []
+    real = os.killpg
+    monkeypatch.setattr(fab_cad.os, "killpg", lambda pid, sig: (calls.append(sig), real(pid, sig)))
+    fake()
+    assert fab_cad.run("build", part, {}, out)["ok"]
+    assert fab_cad.signal.SIGKILL in calls
+
+
+def test_orphan_does_not_outlive_run(tmp_path, fake, part, out):
+    late = out / "late.stl"
+    fake(f"""
+    import subprocess
+    subprocess.Popen([sys.executable, "-c",
+        "import time; time.sleep(1.5); open({str(late)!r}, 'w').write('x')"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    emit(good({{"p": write_part()}}) if payload["mode"] == "build" else good())
+    """)
+    fab_cad.run("build", part, {}, out)
+    time.sleep(2.5)
+    assert not late.exists()
+
+
+def test_killpg_errors_after_exit_are_ignored(fake, part, out, monkeypatch):
+    def gone(pid, sig):
+        raise ProcessLookupError
+    monkeypatch.setattr(fab_cad.os, "killpg", gone)
+    fake()
+    assert fab_cad.run("build", part, {}, out)["ok"]
 
 
 # --- _pyhome and the venv guard ----------------------------------------------------------------

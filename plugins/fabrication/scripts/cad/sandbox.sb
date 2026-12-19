@@ -1,5 +1,6 @@
 (version 1)(allow default)
 (deny network*)
+(deny process-fork)
 (deny process-exec*) (allow process-exec (literal (param "PY")))
 (deny lsopen) (deny appleevent-send) (deny user-preference-write)
 (deny signal) (allow signal (target same-sandbox))
