@@ -1,34 +1,53 @@
-"""Matching and applying preset rows (slice settings from the database)."""
-import json
+"""Matching and applying facts (slice settings from the database)."""
 from pathlib import Path
 
 import pytest
 
 import fab_slice
-from fab_slice import PresetConflict, SliceError
+from fab_slice import FactConflict, PresetConflict, SliceError
 
 
-def row(id_, field, value, *, tab="Strength", when=(), nozzle=None, filament=None, printer=None,
+def row(id_, field, value, *, tab="Strength", when=(), nozzle=None, printer=None, filament=None,
         relative_to=None, relation=None, when_set="before_slice", superseded_by=None,
-        confidence="assumed", notes=None, name=None):
-    return {"id": id_, "tab": tab, "field": field, "value": value, "name": name or f"row {id_}",
-            "notes": notes, "printer": printer, "nozzle_mm": nozzle, "filament": filament,
-            "applies_when": when if isinstance(when, str) else json.dumps(list(when)),
-            "relative_to": relative_to, "relation": relation, "when_set": when_set,
-            "superseded_by": superseded_by, "confidence": confidence}
+        maturity="hypothesis", notes=None, name=None, label=None, needs_review=0):
+    """A fact row. Its conditions ride along in `_conds` (see `conds_of`)."""
+    conds = [{"key": "job", "role": None, "value": t} for t in when]
+    if nozzle is not None:
+        conds.append({"key": "nozzle_mm", "role": None, "value": str(nozzle)})
+    if printer is not None:
+        conds.append({"key": "printer", "role": None, "value": printer})
+    if filament is not None:
+        conds.append({"key": "filament", "role": "model", "value": filament})
+    return {"id": id_, "kind": "setting", "tab": tab, "config_key": field, "value": value,
+            "name": name or f"row {id_}", "notes": notes, "relative_to": relative_to,
+            "relation": relation, "when_set": when_set, "superseded_by": superseded_by,
+            "maturity": maturity, "label": label, "needs_review": needs_review, "_conds": conds}
 
 
-def ctx(**over):
-    base = {"names": {"vulcan", "p2s", "n7"}, "nozzle_mm": 0.4, "filaments": ["PLA"], "tokens": set()}
-    base.update(over)
-    return base
+def conds_of(rows):
+    return {r["id"]: r["_conds"] for r in rows}
+
+
+PROJECT = {"settings": {"nozzle_diameter": ["0.4"],
+                        "filament_settings_id": ["Bambu PLA Basic @BBL P2S"],
+                        "filament_type": ["PLA"], "filament_vendor": ["Bambu Lab"]},
+           "objects": []}
+
+
+def ctx(tokens=(), project=PROJECT, printer="Vulcan"):
+    return fab_slice.job_context(project, printer, set(tokens), set())
+
+
+def match(rows, **cx):
+    return fab_slice.match_facts(rows, conds_of(rows), ctx(**cx))
 
 
 def apply(process, rows, *, tokens=(), kept=(), keep_designer=False, **cx):
-    matched, skipped = fab_slice.match_presets(rows, ctx(tokens=set(tokens), **cx))
-    out, applied, skipped2 = fab_slice.apply_presets(
-        process, matched, kept=list(kept), keep_designer=keep_designer, tokens=set(tokens))
-    return out, applied, skipped + skipped2
+    matched, skipped = match(rows, tokens=tokens, **cx)
+    chosen = fab_slice.slice_winners(matched, conds_of(rows))
+    out, applied, more = fab_slice.apply_facts(
+        process, chosen, kept=list(kept), keep_designer=keep_designer, tokens=set(tokens))
+    return out, applied, skipped + more
 
 
 def reasons(skipped):
@@ -36,30 +55,29 @@ def reasons(skipped):
 
 
 def test_match_skips_other_nozzle():
-    matched, skipped = fab_slice.match_presets([row(1, "wall_loops", "3", nozzle=0.2)], ctx())
+    matched, skipped = match([row(1, "wall_loops", "3", nozzle=0.2)])
     assert matched == [] and "nozzle 0.2" in skipped[0]["reason"]
     assert set(skipped[0]) == {"id", "field", "reason"}
 
 
 def test_match_needs_all_tokens():
     r = row(1, "wall_loops", "3", when=["quality", "visible_top"])
-    matched, skipped = fab_slice.match_presets([r], ctx(tokens={"quality"}))
+    matched, skipped = match([r], tokens={"quality"})
     assert matched == [] and [s["id"] for s in skipped] == [1]
-    matched, _ = fab_slice.match_presets([r], ctx(tokens={"quality", "visible_top"}))
+    matched, _ = match([r], tokens={"quality", "visible_top"})
     assert [m["id"] for m in matched] == [1]
 
 
 def test_match_drops_unwanted_rows_silently():
-    rows = [row(1, "wall_loops", "3", when_set="after_slice"),
-            row(2, "wall_loops", "3", superseded_by=9),
-            row(3, "wall_loops", "3", confidence="contradicted")]
-    assert fab_slice.match_presets(rows, ctx()) == ([], [])
+    rows = [row(1, "wall_loops", "3", when_set="preview"),
+            row(2, "wall_loops", "3", superseded_by=9)]
+    assert match(rows) == ([], [])
 
 
-def test_match_drops_other_printer_silently():
-    r = row(1, "wall_loops", "3", printer="Daedalus")
-    assert fab_slice.match_presets([r], ctx()) == ([], [])
-    matched, _ = fab_slice.match_presets([row(2, "wall_loops", "3", printer="P2S")], ctx())
+def test_match_skips_other_printer_with_a_reason():
+    matched, skipped = match([row(1, "wall_loops", "3", printer="Daedalus")])
+    assert matched == [] and reasons(skipped) == {1: "needs printer Daedalus"}
+    matched, _ = match([row(2, "wall_loops", "3", printer="Vulcan")])
     assert len(matched) == 1
 
 
@@ -69,7 +87,7 @@ def test_relative_offset_from_layer_height():
             relative_to="layer_height", relation="offset")
     out, applied, _ = apply(process, [r])
     assert out["support_top_z_distance"] == "0.16"
-    assert applied[0]["source"] == "preset #1"
+    assert applied[0]["source"] == "fact #1"
 
 
 def test_relative_factor_scales_lists():
@@ -92,16 +110,19 @@ def test_relative_bad_base_is_skipped(process):
 
 def test_supports_on_after_designer_enables():
     r = row(1, "support_speed", "60", tab="Support", when=["supports_on"])
-    out, applied, _ = apply({"enable_support": "1", "support_speed": "80"}, [r])
+    out, applied, _ = apply({"enable_support": "1", "support_speed": "80"}, [r],
+                            )
     assert out["support_speed"] == "60" and applied
-    out, applied, skipped = apply({"enable_support": "0", "support_speed": "80"}, [r])
-    assert out["support_speed"] == "80" and [s["id"] for s in skipped] == [1]
+    out, applied, skipped = apply({"enable_support": "0", "support_speed": "80"}, [r],
+                                  )
+    assert out["support_speed"] == "80" and reasons(skipped) == {1: "supports are off"}
 
 
 def test_figure_turns_supports_on_then_support_rows_apply():
     rows = [row(1, "enable_support", "1", tab="Support", when=["figure"]),
             row(2, "support_speed", "60", tab="Support", when=["supports_on"])]
-    out, _, _ = apply({"enable_support": "0", "support_speed": "80"}, rows, tokens={"figure"})
+    out, _, _ = apply({"enable_support": "0", "support_speed": "80"}, rows,
+                      tokens={"figure"})
     assert out["enable_support"] == "1" and out["support_speed"] == "60"
 
 
@@ -123,9 +144,9 @@ def test_never_lower_for_load_bearing():
 
 def test_specific_row_wins():
     generic = row(1, "wall_loops", "2")
-    filament = row(2, "wall_loops", "3", filament="PLA")
+    filament = row(2, "wall_loops", "3", filament="Bambu PLA Basic @BBL P2S")
     out, applied, _ = apply({"wall_loops": "1"}, [generic, filament])
-    assert out["wall_loops"] == "3" and applied[0]["source"] == "preset #2"
+    assert out["wall_loops"] == "3" and applied[0]["source"] == "fact #2"
     none = row(3, "wall_loops", "2")
     two = row(4, "wall_loops", "5", when=["quality", "functional"])
     out, _, _ = apply({"wall_loops": "1"}, [none, two], tokens={"quality", "functional"})
@@ -134,7 +155,7 @@ def test_specific_row_wins():
 
 def test_equal_rows_conflict():
     rows = [row(7, "wall_loops", "2"), row(8, "wall_loops", "3")]
-    with pytest.raises(PresetConflict, match=r"7.*8|8.*7"):
+    with pytest.raises(FactConflict, match=r"7.*8|8.*7"):
         apply({"wall_loops": "1"}, rows)
     out, _, _ = apply({"wall_loops": "1"}, [row(7, "wall_loops", "2"), row(8, "wall_loops", "2")])
     assert out["wall_loops"] == "2"
@@ -156,11 +177,15 @@ def test_other_absent_key_is_skipped():
 
 
 def test_applied_entry_shape():
-    out, applied, _ = apply({"wall_loops": "2"}, [row(5, "wall_loops", "3", notes="why", name="n")])
-    assert applied == [{"key": "wall_loops", "value": "3", "reason": "why",
-                        "source": "preset #5", "name": "n"}]
+    out, applied, _ = apply({"wall_loops": "2"},
+                            [row(5, "wall_loops", "3", notes="why", name="n", label="Wall loops",
+                                 maturity="validated")])
+    assert applied == [{"key": "wall_loops", "value": "3", "reason": "why", "source": "fact #5",
+                        "name": "n", "fact": 5, "config_key": "wall_loops",
+                        "label": "Wall loops", "maturity": "validated"}]
     _, applied, _ = apply({"wall_loops": "2"}, [row(6, "wall_loops", "3")])
     assert applied[0]["reason"] == "row 6"
+    assert applied[0]["label"] is None and applied[0]["maturity"] == "hypothesis"
 
 
 JOB = {"printer_default": "Vulcan", "printer_alternate": "Daedalus", "printer_max_filaments": "4",
@@ -193,11 +218,15 @@ def test_forbidden_field_row_is_skipped():
     assert reasons(skipped) == {i: "forbidden key" for i in (1, 2, 3, 4)}
 
 
-def test_apply_presets_refuses_forbidden_directly():
-    out, applied, skipped = fab_slice.apply_presets(
-        {"post_process": "x"}, [row(1, "post_process", "evil")], kept=[], keep_designer=False,
-        tokens=set())
-    assert out == {"post_process": "x"} and reasons(skipped) == {1: "forbidden key"}
+def test_apply_refuses_forbidden_key_even_if_matched():
+    out, applied, skipped = fab_slice.apply_facts(
+        {"post_process": "x", "wall_loops": "2"},
+        {"post_process": row(1, "post_process", "evil"),
+         "wall_loops": row(2, "wall_loops", "3", relative_to="machine_end_gcode",
+                           relation="offset")},
+        kept=[], keep_designer=False)
+    assert out == {"post_process": "x", "wall_loops": "2"} and applied == []
+    assert reasons(skipped) == {1: "forbidden key", 2: "forbidden key"}
 
 
 def test_control_character_value_is_skipped():
@@ -205,35 +234,58 @@ def test_control_character_value_is_skipped():
     assert out["wall_loops"] == "2" and [s["id"] for s in skipped] == [1]
 
 
-@pytest.mark.parametrize("bad", ["not json", "{}", '["sometimes"]'])
-def test_bad_applies_when_fails_closed(bad):
-    matched, skipped = fab_slice.match_presets([row(1, "wall_loops", "3", when=bad)], ctx())
-    assert matched == [] and reasons(skipped) == {1: "bad applies_when"}
+def test_needs_review_fact_is_skipped():
+    out, applied, skipped = apply({"wall_loops": "2"}, [row(1, "wall_loops", "3", needs_review=1)])
+    assert out["wall_loops"] == "2" and reasons(skipped) == {1: "needs review"}
 
 
 def jobrow(id_, field, value, **kw):
     return row(id_, field, value, tab="Job", **kw)
 
 
+def job_of(rows, **cx):
+    matched, _ = match(rows, **cx)
+    return matched, fab_slice.job_winners(matched, conds_of(rows))
+
+
+JOB = {"printer_default": "Vulcan", "printer_alternate": "Daedalus", "printer_max_filaments": "4",
+       "printer_max_axis_mm": "256", "printer_alternate_materials": "TPU"}
+
+
+def test_choose_printer_values():
+    needs = {"filaments": 1, "types": ["PLA"], "size_mm": [50, 50, 50]}
+    got = fab_slice.choose_printer({**needs, "filaments": 5}, JOB)
+    assert got["printer"] == "Daedalus" and got["model"] == "N10" and "5" in got["reasons"][0]
+    assert fab_slice.choose_printer({**needs, "types": ["PLA", "tpu"]}, JOB)["printer"] == "Daedalus"
+    assert fab_slice.choose_printer({**needs, "size_mm": [300, 1, 1]}, JOB)["printer"] == "Daedalus"
+    got = fab_slice.choose_printer({**needs, "filaments": 4, "size_mm": [256, 1, 1]}, JOB)
+    assert got["printer"] == "Vulcan" and got["model"] == "N7" and got["reasons"]
+
+
+def test_choose_printer_missing_job_field_exits():
+    with pytest.raises(SliceError, match="printer_max_axis_mm"):
+        fab_slice.choose_printer({"filaments": 1}, {k: v for k, v in JOB.items()
+                                                              if k != "printer_max_axis_mm"})
+
+
 def test_job_values_picks_winner_and_ignores_process_rows():
     rows = [jobrow(1, "process_preset", "0.20mm Standard", when=["balanced"]),
             jobrow(2, "curr_bed_type", "Cool Plate"), jobrow(3, "printer_default", "Vulcan"),
             row(4, "wall_loops", "3")]
-    matched, _ = fab_slice.match_presets(rows, ctx(tokens={"balanced"}))
-    assert fab_slice.job_values(matched) == {
+    matched, chosen = job_of(rows, tokens={"balanced"})
+    assert fab_slice.job_values(chosen) == {
         "process_preset": "0.20mm Standard", "curr_bed_type": "Cool Plate",
         "printer_default": "Vulcan"}
-    out, applied, _ = fab_slice.apply_presets({"wall_loops": "2"}, matched, kept=[],
-                                              keep_designer=False, tokens={"balanced"})
+    winners = fab_slice.slice_winners(matched, conds_of(rows))
+    out, applied, _ = fab_slice.apply_facts({"wall_loops": "2"}, winners, kept=[],
+                                            keep_designer=False)
     assert list(out) == ["wall_loops"] and len(applied) == 1
 
 
 def test_job_values_conflict():
-    matched, _ = fab_slice.match_presets(
-        [jobrow(1, "curr_bed_type", "Cool Plate"), jobrow(2, "curr_bed_type", "Supertack Plate")],
-        ctx())
+    rows = [jobrow(1, "curr_bed_type", "Cool Plate"), jobrow(2, "curr_bed_type", "Supertack Plate")]
     with pytest.raises(PresetConflict):
-        fab_slice.job_values(matched)
+        job_of(rows)
 
 
 @pytest.mark.parametrize("field,value", [("printer_default", "Hermes"),
@@ -243,9 +295,9 @@ def test_job_values_conflict():
                                          ("printer_max_axis_mm", "-3"),
                                          ("curr_bed_type", "Glass")])
 def test_bad_job_values_exit(field, value):
-    matched, _ = fab_slice.match_presets([jobrow(41, field, value)], ctx())
+    _, chosen = job_of([jobrow(41, field, value)])
     with pytest.raises(SliceError, match="41"):
-        fab_slice.job_values(matched)
+        fab_slice.job_values(chosen)
 
 
 def test_process_name():
@@ -257,7 +309,7 @@ def test_process_name():
 
 def test_constants():
     assert fab_slice.PRINTERS["Vulcan"] == {
-        "preset": "P2S", "model": "N7", "slots": 4, "external": 1,
+        "preset": "P2S", "model": "N7", "slots": 4, "external": 1, "toolheads": "one",
         "reason": "The P2S: four AMS slots and one external spool; the default printer."}
     assert fab_slice.PRINTERS["Daedalus"]["model"] == "N10"
     assert fab_slice.BEDS == ("Textured PEI Plate", "Cool Plate", "Engineering Plate",
@@ -278,32 +330,27 @@ def test_offset_never_uses_exponent():
 def test_supports_on_row_wins_over_plain_row_in_later_pass():
     rows = [row(1, "support_speed", "80", tab="Support"),
             row(2, "support_speed", "60", tab="Support", when=["supports_on"])]
-    out, applied, _ = apply({"enable_support": "1", "support_speed": "100"}, rows)
-    assert out["support_speed"] == "60" and applied[0]["source"] == "preset #2"
-    out, _, _ = apply({"enable_support": "0", "support_speed": "100"}, rows)
+    out, applied, _ = apply({"enable_support": "1", "support_speed": "100"}, rows,
+                            )
+    assert out["support_speed"] == "60" and applied[0]["source"] == "fact #2"
+    out, _, _ = apply({"enable_support": "0", "support_speed": "100"}, rows,
+                      )
     assert out["support_speed"] == "80"
-
-
-def test_duplicate_tokens_count_once():
-    dup = row(1, "wall_loops", "3", when=["quality", "quality"])
-    one = row(2, "wall_loops", "4", when=["quality", "balanced"])
-    out, _, _ = apply({"wall_loops": "1"}, [dup, one], tokens={"quality", "balanced"})
-    assert out["wall_loops"] == "4"
 
 
 def test_no_rules_file():
     root = Path(fab_slice.__file__).resolve().parent.parent
     assert not (root / "slice-rules.json").exists()
     for gone in ("load_rules", "apply_intent", "RULES_PATH", "process_name_for",
-                 "choose_printer_from_job"):
+                 "choose_printer_from_job", "apply_presets", "match_presets", "_tokens",
+                 "_winner", "_by_field"):
         assert not hasattr(fab_slice, gone), gone
 
 
 def test_job_winners_returns_the_rows():
     rows = [jobrow(1, "curr_bed_type", "Cool Plate"), row(2, "wall_loops", "3"),
             jobrow(3, "process_preset", "0.20mm Standard", when=["balanced"])]
-    matched, _ = fab_slice.match_presets(rows, ctx(tokens={"balanced"}))
-    got = fab_slice.job_winners(matched)
+    _, got = job_of(rows, tokens={"balanced"})
     assert {k: v["id"] for k, v in got.items()} == {"curr_bed_type": 1, "process_preset": 3}
 
 
@@ -343,16 +390,10 @@ def test_zero_result_is_written_as_zero():
     assert out["support_top_z_distance"] == "0"
 
 
-def test_outranked_row_is_skipped_with_the_winner_id():
-    rows = [row(1, "wall_loops", "3"), row(2, "wall_loops", "4", when=["quality"])]
-    out, applied, skipped = apply({"wall_loops": "2"}, rows, tokens=["quality"])
-    assert out["wall_loops"] == "4" and applied[0]["source"] == "preset #2"
-    assert reasons(skipped) == {1: "outranked by preset #2"}
-
-
 def test_row_replaced_by_supports_on_row_is_skipped():
     rows = [row(1, "support_speed", "80", tab="Support"),
             row(2, "support_speed", "60", tab="Support", when=["supports_on"])]
-    out, applied, skipped = apply({"enable_support": "1", "support_speed": "100"}, rows)
-    assert out["support_speed"] == "60" and [a["source"] for a in applied] == ["preset #2"]
-    assert reasons(skipped) == {1: "replaced by supports_on preset #2"}
+    out, applied, skipped = apply({"enable_support": "1", "support_speed": "100"}, rows,
+                                  )
+    assert out["support_speed"] == "60" and [a["source"] for a in applied] == ["fact #2"]
+    assert reasons(skipped) == {1: "replaced by supports_on fact #2"}

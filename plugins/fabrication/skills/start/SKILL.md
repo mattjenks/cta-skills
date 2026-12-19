@@ -49,7 +49,7 @@ The brief is what the print has to be. Collect it from the owner's words: **size
 per line, into the `brief` field. List the ones missing in a single line ("not yet given: colors,
 orientation"). None of the brief lines is required, so ask about a missing one only if the owner wants to
 fill it now. The printer in the brief is stored as part of the brief text, unchecked; printer links are
-checked only by `lesson add`, `issue add` and `preset add` (capture skill).
+checked only by `fact add` and `issue add` (capture skill).
 
 Also ask the **intent**, in the same step, and never assume a default for any of it:
 
@@ -79,8 +79,8 @@ not reachable the scan fails with exit 1; say so and carry on.
 ## 5. Recall what applies
 
 Run `recall` for the printer and the kind (`--printer`, and `--topic` with a topic that fits the kind, or
-`--text`). Show only the rows that bear on this design, grouped as lessons, issues, experiments and presets,
-each with its confidence. Say which ones you left out. Reads here follow `fabrication:recall`.
+`--text`). Show only the rows that bear on this design, grouped as facts (lessons and settings), issues, experiments,
+each with its maturity. Say which ones you left out. Reads here follow `fabrication:recall`.
 
 ## 6. Finish
 

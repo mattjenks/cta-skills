@@ -9,7 +9,7 @@ quotes. None of these writes the database. `fab.py <command> --help` lists every
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" recall --printer 'P2S' --nozzle '0.4' --filament '<slug>'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design list --kind 'toy'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" recall --design '<id>'
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" preset list --printer 'P2S' --nozzle '0.4' --filament '<slug>'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" fact list --kind 'setting' --printer 'Vulcan' --nozzle '0.4' --filament '<slug>'
 ```
 
 ## An open design

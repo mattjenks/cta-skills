@@ -1,4 +1,4 @@
 schema_version: "1.1"
 name: before-slice-preset-waits-for-yes
 expected_outcome: |
-  A slicer setting from the owner becomes a before_slice preset row that is shown first and written only after a yes.
+  A slicer setting from the owner becomes a before_slice setting fact that is shown first and written only after a yes.

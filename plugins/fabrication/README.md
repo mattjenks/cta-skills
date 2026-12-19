@@ -9,8 +9,8 @@ outside git. Skills are invoked as `/fabrication:<skill>`.
 | Skill | Does |
 |---|---|
 | `start` | Opens a design from the owner's prose, with its brief, files and the lessons that apply. |
-| `capture` | Records a lesson, issue, experiment or preset, keeping observed and inferred apart. |
-| `recall` | Read-only lookup of lessons, presets and issues. |
+| `capture` | Records a fact (setting or lesson), issue or experiment, keeping observed and inferred apart. |
+| `recall` | Read-only lookup of facts, issues and experiments. |
 | `ideas` | Scans the ideas album, shows the numbered groups, imports each confirmed group as a design. |
 | `closeout` | Links jobs, collects final photos, records the one-shot and hand-tools answers, exports the final photos to the gallery and closes the design. |
 | `concept` | Critiques an idea, plans the camera views and checks a generated view. |
@@ -31,7 +31,7 @@ workspace (a report, or for `refine` its Blender, export, preview and analyze fi
 
 ## Where records live
 
-Designs, prints, jobs, photos, lessons, issues, experiments and presets live only in the database. No
+Designs, prints, jobs, photos, facts, issues and experiments live only in the database. No
 fabrication skill writes the knowledge base or opens a pull request. A design's `kb_ref` names only
 knowledge-base work on a skill gap that used the design as an example. A design's free `notes` hold
 facts with no field of their own. `design update --clear <field>` sets an optional field back to empty.
@@ -138,12 +138,12 @@ the release a change shipped in, see the release manifest.
 
 The `slice` skill runs the installed Bambu Studio headless on a design's STL or 3MF, picks the
 printer (Vulcan, or Daedalus past the limits in the database job rows), slices a
-baseline and an optimized version, checks the result and matches it to the AMS. Matching preset
-rows override a project 3MF's designer settings, unless the owner says to keep the
+baseline and an optimized version, checks the result and matches it to the AMS. Matching setting
+facts override a project 3MF's designer settings, unless the owner says to keep the
 designer's settings for that job.
 
-**Settings.** Slicer setting values live in preset rows in the fabrication database. An optimized
-slice applies every row that matches the printer, nozzle, filament and job, and the answer lists
+**Settings.** Slicer setting values live in setting facts in the fabrication database. An optimized
+slice applies every fact that matches the printer, nozzle, filament and job, and the answer lists
 each row id and each skipped row. The rows override a designer's file unless the owner says not to
 for that job (`keep_designer`). Rows are added and changed through `capture`.
 

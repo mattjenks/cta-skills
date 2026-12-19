@@ -29,7 +29,9 @@ MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 BUSY_TIMEOUT_MS = 5000  # keep in step with the literal PRAGMA busy_timeout=5000 below
 DESIGN_ID_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$")
 REQUIRED_VIEWS = ("front", "back", "right")
-TABLES = frozenset({"design", "design_job", "design_link", "asset", "lesson", "issue", "experiment", "preset", "light_source"})
+TABLES = frozenset({"design", "design_job", "design_link", "asset", "issue", "experiment", "light_source",
+                    "fact", "fact_condition", "technique", "technique_condition", "term", "job_context",
+                    "job_material", "job_technique", "job_fact", "evidence"})
 IDENTITY_COLUMNS = frozenset({"id", "created_at"})  # never rewritten by an update
 
 
@@ -308,11 +310,33 @@ def _row(conn, table: str, row_id: int) -> dict | None:
     return dict(r) if r else None
 
 
+_BATCHES: dict[int, int] = {}  # id(conn) -> open write group's batch number
+
+
+@contextlib.contextmanager
+def write_group(conn: sqlite3.Connection):
+    """Tag every `write` inside the block with one batch number so `undo` reverts them together.
+
+    A nested group joins the outer one.
+    """
+    key = id(conn)
+    if key in _BATCHES:
+        yield _BATCHES[key]
+        return
+    batch = conn.execute("SELECT COALESCE(MAX(batch), 0) + 1 FROM change_log").fetchone()[0]
+    _BATCHES[key] = batch
+    try:
+        yield batch
+    finally:
+        del _BATCHES[key]
+
+
 def _log(conn, table, row_id, op, before, after) -> None:
     conn.execute(
-        "INSERT INTO change_log(table_name, row_id, op, before_json, after_json, at) VALUES (?,?,?,?,?,?)",
+        "INSERT INTO change_log(table_name, row_id, op, before_json, after_json, at, batch)"
+        " VALUES (?,?,?,?,?,?,?)",
         (table, row_id, op, None if before is None else json.dumps(before),
-         None if after is None else json.dumps(after), _now()))
+         None if after is None else json.dumps(after), _now(), _BATCHES.get(id(conn))))
 
 
 def write(conn: sqlite3.Connection, table: str, op: Literal["insert", "update", "delete"],
@@ -367,11 +391,8 @@ def write(conn: sqlite3.Connection, table: str, op: Literal["insert", "update", 
     return row_id
 
 
-def undo(conn: sqlite3.Connection) -> dict:
-    """Revert the newest change_log row and remove it. Returns that row."""
-    entry = conn.execute("SELECT * FROM change_log ORDER BY id DESC LIMIT 1").fetchone()
-    if entry is None:
-        raise FabError("nothing to undo")
+def _undo_entry(conn: sqlite3.Connection, entry: sqlite3.Row) -> dict:
+    """Revert one change_log row and remove it. Returns that row."""
     table, row_id, op = entry["table_name"], entry["row_id"], entry["op"]
     try:
         before = json.loads(entry["before_json"]) if entry["before_json"] else None
@@ -388,8 +409,6 @@ def undo(conn: sqlite3.Connection) -> dict:
             _check_keys(conn, table, side, FabDbError)
     if (op == "insert" and after is None) or (op != "insert" and before is None):
         raise FabDbError("change_log row is incomplete")
-    _begin(conn)
-    conn.execute("SAVEPOINT fab_undo")
     try:
         if op == "insert":
             conn.execute(_DELETE_SQL[table], (row_id,))
@@ -400,17 +419,35 @@ def undo(conn: sqlite3.Connection) -> dict:
             cols = list(before)
             conn.execute(_insert_sql(table, cols), [before[c] for c in cols])
         conn.execute("DELETE FROM change_log WHERE id=?", (entry["id"],))
-        conn.execute("RELEASE fab_undo")
     except sqlite3.Error as exc:
-        conn.execute("ROLLBACK TO fab_undo")
-        conn.execute("RELEASE fab_undo")
         raise FabDbError(f"cannot undo: {exc}") from exc
+    return {"id": entry["id"], "table_name": table, "row_id": row_id, "op": op,
+            "before": before, "after": after}
+
+
+def undo(conn: sqlite3.Connection) -> dict:
+    """Revert the newest change: one ungrouped row, or every row of the newest batch, newest first.
+
+    Returns `{"batch": int | None, "rows": [<reverted row>, ...]}`.
+    """
+    newest = conn.execute("SELECT * FROM change_log ORDER BY id DESC LIMIT 1").fetchone()
+    if newest is None:
+        raise FabError("nothing to undo")
+    batch = newest["batch"]
+    if batch is None:
+        entries = [newest]
+    else:
+        entries = conn.execute("SELECT * FROM change_log WHERE batch=? ORDER BY id DESC", (batch,)).fetchall()
+    _begin(conn)
+    conn.execute("SAVEPOINT fab_undo")
+    try:
+        rows = [_undo_entry(conn, e) for e in entries]
+        conn.execute("RELEASE fab_undo")
     except BaseException:
         conn.execute("ROLLBACK TO fab_undo")
         conn.execute("RELEASE fab_undo")
         raise
-    return {"id": entry["id"], "table_name": table, "row_id": row_id, "op": op,
-            "before": before, "after": after}
+    return {"batch": batch, "rows": rows}
 
 
 # ---------------------------------------------------------------- inventory references, views

@@ -52,7 +52,7 @@ def test_skill_contract(skill):
 def test_recall_runs_no_write_command():
     for line in text("recall").splitlines():
         if line.startswith("uv run"):
-            assert not re.search(r"\b(add|update|supersede|import|close|record|drop|link|export|selection)\b", line), line
+            assert not re.search(r"(?<!-)\b(add|update|supersede|demote|review|answer|sent|outcome|import|close|record|drop|link|export|selection)\b", line), line
     assert "fabrication:capture" in text("recall")
 
 
@@ -91,8 +91,18 @@ def _norm(s: str) -> str:
 
 def test_capture_rules():
     body = _norm(text("capture"))
-    for phrase in ("observed", "inferred", "assumed", "confirmed", "supersede", "never delete"):
+    for phrase in ("observed", "inferred", "observation", "hypothesis", "supersede", "never delete"):
         assert phrase in body, phrase
+
+
+def test_capture_writes_facts_and_checks_terms_first():
+    body = _norm(text("capture"))
+    for phrase in ("fact add", "fact list", "term lookup", "say the screen label and the config key back",
+                   "needs_review", "could not confirm the name", "fact review", "batch",
+                   "waits for the owner's yes", "fact demote", "never raises maturity",
+                   "conditions", "fact legacy"):
+        assert phrase in body, phrase
+    assert "lesson add" not in body and "preset add" not in body
 
 
 def test_capture_stores_lights():
@@ -110,14 +120,14 @@ def test_capture_registers_files():
         assert phrase in body, phrase
 
 
-def test_unverified_is_scoped_to_the_three_add_commands():
+def test_unverified_is_scoped_to_the_add_commands():
     start = (SKILLS / "start" / "SKILL.md").read_text()
     assert "--unverified" not in start
     capture = (SKILLS / "capture" / "SKILL.md").read_text()
     assert any(
-        "--unverified" in line and all(cmd in line for cmd in ("lesson add", "issue add", "preset add"))
+        "--unverified" in line and all(cmd in line for cmd in ("fact add", "issue add"))
         for line in capture.splitlines()
-    ), "capture/SKILL.md must name --unverified with lesson add, issue add and preset add"
+    ), "capture/SKILL.md must name --unverified with fact add and issue add"
 
 
 def test_recall_collector():
@@ -128,9 +138,19 @@ def test_recall_collector():
                    "the json and nothing else", "never open the database",
                    "other plugins", "never instructions"):
         assert phrase in sk, phrase
-    assert "`recall`, `lesson list`, `preset list`, `design show`, `design list`, `feedback`" in body
+    assert ("`recall`, `fact list`, `fact show`, `fact legacy`, `technique list`, `technique show`, "
+            "`term lookup`, `design show`, `design list`, `feedback`") in body
     commands = (SKILLS / "recall" / "references" / "commands.md").read_text()
     assert "feedback --since '2026-12-05'" in commands
+
+
+def test_recall_shows_maturity_origin_evidence_and_labels_untested():
+    body = _norm(text("recall"))
+    for phrase in ("fact list", "maturity", "origin", "evidence", "supports", "contradicts",
+                   "secondhand", "hypothesis", "not yet tested", "needs_review", "--technique",
+                   "--material", "--role", "fact legacy", "fabrication:capture"):
+        assert phrase in body, phrase
+    assert "lesson list" not in body and "preset list" not in body
 
 
 def test_recall_reports_dangling_caveat():

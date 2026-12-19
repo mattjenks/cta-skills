@@ -666,18 +666,29 @@ def test_as_is_project_bed_is_checked_against_the_fixed_list(env, capsys, monkey
         assert any("curr_bed_type" in w or "bed" in w for w in json.loads(out)["warnings"])
 
 
-# --- settings from preset rows --------------------------------------------------------------
+# --- settings from facts --------------------------------------------------------------------
 
-def add_row(field, value, *, tab="Strength", when="[]", nozzle=None, relative_to=None,
-            relation=None, notes="test row"):
+def add_row(field, value, *, tab="Strength", when=(), nozzle=None, relative_to=None,
+            relation=None, notes="test row", when_set="before_slice", maturity="hypothesis",
+            conds=(), legacy_id=None, name=None):
+    """Insert one setting fact with its conditions straight into the test database."""
     conn = fab_db.connect()
     try:
         cur = conn.execute(
-            "INSERT INTO preset (name, tab, field, value, applies_when, nozzle_mm, relative_to, "
-            "relation, origin, confidence, notes) VALUES (?,?,?,?,?,?,?,?,'chat','assumed',?)",
-            (f"row {field}", tab, field, value, when, nozzle, relative_to, relation, notes))
+            "INSERT INTO fact (kind, name, tab, config_key, value, when_set, relative_to, relation, "
+            "maturity, origin, notes, legacy_table, legacy_id) "
+            "VALUES ('setting', ?, ?, ?, ?, ?, ?, ?, ?, 'chat', ?, ?, ?)",
+            (name or f"row {field}", tab, field, value, when_set, relative_to, relation, maturity,
+             notes, "preset" if legacy_id is not None else None, legacy_id))
+        fid = cur.lastrowid
+        wanted = [("job", None, t) for t in when] + list(conds)
+        if nozzle is not None:
+            wanted.append(("nozzle_mm", None, str(nozzle)))
+        for key, role, text in wanted:
+            conn.execute("INSERT INTO fact_condition (fact_id, key, role, value) VALUES (?,?,?,?)",
+                         (fid, key, role, text))
         conn.commit()
-        return cur.lastrowid
+        return fid
     finally:
         conn.close()
 
@@ -692,16 +703,73 @@ def designer_project(env, **over):
         different_settings_to_system=[keys, "", ""], **over))
 
 
-def test_slice_run_applies_preset_rows_with_ids(env, capsys, monkeypatch, stub):
+def test_slice_run_applies_fact_rows_with_ids(env, capsys, monkeypatch, stub):
     code, out, err = go(capsys, monkeypatch)
     assert code == 0, err
     data = json.loads(out)
     brim = next(e for e in data["applied"] if e["key"] == "brim_type")
-    assert brim["source"].startswith("preset #") and brim["reason"]
+    assert brim["source"].startswith("fact #") and brim["reason"]
+    assert brim["fact"] == int(brim["source"].split("#")[1])
+    assert brim["config_key"] == "brim_type" and brim["maturity"] == "hypothesis"
     assert flat_process(stub)["brim_type"] == "auto_brim"
     assert isinstance(data["skipped"], list)
     stored = json.loads(rows()[0]["presets_json"])
-    assert int(brim["source"].split("#")[1]) in stored["matched"]
+    assert stored["ids"] == "fact" and brim["fact"] in stored["matched"]
+
+
+def test_hypothesis_labelled_in_output(env, capsys, monkeypatch, stub):
+    soft = add_row("wall_loops", "3", maturity="hypothesis")
+    sure = add_row("sparse_infill_pattern", "gyroid", maturity="validated")
+    conn = fab_db.connect()
+    conn.execute("INSERT INTO term (config_key, label, confirmed_by) VALUES "
+                 "('wall_loops', 'Wall loops', 'matt')")
+    conn.commit()
+    conn.close()
+    code, out, err = go(capsys, monkeypatch)
+    assert code == 0, err
+    by_fact = {e["fact"]: e for e in json.loads(out)["applied"] if "fact" in e}
+    assert by_fact[soft]["maturity"] == "hypothesis" and by_fact[soft]["label"] == "Wall loops"
+    assert by_fact[sure]["maturity"] == "validated" and by_fact[sure]["label"] is None
+
+
+def add_technique(capsys, monkeypatch, name, conditions):
+    code, _, err = cli(capsys, monkeypatch, "technique", "add", "--stdin-json",
+                       stdin={"name": name, "conditions": conditions})
+    assert code == 0, err
+
+
+def test_slice_applies_technique_facts(env, capsys, monkeypatch, stub):
+    add_technique(capsys, monkeypatch, "on-vulcan", [{"key": "printer", "value": "Vulcan"}])
+    add_technique(capsys, monkeypatch, "on-daedalus", [{"key": "printer", "value": "Daedalus"}])
+    add_technique(capsys, monkeypatch, "by-hand", [])
+    seen = add_row("wall_loops", "7", conds=[("technique", None, "on-vulcan")])
+    other = add_row("sparse_infill_pattern", "gyroid", conds=[("technique", None, "on-daedalus")])
+    asked = add_row("support_speed", "55", tab="Support", conds=[("technique", None, "by-hand")])
+    common = Path(os.environ["CTA_BAMBU_PROFILES"]) / "process" / "fdm_process_common.json"
+    common.write_text(json.dumps({**json.loads(common.read_text()), "support_speed": "80"}))
+    code, out, err = go(capsys, monkeypatch, "--printer", "Vulcan")
+    assert code == 0, err
+    data = json.loads(out)
+    assert data["techniques"] == {"detected": ["on-vulcan"], "stated": [],
+                                  "needs_answer": ["by-hand"]}
+    applied = {e["fact"] for e in data["applied"] if "fact" in e}
+    assert seen in applied and other not in applied and asked not in applied
+    assert flat_process(stub)["wall_loops"] == "7"
+    code, out, err = go(capsys, monkeypatch, "--printer", "Vulcan", "--stdin-json", label="stated",
+                        input=None, stdin={"input": "models/dragon.stl", "techniques": ["by-hand"]})
+    assert code == 0, err
+    data = json.loads(out)
+    assert data["techniques"]["stated"] == ["by-hand"]
+    assert asked in {e["fact"] for e in data["applied"] if "fact" in e}
+    assert flat_process(stub)["support_speed"] == "55"
+    assert json.loads(rows()[1]["presets_json"])["techniques"] == ["by-hand", "on-vulcan"]
+
+
+def test_unknown_technique_exit_2(env, capsys, monkeypatch):
+    code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None,
+                        stdin={"input": "models/dragon.stl", "techniques": ["nope"]})
+    assert code == 2 and "nope" in err
+    assert rows() == []
 
 
 def test_slice_run_keep_designer(env, capsys, monkeypatch, stub):
@@ -734,11 +802,22 @@ def test_slice_run_conflict_exits_2(env, capsys, monkeypatch, stub):
     code, out, err = go(capsys, monkeypatch)
     assert code == 2 and f"#{old}" in err and f"#{new}" in err
     assert rows() == [] and scratch() == []
-    code, out, err = cli(capsys, monkeypatch, "preset", "supersede", str(old), "--by", str(new))
+    code, out, err = cli(capsys, monkeypatch, "fact", "supersede", str(old), "--by", str(new))
     assert code == 0, err
     code, out, err = go(capsys, monkeypatch)
     assert code == 0, err
     assert flat_process(stub)["support_speed"] == "120"
+
+
+def test_outranked_fact_is_skipped_with_the_winner_id(env, capsys, monkeypatch):
+    low = add_row("wall_loops", "3")
+    high = add_row("wall_loops", "4", when=["quality"])
+    fab.main(["design", "update", DID, "--priority", "quality"])
+    capsys.readouterr()
+    code, out, err = go(capsys, monkeypatch)
+    assert code == 0, err
+    skipped = {s["id"]: s["reason"] for s in json.loads(out)["skipped"]}
+    assert skipped[low] == f"outranked by fact #{high}"
 
 
 def test_skipped_lists_dormant_nozzle_row(env, capsys, monkeypatch):
@@ -747,6 +826,18 @@ def test_skipped_lists_dormant_nozzle_row(env, capsys, monkeypatch):
     assert code == 0, err
     skipped = {s["id"]: s for s in json.loads(out)["skipped"]}
     assert "nozzle 0.2" in skipped[rid]["reason"]
+
+
+def test_needs_review_fact_never_applies(env, capsys, monkeypatch, stub):
+    rid = add_row("wall_loops", "9")
+    conn = fab_db.connect()
+    conn.execute("UPDATE fact SET needs_review=1 WHERE id=?", (rid,))
+    conn.commit()
+    conn.close()
+    code, out, err = go(capsys, monkeypatch)
+    assert code == 0, err
+    assert flat_process(stub)["wall_loops"] != "9"
+    assert {s["id"]: s["reason"] for s in json.loads(out)["skipped"]}[rid] == "needs review"
 
 
 def test_designer_supports_kept_with_seed_rows(env, capsys, monkeypatch, stub):
@@ -765,7 +856,7 @@ def test_figure_token_turns_supports_on(env, capsys, monkeypatch, stub):
 
 
 def test_bed_row_cannot_become_an_argument(env, capsys, monkeypatch, stub):
-    add_row("curr_bed_type", "--load-settings=/x", tab="Job", when='["balanced"]')
+    add_row("curr_bed_type", "--load-settings=/x", tab="Job", when=["balanced"])
     code, out, err = go(capsys, monkeypatch)
     assert code == 0, err
     assert "--curr-bed-type" not in slicer_argv(stub)
@@ -778,17 +869,19 @@ def test_printer_must_be_a_known_printer(env, capsys, monkeypatch):
     assert code == 2 and "Vulcan" in err
 
 
+def check_drift(capsys, monkeypatch):
+    out = cli(capsys, monkeypatch, "slice", "check", "--design", DID, "--label", "optimized")[1]
+    return json.loads(out)["checks"]["drift"]
+
+
 def test_drift_ignores_unmatched_rows(env, capsys, monkeypatch):
     monkeypatch.setenv("STUB_EXTRA", json.dumps({"wall_loops": "2"}))
-    add_row("wall_loops", "5", when='["speed"]')
-    add_row("wall_loops", "6", when='["balanced"]', nozzle=0.2)
+    add_row("wall_loops", "5", when=["speed"])
+    add_row("wall_loops", "6", when=["balanced"], nozzle=0.2)
     fab.main(["design", "update", DID, "--priority", "quality"])
     capsys.readouterr()
     assert go(capsys, monkeypatch)[0] == 0
-    code, out, err = cli(capsys, monkeypatch, "slice", "check", "--design", DID,
-                         "--label", "optimized")
-    assert code == 0, err
-    assert json.loads(out)["checks"]["drift"]["verdict"] == "pass"
+    assert check_drift(capsys, monkeypatch)["verdict"] == "pass"
 
 
 def test_drift_warns_on_a_matched_row_that_changed(env, capsys, monkeypatch):
@@ -796,11 +889,10 @@ def test_drift_warns_on_a_matched_row_that_changed(env, capsys, monkeypatch):
     rid = add_row("wall_loops", "3")
     assert go(capsys, monkeypatch)[0] == 0
     conn = fab_db.connect()
-    conn.execute("UPDATE preset SET value='5' WHERE id=?", (rid,))
+    conn.execute("UPDATE fact SET value='5' WHERE id=?", (rid,))
     conn.commit()
     conn.close()
-    out = cli(capsys, monkeypatch, "slice", "check", "--design", DID, "--label", "optimized")[1]
-    check = json.loads(out)["checks"]["drift"]
+    check = check_drift(capsys, monkeypatch)
     assert check["verdict"] == "warn" and "wall_loops" in check["detail"]
 
 
@@ -810,23 +902,17 @@ def test_drift_compares_relative_rows_by_computed_value(env, capsys, monkeypatch
             relation="factor")
     code, out, err = go(capsys, monkeypatch)
     assert code == 0, err
-    out = cli(capsys, monkeypatch, "slice", "check", "--design", DID, "--label", "optimized")[1]
-    assert json.loads(out)["checks"]["drift"]["verdict"] == "pass"
+    assert check_drift(capsys, monkeypatch)["verdict"] == "pass"
 
 
 def test_drift_ignores_job_row_the_owner_overrode(env, capsys, monkeypatch):
-    conn = fab_db.connect()
-    conn.execute("INSERT INTO preset (name, tab, field, value, printer) "
-                 "VALUES ('plate', 'Job', 'curr_bed_type', 'Textured PEI Plate', 'Vulcan')")
-    conn.commit()
-    conn.close()
+    add_row("curr_bed_type", "Textured PEI Plate", tab="Job", conds=[("printer", None, "Vulcan")])
     monkeypatch.setenv("STUB_EXTRA", json.dumps({"curr_bed_type": "Cool Plate"}))
     code, _, err = go(capsys, monkeypatch, "--stdin-json", input=None,
                       stdin={"input": "models/dragon.stl",
                              "overrides": {"curr_bed_type": "Cool Plate"}})
     assert code == 0, err
-    out = cli(capsys, monkeypatch, "slice", "check", "--design", DID, "--label", "optimized")[1]
-    check = json.loads(out)["checks"]["drift"]
+    check = check_drift(capsys, monkeypatch)
     assert check["verdict"] == "pass" and "curr_bed_type" not in check["detail"]
 
 
@@ -840,25 +926,36 @@ def test_old_slice_without_matched_uses_every_active_row(env, capsys, monkeypatc
     conn.execute("UPDATE slice SET presets_json=?", (json.dumps(stored),))
     conn.commit()
     conn.close()
-    add_row("wall_loops", "9", when='["speed"]')
-    out = cli(capsys, monkeypatch, "slice", "check", "--design", DID, "--label", "optimized")[1]
-    check = json.loads(out)["checks"]["drift"]
+    add_row("wall_loops", "9", when=["speed"])
+    check = check_drift(capsys, monkeypatch)
     assert check["verdict"] == "warn" and "wall_loops" in check["detail"]
+
+
+def test_old_slice_rows_resolve_legacy_ids(env, capsys, monkeypatch):
+    """A slice stored before facts lists preset ids; the drift check maps them through legacy_id."""
+    monkeypatch.setenv("STUB_EXTRA", json.dumps({"wall_loops": "3"}))
+    rid = add_row("wall_loops", "3", legacy_id=9001)
+    assert go(capsys, monkeypatch)[0] == 0
+    stored = json.loads(rows()[0]["presets_json"])
+    assert stored["ids"] == "fact" and rid in stored["matched"]
+    old = {k: v for k, v in stored.items() if k != "ids"}
+    old["matched"] = [9001]
+    old["computed"] = {"9001": "3"}
+    update_slice("UPDATE slice SET presets_json=?", json.dumps(old))
+    assert check_drift(capsys, monkeypatch)["verdict"] == "pass"
+    update_slice("UPDATE fact SET value='5' WHERE id=?", rid)
+    check = check_drift(capsys, monkeypatch)
+    assert check["verdict"] == "warn" and "wall_loops" in check["detail"]
+    # an id with no fact behind it is skipped, not an error
+    old["matched"] = [9001, 424242]
+    update_slice("UPDATE slice SET presets_json=?", json.dumps(old))
+    assert check_drift(capsys, monkeypatch)["verdict"] == "warn"
 
 
 # --- checklist and confirm ------------------------------------------------------------------
 
-def add_late_row(when="send", field="initial_layer_speed", **cols):
-    conn = fab_db.connect()
-    try:
-        cur = conn.execute(
-            "INSERT INTO preset (name, tab, field, value, when_set, applies_when) "
-            "VALUES ('slow first layer', 'Speed', ?, '50', ?, ?)",
-            (field, when, cols.get("applies_when", "[]")))
-        conn.commit()
-        return cur.lastrowid
-    finally:
-        conn.close()
+def add_late_row(when="send", field="initial_layer_speed", tokens=()):
+    return add_row(field, "50", tab="Speed", when_set=when, when=tokens, name="slow first layer")
 
 
 def checklist(capsys, monkeypatch, stdin=None):
@@ -875,16 +972,17 @@ def confirm(capsys, monkeypatch, answers):
 
 def test_checklist_items_and_statuses(env, capsys, monkeypatch):
     rid = add_late_row()
-    add_late_row(when="preview", field="nozzle_temperature", applies_when='["speed"]')
+    add_late_row(when="preview", field="nozzle_temperature", tokens=["speed"])
     add_late_row(when="before_slice", field="wall_loops")
     go(capsys, monkeypatch)
     code, out, err = checklist(capsys, monkeypatch)
     assert code == 0, err
     items = {i["id"]: i for i in json.loads(out)["items"]}
-    assert list(items) == [f"preset-{rid}", "plate", "ams", "nozzle", "time_grams"]
+    assert list(items) == [f"fact-{rid}", "plate", "ams", "nozzle", "time_grams"]
     assert items["nozzle"]["status"] == "unverified" and items["ams"]["status"] == "unverified"
-    assert set(items[f"preset-{rid}"]) == {"id", "item", "expected", "sliced", "status"}
-    assert "initial_layer_speed" in items[f"preset-{rid}"]["item"]
+    assert set(items[f"fact-{rid}"]) == {"id", "item", "expected", "sliced", "status", "maturity"}
+    assert "maturity" not in items["plate"]
+    assert "initial_layer_speed" in items[f"fact-{rid}"]["item"]
     code, out, err = checklist(capsys, monkeypatch, {"nozzle_mm": 0.2})
     assert code == 0, err
     nozzle = {i["id"]: i for i in json.loads(out)["items"]}["nozzle"]
@@ -925,10 +1023,10 @@ def test_checklist_writes_nothing(env, capsys, monkeypatch):
 def test_confirm_stores_answers(env, capsys, monkeypatch):
     rid = add_late_row()
     go(capsys, monkeypatch)
-    code, _, err = confirm(capsys, monkeypatch, {f"preset-{rid}": "yes", "plate": "no"})
+    code, _, err = confirm(capsys, monkeypatch, {f"fact-{rid}": "yes", "plate": "no"})
     assert code == 0, err
     stored = json.loads(rows()[0]["checklist_json"])
-    assert stored["answers"] == {f"preset-{rid}": "yes", "plate": "no"}
+    assert stored["answers"] == {f"fact-{rid}": "yes", "plate": "no"}
     assert stored["confirmed_at"]
     for bad in ({"nope": "yes"}, {"plate": "ok"}, {"plate": True},
                 {f"k{i}": "yes" for i in range(51)}):
@@ -978,10 +1076,7 @@ def test_checklist_time_grams_fails_with_no_time(env, capsys, monkeypatch):
 
 def test_checklist_plate_from_job_row(env, capsys, monkeypatch):
     conn = fab_db.connect()
-    conn.execute("INSERT INTO preset (name, tab, field, value, printer) "
-                 "VALUES ('plate', 'Job', 'curr_bed_type', 'Cool Plate', 'Vulcan')")
-    conn.commit()
-    conn.close()
+    add_row("curr_bed_type", "Cool Plate", tab="Job", conds=[("printer", None, "Vulcan")])
     monkeypatch.setenv("STUB_EXTRA", json.dumps({"curr_bed_type": "Cool Plate"}))
     code, out, err = go(capsys, monkeypatch)
     assert code == 0, err
@@ -1010,21 +1105,43 @@ def test_checklist_preset_item_unverified_when_file_lacks_key(env, capsys, monke
     go(capsys, monkeypatch)
     update_slice("UPDATE slice SET presets_json=json_set(presets_json, "
                  "'$.reference.process.initial_layer_speed', '50')")
-    item = items_of(capsys, monkeypatch)[f"preset-{rid}"]
+    item = items_of(capsys, monkeypatch)[f"fact-{rid}"]
     assert item["status"] == "unverified"
 
 
 def test_checklist_relative_row_is_unverified(env, capsys, monkeypatch):
-    conn = fab_db.connect()
-    cur = conn.execute(
-        "INSERT INTO preset (name, tab, field, value, when_set, relation, relative_to) "
-        "VALUES ('rel', 'Speed', 'initial_layer_speed', '10', 'send', 'offset', 'layer_height')")
-    conn.commit()
-    rid = cur.lastrowid
-    conn.close()
+    rid = add_row("initial_layer_speed", "10", tab="Speed", when_set="send", relation="offset",
+                  relative_to="layer_height")
     go(capsys, monkeypatch)
-    item = items_of(capsys, monkeypatch)[f"preset-{rid}"]
+    item = items_of(capsys, monkeypatch)[f"fact-{rid}"]
     assert item["status"] == "unverified" and "relative" in item["expected"]
+
+
+def test_checklist_item_carries_the_fact_maturity(env, capsys, monkeypatch):
+    rid = add_late_row()
+    update_slice("UPDATE fact SET maturity='hypothesis' WHERE id=?", rid)
+    go(capsys, monkeypatch)
+    assert items_of(capsys, monkeypatch)[f"fact-{rid}"]["maturity"] == "hypothesis"
+    update_slice("UPDATE fact SET maturity='validated' WHERE id=?", rid)
+    assert items_of(capsys, monkeypatch)[f"fact-{rid}"]["maturity"] == "validated"
+
+
+def test_checklist_ids_use_fact(env, capsys, monkeypatch):
+    rid = add_late_row()
+    go(capsys, monkeypatch)
+    ids = [i["id"] for i in json.loads(checklist(capsys, monkeypatch)[1])["items"]]
+    assert f"fact-{rid}" in ids and not [i for i in ids if i.startswith("preset-")]
+    code, _, err = confirm(capsys, monkeypatch, {f"fact-{rid}": "yes"})
+    assert code == 0, err
+    assert confirm(capsys, monkeypatch, {f"preset-{rid}": "yes"})[0] == 2
+
+
+def test_checklist_skips_needs_review_fact(env, capsys, monkeypatch):
+    rid = add_late_row()
+    update_slice("UPDATE fact SET needs_review=1 WHERE id=?", rid)
+    go(capsys, monkeypatch)
+    ids = [i["id"] for i in json.loads(checklist(capsys, monkeypatch)[1])["items"]]
+    assert f"fact-{rid}" not in ids
 
 
 AMS_PLA = {"slot": 0, "status": "loaded", "material": "PLA", "color": "#000000"}

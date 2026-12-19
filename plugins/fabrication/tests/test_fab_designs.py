@@ -204,7 +204,7 @@ def test_job_link_requires_resolvable_label(capsys):
 def test_undo_reverts_last_write(capsys):
     add_design(capsys)
     out = ok(capsys, "undo")
-    assert out["undone"]["table_name"] == "design"
+    assert out["undone"]["rows"][0]["table_name"] == "design"
     assert count("design") == 0
     code, _, _ = run(capsys, "undo")
     assert code == 2
@@ -238,7 +238,7 @@ def test_export_csv_guards_formulas(capsys):
 
 def test_init_creates_database(capsys):
     out = ok(capsys, "init")
-    assert out["user_version"] == 8
+    assert out["user_version"] == 9
     assert fab_db.db_path().exists()
 
 
@@ -349,7 +349,7 @@ def test_designer_round_trips(capsys, monkeypatch):
     assert ok(capsys, "design", "show", "2026-12-12-x")["design"]["designer"] == "Other Maker"
     conn = fab_db.connect()
     try:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
     finally:
         conn.close()
 

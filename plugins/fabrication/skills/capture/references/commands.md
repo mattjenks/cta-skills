@@ -8,40 +8,81 @@ are the option names with underscores for dashes (`evidence_job`, `checked_on`, 
 ## Find an old row
 
 ```
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" lesson list --printer 'P2S' --topic 'first-layer'
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" preset list --printer 'P2S' --filament 'acme-pla-black'
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" lesson list --text 'glue' --include-superseded
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" fact list --kind 'lesson' --printer 'Vulcan' --topic 'first-layer'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" fact list --kind 'setting' --printer 'Vulcan' --material 'PLA'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" fact list --text 'glue' --include-superseded
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" fact show '12'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" fact legacy 'preset' '3'
 ```
 
-## A lesson
+`fact list` also takes `--nozzle`, `--filament`, `--role`, `--technique`, `--design` and `--maturity`. Each row
+shows `conditions`, `maturity`, `origin` and `evidence` counts. `fact legacy` answers the fact id an old
+preset or lesson id became. The old `lesson` and `preset` commands only print a rename notice and call `fact`.
 
-Required: `topic`, `statement`. Optional: `printer`, `nozzle`, `filament`, `plate`, `firmware`, `confidence`
-(`confirmed`, `assumed`, `secondhand`, `contradicted`; default `assumed`), `origin` (`manufacturer`,
-`personal_test`, `community`, `chat`), `evidence`, `evidence-job`, `checked-on`, `design`, `source-ref`.
+## Look up a term first
 
 ```
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" lesson add --stdin-json <<'FAB_EOF'
-{"topic": "first-layer", "statement": "Clean the plate with soap before PETG.", "printer": "P2S", "confidence": "assumed", "origin": "chat"}
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" term lookup 'infill pattern'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" term lookup 'sparse_infill_pattern'
+```
+
+The answer holds `terms` (`config_key`, `label`, `tab`, `section`, `confirmed_by`). An empty list means an
+unknown term: say the name could not be confirmed. Write a term only after the owner's yes:
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" term add --stdin-json <<'FAB_EOF'
+{"config_key": "sparse_infill_pattern", "label": "Sparse infill pattern", "tab": "Strength", "section": "Sparse infill", "confirmed_by": "matt"}
 FAB_EOF
 ```
 
-Confirmed, because a print is named:
+`confirmed_by` is `matt` or `source`. A `config_key` that is not a process key is refused.
+
+## A lesson fact
+
+Required: `kind` (`lesson`), `topic`, `statement`. Optional: `conditions`, `maturity` (`observation`, the
+default, or `hypothesis`), `origin` (`manufacturer`, `personal_test`, `community`, `chat`), `evidence_text`,
+`evidence_job`, `checked_on`, `design`, `source_ref`, `notes`.
 
 ```
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" lesson add --stdin-json <<'FAB_EOF'
-{"topic": "first-layer", "statement": "Clean the plate with soap before PETG.", "printer": "P2S", "confidence": "confirmed", "origin": "personal_test", "evidence": "Reprint stuck after cleaning.", "evidence_job": "<job-label>"}
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" fact add --stdin-json <<'FAB_EOF'
+{"kind": "lesson", "topic": "first-layer", "statement": "Clean the plate with soap before PETG.", "origin": "chat", "conditions": [{"key": "printer", "value": "Vulcan"}, {"key": "material", "role": "model", "value": "PETG"}]}
 FAB_EOF
 ```
 
-A job value (`<job-label>` above) must be an existing label in the inventory's print jobs; a design id is not a job label. An unresolved printer, filament or job exits 2 with a hint. `--unverified` applies only to `lesson add`, `issue add` and `preset add`, and only if the owner agrees; the link stays unchecked. For `issue update` and `experiment add|update`, an unresolved reference means asking the owner for a corrected value or dropping the field.
-
-## Supersede
-
-The new row exists first; then the old row points at it.
+A claim from a manual starts as a `hypothesis`:
 
 ```
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" lesson supersede '7' --by '12'
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" preset supersede '3' --by '9'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" fact add --stdin-json <<'FAB_EOF'
+{"kind": "lesson", "topic": "first-layer", "statement": "Clean the plate with soap before PETG.", "maturity": "hypothesis", "origin": "manufacturer", "source_ref": "manual p12"}
+FAB_EOF
+```
+
+A print the owner names goes in `evidence_job`:
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" fact add --stdin-json <<'FAB_EOF'
+{"kind": "lesson", "topic": "first-layer", "statement": "Clean the plate with soap before PETG.", "origin": "personal_test", "evidence_text": "Reprint stuck after cleaning.", "evidence_job": "<job-label>"}
+FAB_EOF
+```
+
+A job value (`<job-label>` above) must be an existing label in the inventory's print jobs; a design id is not a
+job label. An unresolved printer, filament or job exits 2 with a hint. `--unverified` applies only to
+`fact add` and `issue add`, and only if the owner agrees; the link stays unchecked. For `issue update` and
+`experiment add|update`, an unresolved reference means asking the owner for a corrected value or dropping the
+field. The answer holds the `fact` with its `id`, `conditions`, `maturity` and `needs_review`.
+
+## Supersede and demote
+
+The new fact exists first; then the old row points at it.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" fact supersede '7' --by '12'
+```
+
+Only the owner can lower a level. Run this only when the owner asks:
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" fact demote '12' --to 'hypothesis' --note 'two prints failed on the new plate'
 ```
 
 ## An issue
@@ -76,40 +117,67 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" experiment update '2' --v
 FAB_EOF
 ```
 
-## A preset
+## A setting fact
 
-Required: `name`, `tab`, `field`, `value`. Optional: `section`, `unit`, `printer`, `nozzle`, `filament`,
-`plate`, `when` (`before_slice`, `preview`, `send`), `job`, `confidence`, `origin`, `checked-on`, `source-ref`,
-`applies_when`, `relative_to`, `relation`; on the command line `--applies-when`, `--relative-to`
-and `--relation`.
+Required: `kind` (`setting`), `config_key`, `value`. Optional: `name`, `tab`, `section`, `unit`, `when_set`
+(`before_slice`, `preview`, `send`), `relative_to`, `relation`, `conditions`, `maturity`, `origin`,
+`checked_on`, `source_ref`, `notes`.
 
-`field` is a Bambu Studio config key, never a screen label. `filament` holds a filament preset base name
-or a filament type such as PLA. A field that is not a process key is refused unless `--unverified` is
-passed. Show a `before_slice` row and wait for a yes before this command: it changes every later slice.
+`config_key` is a Bambu Studio config key, never a screen label. A key that is not a process key, or whose
+term is unknown, is stored with `needs_review`, and the answer says `"term": "unconfirmed"`. Show a
+`before_slice` fact and wait for a yes before this command: it changes every later slice.
 
 ```
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" preset add --stdin-json <<'FAB_EOF'
-{"name": "PETG smooth plate", "tab": "Cooling", "field": "fan_max_speed", "value": "60", "unit": "percent", "printer": "P2S", "filament": "acme-petg-black"}
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" fact add --stdin-json <<'FAB_EOF'
+{"kind": "setting", "name": "PETG smooth plate", "tab": "Cooling", "config_key": "fan_max_speed", "value": "60", "unit": "percent", "when_set": "before_slice", "conditions": [{"key": "printer", "value": "Vulcan"}, {"key": "nozzle_mm", "value": "0.4"}, {"key": "material", "role": "model", "value": "PETG"}]}
 FAB_EOF
 ```
 
-`--applies-when` is a comma list of `quality`, `balanced`, `speed`, `decorative`, `functional`,
-`load_bearing`, `figure`, `visible_top`, `supports_on` and `child`; the row applies when the job holds
-every token. `--relative-to` names another config key and `--relation` is `offset` or `factor`; they go
-together. The value then adjusts that key, so `support_top_z_distance` at an offset of `-0.04` from
-`layer_height` follows the layer height:
+Condition keys: `printer` (`Vulcan` or `Daedalus`), `toolheads` (`one` or `per_slot`), `nozzle_mm`,
+`material` and `filament` (with a `role`: `model`, `support`, `support_interface` or `prime_tower`),
+`shared_nozzle`, `technique` (a name from `technique list`) and `job` (one of `quality`, `balanced`, `speed`,
+`decorative`, `functional`, `load_bearing`, `figure`, `visible_top`, `supports_on`, `child`). All conditions
+must hold. `relative_to` names another config key and `relation` is `offset` or `factor`; they go together.
+The value then adjusts that key, so `support_top_z_distance` at an offset of `-0.04` from `layer_height`
+follows the layer height:
 
 ```
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" preset add --stdin-json <<'FAB_EOF'
-{"name": "Support gap follows layer", "tab": "Support", "field": "support_top_z_distance", "value": "-0.04", "relative_to": "layer_height", "relation": "offset", "applies_when": "supports_on", "when": "before_slice"}
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" fact add --stdin-json <<'FAB_EOF'
+{"kind": "setting", "name": "Support gap follows layer", "tab": "Support", "config_key": "support_top_z_distance", "value": "-0.04", "relative_to": "layer_height", "relation": "offset", "when_set": "before_slice", "conditions": [{"key": "job", "value": "supports_on"}]}
 FAB_EOF
 ```
 
-Change a setting that already has a row by superseding it. Two rows at the same scope with different
+Change a setting that already has a fact by superseding it. Two facts at the same scope with different
 values stop the next slice, and the error names both:
 
 ```
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" preset supersede '3' --by '9'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" fact supersede '3' --by '9'
+```
+
+## Review flagged facts
+
+`fact review` lists the facts flagged `needs_review` and writes nothing. Show at most five with the conversion
+you propose, wait for the owner's yes, then apply the approved ones. Each item names a fact `id` and may carry
+`config_key`, `label`, `tab`, `section`, `conditions` or `technique`. A label goes to `term` as confirmed by
+the owner.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" fact review
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" fact review --apply --stdin-json <<'FAB_EOF'
+[{"id": 23, "config_key": "support_interface_pattern", "label": "Interface pattern", "tab": "Support", "section": "Support", "technique": "<technique name>"}]
+FAB_EOF
+```
+
+## A technique
+
+A technique is a named practice with its own conditions. Add one only on the owner's yes; `technique list`
+shows the stored ones.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" technique add --stdin-json <<'FAB_EOF'
+{"name": "<technique name>", "description": "<one sentence>", "conditions": [{"key": "material", "role": "support_interface", "value": "PETG"}]}
+FAB_EOF
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" technique list
 ```
 
 ## A light source

@@ -45,10 +45,10 @@ def test_workspace_and_albums(tmp_path, monkeypatch):
     assert fab_db.albums() == {"ideas": "I", "gallery": "G"}
 
 
-def test_migrate_sets_user_version_8():
+def test_migrate_sets_user_version_9():
     conn = fab_db.connect()
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
-    assert fab_db.migrate(conn) == 8
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
+    assert fab_db.migrate(conn) == 9
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
 
 
@@ -91,7 +91,8 @@ def test_write_logs_and_undo_reverts():
     assert log["table_name"] == "design" and log["op"] == "insert" and log["before_json"] is None
     assert "2026-01-01-demo" in log["after_json"]
     out = fab_db.undo(conn)
-    assert out["row_id"] == rid
+    assert out["batch"] is None
+    assert [r["row_id"] for r in out["rows"]] == [rid]
     assert conn.execute("SELECT count(*) FROM design").fetchone()[0] == 0
     assert conn.execute("SELECT count(*) FROM change_log").fetchone()[0] == 0
 
@@ -105,6 +106,62 @@ def test_write_update_and_delete_undo():
     fab_db.write(conn, "design", "delete", {}, rid)
     fab_db.undo(conn)
     assert conn.execute("SELECT count(*) FROM design").fetchone()[0] == 1
+
+
+_COUNT_SQL = {"fact": "SELECT count(*) FROM fact", "fact_condition": "SELECT count(*) FROM fact_condition",
+              "change_log": "SELECT count(*) FROM change_log"}
+
+
+def _count(conn, table):
+    return conn.execute(_COUNT_SQL[table]).fetchone()[0]
+
+
+def _fact_group(conn):
+    with fab_db.write_group(conn) as batch:
+        fid = fab_db.write(conn, "fact", "insert", {"kind": "lesson", "statement": "demo"})
+        for value in ("a", "b", "c"):
+            fab_db.write(conn, "fact_condition", "insert",
+                         {"fact_id": fid, "key": "material", "value": value})
+    return batch
+
+
+def test_undo_reverts_whole_group():
+    conn = fab_db.connect()
+    base = (_count(conn, "fact"), _count(conn, "fact_condition"), _count(conn, "change_log"))
+    batch = _fact_group(conn)
+    assert batch == 1
+    assert conn.execute("SELECT DISTINCT batch FROM change_log").fetchall()[0][0] == 1
+    out = fab_db.undo(conn)
+    assert out["batch"] == 1 and len(out["rows"]) == 4
+    assert [r["table_name"] for r in out["rows"]] == ["fact_condition"] * 3 + ["fact"]
+    assert (_count(conn, "fact"), _count(conn, "fact_condition"), _count(conn, "change_log")) == base
+
+
+def test_undo_single_write_unchanged():
+    conn = fab_db.connect()
+    facts = _count(conn, "fact")
+    _fact_group(conn)
+    rid = _design(conn)
+    assert conn.execute("SELECT batch FROM change_log ORDER BY id DESC").fetchone()[0] is None
+    out = fab_db.undo(conn)
+    assert out["batch"] is None and [r["row_id"] for r in out["rows"]] == [rid]
+    assert _count(conn, "fact") == facts + 1
+
+
+def test_group_numbers_increase_and_undo_takes_newest():
+    conn = fab_db.connect()
+    facts = _count(conn, "fact")
+    assert _fact_group(conn) == 1
+    assert _fact_group(conn) == 2
+    assert fab_db.undo(conn)["batch"] == 2
+    assert _count(conn, "fact") == facts + 1
+
+
+def test_write_after_group_is_ungrouped():
+    conn = fab_db.connect()
+    _fact_group(conn)
+    _design(conn)
+    assert conn.execute("SELECT batch FROM change_log ORDER BY id DESC").fetchone()[0] is None
 
 
 def test_write_refuses_unknown_table():
@@ -200,23 +257,27 @@ def test_resolve_reads_inventory_readonly(tmp_path):
 
 def test_migration_008_columns_and_seed():
     conn = fab_db.connect()
-    preset_cols = {r["name"] for r in conn.execute("PRAGMA table_info(preset)")}
-    assert {"applies_when", "relative_to", "relation"} <= preset_cols
+    fact_cols = {r["name"] for r in conn.execute("PRAGMA table_info(fact)")}
+    assert {"config_key", "relative_to", "relation", "maturity"} <= fact_cols
     assert "checklist_json" in {r["name"] for r in conn.execute("PRAGMA table_info(slice)")}
-    rows = conn.execute("SELECT * FROM preset").fetchall()
+    rows = conn.execute("SELECT * FROM fact WHERE kind='setting'").fetchall()
     assert len(rows) == 21
-    quality = [r for r in rows if r["field"] == "process_preset" and r["applies_when"] == '["quality"]']
+
+    def conds(row):
+        return {(c["key"], c["value"]) for c in
+                conn.execute("SELECT key, value FROM fact_condition WHERE fact_id=?", (row["id"],))}
+    quality = [r for r in rows if r["config_key"] == "process_preset" and ("job", "quality") in conds(r)]
     assert [r["value"] for r in quality] == ["0.16mm Standard"]
-    speed = [r for r in rows if r["field"] == "outer_wall_speed"]
+    speed = [r for r in rows if r["config_key"] == "outer_wall_speed"]
     assert len(speed) == 1
     assert speed[0]["relation"] == "factor" and speed[0]["relative_to"] == "outer_wall_speed"
     for r in rows:
-        assert r["origin"] == "chat" and r["confidence"] == "assumed" and r["notes"]
-        assert r["printer"] is None and r["nozzle_mm"] is None and r["filament"] is None
+        assert r["origin"] == "chat" and r["maturity"] == "hypothesis" and r["notes"]
+        assert not {k for k, _ in conds(r)} & {"printer", "nozzle_mm", "filament"}
     assert quality[0]["notes"] == "Quality priority: finer 0.16 mm layers."
-    load = [r for r in rows if r["field"] == "wall_loops" and r["applies_when"] == '["load_bearing"]']
+    load = [r for r in rows if r["config_key"] == "wall_loops" and ("job", "load_bearing") in conds(r)]
     assert [r["notes"] for r in load] == [
         "Load-bearing part: four walls and 25% infill carry load; "
         "a stronger designer value is never lowered."]
     with pytest.raises(sqlite3.IntegrityError):
-        conn.execute("INSERT INTO preset (name, tab, field, value, relation) VALUES ('x','t','f','1','ratio')")
+        conn.execute("INSERT INTO fact (kind, config_key, value, relation) VALUES ('setting','f','1','ratio')")
