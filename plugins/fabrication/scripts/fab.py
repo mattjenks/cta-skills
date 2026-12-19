@@ -29,6 +29,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 import fab_blender
+import fab_cad
 import fab_db
 import fab_mesh
 import fab_meshy
@@ -930,6 +931,247 @@ def cmd_blender(conn, a) -> dict:
     return {"op": op, "design_id": a.design, "ok": True,
             "outputs": {k: v.relative_to(root).as_posix() for k, v in outputs.items()},
             "metrics": metrics}
+
+
+# ------------------------------------------------------------------ assemblies
+
+TEMPLATE_PART = Path(__file__).parent / "cad" / "template_part.py"
+TEMPLATE_README = "# {slug}\n\nA {kind} assembly. Describe what it does, how it prints and what was learned.\n"
+RUN_OPTS = ("design", "slug", "path", "printer", "material", "nozzle")
+
+
+def _check_slug(slug: str, what: str = "slug") -> str:
+    if not isinstance(slug, str) or len(slug) > SLUG_MAX or not SLUG_RE.fullmatch(slug):
+        raise FabError(f"{what} must be a slug of at most {SLUG_MAX} characters, not {slug!r}")
+    return slug
+
+
+def _cad_design_folder(design_id: str) -> Path:
+    folder = fab_db.workspace().resolve() / "cad" / design_id
+    fab_db.inside_workspace(folder)  # before mkdir, so a symlinked folder writes nothing outside
+    folder.mkdir(parents=True, exist_ok=True)
+    fab_db.inside_workspace(folder)  # after mkdir, so a symlinked folder is caught
+    return folder
+
+
+def _plain_file(path: Path, what: str) -> Path:
+    if path.is_symlink():
+        raise FabError(f"{what} must not be a symlink")
+    if not path.is_file():
+        raise FabError(f"{what} is missing")
+    return path
+
+
+def _assembly_row(conn, slug: str) -> dict:
+    row = conn.execute("SELECT * FROM assembly WHERE slug = ?", (slug,)).fetchone()
+    if row is None:
+        raise FabError(f"no recorded assembly {slug!r}")
+    return dict(row)
+
+
+def cmd_assembly_setup(conn, a) -> dict:
+    return fab_cad.setup()
+
+
+def cmd_assembly_new(conn, a) -> dict:
+    _need(a, "design", "kind", "slug")
+    _check_design_id(a.design)
+    _design_row(conn, a.design)
+    _check_slug(a.slug)
+    if a.kind not in fab_cad.KINDS:
+        raise FabError("--kind must be one of: " + ", ".join(fab_cad.KINDS))
+    code, readme = None, TEMPLATE_README.format(slug=a.slug, kind=a.kind)
+    if a.from_slug is not None:
+        source = fab_db.inside_workspace(_assembly_row(conn, a.from_slug)["path"])
+        code = _plain_file(source / "part.py", "the recorded part.py").read_bytes()
+        if (source / "README.md").is_file() and not (source / "README.md").is_symlink():
+            readme = (source / "README.md").read_text()
+    else:
+        text = TEMPLATE_PART.read_text()
+        if 'KIND = "other"' not in text:
+            raise FabError("the part template has no KIND line")
+        code = text.replace('KIND = "other"', f'KIND = "{a.kind}"', 1).encode()
+    folder = _cad_design_folder(a.design) / a.slug
+    fab_db.inside_workspace(folder)
+    try:
+        folder.mkdir()
+    except FileExistsError:
+        raise FabError(f"assembly folder cad/{a.design}/{a.slug} already exists") from None
+    try:
+        fab_db.inside_workspace(folder)
+        (folder / "part.py").write_bytes(code)
+        (folder / "README.md").write_text(readme)
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    return {"path": folder.relative_to(fab_db.workspace().resolve()).as_posix()}
+
+
+def _parse_sets(items) -> dict[str, float]:
+    sets: dict[str, float] = {}
+    for item in items or []:
+        name, sep, raw = str(item).partition("=")
+        if not sep or not PARAM_NAME_RE.fullmatch(name) or not raw.strip():
+            raise FabError(f"--set must look like name=number, not {item!r}")
+        try:
+            value = float(raw)
+        except ValueError:
+            raise FabError(f"--set {name}: {raw!r} is not a number") from None
+        if not math.isfinite(value):
+            raise FabError(f"--set {name}: {raw!r} is not a finite number")
+        if name in sets:
+            raise FabError(f"--set {name} is given twice")
+        sets[name] = value
+    return sets
+
+
+def _check_range(name: str, value: float, lo: float, hi: float) -> None:
+    if not lo <= value <= hi:
+        raise FabError(f"{name} = {value:g} is outside {lo:g} to {hi:g}")
+
+
+def _assembly_target(conn, a, sets: dict) -> tuple[dict | None, Path, str, Path]:
+    """The recorded row (slug only), the work folder, the slug and the part.py to run."""
+    root = fab_db.workspace().resolve()
+    design_folder = root / "cad" / a.design
+    if (a.slug is None) == (a.path is None):
+        raise FabError("give exactly one of --slug and --path")
+    if a.path is not None:
+        raw = root / a.path
+        if raw.is_symlink():
+            raise FabError("--path must not be a symlink")
+        folder = fab_db.inside_workspace(a.path)
+        if folder.parent != design_folder:
+            raise FabError(f"--path must sit directly under cad/{a.design}/")
+        slug = _check_slug(folder.name, "the folder name")
+        if not folder.is_dir():
+            raise FabError(f"no folder {a.path!r}")
+        return None, folder, slug, _plain_file(folder / "part.py", "part.py")
+    slug = _check_slug(a.slug)
+    row = _assembly_row(conn, slug)
+    if row["superseded_by"] is not None:
+        raise FabError(f"assembly {slug!r} is superseded; use its replacement")
+    part = _plain_file(fab_db.inside_workspace(row["path"]) / "part.py", "part.py")
+    if _sha256(part) != row["code_sha256"]:
+        raise FabError("part.py changed since it was recorded")
+    for name, value in sets.items():
+        p = conn.execute("SELECT min_value, max_value FROM assembly_param WHERE assembly_id = ? "
+                         "AND name = ?", (row["id"], name)).fetchone()
+        if p is None:
+            raise FabError(f"assembly {slug!r} has no parameter {name!r}")
+        _check_range(name, value, p["min_value"], p["max_value"])
+    folder = _cad_design_folder(a.design) / slug
+    fab_db.inside_workspace(folder)
+    folder.mkdir(exist_ok=True)
+    fab_db.inside_workspace(folder)
+    return row, folder, slug, part
+
+
+def _fill_values(conn, params: list[dict], sets: dict, slug: str | None, a) -> dict[str, dict]:
+    known = {p["name"]: p for p in params}
+    for name in sets:
+        if name not in known:
+            raise FabError(f"no parameter {name!r}; the assembly has: " + ", ".join(known))
+    facts = {}
+    if slug is not None:
+        nozzle = _coerce("nozzle", a.nozzle)
+        facts = parameter_values(conn, slug, a.printer, a.material, nozzle)
+    values = {}
+    for name, p in known.items():
+        if name in sets:
+            entry = {"value": sets[name], "source": "set"}
+        elif name in facts:
+            try:
+                fv = float(facts[name]["value"])
+            except ValueError:
+                raise FabError(f"parameter fact {facts[name]['fact']} for {name} is not a number") from None
+            if not math.isfinite(fv):
+                raise FabError(f"parameter fact {facts[name]['fact']} for {name} is not finite")
+            entry = {"value": fv, "source": "fact", "fact": facts[name]["fact"]}
+        else:
+            entry = {"value": p["default"], "source": "default"}
+        _check_range(name, entry["value"], p["min"], p["max"])
+        values[name] = entry
+    return values
+
+
+def _next_out(folder: Path) -> Path:
+    n = 1
+    while True:
+        out = folder / f"out-{n}"
+        fab_db.inside_workspace(out)  # before mkdir
+        try:
+            out.mkdir()
+        except FileExistsError:
+            n += 1
+            continue
+        if out.is_symlink() or fab_db.inside_workspace(out).parent != folder.resolve():
+            shutil.rmtree(out, ignore_errors=True)
+            raise FabError("the output folder is not a plain folder in the workspace")
+        return out
+
+
+def cmd_assembly_run(conn, a) -> dict:
+    _need(a, "design")
+    _check_design_id(a.design)
+    _design_row(conn, a.design)
+    sets = _parse_sets(a.set_values)
+    row, folder, slug, part = _assembly_target(conn, a, sets)
+    code_sha = _sha256(part)
+    contract = fab_cad.run("contract", part, {}, folder)
+    if not contract["ok"]:
+        raise FabError(contract["reason"] or "part.py failed its contract")
+    values = _fill_values(conn, contract["params"], sets, slug if row else None, a)
+    root = fab_db.workspace().resolve()
+    out = _next_out(folder)
+    try:
+        result = fab_cad.run("build", part, {k: v["value"] for k, v in values.items()}, out)
+        if not result["ok"]:
+            raise FabError(result["reason"] or "part.py failed to build")
+        if _sha256(part) != code_sha:
+            raise FabError("part.py changed while it ran")
+        parts = {name: {"step": Path(p["step"]).relative_to(root).as_posix(),
+                        "stl": Path(p["stl"]).relative_to(root).as_posix(),
+                        "bbox": p["bbox"], "volume": p["volume"]}
+                 for name, p in result["parts"].items()}
+        with fab_db.write_group(conn):
+            row_id = fab_db.write(conn, "design_assembly", "insert", {
+                "design_id": a.design, "assembly_id": row["id"] if row else None,
+                "part_path": part.relative_to(root).as_posix(),
+                "values_json": json.dumps(values), "code_sha256": code_sha,
+                "outputs_json": json.dumps(parts)})
+    except BaseException:
+        shutil.rmtree(out, ignore_errors=True)
+        raise
+    shown = {k: dict(v, note="default, untested") if v["source"] == "default" else v
+             for k, v in values.items()}
+    return {"design_assembly": row_id, "values": shown, "parts": parts}
+
+
+def cmd_assembly_find(conn, a) -> dict:
+    _need(a, "kind")
+    if a.kind not in fab_cad.KINDS:
+        raise FabError("--kind must be one of: " + ", ".join(fab_cad.KINDS))
+    nozzle = _coerce("nozzle", a.nozzle)
+    pat = _like(a.text)
+    rows = conn.execute(
+        "SELECT * FROM assembly WHERE kind = :kind AND superseded_by IS NULL AND (:pat IS NULL "
+        "OR name LIKE :pat ESCAPE '\\' OR slug LIKE :pat ESCAPE '\\' OR notes LIKE :pat ESCAPE '\\') "
+        "ORDER BY slug", {"kind": a.kind, "pat": pat}).fetchall()
+    found = []
+    for row in rows:
+        params = [dict(p) for p in conn.execute(
+            "SELECT name, unit, default_value, min_value, max_value, doc FROM assembly_param "
+            "WHERE assembly_id = ? ORDER BY id", (row["id"],))]
+        jobs = conn.execute("SELECT COUNT(*) FROM job_assembly WHERE assembly_id = ?",
+                            (row["id"],)).fetchone()[0]
+        found.append({"slug": row["slug"], "name": row["name"], "notes": row["notes"],
+                      "path": row["path"], "params": params, "jobs": jobs,
+                      "values": parameter_values(conn, row["slug"], a.printer, a.material, nozzle)})
+    out = {"assemblies": found}
+    if not found:
+        out["note"] = "no recorded assembly fits"
+    return out
 
 
 # ------------------------------------------------------------------ validate
@@ -3964,6 +4206,20 @@ def build_parser() -> argparse.ArgumentParser:
         else:
             _opts(d, "design", *BLEND_OPTS)
         d.set_defaults(fn=cmd_blender)
+
+    asm = top.add_parser("assembly").add_subparsers(dest="sub", required=True)
+    asm.add_parser("setup").set_defaults(fn=cmd_assembly_setup)
+    d = asm.add_parser("new")
+    _opts(d, "design", "kind", "slug")
+    d.add_argument("--from", dest="from_slug", default=None)
+    d.set_defaults(fn=cmd_assembly_new)
+    d = asm.add_parser("run")
+    _opts(d, *RUN_OPTS)
+    d.add_argument("--set", dest="set_values", action="append", default=None)
+    d.set_defaults(fn=cmd_assembly_run)
+    d = asm.add_parser("find")
+    _opts(d, "kind", "printer", "material", "nozzle", "text")
+    d.set_defaults(fn=cmd_assembly_find)
 
     d = top.add_parser("validate")
     _opts(d, "design", *VALIDATE_OPTS)
