@@ -163,7 +163,7 @@ def test_old_tables_gone(tmp_path):
     assert not names & {"preset", "lesson"}
     assert {"fact", "fact_condition", "technique", "technique_condition", "term", "job_context",
             "job_material", "job_technique", "job_fact", "evidence"} <= names
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 10
     assert "batch" in {r["name"] for r in conn.execute("PRAGMA table_info(change_log)")}
 
 

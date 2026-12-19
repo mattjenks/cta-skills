@@ -31,7 +31,8 @@ DESIGN_ID_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$")
 REQUIRED_VIEWS = ("front", "back", "right")
 TABLES = frozenset({"design", "design_job", "design_link", "asset", "issue", "experiment", "light_source",
                     "fact", "fact_condition", "technique", "technique_condition", "term", "job_context",
-                    "job_material", "job_technique", "job_fact", "evidence"})
+                    "job_material", "job_technique", "job_fact", "evidence", "assembly", "assembly_param",
+                    "design_assembly", "job_assembly"})
 IDENTITY_COLUMNS = frozenset({"id", "created_at"})  # never rewritten by an update
 
 
