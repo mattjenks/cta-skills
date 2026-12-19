@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.14.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.13.0...fabrication-v0.14.0) (2026-12-19)
+
+
+### Features
+
+* **fabrication:** import skill for downloaded models ([1706e4d](https://github.com/mattjenks/cta-skills/commit/1706e4d8dbc93be09f5aa1f627cad873b899f6d6))
+* **fabrication:** import skill for downloaded models ([5ed1ef1](https://github.com/mattjenks/cta-skills/commit/5ed1ef192b90e2be7c16abac1d80e0d419894cd5))
+
+
+### Bug Fixes
+
+* **fabrication:** check source_url and pass paths on stdin in import ([8eb8926](https://github.com/mattjenks/cta-skills/commit/8eb89264dd4cf921c3de43a4f48035cecb8f4ee9))
+* **fabrication:** use a valid priority in the import brief example ([34d36e0](https://github.com/mattjenks/cta-skills/commit/34d36e0b3b34616cdde4ab22a173cdeffaa32dff))
+
 ## [0.13.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.12.0...fabrication-v0.13.0) (2026-12-19)
 
 
