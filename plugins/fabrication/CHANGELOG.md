@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.13.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.12.0...fabrication-v0.13.0) (2026-12-19)
+
+
+### Features
+
+* **fabrication:** assembly setup, new, run and find ([66224bb](https://github.com/mattjenks/cta-skills/commit/66224bb69b71623063863b3d90e221f6c305acac))
+* **fabrication:** assembly skill ([5845610](https://github.com/mattjenks/cta-skills/commit/5845610cf6438447c8c8da694d430ed47c4f472a))
+* **fabrication:** migration 010 for assemblies and parameter facts ([7147802](https://github.com/mattjenks/cta-skills/commit/714780293df4f56d183b8f8abc1f79e61aa2f206))
+* **fabrication:** parameter facts and the assembly condition ([61140a6](https://github.com/mattjenks/cta-skills/commit/61140a6d2ddd59f53b51f3436a447872961a6481))
+* **fabrication:** record assemblies from a good print ([651235b](https://github.com/mattjenks/cta-skills/commit/651235b9c69236c7e55f39a68e61fe519c26c215))
+* **fabrication:** reusable build123d assemblies ([14ec9d6](https://github.com/mattjenks/cta-skills/commit/14ec9d658450a414fb1330d86c2a1d016134bb6e))
+* **fabrication:** sandboxed build123d runner ([9a5a0d0](https://github.com/mattjenks/cta-skills/commit/9a5a0d08edae54d054e28600671c628090c46623))
+
+
+### Bug Fixes
+
+* **fabrication:** assembly record needs --name and a fresh run ([76ac825](https://github.com/mattjenks/cta-skills/commit/76ac825897ca68e7d8663e4dbb29e52f48497e9b))
+* **fabrication:** deny fork in the CAD sandbox and kill the group after a normal exit ([a1fbee0](https://github.com/mattjenks/cta-skills/commit/a1fbee01e43b40911e2a86f5e4289077ce41c99a))
+* **fabrication:** keep only the tail of CAD runner output ([97806fd](https://github.com/mattjenks/cta-skills/commit/97806fd5b93f5d1d2f4dad5bbc89a957b17e4be6))
+* **fabrication:** refuse a sandbox interpreter folder at root, home or above ([b41f454](https://github.com/mattjenks/cta-skills/commit/b41f454a8e15c1f4caf79240401e7c2770c042fa))
+
 ## [0.12.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.11.0...fabrication-v0.12.0) (2026-12-19)
 
 
