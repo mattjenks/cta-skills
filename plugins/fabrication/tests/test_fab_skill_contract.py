@@ -361,3 +361,35 @@ def test_start_points_a_downloaded_model_to_import():
 
 def test_readme_lists_import():
     assert "| `import` |" in (FAB / "README.md").read_text()
+
+
+def _import_command_lines():
+    """Yield (fab.py argument string) for each command line in import/references/commands.md."""
+    marker = '"${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" '
+    for line in (SKILLS / "import" / "references" / "commands.md").read_text().splitlines():
+        if line.startswith("uv run --script ") and marker in line:
+            yield line.split(marker, 1)[1]
+
+
+def _parse_import_command(rest):
+    import shlex
+
+    import fab
+
+    argv = [tok for tok in shlex.split(rest) if tok != "<<FAB_EOF" and not tok.startswith("<<")]
+    return fab.build_parser().parse_args(argv)
+
+
+def test_import_commands_parse_with_the_real_parser():
+    lines = list(_import_command_lines())
+    assert len(lines) >= 7
+    for rest in lines:
+        _parse_import_command(rest)  # a renamed flag or command raises FabError
+
+
+def test_import_commands_parse_fails_on_a_renamed_flag():
+    bad = "asset add --design 'x' --kind 'stl' --copyy --source 'file' --stdin-json"
+    import fab_db
+
+    with pytest.raises(fab_db.FabError):
+        _parse_import_command(bad)

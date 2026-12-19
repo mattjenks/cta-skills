@@ -25,23 +25,41 @@ FAB_EOF
 ## Copy the file
 
 `--copy` copies a file from outside the workspace. The download stays where it was. Kinds: `model_3mf`,
-`stl`, `mesh` (OBJ).
+`stl`, `mesh` (OBJ). The path always goes on stdin, because file names often hold apostrophes, as in
+`Matt's gear (1).stl`.
 
 ```
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" asset add --design '2026-12-19-wall-bracket' --kind 'model_3mf' --path '/tmp/wall-bracket.3mf' --copy --source 'file'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" asset add --design '2026-12-19-wall-bracket' --kind 'model_3mf' --copy --source 'file' --stdin-json <<'FAB_EOF'
+{"path": "/Users/example/Downloads/wall-bracket.3mf"}
+FAB_EOF
 ```
 
 Importing the same file again adds a new version of the asset.
 
+## Add the brief and intent
+
+Offer both once. Each key may stay out. `purpose` is `decorative`, `functional` or `load_bearing`. `audience` is
+`adult` or `child`, and `age_min` goes with `child`. `priority` is the owner's word.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design update '2026-12-19-wall-bracket' --stdin-json <<'FAB_EOF'
+{"brief": "Bracket for the garage wall", "purpose": "functional", "audience": "adult", "priority": "normal"}
+FAB_EOF
+```
+
 ## Record the source, license and designer
 
-`source_url` is the page the model was downloaded from. A URL and a name here are short values.
+`source_url` is the page the model was downloaded from. It goes on stdin, after the URL check in `SKILL.md`:
+it starts with `http://` or `https://` and holds no whitespace, quote, backtick, backslash or `$`.
 
 ```
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design update '2026-12-19-wall-bracket' --source-url 'https://example.com/models/wall-bracket' --license 'CC-BY-4.0' --designer 'Example Designer'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design update '2026-12-19-wall-bracket' --license 'CC-BY-4.0' --designer 'Example Designer' --stdin-json <<'FAB_EOF'
+{"source_url": "https://example.com/models/wall-bracket"}
+FAB_EOF
 ```
 
-Replace an existing `source_url` only after the owner says yes. Clear one with `--clear source_url`.
+Replace an existing `source_url` only after the owner says yes. If the new URL is already a design link,
+remove that link first (below). Clear a `source_url` with `--clear source_url`.
 
 ## Add another URL as a link
 
@@ -56,4 +74,10 @@ FAB_EOF
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design link list '2026-12-19-wall-bracket'
+```
+
+Remove a link by its id from `design link list`. Do this before the same URL becomes the `source_url`.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design link remove 3
 ```
