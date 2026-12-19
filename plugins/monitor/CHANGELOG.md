@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.7.3](https://github.com/mattjenks/cta-skills/compare/monitor-v0.7.2...monitor-v0.7.3) (2026-12-19)
+
+
+### Bug Fixes
+
+* **monitor:** link digest item rows to their package's tracking page ([f8f2040](https://github.com/mattjenks/cta-skills/commit/f8f20409bb262b48bdb233a48ec1b19c0d0f095e))
+* **monitor:** link digest item rows to their package's tracking page ([f2dbb10](https://github.com/mattjenks/cta-skills/commit/f2dbb10e667b9e81efaf178a51e4e369c1eda12c))
+* **monitor:** link item rows whose package has left the board ([5582fdf](https://github.com/mattjenks/cta-skills/commit/5582fdfae1fb31c88c600c978c1c6bbfb3774f5b))
+
 ## [0.7.2](https://github.com/mattjenks/cta-skills/compare/monitor-v0.7.1...monitor-v0.7.2) (2026-12-11)
 
 
