@@ -78,16 +78,18 @@ def python() -> Path:
     return path
 
 
-def _pyhome(py: Path, resolved: Path) -> Path:
+def _pyhome(py: Path, resolved: Path | None = None) -> Path:
     """The folder the sandbox may read for the interpreter's files.
 
     A uv venv links to `<root>/cpython-3.13-<os>/bin/python3.13`, itself a link to
     `<root>/cpython-3.13.<n>-<os>/`. The sandbox must read both link folders to follow the exec, so
     the folder is their common parent (the uv python root), not only the resolved install folder.
     """
+    resolved = resolved or py.resolve()
     home = resolved.parent.parent
     if py.is_symlink():
-        first = Path(os.path.abspath(Path(py.parent) / os.readlink(py))).parent.parent
+        hop = Path(os.path.abspath(Path(py.parent) / os.readlink(py))).parent.parent
+        first = hop.parent.resolve() / hop.name   # resolve the root, keep the link folder's own name
         common = Path(os.path.commonpath([home, first]))
         if common != Path(common.anchor) and common != Path.home().resolve():
             return common
@@ -99,6 +101,9 @@ def build_command(payload: dict, out_dir: Path, tmp_dir: Path) -> list[str]:
     prefix: list[str] = []
     if SANDBOX_EXEC.exists():
         resolved = py.resolve()
+        venv = py.parent.parent.resolve()
+        if venv in (Path(venv.anchor), Path.home().resolve()):
+            raise FabDbError("CAD venv must not be the home folder or the root")
         params = {"OUT": out_dir, "TMP": tmp_dir, "PY": resolved, "PYHOME": _pyhome(py, resolved),
                   "HOME": Path.home(), "WS": fab_db.workspace(), "VENV": py.parent.parent,
                   "CAD": RUN_PART.parent}

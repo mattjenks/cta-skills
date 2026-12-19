@@ -388,3 +388,95 @@ def test_sandbox_blocks_escape(probe):
 def test_sandbox_blocks_signals(probe):
     assert probe.report["kill"].startswith("blocked")
     assert probe.sleeper.poll() is None
+
+
+# --- _pyhome and the venv guard ----------------------------------------------------------------
+
+@pytest.fixture
+def uv_layout(tmp_path):
+    root = tmp_path / "uvroot"
+    real = root / "cpython-3.13.1-x" / "bin"
+    real.mkdir(parents=True)
+    (real / "python3.13").write_text("")
+    (root / "cpython-3.13-x").symlink_to(root / "cpython-3.13.1-x")
+    venv_bin = tmp_path / "venv" / "bin"
+    venv_bin.mkdir(parents=True)
+    py = venv_bin / "python"
+    py.symlink_to(root / "cpython-3.13-x" / "bin" / "python3.13")
+    return types.SimpleNamespace(root=root.resolve(), py=py)
+
+
+def test_pyhome_is_the_common_parent_of_the_link_folders(uv_layout):
+    assert fab_cad._pyhome(uv_layout.py) == uv_layout.root
+
+
+def test_pyhome_falls_back_when_common_parent_is_home(uv_layout, monkeypatch):
+    monkeypatch.setenv("HOME", str(uv_layout.root))
+    assert fab_cad._pyhome(uv_layout.py) == uv_layout.py.resolve().parent.parent
+
+
+def test_pyhome_falls_back_when_common_parent_is_root(uv_layout, monkeypatch):
+    monkeypatch.setattr(fab_cad.os.path, "commonpath", lambda paths: "/")
+    assert fab_cad._pyhome(uv_layout.py) == uv_layout.py.resolve().parent.parent
+
+
+def test_pyhome_of_a_plain_interpreter(tmp_path):
+    exe = tmp_path / "inst" / "bin" / "python3"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("")
+    assert fab_cad._pyhome(exe) == (tmp_path / "inst").resolve()
+
+
+@pytest.mark.parametrize("where", ["home", "root"])
+def test_venv_at_home_or_root_refused(tmp_path, monkeypatch, where):
+    sandbox_exec = tmp_path / "sandbox-exec"
+    sandbox_exec.write_text("")
+    monkeypatch.setattr(fab_cad, "SANDBOX_EXEC", sandbox_exec)
+    base = tmp_path / "home"
+    (base / "bin").mkdir(parents=True)
+    exe = base / "bin" / "python"
+    exe.write_text("")
+    exe.chmod(0o755)
+    monkeypatch.setenv("HOME", str(base))
+    monkeypatch.setenv(fab_cad.ENV_NAME, str(exe))
+    if where == "root":
+        monkeypatch.setattr(fab_cad, "python", lambda: Path("/bin/python"))
+    with pytest.raises(FabDbError, match="venv"):
+        fab_cad.build_command({}, tmp_path, tmp_path)
+
+
+# --- run_part.py contract mode, no sandbox, no build123d ---------------------------------------
+
+GOOD_PART = '''
+KIND = "clip"
+PARAMS = [{"name": "width", "unit": "mm", "default": 5, "min": 1, "max": 9, "doc": "w"}]
+'''
+
+
+def contract(tmp_path, source):
+    part = tmp_path / "plain_part.py"
+    part.write_text(source)
+    payload = {"mode": "contract", "nonce": "n1", "part": str(part), "values": {}, "out": str(tmp_path)}
+    proc = subprocess.run([sys.executable, "-I", str(fab_cad.RUN_PART), "--", json.dumps(payload)],
+                          capture_output=True, text=True, timeout=30)
+    line = [ln for ln in proc.stdout.splitlines() if ln.startswith("FAB_RESULT n1 ")][-1]
+    return proc.returncode, json.loads(line[len("FAB_RESULT n1 "):])
+
+
+def test_run_part_contract_good(tmp_path):
+    code, result = contract(tmp_path, GOOD_PART)
+    assert code == 0 and result["ok"] and result["kind"] == "clip"
+    assert result["params"][0]["name"] == "width"
+
+
+@pytest.mark.parametrize("what, source", [
+    ("kind", GOOD_PART.replace('"clip"', '"bomb"')),
+    ("unit", GOOD_PART.replace('"mm"', '"furlong"')),
+    ("name", GOOD_PART.replace('"width"', '"Width"')),
+    ("finite", GOOD_PART.replace('"default": 5', '"default": float("nan")')),
+    ("order", GOOD_PART.replace('"min": 1', '"min": 7')),
+    ("missing", GOOD_PART.replace('"doc": "w"', '"x": 1')),
+])
+def test_run_part_contract_refusals(tmp_path, what, source):
+    code, result = contract(tmp_path, source)
+    assert code == 1 and result["ok"] is False and result["reason"]
