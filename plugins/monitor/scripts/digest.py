@@ -25,15 +25,21 @@ import re
 import sys
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 MAX_BYTES = 1024 * 1024
 TEXT_CAP = 200
-# The hosts of carriers.URLS in plugins/logistics/scripts/carriers.py (a test pins them) plus github.com.
-LINK_HOSTS = frozenset({
-    "tools.usps.com", "www.ups.com", "www.fedex.com", "www.dhl.com", "www.ontrac.com", "track.amazon.com",
-    "github.com",
-})
+# A copy of carriers.URLS in plugins/logistics/scripts/carriers.py (a test pins it): an item row whose package
+# is off the board still links to its carrier page.
+TRACKING_URLS = {
+    "usps": "https://tools.usps.com/go/TrackConfirmAction?tLabels={n}",
+    "ups": "https://www.ups.com/track?tracknum={n}",
+    "fedex": "https://www.fedex.com/fedextrack/?trknbr={n}",
+    "dhl": "https://www.dhl.com/us-en/home/tracking.html?tracking-id={n}",
+    "ontrac": "https://www.ontrac.com/tracking/?number={n}",
+    "amazon": "https://track.amazon.com/tracking/{n}",
+}
+LINK_HOSTS = frozenset({urlsplit(t).hostname for t in TRACKING_URLS.values()} | {"github.com"})
 SCHEMAS = {
     "scan": "cta.logistics.scan",
     "board": "cta.logistics.board",
@@ -217,6 +223,16 @@ def read_releases(doc) -> dict:
     return {"new": new, "problems": problems}
 
 
+def tracking_url(carrier, number) -> str | None:
+    """The carrier's tracking page for a number, built as carriers.tracking_url builds it; None for an unknown carrier."""
+    if not isinstance(carrier, str) or not isinstance(number, str) or not number.strip():
+        return None
+    template = TRACKING_URLS.get(carrier.lower())
+    if template is None:
+        return None
+    return template.format(n=quote(re.sub(r"[\s\-.]+", "", number).upper(), safe=""))
+
+
 def unit_row(item) -> dict:
     item = as_dict(item, "a status row")
     ship = " ".join(p for p in (clean(item.get("carrier"), 40), clean(item.get("tracking_number"), 60)) if p)
@@ -230,7 +246,7 @@ def unit_row(item) -> dict:
         "Shipment": ship, "When": clean(item.get("delivered_at") or item.get("eta")),
         "Age": f"{int(age)}h" if isinstance(age, (int, float)) and not isinstance(age, bool) else "",
         "shipment_uid": clean(item.get("shipment_uid"), 80),
-        "url": None,  # set only from the board's package URL, in status_sections
+        "url": tracking_url(item.get("carrier"), item.get("tracking_number")),  # status_sections prefers the board's
     }
 
 
@@ -364,10 +380,11 @@ def board_unit_row(r: dict) -> dict:
 def status_sections(status: dict, board) -> list[tuple]:
     """(title, columns, rows, empty text) for the seven sections, in order."""
     linked = status["shipment_uids"]
-    urls = {r["uid"]: r["url"] for r in (board["en_route"] + board["arrived"] if board else []) if r["uid"]}
+    urls = {r["uid"]: r["url"] for r in (board["en_route"] + board["arrived"] if board else [])
+            if r["uid"] and link_ok(r["url"])}
     for key in ("ordered", "to_me", "delivered", "not_received", "exceptions"):
         for r in status[key]:
-            r["url"] = urls.get(r["shipment_uid"]) if r["shipment_uid"] else None
+            r["url"] = urls.get(r["shipment_uid"]) or r["url"]
     inbound = [r for r in (board["en_route"] if board else []) if r["direction"] not in ("out", "return") and r["uid"] not in linked]
     outbound = [r for r in (board["en_route"] if board else []) if r["direction"] in ("out", "return")]
     arrived = [r for r in (board["arrived"] if board else [])
