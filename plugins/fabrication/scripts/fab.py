@@ -1433,7 +1433,12 @@ def cmd_experiment_update(conn, a) -> dict:
 MATURITY = ("observation", "hypothesis", "correlation", "validated", "best_practice")
 FACT_ORIGINS = ("manufacturer", "personal_test", "community", "chat", "kb_migration")
 CONDITION_KEYS = ("printer", "toolheads", "nozzle_mm", "material", "filament", "shared_nozzle",
-                  "technique", "job")
+                  "technique", "job", "assembly")
+PARAM_UNITS = ("mm", "deg", "count")
+PARAM_NAME_RE = re.compile(r"[a-z][a-z0-9_]*")
+SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+SLUG_MAX = 40
+FACT_KINDS = ("setting", "lesson", "parameter")
 # input name -> column; `fact add` and `fact update` take these and nothing else
 FACT_FIELDS = {"name": "name", "topic": "topic", "statement": "statement", "config_key": "config_key",
                "value": "value", "unit": "unit", "tab": "tab", "section": "section",
@@ -1477,6 +1482,8 @@ _FACT_LIST_SQL = (
     "AND (:topic IS NULL OR f.topic = :topic COLLATE NOCASE) "
     "AND (:design IS NULL OR f.design_id IS NULL OR f.design_id = :design) "
     "AND (:maturity IS NULL OR f.maturity = :maturity) "
+    "AND (:assembly IS NULL OR EXISTS (SELECT 1 FROM fact_condition c WHERE c.fact_id = f.id "
+    "AND c.key = 'assembly' AND c.value = :assembly)) "
     "AND (:needs_review IS NULL OR f.needs_review = :needs_review) "
     "AND (:superseded OR f.superseded_by IS NULL) "
     "AND (:pat IS NULL OR f.topic LIKE :pat ESCAPE '\\' OR f.statement LIKE :pat ESCAPE '\\' "
@@ -1552,6 +1559,8 @@ def _clean_conditions(raw) -> list[tuple]:
         key, role, value = cond["key"], cond.get("role") or None, cond["value"]
         if key not in CONDITION_KEYS:
             raise FabError(f"unknown condition key {key!r}; allowed: " + ", ".join(CONDITION_KEYS))
+        if key == "assembly" and role is not None:
+            raise FabError("an assembly condition takes no role")
         if role is not None and (key not in ("material", "filament") or role not in fab_slice.ROLES):
             raise FabError(f"role {role!r} is not allowed here; material and filament take: "
                            + ", ".join(fab_slice.ROLES))
@@ -1563,6 +1572,9 @@ def _clean_conditions(raw) -> list[tuple]:
             if name is None:
                 raise FabError(f"unknown printer {value!r}; allowed: " + ", ".join(fab_slice.PRINTERS))
             value = name
+        elif key == "assembly":
+            if len(value) > SLUG_MAX or not SLUG_RE.fullmatch(value):
+                raise FabError(f"assembly must be a slug of at most {SLUG_MAX} characters, not {value!r}")
         elif key == "toolheads":
             if value not in ("one", "per_slot"):
                 raise FabError("toolheads must be one or per_slot")
@@ -1672,11 +1684,29 @@ def _replace_conditions(conn, fact_id: int, conds: list[tuple]) -> None:
     _put_conditions(conn, fact_id, conds)
 
 
+def _check_parameter(values: dict, conds: list[tuple]) -> None:
+    """A parameter is a named number for one assembly; the slicer never reads it."""
+    if not PARAM_NAME_RE.fullmatch(values["config_key"]):
+        raise FabError("a parameter name is lowercase letters, digits and underscores, "
+                       "starting with a letter")
+    if values["unit"] not in PARAM_UNITS:
+        raise FabError("unit must be one of: " + ", ".join(PARAM_UNITS))
+    try:
+        number = float(values["value"])
+    except ValueError:
+        number = float("nan")
+    if not math.isfinite(number):
+        raise FabError(f"a parameter value must be a finite number, not {values['value']!r}")
+    if sum(1 for c in conds if c[0] == "assembly") != 1:
+        raise FabError("a parameter needs exactly one assembly condition")
+
+
 def _fact_add(conn, data: dict) -> dict:
     kind = data.get("kind")
-    if kind not in ("setting", "lesson"):
-        raise FabError("kind must be setting or lesson")
-    need = ("config_key", "value") if kind == "setting" else ("topic", "statement")
+    if kind not in FACT_KINDS:
+        raise FabError("kind must be setting, lesson or parameter")
+    need = {"setting": ("config_key", "value"), "lesson": ("topic", "statement"),
+            "parameter": ("config_key", "value", "unit")}[kind]
     missing = [n for n in need if data.get(n) in (None, "")]
     if missing:
         raise FabError(f"{missing[0]} is required for a {kind}")
@@ -1686,6 +1716,8 @@ def _fact_add(conn, data: dict) -> dict:
     values = _fact_columns(data, clear=False)
     values.update({"kind": kind, "maturity": maturity, "level_changed_at": fab_db._now()})
     conds = _clean_conditions(data["conditions"]) if "conditions" in data else []
+    if kind == "parameter":
+        _check_parameter(values, conds)
     problem = _check_setting(values)
     unconfirmed = _unconfirmed(conn, values, problem)
     values["needs_review"] = 1 if unconfirmed else 0
@@ -1770,9 +1802,12 @@ def _fact_params(a) -> dict:
     if maturity is not None and maturity not in MATURITY:
         raise FabError("--maturity must be one of: " + ", ".join(MATURITY))
     kind = getattr(a, "kind", None)
-    if kind is not None and kind not in ("setting", "lesson"):
-        raise FabError("--kind must be setting or lesson")
-    return {"kind": kind, "printer": printer, "nozzle": _coerce("nozzle", getattr(a, "nozzle", None)),
+    if kind is not None and kind not in FACT_KINDS:
+        raise FabError("--kind must be one of: " + ", ".join(FACT_KINDS))
+    assembly = getattr(a, "assembly", None)
+    if assembly is not None and (len(assembly) > SLUG_MAX or not SLUG_RE.fullmatch(assembly)):
+        raise FabError("--assembly must be a slug")
+    return {"kind": kind, "assembly": assembly, "printer": printer, "nozzle": _coerce("nozzle", getattr(a, "nozzle", None)),
             "material": getattr(a, "material", None), "filament": getattr(a, "filament", None),
             "role": role, "technique": getattr(a, "technique", None), "topic": getattr(a, "topic", None),
             "design": getattr(a, "design", None), "maturity": maturity,
@@ -1784,6 +1819,46 @@ def _fact_params(a) -> dict:
 def _fact_list_rows(conn, a) -> list[dict]:
     ids = [r["id"] for r in conn.execute(_FACT_LIST_SQL, _fact_params(a)).fetchall()]
     return [_fact_view(conn, i) for i in ids]
+
+
+def _condition_holds(cond: dict, ctx: dict) -> bool:
+    want = ctx.get(cond["key"])
+    if want is None:
+        return False
+    if cond["key"] == "nozzle_mm":
+        try:
+            return float(cond["value"]) == want
+        except ValueError:
+            return False
+    return str(cond["value"]).casefold() == str(want).casefold()
+
+
+def parameter_values(conn, slug: str, printer: str | None, material: str | None,
+                     nozzle_mm: float | None) -> dict[str, dict]:
+    """The winning value of each parameter of an assembly for this printer, material and nozzle."""
+    printer = (_printer_name(printer) or printer) if printer is not None else None
+    ctx = {"assembly": slug, "printer": printer, "material": material, "nozzle_mm": nozzle_mm}
+    facts = [dict(r) for r in conn.execute(
+        "SELECT * FROM fact WHERE kind = 'parameter' AND superseded_by IS NULL ORDER BY id")]
+    conds = _grouped(conn.execute("SELECT * FROM fact_condition ORDER BY id"), "fact_id")
+    groups: dict[str, list[dict]] = {}
+    for row in facts:
+        mine = conds.get(row["id"], [])
+        if (any(c["key"] == "assembly" and c["value"] == slug for c in mine)
+                and all(_condition_holds(c, ctx) for c in mine)):
+            groups.setdefault(row["config_key"], []).append(row)
+    out = {}
+    for name, rows in groups.items():
+        try:
+            won = fab_slice.winners(rows, conds)[name]
+        except fab_slice.FactConflict as exc:
+            ids = re.findall(r"#(\d+)", str(exc))
+            raise FabError(f"parameter {name}: facts " + " and ".join(ids) + " disagree") from None
+        jobs = conn.execute("SELECT COUNT(*) FROM evidence WHERE fact_id = ? AND direction = 'supports'",
+                            (won["id"],)).fetchone()[0]
+        out[name] = {"value": won["value"], "fact": won["id"], "maturity": won["maturity"],
+                     "jobs": jobs}
+    return out
 
 
 def cmd_fact_list(conn, a) -> dict:
@@ -2121,7 +2196,9 @@ def _params(a) -> dict:
 
 
 def cmd_recall(conn, a) -> dict:
-    got = {t: [dict(r) for r in conn.execute(_RECALL_SQL[t], _params(a))] for t in ("issue", "experiment")}
+    narrowed = getattr(a, "assembly", None) is not None or getattr(a, "kind", None) == "parameter"
+    got = {t: [] if narrowed else [dict(r) for r in conn.execute(_RECALL_SQL[t], _params(a))]
+           for t in ("issue", "experiment")}
     got["fact"] = _fact_list_rows(conn, a)
     dangling = []
     cache: dict[tuple[str, str], bool | None] = {}
@@ -2145,10 +2222,11 @@ SINCE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 # Fixed statements; the date is bound as a parameter, never formatted in. Timestamps are ISO text.
 FEEDBACK_SQL = {
     "facts": (
-        "SELECT COUNT(*) FROM fact WHERE updated_at >= ? AND superseded_by IS NULL",
+        "SELECT COUNT(*) FROM fact f WHERE updated_at >= ? AND superseded_by IS NULL "
+        "AND f.kind <> 'parameter'",
         "SELECT id, kind, name, topic, statement, config_key, value, unit, tab, maturity, origin, "
-        "needs_review, updated_at FROM fact "
-        "WHERE updated_at >= ? AND superseded_by IS NULL ORDER BY updated_at DESC, id DESC LIMIT 50"),
+        "needs_review, updated_at FROM fact f "
+        "WHERE updated_at >= ? AND superseded_by IS NULL AND f.kind <> 'parameter' ORDER BY updated_at DESC, id DESC LIMIT 50"),
     "issues_open": (
         "SELECT COUNT(*) FROM issue WHERE status IN ('open','testing')",
         "SELECT id, title, printer, status, opened_on FROM issue WHERE status IN ('open','testing') "
@@ -3905,8 +3983,9 @@ def build_parser() -> argparse.ArgumentParser:
     add_cmd(fact, "update", cmd_fact_update, positional=("id",), opts=tuple(FACT_FIELDS),
             flags=("unverified", "stdin_json"))
     add_cmd(fact, "show", cmd_fact_show, positional=("id",))
-    add_cmd(fact, "list", cmd_fact_list, opts=("kind", "printer", "nozzle", "material", "filament", "role",
-                                               "technique", "topic", "design", "text", "maturity"),
+    add_cmd(fact, "list", cmd_fact_list, opts=("kind", "assembly", "printer", "nozzle", "material",
+                                               "filament", "role", "technique", "topic", "design",
+                                               "text", "maturity"),
             flags=("needs_review", "include_superseded"))
     add_cmd(fact, "supersede", cmd_fact_supersede, positional=("id",), opts=("by",))
     add_cmd(fact, "demote", cmd_fact_demote, positional=("id",), opts=("to", "note"))
@@ -3951,8 +4030,9 @@ def build_parser() -> argparse.ArgumentParser:
     d = top.add_parser("feedback")
     _opts(d, "since")
     d.set_defaults(fn=cmd_feedback)
-    add_cmd(top, "recall", cmd_recall, opts=("printer", "nozzle", "material", "filament", "role",
-                                             "technique", "topic", "design", "text", "maturity"),
+    add_cmd(top, "recall", cmd_recall, opts=("kind", "assembly", "printer", "nozzle", "material",
+                                             "filament", "role", "technique", "topic", "design",
+                                             "text", "maturity"),
             flags=("needs_review", "include_superseded"))
 
     closeout = top.add_parser("closeout").add_subparsers(dest="sub", required=True)
