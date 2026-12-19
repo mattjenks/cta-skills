@@ -38,8 +38,12 @@ import time
 from pathlib import PurePosixPath
 
 # Committed templates are safe to read. Removed before matching, so naming one
-# alongside a real secret file does not launder the secret.
-_TEMPLATE = re.compile(r"\.env\.example\b", re.IGNORECASE)
+# alongside a real secret file does not launder the secret. super-linter.env is
+# Super Linter's own config file (VALIDATE_* flags only); the suffix is its convention.
+_TEMPLATE = re.compile(
+    r"\.env\.(?:example|template|sample|dist)\b|\bsuper-linter\.env\b",
+    re.IGNORECASE,
+)
 
 SECRET_PATH = re.compile(
     r"\.env\b|\.pem$|\.key$|id_rsa|id_ed25519|\.ssh/|\.aws/credentials|\.netrc"
