@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.12.1](https://github.com/mattjenks/cta-skills/compare/core-v0.12.0...core-v0.12.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **core:** stop the secrets guard blocking tool configuration ([9733aee](https://github.com/mattjenks/cta-skills/commit/9733aeea5738074500be1ba52a70759e58fe0b2e))
+* **core:** stop the secrets guard blocking tool configuration ([5e80388](https://github.com/mattjenks/cta-skills/commit/5e80388168c626a0044008ccd33c44c02d992e54))
+
 ## [0.12.0](https://github.com/mattjenks/cta-skills/compare/core-v0.11.0...core-v0.12.0) (2026-12-11)
 
 
