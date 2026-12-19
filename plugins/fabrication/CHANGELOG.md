@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.12.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.11.0...fabrication-v0.12.0) (2026-12-19)
+
+
+### Features
+
+* **fabrication:** evidence and promotion ([3b2ecb3](https://github.com/mattjenks/cta-skills/commit/3b2ecb38894e6f38e931829bb4516784506c8f7e))
+* **fabrication:** fact and term commands ([4d5abb8](https://github.com/mattjenks/cta-skills/commit/4d5abb8c9b1efe81af3eab62dd737ff574442e5e))
+* **fabrication:** group multi-row writes for undo (task 2) ([b106ac5](https://github.com/mattjenks/cta-skills/commit/b106ac5d7843b43542aff6229ce7ce14d6de101f))
+* **fabrication:** match facts against a job context ([3e74c34](https://github.com/mattjenks/cta-skills/commit/3e74c34ee07a952f47e2bf38422283e6db0db1ff))
+* **fabrication:** migrate presets and lessons to scoped facts ([83d9ecf](https://github.com/mattjenks/cta-skills/commit/83d9ecf134bd834b5ee6af797f34d21eca54ae6d))
+* **fabrication:** open to send and sent-file check ([11f824b](https://github.com/mattjenks/cta-skills/commit/11f824b61f670241eb6b417aa70372c8814ff9bb))
+* **fabrication:** scoped facts, job context and maturity ([c1dcd70](https://github.com/mattjenks/cta-skills/commit/c1dcd70ee1dc5ec49f6921b1d48c5929292a453c))
+* **fabrication:** skills use scoped facts and job context ([d68e728](https://github.com/mattjenks/cta-skills/commit/d68e728b3d44397a9ca45da21bffe1f1ce2344be))
+* **fabrication:** slice applies scoped facts ([35fbdcf](https://github.com/mattjenks/cta-skills/commit/35fbdcfcf016181d725f47788f7a5cdb2438de59))
+* **fabrication:** techniques with conditions ([44309e8](https://github.com/mattjenks/cta-skills/commit/44309e89f717bf7bf1dc1745c25543a1f1897016))
+
+
+### Bug Fixes
+
+* **fabrication:** a general supports_on fact no longer beats a technique fact ([fd5e471](https://github.com/mattjenks/cta-skills/commit/fd5e47129e4beab3cfc302c0b26f94e14015a0c6))
+* **fabrication:** carry maturity on send checklist fact items ([c239f55](https://github.com/mattjenks/cta-skills/commit/c239f5572a80516a87f8287556bfe61e5f0442d6))
+* **fabrication:** fact update unverified alone, term label check ([c7fb2fa](https://github.com/mattjenks/cta-skills/commit/c7fb2fa2a11038701fbf5723779129148f3902a7))
+* **fabrication:** job answer update_fact supersedes the old fact ([cf19655](https://github.com/mattjenks/cta-skills/commit/cf19655af94bafb741f7d381fe2d1d557d4f0d3a))
+* **fabrication:** keep general facts under recall --filament and --material ([06d5da3](https://github.com/mattjenks/cta-skills/commit/06d5da32c91b40c314f91526d3c79a7049efde2e))
+* **fabrication:** record job_technique rows when a job is opened ([01bd22e](https://github.com/mattjenks/cta-skills/commit/01bd22e9d9012c9ed81fd1236d2ee5a3d9808b62))
+* **fabrication:** task 7 spec-check findings ([f74bfa6](https://github.com/mattjenks/cta-skills/commit/f74bfa6f2542581c36abd32379efc8c6f4a9990e))
+* **fabrication:** task 9 spec-check findings ([ba6817a](https://github.com/mattjenks/cta-skills/commit/ba6817a31bf40f3eacf33e4f4ab59f164aa3b952))
+* **fabrication:** treat a missing extruder as slot 1 ([99aa6c1](https://github.com/mattjenks/cta-skills/commit/99aa6c1f2b803926de63cdc2220c1ed173dcfad1))
+
 ## [0.11.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.10.0...fabrication-v0.11.0) (2026-12-17)
 
 
