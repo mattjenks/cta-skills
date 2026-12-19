@@ -39,11 +39,11 @@ Importing the same file again adds a new version of the asset.
 ## Add the brief and intent
 
 Offer both once. Each key may stay out. `purpose` is `decorative`, `functional` or `load_bearing`. `audience` is
-`adult` or `child`, and `age_min` goes with `child`. `priority` is the owner's word.
+`adult` or `child`, and `age_min` goes with `child`. `priority` is `quality`, `balanced` or `speed`.
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design update '2026-12-19-wall-bracket' --stdin-json <<'FAB_EOF'
-{"brief": "Bracket for the garage wall", "purpose": "functional", "audience": "adult", "priority": "normal"}
+{"brief": "Bracket for the garage wall", "purpose": "functional", "audience": "adult", "priority": "balanced"}
 FAB_EOF
 ```
 
