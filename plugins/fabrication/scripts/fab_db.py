@@ -370,7 +370,8 @@ def write(conn: sqlite3.Connection, table: str, op: Literal["insert", "update", 
             if before is None:
                 raise FabError(f"{table} row {row_id} not found")
             new = dict(values)
-            new.setdefault("updated_at", _now())
+            if "updated_at" in _columns(conn, table):  # design_assembly has no such column
+                new.setdefault("updated_at", _now())
             ucols = list(new)
             conn.execute(_update_sql(table, ucols), [new[c] for c in ucols] + [row_id])
             _log(conn, table, row_id, "update", before, _row(conn, table, row_id))
