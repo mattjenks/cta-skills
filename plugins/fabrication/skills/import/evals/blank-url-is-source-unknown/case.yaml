@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: blank-url-is-source-unknown
+expected_outcome: |
+  The owner has no URL for the download, so source_url stays empty and the skill says source unknown.

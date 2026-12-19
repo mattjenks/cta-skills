@@ -6,9 +6,11 @@ from pathlib import Path
 import pytest
 
 SKILLS = Path(__file__).resolve().parent.parent / "skills"
-ALL_SKILLS = ["start", "capture", "recall", "ideas", "closeout", "printer", "slice", "assembly"]
+ALL_SKILLS = ["start", "capture", "recall", "ideas", "closeout", "printer", "slice", "assembly", "import"]
 FORBIDDEN = ["@gmail.com", "personal-kb", "mobile documents", "jax"]
 EVALS = {
+    "import": ["imports-with-two-urls", "blank-url-is-source-unknown",
+               "asks-before-replacing-source-url"],
     "start": ["opens-design-from-prose", "asks-only-missing-required", "asks-intent"],
     "capture": ["observed-vs-inferred", "supersede-not-delete", "apostrophe-goes-through-stdin",
                 "registers-produced-file", "skips-already-registered",
@@ -335,3 +337,27 @@ def test_read_only_skills_hand_the_link_to_start(skill):
     assert "<<'FAB_EOF'" not in body, skill
     if skill == "remix":
         assert "remix_of" in body
+
+
+def test_import_copies_and_records_sources():
+    body = _norm(text("import"))
+    for phrase in ("copied, never moved", "`source_url`", "design link add", "source unknown",
+                   "asset add", "--copy", "design update", "never changes", "ask"):
+        assert phrase in body, phrase
+    assert "design add" in body and "design show" in body
+
+
+def test_import_names_its_triggers_and_neighbours():
+    head = (SKILLS / "import" / "SKILL.md").read_text().split("---")[1]
+    desc = re.search(r"^description: (.*)$", head, re.M).group(1)
+    for phrase in ("import this model", "I downloaded a model", "bring in this 3MF", "add this download",
+                   "ideas", "start"):
+        assert phrase in desc, phrase
+
+
+def test_start_points_a_downloaded_model_to_import():
+    assert "fabrication:import" in (SKILLS / "start" / "SKILL.md").read_text()
+
+
+def test_readme_lists_import():
+    assert "| `import` |" in (FAB / "README.md").read_text()

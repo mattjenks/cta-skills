@@ -9,6 +9,7 @@ outside git. Skills are invoked as `/fabrication:<skill>`.
 | Skill | Does |
 |---|---|
 | `start` | Opens a design from the owner's prose, with its brief, files and the lessons that apply. |
+| `import` | Copies a downloaded 3MF, STL or OBJ into a design and records its source URL, other links, license and designer. |
 | `capture` | Records a fact (setting or lesson), issue or experiment, keeping observed and inferred apart. |
 | `recall` | Read-only lookup of facts, issues and experiments. |
 | `ideas` | Scans the ideas album, shows the numbered groups, imports each confirmed group as a design. |
