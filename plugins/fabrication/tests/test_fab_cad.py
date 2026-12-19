@@ -440,7 +440,7 @@ def test_venv_at_home_or_root_refused(tmp_path, monkeypatch, where):
     monkeypatch.setenv("HOME", str(base))
     monkeypatch.setenv(fab_cad.ENV_NAME, str(exe))
     if where == "root":
-        monkeypatch.setattr(fab_cad, "python", lambda: Path("/bin/python"))
+        monkeypatch.setattr(fab_cad, "python", lambda: Path("/python"))   # venv root is "/"
     with pytest.raises(FabDbError, match="venv"):
         fab_cad.build_command({}, tmp_path, tmp_path)
 
@@ -480,3 +480,50 @@ def test_run_part_contract_good(tmp_path):
 def test_run_part_contract_refusals(tmp_path, what, source):
     code, result = contract(tmp_path, source)
     assert code == 1 and result["ok"] is False and result["reason"]
+
+
+def test_pyhome_through_a_symlinked_parent(tmp_path):
+    real = tmp_path / "real"
+    inst = real / "uvroot" / "cpython-3.13.1-x" / "bin"
+    inst.mkdir(parents=True)
+    (inst / "python3.13").write_text("")
+    (real / "uvroot" / "cpython-3.13-x").symlink_to(real / "uvroot" / "cpython-3.13.1-x")
+    (tmp_path / "link").symlink_to(real)
+    venv_bin = tmp_path / "venv" / "bin"
+    venv_bin.mkdir(parents=True)
+    py = venv_bin / "python"
+    py.symlink_to(tmp_path / "link" / "uvroot" / "cpython-3.13-x" / "bin" / "python3.13")
+    assert fab_cad._pyhome(py) == (real / "uvroot").resolve()
+
+
+@pytest.fixture
+def sandboxed(tmp_path, monkeypatch):
+    sandbox_exec = tmp_path / "sandbox-exec"
+    sandbox_exec.write_text("")
+    monkeypatch.setattr(fab_cad, "SANDBOX_EXEC", sandbox_exec)
+    home = tmp_path / "a" / "b" / "home"
+    (home / "bin").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    venv_bin = tmp_path / "venv" / "bin"
+    venv_bin.mkdir(parents=True)
+    monkeypatch.setenv(fab_cad.ENV_NAME, str(venv_bin / "python"))
+    return types.SimpleNamespace(home=home, link=venv_bin / "python", base=tmp_path)
+
+
+@pytest.mark.parametrize("target", ["home", "home-parent", "root"])
+def test_pyhome_at_home_ancestor_or_root_refused(sandboxed, target):
+    if target == "home":
+        real = sandboxed.home / "bin" / "python3"
+    elif target == "home-parent":
+        real = sandboxed.base / "a" / "bin" / "python3"
+        real.parent.mkdir()
+    else:
+        real = Path("/bin/ls")
+        if not real.exists():
+            pytest.skip("/bin/ls is absent")
+    if target != "root":
+        real.write_text("")
+        real.chmod(0o755)
+    sandboxed.link.symlink_to(real)
+    with pytest.raises(FabDbError, match="interpreter folder"):
+        fab_cad.build_command({}, sandboxed.base, sandboxed.base)

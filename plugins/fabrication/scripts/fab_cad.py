@@ -104,7 +104,11 @@ def build_command(payload: dict, out_dir: Path, tmp_dir: Path) -> list[str]:
         venv = py.parent.parent.resolve()
         if venv in (Path(venv.anchor), Path.home().resolve()):
             raise FabDbError("CAD venv must not be the home folder or the root")
-        params = {"OUT": out_dir, "TMP": tmp_dir, "PY": resolved, "PYHOME": _pyhome(py, resolved),
+        pyhome = _pyhome(py, resolved)
+        home = Path.home().resolve()
+        if pyhome == Path(pyhome.anchor) or pyhome == home or pyhome in home.parents:
+            raise FabDbError("CAD interpreter folder must not be the root, home or a parent of home")
+        params = {"OUT": out_dir, "TMP": tmp_dir, "PY": resolved, "PYHOME": pyhome,
                   "HOME": Path.home(), "WS": fab_db.workspace(), "VENV": py.parent.parent,
                   "CAD": RUN_PART.parent}
         prefix = [str(SANDBOX_EXEC), "-f", str(PROFILE)]
