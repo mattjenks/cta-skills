@@ -588,9 +588,12 @@ def test_pyhome_at_home_ancestor_or_root_refused(sandboxed, target):
         real = sandboxed.base / "a" / "bin" / "python3"
         real.parent.mkdir()
     else:
-        real = Path("/bin/ls")
-        if not real.exists():
-            pytest.skip("/bin/ls is absent")
+        # A file whose real path is <root>/<dir>/<file>.
+        # Linux links /bin to /usr/bin; macOS links /etc to /private/etc.
+        real = next((p for p in map(Path, ("/bin/ls", "/etc/hosts", "/etc/passwd"))
+                     if p.exists() and p.resolve().parent.parent == Path("/")), None)
+        if real is None:
+            pytest.skip("no file sits two levels below the root")
     if target != "root":
         real.write_text("")
         real.chmod(0o755)
