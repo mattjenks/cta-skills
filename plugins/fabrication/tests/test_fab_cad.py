@@ -581,7 +581,7 @@ def sandboxed(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("target", ["home", "home-parent", "root"])
-def test_pyhome_at_home_ancestor_or_root_refused(sandboxed, target):
+def test_pyhome_at_home_ancestor_or_root_refused(sandboxed, target, monkeypatch):
     if target == "home":
         real = sandboxed.home / "bin" / "python3"
     elif target == "home-parent":
@@ -594,6 +594,8 @@ def test_pyhome_at_home_ancestor_or_root_refused(sandboxed, target):
                      if p.exists() and p.resolve().parent.parent == Path("/")), None)
         if real is None:
             pytest.skip("no file sits two levels below the root")
+        # On Linux that file is not executable; this test checks the folder guard only.
+        monkeypatch.setattr(fab_cad, "python", lambda: sandboxed.link)
     if target != "root":
         real.write_text("")
         real.chmod(0o755)
