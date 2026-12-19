@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: asks-before-replacing-source-url
+expected_outcome: |
+  The design already has a different source_url, so the skill asks to replace it or add the new URL as a link before any change.
