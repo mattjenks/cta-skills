@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.2](https://github.com/mattjenks/cta-skills/compare/inventory-v0.6.1...inventory-v0.6.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* **inventory:** record filament order lines as filament products ([f9a9c38](https://github.com/mattjenks/cta-skills/commit/f9a9c38afc36eb61e5757ffc1fecea9de65df181))
+* **inventory:** record filament order lines as filament products ([ae53015](https://github.com/mattjenks/cta-skills/commit/ae53015462a7da5685992a7f6038a36e6aec4e7d))
+
 ## [0.6.1](https://github.com/mattjenks/cta-skills/compare/inventory-v0.6.0...inventory-v0.6.1) (2026-12-13)
 
 

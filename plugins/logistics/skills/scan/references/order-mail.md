@@ -53,6 +53,8 @@ Take only what the message states.
   copy it as written. No order number: it is not order mail, skip it.
 - `ordered_on`: the order date.
 - `lines`: item name, quantity and unit price. "+2 items" in a subject is not a list; read the body.
+  Copy each item name as printed, with its color code, "Refill" or "spool", and weight: inventory
+  reads a filament's material, color and form from it.
   When the body names no item, use the item name from the subject as one line (quantity 1, no price).
 - `totals`: subtotal, tax, shipping, discount and total, when shown.
 - `shipment`: carrier, the tracking number if the message has one (many do not; leave it null, never invent

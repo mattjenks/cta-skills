@@ -19,6 +19,7 @@ from datetime import datetime
 from pathlib import Path
 
 import inv_db
+import inv_filament_line
 import inv_lifecycle
 import inv_tags
 import purchase_event
@@ -43,8 +44,12 @@ def _now() -> str:
 
 def _order_lines(conn, order_id: int) -> list:
     return conn.execute(
-        "SELECT l.id, l.qty, p.name AS name, p.sku AS sku, p.kind AS kind FROM order_line l "
-        "JOIN product p ON p.id = l.product_id WHERE l.order_id=? ORDER BY l.id", (order_id,)).fetchall()
+        "SELECT l.id, l.qty, p.name AS name, p.sku AS sku, p.kind AS kind, "
+        # A filament's color code and form are matched as name words: a store names the spool and the
+        # refill of one color alike but for "spool" or "refill", and prints the code next to the color.
+        "p.name || coalesce(' ' || f.color_code, '') || coalesce(' ' || f.form, '') AS match_name "
+        "FROM order_line l JOIN product p ON p.id = l.product_id LEFT JOIN filament f ON f.product_id = p.id "
+        "WHERE l.order_id=? ORDER BY l.id", (order_id,)).fetchall()
 
 
 def match_order(conn, store: str | None, order_number: str | None, *, strict: bool = False) -> int | None:
@@ -86,7 +91,7 @@ def _overlap_tier(conn, order_id: int, lines: list, name: str) -> list:
     every line tied at the top (so a tie reads as ambiguous) or none."""
     store_words = _store_words(conn, order_id)
     wanted = _words(name, store_words)
-    shared = [(len(wanted & _words(r["name"], store_words)), r) for r in lines]
+    shared = [(len(wanted & _words(r["match_name"], store_words)), r) for r in lines]
     best = max((n for n, _ in shared), default=0)
     if best < 2:
         return []
@@ -107,9 +112,10 @@ def _match_line(conn, order_id: int, line: dict, *, open_tier: bool = False) -> 
     if sku:
         tiers.append(([r for r in lines if (r["sku"] or "").strip().lower() == sku], False))
     if name:
-        tiers.append(([r for r in lines if normalize_name(r["name"]) == name], True))
-        tiers.append(([r for r in lines if normalize_name(r["name"]) and
-                       (name in normalize_name(r["name"]) or normalize_name(r["name"]) in name)], True))
+        tiers.append(([r for r in lines if normalize_name(r["match_name"]) == name], True))
+        tiers.append(([r for r in lines if normalize_name(r["match_name"]) and
+                       (name in normalize_name(r["match_name"]) or normalize_name(r["match_name"]) in name)],
+                      True))
         tiers.append((_overlap_tier(conn, order_id, lines, line.get("name") or ""), True))
     if open_tier:
         tiers.append(([r for r in lines if _unshipped(conn, r["id"])], False))
@@ -306,7 +312,11 @@ def _find_org(conn, store: str) -> int:
     return inv_db.write(conn, "org", "insert", {"name": store, "kind": "vendor"})
 
 
-def _find_product(conn, name: str, sku) -> int:
+def _find_product(conn, name: str, sku, store: str | None = None) -> int:
+    """A filament line's filament product (matched or new), else the product of that name or a new `goods`."""
+    fields = inv_filament_line.parse(conn, name, store)
+    if fields is not None:
+        return inv_filament_line.find_or_create(conn, fields, name, sku)
     wanted = normalize_name(name)
     for row in conn.execute("SELECT id, name FROM product ORDER BY id"):
         if normalize_name(row["name"]) == wanted:
@@ -351,7 +361,7 @@ def _create_order(conn, event: dict, out: _Out) -> int:
     else:
         status = "ORDERED"
     for line in event["lines"] or []:
-        product_id = _find_product(conn, line["name"], line["sku"])
+        product_id = _find_product(conn, line["name"], line["sku"], store)
         cents, tilde = _cents(line["unit_price"])
         lvalues = {"order_id": order_id, "product_id": product_id, "qty": line["qty"], "source": source,
                    "is_estimate": int(tilde)}

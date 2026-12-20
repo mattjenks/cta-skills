@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.6.1](https://github.com/mattjenks/cta-skills/compare/logistics-v1.6.0...logistics-v1.6.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **inventory:** record filament order lines as filament products ([f9a9c38](https://github.com/mattjenks/cta-skills/commit/f9a9c38afc36eb61e5757ffc1fecea9de65df181))
+* **inventory:** record filament order lines as filament products ([ae53015](https://github.com/mattjenks/cta-skills/commit/ae53015462a7da5685992a7f6038a36e6aec4e7d))
+
+## [1.6.0](https://github.com/mattjenks/cta-skills/compare/logistics-v1.5.1...logistics-v1.6.0) (2026-12-20)
+
+
+### Features
+
+* **logistics:** sync the USPS Informed Delivery digest ([8bcb4f2](https://github.com/mattjenks/cta-skills/commit/8bcb4f2714ea6a51bf154418d8b69881fde1b0ba))
+* **logistics:** sync the USPS Informed Delivery digest into tracking ([949bf9d](https://github.com/mattjenks/cta-skills/commit/949bf9d6e8c58030704fd34a8de2ef76e538ce33))
+
+
+### Bug Fixes
+
+* **logistics:** keep the scan skill within its 150-line budget ([3e98efe](https://github.com/mattjenks/cta-skills/commit/3e98efe29abc911c66db804df344de94a640bc03))
+
 ## [1.5.1](https://github.com/mattjenks/cta-skills/compare/logistics-v1.5.0...logistics-v1.5.1) (2026-12-11)
 
 

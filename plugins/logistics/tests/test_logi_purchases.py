@@ -35,7 +35,7 @@ def test_migration_keeps_rows(tmp_path):
     conn.commit()
     before = [tuple(r) for r in conn.execute("SELECT id, uid, tracking_number FROM shipment ORDER BY id")]
     events = [tuple(r) for r in conn.execute("SELECT id, uid, shipment_id FROM shipment_event ORDER BY id")]
-    assert logi_db.migrate(conn) == 3
+    assert logi_db.migrate(conn) == 4
     after = [tuple(r) for r in conn.execute("SELECT id, uid, tracking_number FROM shipment ORDER BY id")]
     assert after == before
     dest = {r["uid"]: (r["destination_city"], r["destination_state"])

@@ -29,6 +29,16 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" mail seen 'alex-home' 'm
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" mail seen 'alex-home' 'msg-0003' --outcome 'no_tracking'
 ```
 
+## Informed Delivery digest
+
+`informed sync` looks each number up before writing, and records the message itself
+(`references/informed-delivery.md`). `informed parse` writes nothing.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" informed sync 'alex-home' 'msg-0004' --file '<path>' --date '2026-12-20' --at '2026-12-20T07:29:02'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/logi.py" informed parse --file '<path>' --date '2026-12-20'
+```
+
 ## Order mail
 
 `intake` takes one event file written with the Write tool (`references/purchase-event.md`). Run `events-dir`
