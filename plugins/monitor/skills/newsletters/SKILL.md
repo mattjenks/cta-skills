@@ -78,5 +78,5 @@ message and stop.
 
 ## Resources
 
-- `references/schema.md`: the reply shapes and the envelope. Read to check an answer.
+- `references/schema.md`: the answer shapes and the envelope. Read to check an answer.
 - `references/scoring.md`: the triage, read and fit prompts. Read to change a rubric.
