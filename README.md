@@ -24,7 +24,7 @@ Skills are invoked as `/core:<skill>`.
 | `inventory` | `/plugin install inventory@cta` | `/inventory:add`, `/inventory:check`, `/inventory:log`, `/inventory:receive`, `/inventory:update` |
 | `fabrication` | `/plugin install fabrication@cta` | `/fabrication:start`, `capture`, `recall`, `ideas`, `closeout`, `concept`, `prep`, `remix`, `slice-review`, `troubleshoot`, `calibrate`, `fit`, `refine`, `validate`. Config and Photos permission in [`plugins/fabrication/README.md`](plugins/fabrication/README.md) |
 | `logistics` | `/plugin install logistics@cta` | `/logistics:track`, `/logistics:scan`, `/logistics:monitor`, `/logistics:refresh`, `/logistics:receive`, `/logistics:ship`, `/logistics:return`, `/logistics:reconcile`, `/logistics:quote` |
-| `monitor` | `/plugin install monitor@cta` | `/monitor:releases`, `/monitor:digest`, `/monitor:weekly-report`, `/monitor:schedule` |
+| `monitor` | `/plugin install monitor@cta` | `/monitor:releases`, `/monitor:digest`, `/monitor:newsletters`, `/monitor:weekly-report`, `/monitor:schedule` |
 
 ## Learn
 
@@ -60,9 +60,17 @@ email = "you@example.com"             # where the digest goes; falls back to [le
 
 [monitor]
 watch = ["coleam00/skills", "obra/superpowers", "jkeen/tracking_number_data"]
+
+[monitor.newsletters]
+senders = ["newsletter@example.com", "editor@example.org"]
+domains = ["example.com", "example.org"]   # article hosts that may be fetched and linked
+label = "cta/newsletters/processed"        # default
+max_items = 5                              # default
 ```
 
-- `/monitor:schedule` sets up the three desktop scheduled tasks (`cta-digest-am`, `cta-digest-pm`, `cta-weekly-report`); safe to run again. After updating from a version that ran the weekly report under `learn`, run it once.
+The morning digest only adds a "Worth your time" section from `[monitor.newsletters]`: it picks articles that fit what you have built and need, then files the mail after delivery. With no section or no senders, it is skipped.
+
+- `/monitor:schedule` sets up the three desktop scheduled tasks (`cta-digest-am`, `cta-digest-pm`, `cta-weekly-report`); safe to run again. After updating, run it once: the weekly report moved from `learn`, and the morning digest now passes `--newsletters`.
 - `/monitor:digest` builds and delivers one digest now.
 - `/monitor:weekly-report` builds the weekly learn report and emails it now.
 - `/monitor:releases` reports new releases for the watch list and adds repos to it.
@@ -126,6 +134,7 @@ to = "you@example.com"
 | `[learn] followup_reports` | `4` | Reports a follow-up on a decision appears in before it ends. |
 | `[owner] email` | unset | The owner address the CTA Digest is emailed to; `[learn.delivery] to` is the fallback. |
 | `[monitor] watch` | `[]` | `owner/repo` entries the digest reports new releases for. |
+| `[monitor.newsletters]` | unset | `senders`, `domains`, `label`, `max_items`: the newsletters the morning digest scores. Skipped when unset. |
 | `[learn.delivery] to` | unset | The address `monitor:weekly-report` emails the weekly report to, and the fallback owner address for `core:deliver` when `[owner] email` is unset. |
 | `[learn.delivery] channel` | `email` | Delivery channel. |
 | `[learn.delivery] format` | `html` | Delivery format. |
