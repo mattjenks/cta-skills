@@ -6,9 +6,12 @@ from pathlib import Path
 import pytest
 
 SKILLS = Path(__file__).resolve().parent.parent / "skills"
-ALL_SKILLS = ["start", "capture", "recall", "ideas", "closeout", "printer", "slice", "assembly", "import"]
+ALL_SKILLS = ["start", "capture", "recall", "ideas", "closeout", "printer", "slice", "assembly", "import", "concept"]
 FORBIDDEN = ["@gmail.com", "personal-kb", "mobile documents", "jax"]
 EVALS = {
+    "concept": ["change-one-thing-keeps-the-rest-fixed", "critique-points-at-each-feature",
+                "lithophane-from-a-sentence", "stops-at-critique-when-asked",
+                "no-self-recorded-pass"],
     "import": ["imports-with-two-urls", "blank-url-is-source-unknown",
                "asks-before-replacing-source-url"],
     "start": ["opens-design-from-prose", "asks-only-missing-required", "asks-intent"],
