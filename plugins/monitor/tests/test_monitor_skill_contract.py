@@ -256,7 +256,10 @@ def test_newsletter_agents_read_only():
 def test_newsletters_collect_in_subagent():
     body = read("newsletters", "SKILL.md")
     collect = section(body, "Collect")
-    assert "one sonnet subagent" in collect and "get_thread" in collect
+    assert "one sonnet subagent (general type) per group" in collect and "get_thread" in collect
+    assert "nl plan" in collect and "THREAD_VIEW_IDS_ONLY" in collect and "every page token" in collect
+    assert "no cap" in collect
+    assert "need_body" in collect and "twin" in collect
     assert "get_thread" not in section(body, "Score")
 
 
