@@ -104,8 +104,7 @@ Say what it cannot see:
 - The `check` has no way to know a design has a magnet recess, so it never warns about supports in
   a recess. When the design has one (prep answers or the brief), tell the owner to look at the
   recess in Preview after `slice open` and confirm no support fills it.
-- Toy rules live in `fabrication:prep` and `fabrication:closeout`. This skill never says a part
-  suits a child.
+- Toy rules: `fabrication:prep`, `fabrication:closeout`. This skill never says a part suits a child.
 
 ### 9. AMS
 
