@@ -4,6 +4,7 @@ import json
 import pytest
 
 import fab
+import fab_db
 
 
 def run(capsys, *argv):
@@ -20,7 +21,7 @@ def ok(capsys, *argv):
 
 def add_rule(capsys, slug="glue-cured", **over):
     args = {"slug": slug, "title": "Glue cured", "check_text": "The glue is fully cured",
-            "stage": "prep", "max-age": "12"}
+            "stage": "prep", "max-age": "12", "source": "Owner note"}
     args.update(over)
     argv = ["toy", "rule", "add"]
     for k, v in args.items():
@@ -52,6 +53,10 @@ def test_rule_add_then_list(capsys):
     {"max-age": "18"},
     {"max-age": "x"},
     {"title": None},
+    {"title": "   "},
+    {"check_text": " "},
+    {"source": None},
+    {"source": "  "},
 ])
 def test_rule_add_refuses_bad_input(capsys, over):
     code, out, err = add_rule(capsys, **over)
@@ -162,10 +167,18 @@ def test_newest_row_wins(capsys):
     def result():
         return next(r for r in check(capsys)["rules"] if r["slug"] == "points-edges")["result"]
 
+    def same_second():
+        conn = fab_db.connect()
+        conn.execute("UPDATE design_toy_check SET created_at=?", ("2026-12-19T10:00:00",))
+        conn.commit()
+        conn.close()
+
     record(capsys, "points-edges", "fail")
     record(capsys, "points-edges", "pass")
+    same_second()
     assert result() == "pass"
     record(capsys, "points-edges", "fail")
+    same_second()
     assert result() == "fail"
 
 

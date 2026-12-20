@@ -2827,7 +2827,10 @@ def cmd_toy_rule_add(conn, a) -> dict:
     read_stdin_json(a, TOY_RULE_ADD_KEYS)
     for name in ("slug", "title", "check_text", "source"):
         _text_option(name, getattr(a, name))
-    _need(a, "slug", "title", "check_text", "stage", "max_age")
+        value = getattr(a, name)
+        if isinstance(value, str):
+            setattr(a, name, value.strip())
+    _need(a, "slug", "title", "check_text", "source", "stage", "max_age")
     if not TOY_SLUG_RE.match(a.slug):
         raise FabError("--slug must be lowercase words joined by single hyphens")
     if a.stage not in TOY_STAGES:
@@ -2877,7 +2880,6 @@ def _toy_status(conn, design: dict) -> dict:
         elif (age_min or 0) > rule["max_age"]:
             continue
         entry = {f: rule[f] for f in TOY_RULE_FIELDS}
-        entry["check_text"] = rule["check_text"]
         if rule["slug"] == "age-intent":
             done = audience is not None and age_min is not None
             entry.update(result="pass" if done else "unanswered", note=None, job_label=None,
