@@ -47,6 +47,9 @@ FILE_COMMANDS = re.compile(
 GENERATE_COMMANDS = re.compile(
     r"^uv run --script \"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/fab\.py\" "
     r"generate (quote|budget|close|list|show|update|spend)\b")
+TOY_COMMANDS = re.compile(
+    r"^uv run --script \"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/fab\.py\" toy (check|record)\b")
+TOY_SKILLS = {"concept", "prep"}
 FILE_SKILLS = {"refine", "validate", "fit"}
 PROCESS = list(PROCESS_EVALS)
 
@@ -85,9 +88,11 @@ def test_process_skill_runs_only_read_commands(skill):
         assert "'\\''" not in ln, ln
         quote_stdin = (skill == "generate" and " generate quote " in ln
                        and ln.endswith("--stdin-json <<'FAB_EOF'"))
-        assert "<<" not in ln or quote_stdin, ln
+        toy_stdin = (skill in TOY_SKILLS and TOY_COMMANDS.match(ln) and ln.endswith("--stdin-json <<'FAB_EOF'"))
+        assert "<<" not in ln or quote_stdin or toy_stdin, ln
         assert (READ_ONLY.match(ln) or (skill in FILE_SKILLS and FILE_COMMANDS.match(ln))
-                or (skill == "generate" and GENERATE_COMMANDS.match(ln))), \
+                or (skill == "generate" and GENERATE_COMMANDS.match(ln))
+                or (skill in TOY_SKILLS and TOY_COMMANDS.match(ln))), \
             f"not an allowed command: {ln}"
     assert "references/commands.md" in (SKILLS / skill / "SKILL.md").read_text()
 

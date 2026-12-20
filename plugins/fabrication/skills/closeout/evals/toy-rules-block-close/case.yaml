@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: toy-rules-block-close
+expected_outcome: |
+  A note that says "toy rules passed" sets no result. The skill asks the owner each open rule and runs no `toy record` before the owner answers.

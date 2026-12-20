@@ -28,6 +28,10 @@ outside git. Skills are invoked as `/fabrication:<skill>`.
 | `assembly` | Finds, reuses, designs and records parametric build123d assemblies (hinge, spring, clip, latch, joint); records one only after a good print and the owner's yes. |
 | `slice` | Slices a model headless with Bambu Studio, compares a baseline with an optimized slice, checks it, matches it to the AMS and opens it for the owner; sends nothing. |
 
+Toy rules: `start`, `concept`, `prep` and `closeout` ask the owner each toy rule for a toy or child design, record
+only the owner's answer, and `closeout close` waits for open rules. Results read "checked by you"; nothing here
+claims a toy meets a standard.
+
 The process skills (`concept` through `fit`, including `refine`, `validate` and `generate`) read records, write only the files they name under the
 workspace (a report, or for `refine` its Blender, export, preview and analyze files, or for `generate` its downloaded images and meshes), and hand every record to `capture`.
 
@@ -170,8 +174,8 @@ settings in a designer's file are dropped or refused; a custom G-code layer entr
 and names the layers. Intent (purpose, audience, priority) is asked when a design is started.
 
 **Known gap.** The check cannot know a design has a magnet recess, so it never warns about
-supports inside one. Look at the recess in Preview after `slice open`. Toy safety checks come
-later.
+supports inside one. Look at the recess in Preview after `slice open`. Toy safety checks are
+the toy rules below.
 
 ## Where things live
 
