@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.8.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.7.3...monitor-v0.8.0) (2026-12-20)
+
+
+### Features
+
+* **monitor:** index open needs and built work for newsletter scoring ([8b7e03a](https://github.com/mattjenks/cta-skills/commit/8b7e03ace487080043fc2635f19549cbc90cb0fd))
+* **monitor:** newsletter insights in the morning digest; logistics archive marks read ([d34d460](https://github.com/mattjenks/cta-skills/commit/d34d460bfc60aa94d206308490e74c77c12deb0a))
+* **monitor:** newsletters collector skill and scoring prompts ([cf40897](https://github.com/mattjenks/cta-skills/commit/cf408977e66820597f3d10e8d089f5da74a2d77e))
+* **monitor:** parse newsletter mail into candidate items ([ff32ab4](https://github.com/mattjenks/cta-skills/commit/ff32ab4370ddaa8620545cd2f6e11d184eec702b))
+* **monitor:** render the Worth your time digest section ([1b44aca](https://github.com/mattjenks/cta-skills/commit/1b44aca6766e8f4a411812a2d6620d6dc56feee4))
+* **monitor:** run newsletters in the morning digest and file after delivery ([62ded14](https://github.com/mattjenks/cta-skills/commit/62ded143d6bdbb97de3b893e35071c91c6039836))
+* **monitor:** shortlist, merge and filing records for newsletters ([e1c92e0](https://github.com/mattjenks/cta-skills/commit/e1c92e0f20dbebb9bc63a370fd3b0f47a68fa485))
+
+
+### Bug Fixes
+
+* **monitor:** drop later twin issues and report usage errors as JSON ([ec885e3](https://github.com/mattjenks/cta-skills/commit/ec885e311046f86d6f12e834c55d04cdbeb7b660))
+* **monitor:** file and render newsletters only when newsletters.json exists ([6bde082](https://github.com/mattjenks/cta-skills/commit/6bde082739ea11769ed99169cf1bb5678f7ee9b3))
+* **monitor:** index prints filtered roots; newsletters skill indexes in Score ([43d8a2c](https://github.com/mattjenks/cta-skills/commit/43d8a2ce3eb70d571b216316665f256befe3c4df))
+* **monitor:** keep issue needs, drop items with no read, match gigatech case-blind ([eab5d25](https://github.com/mattjenks/cta-skills/commit/eab5d25fb58ef98c596ec6a48df799479378bfb5))
+* **monitor:** keep reply out of the newsletters skill body ([fce5a6b](https://github.com/mattjenks/cta-skills/commit/fce5a6b7dc671d90a534f8b8d92d9b2164dd63ce))
+* **monitor:** show a focus need without an empty project in the digest ([1837edb](https://github.com/mattjenks/cta-skills/commit/1837edb4eaf0f2bb7a8d0a7c6057815e1a9e4554))
+* **monitor:** validate triage replies and report bad triage files ([df4b3cc](https://github.com/mattjenks/cta-skills/commit/df4b3ccf15485a2e81c1fdcfd495524a2d0941fa))
+* **monitor:** write an ok false envelope on failure, pass the item id, explain issue needs ([5a76d9b](https://github.com/mattjenks/cta-skills/commit/5a76d9b7e64abfb97abf54a100d7c9c725dca8f5))
+
 ## [0.7.3](https://github.com/mattjenks/cta-skills/compare/monitor-v0.7.2...monitor-v0.7.3) (2026-12-19)
 
 
