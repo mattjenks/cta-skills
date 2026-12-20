@@ -32,7 +32,7 @@ REQUIRED_VIEWS = ("front", "back", "right")
 TABLES = frozenset({"design", "design_job", "design_link", "asset", "issue", "experiment", "light_source",
                     "fact", "fact_condition", "technique", "technique_condition", "term", "job_context",
                     "job_material", "job_technique", "job_fact", "evidence", "assembly", "assembly_param",
-                    "design_assembly", "job_assembly"})
+                    "design_assembly", "job_assembly", "toy_rule", "design_toy_check"})
 IDENTITY_COLUMNS = frozenset({"id", "created_at"})  # never rewritten by an update
 
 

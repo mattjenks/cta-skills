@@ -45,10 +45,10 @@ def test_workspace_and_albums(tmp_path, monkeypatch):
     assert fab_db.albums() == {"ideas": "I", "gallery": "G"}
 
 
-def test_migrate_sets_user_version_10():
+def test_migrate_sets_user_version_11():
     conn = fab_db.connect()
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 10
-    assert fab_db.migrate(conn) == 10
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 11
+    assert fab_db.migrate(conn) == 11
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
 
 
