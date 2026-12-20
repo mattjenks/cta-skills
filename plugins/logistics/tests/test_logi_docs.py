@@ -37,9 +37,20 @@ def test_readme_credits_section_and_inventory_pattern():
     assert "inventory" in text
 
 
-@pytest.mark.parametrize("word", ["after_capture", "delegated", "Logistics/Captured"])
+@pytest.mark.parametrize("word", ["after_capture", "delegated", "cta/logistics/captured"])
 def test_readme_explains_mail_rules(word):
     assert word in _text(README)
+
+
+def test_archive_removes_unread():
+    scan = _text(PLUGIN / "skills" / "scan" / "SKILL.md")
+    lines = [line for line in scan.splitlines() if line.startswith("- `archive`:")]
+    assert len(lines) == 1
+    for word in ["INBOX", "UNREAD", "cta/logistics/captured"]:
+        assert word in lines[0]
+    for path in PLUGIN.rglob("*"):
+        if path.is_file() and path.suffix in {".md", ".py", ".yaml", ".json", ".toml"}:
+            assert "Logistics/Captured" not in path.read_text(), path
 
 
 def test_readme_config_example_is_invented():
