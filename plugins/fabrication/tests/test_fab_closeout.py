@@ -610,8 +610,9 @@ def test_child_toy_not_ready_until_rules_answered(capsys):
 
 def test_close_refuses_with_open_toy_rules(capsys):
     make_ready(capsys, "child", 5)
+    toy_open = ok(capsys, "closeout", "check", DID)["toy_open"]
     code, _, err = run(capsys, "closeout", "close", DID)
-    assert code == 2 and "open toy rules: " in err and "use toy record" in err
+    assert code == 2 and "open toy rules: " + ", ".join(toy_open) + ": use toy record" in err
     assert status()["status"] == "idea"
 
 
@@ -637,6 +638,16 @@ def test_retired_rule_with_fail_no_longer_blocks(capsys):
     ok(capsys, "toy", "rule", "retire", "points-edges")
     out = ok(capsys, "closeout", "check", DID)
     assert out["toy_open"] == [] and out["ready"] is True
+    conn = fab_db.connect()
+    try:
+        rows = [r["result"] for r in conn.execute(
+            "SELECT c.result FROM design_toy_check c JOIN toy_rule r ON r.id=c.rule_id "
+            "WHERE c.design_id=? AND r.slug='points-edges' ORDER BY c.id", (DID,))]
+        total = conn.execute("SELECT COUNT(*) FROM design_toy_check WHERE design_id=?",
+                             (DID,)).fetchone()[0]
+    finally:
+        conn.close()
+    assert rows == ["pass", "fail"] and total == 10  # retiring a rule keeps its rows
 
 
 def test_toy_without_audience_blocks_on_age_intent(capsys):
