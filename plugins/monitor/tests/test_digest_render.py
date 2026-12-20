@@ -66,7 +66,7 @@ def refresh_doc(browser="builtin", states=()):
 
 
 def render(tmp_path, capsys, scan_doc=DEFAULT, board_doc=DEFAULT, releases_doc=DEFAULT, status_doc=None,
-           refresh_doc=None):
+           refresh_doc=None, newsletters_doc=None):
     scan_doc = scan() if scan_doc is DEFAULT else scan_doc
     board_doc = board() if board_doc is DEFAULT else board_doc
     releases_doc = releases() if releases_doc is DEFAULT else releases_doc
@@ -78,7 +78,9 @@ def render(tmp_path, capsys, scan_doc=DEFAULT, board_doc=DEFAULT, releases_doc=D
                        + (["--status", str(write(tmp_path, "status.json", status_doc))] if status_doc is not None else [])
                        + (["--refresh", str(write(tmp_path, "refresh.json",
                                                   None if refresh_doc is MISSING else refresh_doc))]
-                          if refresh_doc is not None else []))
+                          if refresh_doc is not None else [])
+                       + (["--newsletters", str(write(tmp_path, "newsletters.json", newsletters_doc))]
+                          if newsletters_doc is not None else []))
     result = json.loads(capsys.readouterr().out)
     assert code == 0
     return result, Path(result["html_path"]).read_text(), Path(result["md_path"]).read_text()
@@ -563,3 +565,127 @@ def test_refresh_bad_replies_become_problems(doc, tmp_path, capsys):
 def test_render_without_refresh_flag_adds_no_problem(tmp_path, capsys):
     result, _, md = render(tmp_path, capsys)
     assert result["problems"] == 1 and "Carrier refresh" not in md
+
+
+# --- Worth your time (newsletters) ---------------------------------------------------------------------------
+
+def nl_item(**extra):
+    base = {"title": "Cache parsed widgets", "project": "alpha",
+            "need": {"text": "Speed up widget parsing", "path": "/home/me/kb/projects/alpha/README.md"},
+            "bullets": ["Serves the widget parsing backlog item.", "The parser has no cache today."],
+            "url": "https://example.com/cache-widgets",
+            "repo_url": "https://github.com/example/widget-cache", "source": "Towards Data Science"}
+    return {**base, **extra}
+
+
+def nl_doc(items=None, **extra):
+    items = [nl_item(), nl_item(title="Fast parsers", project="beta", url="https://example.com/fast",
+                                repo_url=None)] if items is None else items
+    return {"schema": "cta.monitor.newsletters", "version": 1, "ok": True, "errors": [], "items": items, **extra}
+
+
+def nl_config(tmp_path, monkeypatch, domains):
+    path = tmp_path / "config.toml"
+    path.write_text("[monitor.newsletters]\ndomains = [" + ", ".join(f'"{d}"' for d in domains) + "]\n")
+    monkeypatch.setenv("CTA_CONFIG", str(path))
+
+
+def test_no_newsletters_flag_no_section(tmp_path, capsys):
+    _, html, md = render(tmp_path, capsys)
+    for text in (html, md):
+        assert "Worth your time" not in text
+        assert "newsletters:" not in text
+
+
+def test_newsletters_section_renders(tmp_path, capsys, monkeypatch):
+    nl_config(tmp_path, monkeypatch, ["example.com"])
+    _, html, md = render(tmp_path, capsys, newsletters_doc=nl_doc())
+    for text in (html, md):
+        order = [text.index(h) for h in ("Reference skills", "Worth your time", "Problems")]
+        assert order == sorted(order)
+        assert "Helps: alpha: Speed up widget parsing" in text
+        assert "Helps: beta: Speed up widget parsing" in text
+        assert "Serves the widget parsing backlog item" in text
+        assert "The parser has no cache today" in text
+    assert '<a href="https://example.com/cache-widgets">Cache parsed widgets</a>' in html
+    assert '<a href="https://github.com/example/widget-cache">' in html
+    assert "[Cache parsed widgets](https://example.com/cache-widgets)" in md
+    assert "https://github.com/example/widget-cache" in md
+
+
+def test_newsletters_empty_items_no_section(tmp_path, capsys):
+    _, html, md = render(tmp_path, capsys, newsletters_doc=nl_doc(items=[]))
+    assert "Worth your time" not in html and "Worth your time" not in md
+
+
+def test_newsletters_bad_reply_problem_line(tmp_path, capsys):
+    _, _, md = render(tmp_path, capsys, newsletters_doc="not json")
+    lines = [ln for ln in problems_of(md).splitlines() if ln.startswith("- newsletters:")]
+    assert len(lines) == 1
+    assert "Worth your time" not in md
+
+
+def test_newsletters_errors_become_problems(tmp_path, capsys):
+    _, html, md = render(tmp_path, capsys, newsletters_doc=nl_doc(errors=["fit reply abc: not JSON"]))
+    assert "- newsletters: fit reply abc: not JSON" in problems_of(md)
+    assert "newsletters: fit reply abc: not JSON" in html
+
+
+def test_link_hosts_subdomain_not_lookalike(tmp_path, capsys, monkeypatch):
+    nl_config(tmp_path, monkeypatch, ["towardsdatascience.com"])
+    good = "https://www.towardsdatascience.com/a"
+    bad = ["https://towardsdatascience.com.evil.io/a", "https://eviltowardsdatascience.com/a"]
+    doc = nl_doc(items=[nl_item(title="Good", url=good, repo_url=None)]
+                 + [nl_item(title=f"Bad{i}", url=u, repo_url=None) for i, u in enumerate(bad)])
+    _, html, md = render(tmp_path, capsys, newsletters_doc=doc)
+    assert f'<a href="{good}">' in html and f"]({good})" in md
+    for url in bad:
+        assert f'href="{url}"' not in html and f"]({url})" not in md
+
+
+def test_config_domains_do_not_widen_without_config(tmp_path, capsys):
+    _, html, _ = render(tmp_path, capsys, newsletters_doc=nl_doc())
+    assert 'href="https://example.com/cache-widgets"' not in html
+    assert '<a href="https://github.com/example/widget-cache">' in html
+
+
+def test_bad_config_means_no_extra_domains(tmp_path, capsys, monkeypatch):
+    path = tmp_path / "config.toml"
+    path.write_text("[monitor.newsletters\n")
+    monkeypatch.setenv("CTA_CONFIG", str(path))
+    _, html, _ = render(tmp_path, capsys, newsletters_doc=nl_doc())
+    assert "Worth your time" in html and 'href="https://example.com/' not in html
+
+
+def test_newsletters_no_counts(tmp_path, capsys, monkeypatch):
+    nl_config(tmp_path, monkeypatch, ["example.com"])
+    _, html, md = render(tmp_path, capsys, newsletters_doc=nl_doc())
+    section_md = md.split("## Worth your time", 1)[1].split("## Problems", 1)[0]
+    section_html = html.split("Worth your time", 1)[1].split("<h2>Problems", 1)[0]
+    for section in (section_md, section_html):
+        text = re.sub(r"https?://\S+", "", section)
+        text = re.sub(r"<[^>]*>", "", text)
+        for title in ("Cache parsed widgets", "Fast parsers"):
+            text = text.replace(title, "")
+        assert not re.search(r"\d", text)
+
+
+def test_newsletters_item_text_escaped(tmp_path, capsys):
+    doc = nl_doc(items=[nl_item(title="<script>alert(1)</script>", project="<b>p</b>",
+                                need={"text": "<i>n</i>", "path": "/x"}, bullets=["<img src=x>", "ok"])])
+    _, html, md = render(tmp_path, capsys, newsletters_doc=doc)
+    assert "<script" not in html and "<img" not in html and "<b>" not in html and "<i>" not in html
+    assert "&lt;script&gt;" in html
+    assert "<script" not in md and "<img" not in md
+    assert "&lt;script&gt;" in md
+
+
+def test_newsletters_renders_at_most_ten(tmp_path, capsys):
+    doc = nl_doc(items=[nl_item(title=f"T{i}") for i in range(12)])
+    _, html, _ = render(tmp_path, capsys, newsletters_doc=doc)
+    assert "T9" in html and "T10" not in html
+
+
+def test_newsletters_bullets_capped(tmp_path, capsys):
+    _, html, _ = render(tmp_path, capsys, newsletters_doc=nl_doc(items=[nl_item(bullets=["x" * 400, "y"])]))
+    assert "x" * 300 in html and "x" * 301 not in html
