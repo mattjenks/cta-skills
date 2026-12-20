@@ -321,9 +321,16 @@ def test_digest_newsletters_inline_and_filed_after_delivery():
     filing = flat[flat.index("/core:deliver --source"):]
     assert "/monitor:newsletters file --run '<dir>'" in filing
     assert "`emailed`" in filing and "`skipped`" in filing
+    assert flat.count("only when `<dir>/newsletters.json` exists") >= 2
+    assert "only when `<dir>/newsletters.json` exists" in filing
 
 
 def test_digest_filed_eval_exists():
     case = SKILLS / "digest" / "evals" / "newsletters-filed-after-delivery"
     assert (case / "case.yaml").is_file() and (case / "prompt.md").is_file()
     assert list((case / "graders").glob("01-*.md"))
+
+
+def test_tasks_table_header_and_separator_match():
+    lines = [ln for ln in read("schedule", "references", "tasks.md").splitlines() if ln.startswith("|")]
+    assert lines[0].count("|") == lines[1].count("|") == lines[2].count("|")
