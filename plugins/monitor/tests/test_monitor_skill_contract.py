@@ -236,7 +236,7 @@ def test_newsletters_skill_contract():
         assert phrase in body, phrase
     for banned in ("Explore", "send_message", "reply", "forward", "create_draft", "trash_", "delete_",
                    "mark_" + "spam"):
-        assert re.search(rf"\b{banned}", body) is None or banned in ("trash_", "delete_") and False, banned
+        assert re.search(rf"\b{banned}", body) is None, banned
     for banned in ("opus", "Opus", "Fable"):
         assert banned not in body, banned
 
