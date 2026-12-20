@@ -10,7 +10,7 @@ Usage:
   newsletters.py extract --run DIR --file BODY --meta META [--config PATH]
   newsletters.py dedupe --run DIR [--config PATH]
   newsletters.py index --out DIR [--kb PATH] [--plugins PATH] [--config PATH] [--no-gh]
-  newsletters.py shortlist --run DIR --triage FILE... [--index DIR] [--config PATH]
+  newsletters.py shortlist --run DIR --triage FILE... [--index DIR]
   newsletters.py merge --run DIR --read FILE... --fit FILE... --out PATH [--index DIR] [--config PATH]
   newsletters.py delivered --run DIR
   newsletters.py actions --run DIR [--config PATH]
@@ -890,16 +890,24 @@ def cmd_shortlist(args) -> int:
     by_id = {c.get("id"): c for c in cands if isinstance(c, dict)}
     shown = shown_urls()
     best: dict[str, tuple[float, dict]] = {}
+    errors: list[str] = []
     for path in args.triage:
         doc, problem = read_reply(path)
         scores = doc.get("scores") if isinstance(doc, dict) else None
-        if problem or not isinstance(scores, list):
+        if problem:
+            errors.append(f"triage reply {clean(Path(path).stem, 60)}: {problem}")
+            continue
+        if not isinstance(scores, list):
+            errors.append(f"triage reply {clean(Path(path).stem, 60)}: wrong shape")
             continue
         for row in scores:
             if not isinstance(row, dict):
                 continue
             score, id_, need_id = row.get("score"), row.get("id"), row.get("need_id")
-            if isinstance(score, bool) or not isinstance(score, (int, float)) or score < SHORTLIST_MIN_SCORE:
+            if not isinstance(id_, str) or not (need_id is None or isinstance(need_id, str)):
+                continue
+            if (isinstance(score, bool) or not isinstance(score, (int, float))
+                    or not SHORTLIST_MIN_SCORE <= score <= 10):
                 continue
             if id_ not in by_id or need_id not in needs:
                 continue
@@ -915,9 +923,8 @@ def cmd_shortlist(args) -> int:
             "source": cand.get("source", ""), "need": need_row}))
     picked.sort(key=lambda p: (p[0], p[1], p[2]))
     shortlist = [p[3] for p in picked[:SHORTLIST_MAX]]
-    result = {"shortlist": shortlist}
-    (out / "shortlist.json").write_text(json.dumps(result, indent=2) + "\n")
-    print(json.dumps(result))
+    (out / "shortlist.json").write_text(json.dumps({"shortlist": shortlist, "errors": errors}, indent=2) + "\n")
+    print(json.dumps({"shortlist": shortlist}))
     return 0
 
 
@@ -956,12 +963,14 @@ def cmd_merge(args) -> int:
     out_dir = run_dir(args.run)
     needs = load_needs(index_dir(args.index))
     try:
-        short = json.loads((out_dir / "shortlist.json").read_text())["shortlist"]
+        short_doc = json.loads((out_dir / "shortlist.json").read_text())
+        short = short_doc["shortlist"]
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise MonitorError(f"cannot read shortlist.json: {clean(exc)}") from exc
     by_id = {s["id"]: s for s in short if isinstance(s, dict) and "id" in s}
     roots = allowed_roots(settings, config) if settings["enabled"] else []
-    errors: list[str] = []
+    prior = short_doc.get("errors", [])
+    errors: list[str] = [clean(e, 300) for e in prior if isinstance(e, str)] if isinstance(prior, list) else []
     repo_urls: dict[str, str | None] = {}
     for path in args.read:
         doc, problem = checked_reply(path, "read")
@@ -1073,7 +1082,7 @@ def build_parser() -> argparse.ArgumentParser:
                        ("actions", cmd_actions), ("done", cmd_done)):
         p = sub.add_parser(name)
         p.add_argument("--run", required=True)
-        if name in ("shortlist", "merge", "actions"):
+        if name in ("merge", "actions"):
             p.add_argument("--config")
         if name in ("shortlist", "merge"):
             p.add_argument("--index")

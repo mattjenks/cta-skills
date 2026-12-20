@@ -15,7 +15,12 @@ One reply per `batch-<n>.json`. `score` is 0 to 10. `need_id` is an `id` from `n
 ```
 
 `shortlist` keeps an item when `score` is 7 or more and `need_id` is in `needs.json`. It drops items already in
-`shown.jsonl`, sorts by the need `priority` and then by score, and keeps at most 8.
+`shown.jsonl`, sorts by the need `priority` and then by score, and keeps at most 8. `score` must be a number from
+0 to 10; `id` and `need_id` must be text (`need_id` may be `null`). A score that breaks these rules is skipped.
+
+`shortlist` writes `DIR/newsletters/shortlist.json` as `{"shortlist": [...], "errors": [...]}`. Each `errors`
+line names a triage file by its name stem and the problem kind, such as `triage reply triage-2: reply is not
+JSON`. Stdout holds only `{"shortlist": [...]}`. `merge` puts these lines first in the envelope `errors`.
 
 ## Read: `cta.monitor.newsletters.read`
 
