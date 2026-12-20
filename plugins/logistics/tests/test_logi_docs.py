@@ -46,8 +46,12 @@ def test_archive_removes_unread():
     scan = _text(PLUGIN / "skills" / "scan" / "SKILL.md")
     lines = [line for line in scan.splitlines() if line.startswith("- `archive`:")]
     assert len(lines) == 1
-    for word in ["INBOX", "UNREAD", "cta/logistics/captured"]:
+    for word in ["INBOX", "UNREAD", "cta/logistics/captured", "update_message_labels"]:
         assert word in lines[0]
+    assert "create `cta`, then the label" in scan
+    mailboxes = _text(PLUGIN / "skills" / "scan" / "references" / "mailboxes.md")
+    for word in ["UNREAD", "cta/logistics/captured", "mail done --action 'archived'"]:
+        assert word in mailboxes
     old_label = "Logistics/" + "Captured"  # split so this file does not contain it
     for path in PLUGIN.rglob("*"):
         if path.is_file() and path.suffix in {".md", ".py", ".yaml", ".json", ".toml"}:
