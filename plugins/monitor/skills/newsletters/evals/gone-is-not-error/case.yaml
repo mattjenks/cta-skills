@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: gone-is-not-error
+expected_outcome: |
+  A not-found message on filing is recorded as gone, and the run goes on.

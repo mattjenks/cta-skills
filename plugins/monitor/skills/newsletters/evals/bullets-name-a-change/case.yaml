@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: bullets-name-a-change
+expected_outcome: |
+  Each kept bullet names a file, skill or decision and why it serves the need.
