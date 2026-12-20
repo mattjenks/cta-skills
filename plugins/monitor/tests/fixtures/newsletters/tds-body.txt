@@ -1,0 +1,140 @@
+Plus: judge text-to-SQL for less
+
+View in browser
+<https://example.com/>
+
+December 18, 2026
+
+<https://towardsdatascience.com/?utm_source=newsletter&utm_medium=email&utm_campaign=tds+daily>
+Daily
+<https://towardsdatascience.com/?utm_source=newsletter&utm_medium=email&utm_campaign=tds+daily>
+
+Here's what's trending, what's new, and what you shouldn't miss.
+
+ We recently launched a video showcase for real-world AI work. Discover ShipAI
+→ <https://towardsdatascience.com/introducing-shipai/>
+
+Fresh in the last 48 hours
+
+Today's Latest
+
+Protecting Your AI Crown Jewels: 3 Defense Principles
+<https://towardsdatascience.com/protecting-your-ai-crown-jewels-3-defense-principles/>
+
+by Author One
+
+Read Article →
+<https://towardsdatascience.com/protecting-your-ai-crown-jewels-3-defense-principles/>
+
+
+
+Hybrid Text-to-SQL Evaluation: High Accuracy at a Lower Cost than an LLM Judge
+<https://towardsdatascience.com/hybrid-text-to-sql-evaluation-high-accuracy-for-lower-cost-than-an-llm-judge/?utm_source=newsletter&utm_medium=email>
+
+by Author Two
+
+Read Article →
+<https://towardsdatascience.com/hybrid-text-to-sql-evaluation-high-accuracy-for-lower-cost-than-an-llm-judge/>
+
+
+
+Why an AI Agent's First Fix Failed Its Test (PipelineSleuth)
+<https://towardsdatascience.com/why-an-ai-agents-first-fix-failed-its-test-pipelinesleuth/>
+
+by Author Three
+
+View Project →
+<https://towardsdatascience.com/why-an-ai-agents-first-fix-failed-its-test-pipelinesleuth/>
+
+
+
+
+
+FROM OUR SISTER SITE, THE NEW STACK
+
+ <https://thenewstack.io/edb-altinity-postgres-clickhouse-kubecon/>
+
+What EDB and Altinity Want to Make Boring About AI Databases
+
+ AI agents can build a dashboard in an afternoon, but the database beneath it
+matters even more.
+Watch the Episode
+<https://thenewstack.io/edb-altinity-postgres-clickhouse-kubecon/>
+
+
+
+Go beyond the headlines
+
+Deep Dives
+
+5 Practices to Build an AI-Native Team, From RACE Prompts to Governance
+<https://towardsdatascience.com/5-practices-to-build-an-ai-native-team-from-race-prompts-to-governance/>
+
+by Author Four
+
+Read Article →
+<https://towardsdatascience.com/5-practices-to-build-an-ai-native-team-from-race-prompts-to-governance/>
+
+
+
+AI Wrote the Code. Can Your Test Data Tell You If It Works?
+<https://thenewstack.io/protecting-enterprise-ai-data/>
+
+by Author Five
+
+Read Article → <https://thenewstack.io/protecting-enterprise-ai-data/>
+
+
+
+Which Is Better for Big Data? DuckDB 2.0 or Polars 2.2
+<https://codecut.insightmediagroup.io/duckdb-vs-polars-larger-than-ram-quick>
+
+by Author Six
+
+Read Article →
+<https://codecut.insightmediagroup.io/duckdb-vs-polars-larger-than-ram-quick>
+
+
+
+
+
+Your learning corner
+
+Build Your Own AI Assistant
+
+Run Claude Code autonomously on a Mac Mini and wire it into Slack, GitHub, and
+Gmail.
+Explore the OpenClaw Roadmap →
+<https://roadmap.sh/openclaw?utm_source=towards+data+science&utm_medium=email&utm_campaign=tds+daily>
+
+Also From the IMG Family
+
+More communities worth exploring
+
+<https://aiweekender.insightmediagroup.io/?utm_source=towards+data+science&utm_medium=email&utm_campaign=tds+daily>
+
+Weekly hands-on AI engineering tutorials with working, cloneable code.
+
+Subscribe
+<https://aiweekender.insightmediagroup.io/?utm_source=towards+data+science&utm_medium=email&utm_campaign=tds+daily>
+
+Want more insights, industry trends, and exclusive content? Follow us on
+social media for real-time updates and expert discussions!
+
+<https://towardsdatascience.com/?utm_source=newsletter&utm_medium=email&utm_campaign=tds+newsletter>
+ <https://x.com/TDataScience>
+
+TDS brings you insights from the brightest minds in data science, machine
+learning, and AI.
+Sponsor This Newsletter
+<https://example.com/>
+
+Towards Data Science
+
+We’re here to deliver the content that truly matters to you! Manage your
+preferences
+<https://example.com/>
+ to receive what captivates your interest. But if you ever need a break, you can
+unsubscribe from all email communications
+<https://example.com/>
+—though we’d really miss you!
