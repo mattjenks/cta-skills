@@ -98,7 +98,7 @@ def test_shortlist_threshold_and_need(env, capsys):
     assert s["url"] == "https://example.com/p0" and s["title"] == "Title 0" and s["source"] == "Src"
     assert s["need"]["id"] == "n1"
     saved = json.loads((env.run / "newsletters" / "shortlist.json").read_text())
-    assert saved == {"shortlist": short}
+    assert saved == {"shortlist": short, "errors": []}
 
 
 def test_shortlist_order_and_cap(env, capsys):
