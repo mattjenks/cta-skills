@@ -5,6 +5,6 @@
   "plugins/inventory": "0.6.1",
   "plugins/fabrication": "0.14.0",
   "plugins/plan": "0.3.0",
-  "plugins/logistics": "1.5.1",
+  "plugins/logistics": "1.6.0",
   "plugins/monitor": "0.7.3"
 }
