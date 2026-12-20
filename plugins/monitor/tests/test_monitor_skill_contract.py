@@ -334,3 +334,36 @@ def test_digest_filed_eval_exists():
 def test_tasks_table_header_and_separator_match():
     lines = [ln for ln in read("schedule", "references", "tasks.md").splitlines() if ln.startswith("|")]
     assert lines[0].count("|") == lines[1].count("|") == lines[2].count("|")
+
+
+def test_newsletters_failure_writes_ok_false_envelope():
+    flat = " ".join(read("newsletters", "SKILL.md").split())
+    assert '{"schema":"cta.monitor.newsletters","version":1,"ok":false,"errors":["' in flat
+    assert "<dir>/newsletters.json" in flat or "`DIR/newsletters.json`" in flat
+    assert "fixed text only" in flat and "never email or answer text" in flat
+    report = " ".join(section(read("newsletters", "SKILL.md"), "Report").split())
+    assert "`ok` false, or any command exits 2, write this to `DIR/newsletters.json` with the Write tool" in report
+    assert "Write nothing when `enabled` is `false`" in report
+
+
+def test_newsletters_file_only_when_envelope_ok_true():
+    filing = section(read("newsletters", "SKILL.md"), "File")
+    assert "`ok` is true" in " ".join(filing.split())
+    flat = " ".join(read("digest", "SKILL.md").split())
+    filing = flat[flat.index("/core:deliver --source"):]
+    assert "and its `ok` is true" in filing
+    assert "shows a `newsletters:` Problems line and no section" in flat
+
+
+def test_newsletters_read_agent_gets_item_id_and_url():
+    flat = " ".join(section(read("newsletters", "SKILL.md"), "Score").split())
+    assert "you add the item's `id` and `url` from `shortlist.json`" in flat
+
+
+def test_fit_prompts_cover_issue_needs():
+    texts = [(AGENTS / "newsletter-fit.md").read_text(), read("newsletters", "references", "scoring.md")]
+    for text in texts:
+        flat = " ".join(text.split())
+        assert "`kind: issue`" in flat
+        assert "confirmed by its id and title in `shortlist.json`" in flat
+        assert "its evidence may be the need's path" in flat

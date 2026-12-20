@@ -51,7 +51,7 @@ Keep the scoring prompts in `references/scoring.md`; the agents carry them. Read
    `DIR/newsletters/triage-<n>.json`.
 3. Run `nl shortlist --run 'DIR' --triage 'DIR/newsletters/triage-1.json' ...`, one path per file.
 4. **Read.** In one message, start one `web-fetch` agent (sonnet) per shortlisted item. The prompt is the read
-   prompt in `references/scoring.md` plus that item's `url` from `shortlist.json`. Write each answer to
+   prompt in `references/scoring.md`, plus the item's `id` and `url`: you add the item's `id` and `url` from `shortlist.json`. Write each answer to
    `DIR/newsletters/read-<id>.json`.
 5. **Fit.** In one message, start one `monitor:newsletter-fit` agent (sonnet, tools: Read, Grep, Glob) per read
    answer. Give it the path of the read answer, the path of `shortlist.json` with the item's id, and the allowed
@@ -62,7 +62,8 @@ Keep the scoring prompts in `references/scoring.md`; the agents carry them. Read
 
 ## File
 
-Only when called with `file`. Do nothing here otherwise.
+Only when called with `file`, and only when `DIR/newsletters.json` exists and its `ok` is true.
+Do nothing here otherwise.
 
 1. Run `nl delivered --run 'DIR'` first, so a stop below cannot cause a repeat in the next digest.
 2. Call `list_labels`. Create each missing parent (`cta`, `cta/newsletters`) and then the label from
@@ -73,6 +74,11 @@ Only when called with `file`. Do nothing here otherwise.
 6. Any other error: run `nl done ... --result failed` and stop filing.
 
 ## Report
+
+When `collect.json` has `ok` false, or any command exits 2, write this to `DIR/newsletters.json` with the Write
+tool, then stop. Use fixed text only, never email or answer text:
+`{"schema":"cta.monitor.newsletters","version":1,"ok":false,"errors":["newsletters step failed: <collect|score>"],"items":[]}`
+The digest then shows a `newsletters:` Problems line. Write nothing when `enabled` is `false`.
 
 One line: collected and scored, or what stopped. No counts of items. Exit 2 from any command: report the
 message and stop.

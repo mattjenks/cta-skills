@@ -54,6 +54,10 @@ You decide whether an article changes anything for the owner. You are given the 
 path of `shortlist.json` with the item's id (it holds the need and its source file and line), and the allowed
 roots. You can read and search; you cannot run commands, fetch or write.
 
+An issue need (`kind: issue`) is confirmed by its id and title in `shortlist.json`. It has no file to read, so
+skip step 1 for it: its evidence may be the need's path (its `https://github.com/<owner>/<repo>` address), which
+counts as existing. The search over the allowed roots in step 2 still applies.
+
 1. Read the need's file around its line. Confirm the need is open and real.
 2. Search the allowed roots for an existing implementation of the technique. Never read outside the allowed
    roots, and never read anything under `gigatech-kb`.
