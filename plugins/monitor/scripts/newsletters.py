@@ -10,6 +10,11 @@ Usage:
   newsletters.py extract --run DIR --file BODY --meta META [--config PATH]
   newsletters.py dedupe --run DIR [--config PATH]
   newsletters.py index --out DIR [--kb PATH] [--plugins PATH] [--config PATH] [--no-gh]
+  newsletters.py shortlist --run DIR --triage FILE... [--index DIR] [--config PATH]
+  newsletters.py merge --run DIR --read FILE... --fit FILE... --out PATH [--index DIR] [--config PATH]
+  newsletters.py delivered --run DIR
+  newsletters.py actions --run DIR [--config PATH]
+  newsletters.py done --run DIR --message-id ID --result filed|gone|failed
 
 `config` prints the `[monitor.newsletters]` settings, or `{"enabled": false}`. `query` prints the Gmail search
 for the configured senders. `extract` reads one mail body and its META json (message_id, thread_id, from,
@@ -18,7 +23,9 @@ DIR/newsletters/items.jsonl. `dedupe` merges repeats into DIR/newsletters/candid
 batch-<n>.json files of 20 for triage. It reads and writes files only; it never fetches a link. A click-tracking
 link is decoded from its own text and never opened. `index` writes needs.json (open needs), built.json (what
 exists) and triage-view.md from the KB, the CTA plugins, allowed local repos and `gh`. It never reads
-gigatech-kb or any path under it.
+gigatech-kb or any path under it. `shortlist` picks up to 8 scored items that serve an open need, `merge` joins
+the read and fit replies to them and writes the collector envelope, `delivered` records what was shown, and
+`actions` and `done` track which mail is filed.
 
 Exit 0 done; 2 bad input. An error is `{"error": "<message>"}` on stderr.
 """
@@ -819,6 +826,226 @@ def cmd_index(args) -> int:
     return 0
 
 
+SHORTLIST_MIN_SCORE = 7
+SHORTLIST_MAX = 8
+SHOWN_DAYS = 30
+BULLET_CAP = 300
+REPLY_MAX_BYTES = 1024 * 1024
+REPO_URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/?$")
+EFFORTS = ("small", "medium", "large")
+RESULTS = ("filed", "gone", "failed")
+ENVELOPE = "cta.monitor.newsletters"
+
+
+def monitor_newsletters_dir() -> Path:
+    base = Path(os.environ.get("CTA_MONITOR_DIR") or "~/.local/share/cta/monitor").expanduser()
+    return base / "newsletters"
+
+
+def index_dir(arg: str | None) -> Path:
+    return Path(arg).expanduser() if arg else monitor_newsletters_dir()
+
+
+def read_reply(path: str):
+    """Returns (document, problem). One of the two is None. Mirrors digest.py read_reply."""
+    try:
+        file = Path(path).expanduser()
+        if not file.is_file():
+            return None, "no reply (file missing)"
+        if file.stat().st_size > REPLY_MAX_BYTES:
+            return None, "reply over 1 MB, not read"
+        raw = file.read_bytes()
+    except OSError:
+        return None, "no reply (file unreadable)"
+    if not raw.strip():
+        return None, "no reply (empty)"
+    try:
+        return json.loads(raw.decode("utf-8")), None
+    except (ValueError, RecursionError):
+        return None, "reply is not JSON"
+
+
+def load_needs(index: Path) -> dict[str, dict]:
+    try:
+        doc = json.loads((index / "needs.json").read_text())
+    except (OSError, ValueError) as exc:
+        raise MonitorError(f"cannot read needs.json: {clean(exc)}") from exc
+    rows = doc.get("needs") if isinstance(doc, dict) else None
+    if not isinstance(rows, list):
+        raise MonitorError("needs.json has no needs list")
+    return {n["id"]: n for n in rows if isinstance(n, dict) and isinstance(n.get("id"), str)}
+
+
+def shown_urls() -> set[str]:
+    return {r.get("url") for r in read_json_lines(monitor_newsletters_dir() / "shown.jsonl")}
+
+
+def cmd_shortlist(args) -> int:
+    out = run_dir(args.run)
+    needs = load_needs(index_dir(args.index))
+    try:
+        cands = json.loads((out / "candidates.json").read_text())["candidates"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise MonitorError(f"cannot read candidates.json: {clean(exc)}") from exc
+    by_id = {c.get("id"): c for c in cands if isinstance(c, dict)}
+    shown = shown_urls()
+    best: dict[str, tuple[float, dict]] = {}
+    for path in args.triage:
+        doc, problem = read_reply(path)
+        scores = doc.get("scores") if isinstance(doc, dict) else None
+        if problem or not isinstance(scores, list):
+            continue
+        for row in scores:
+            if not isinstance(row, dict):
+                continue
+            score, id_, need_id = row.get("score"), row.get("id"), row.get("need_id")
+            if isinstance(score, bool) or not isinstance(score, (int, float)) or score < SHORTLIST_MIN_SCORE:
+                continue
+            if id_ not in by_id or need_id not in needs:
+                continue
+            if id_ not in best or score > best[id_][0]:
+                best[id_] = (score, needs[need_id])
+    picked = []
+    for id_, (score, need_row) in best.items():
+        cand = by_id[id_]
+        if canonical_url(str(cand.get("url", ""))) in shown:
+            continue
+        picked.append((need_row.get("priority", 0), -score, id_, {
+            "id": id_, "url": cand.get("url", ""), "title": cand.get("title", ""),
+            "source": cand.get("source", ""), "need": need_row}))
+    picked.sort(key=lambda p: (p[0], p[1], p[2]))
+    shortlist = [p[3] for p in picked[:SHORTLIST_MAX]]
+    result = {"shortlist": shortlist}
+    (out / "shortlist.json").write_text(json.dumps(result, indent=2) + "\n")
+    print(json.dumps(result))
+    return 0
+
+
+def evidence_ok(value, roots: list[Path]) -> bool:
+    if not isinstance(value, str) or not value:
+        return False
+    try:
+        path = Path(value).expanduser().resolve()
+        return (path.exists() and not is_forbidden(path)
+                and any(path.is_relative_to(root) for root in roots))
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def valid_repo_url(value) -> bool:
+    return (isinstance(value, str) and bool(REPO_URL_RE.match(value))
+            and ".." not in value.split("/"))
+
+
+def checked_reply(path: str, kind: str):
+    """Returns (document, problem) for a read or fit reply, checking schema and version."""
+    doc, problem = read_reply(path)
+    label = f"{kind} reply {clean(Path(path).stem, 60)}"
+    if problem:
+        return None, f"{label}: {problem}"
+    if (not isinstance(doc, dict) or doc.get("schema") != f"{ENVELOPE}.{kind}"
+            or doc.get("version") != 1 or not isinstance(doc.get("id"), str)):
+        return None, f"{label}: wrong schema or version"
+    return doc, None
+
+
+def cmd_merge(args) -> int:
+    settings = load_settings(config_path(args.config))
+    config = read_config(config_path(args.config))
+    max_items = settings.get("max_items", DEFAULT_MAX_ITEMS)
+    out_dir = run_dir(args.run)
+    needs = load_needs(index_dir(args.index))
+    try:
+        short = json.loads((out_dir / "shortlist.json").read_text())["shortlist"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise MonitorError(f"cannot read shortlist.json: {clean(exc)}") from exc
+    by_id = {s["id"]: s for s in short if isinstance(s, dict) and "id" in s}
+    roots = allowed_roots(settings, config) if settings["enabled"] else []
+    errors: list[str] = []
+    repo_urls: dict[str, str | None] = {}
+    for path in args.read:
+        doc, problem = checked_reply(path, "read")
+        if problem:
+            errors.append(problem)
+        elif doc["id"] in by_id:
+            repo_urls[doc["id"]] = doc["repo_url"] if valid_repo_url(doc.get("repo_url")) else None
+    fits: dict[str, dict] = {}
+    for path in args.fit:
+        doc, problem = checked_reply(path, "fit")
+        if problem:
+            errors.append(problem)
+        elif doc["id"] in by_id:
+            fits[doc["id"]] = doc
+    items = []
+    for id_, entry in by_id.items():
+        fit = fits.get(id_)
+        if fit is None or fit.get("keep") is not True or fit.get("already_built") is not False:
+            continue
+        need_row = needs.get(entry.get("need", {}).get("id"))
+        if need_row is None or fit.get("effort") not in EFFORTS:
+            continue
+        evidence, bullets = fit.get("evidence"), fit.get("bullets")
+        if not isinstance(evidence, list) or not evidence or not all(evidence_ok(e, roots) for e in evidence):
+            continue
+        if (not isinstance(bullets, list) or len(bullets) != 2
+                or not all(isinstance(b, str) and b.strip() for b in bullets)):
+            continue
+        items.append({"title": clean(entry.get("title"), 300), "project": clean(need_row.get("project"), 100),
+                      "need": {"text": clean(need_row.get("text"), TEXT_CAP), "path": str(need_row.get("path", ""))},
+                      "bullets": [clean(b, BULLET_CAP) for b in bullets], "url": entry.get("url", ""),
+                      "repo_url": repo_urls.get(id_), "source": clean(entry.get("source"), 100)})
+        if len(items) >= max_items:
+            break
+    envelope = {"schema": ENVELOPE, "version": 1, "ok": True, "errors": errors, "items": items}
+    out = Path(args.out).expanduser()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(envelope, indent=2) + "\n")
+    print(json.dumps({"out": str(out)}))
+    return 0
+
+
+def cmd_delivered(args) -> int:
+    run = Path(args.run).expanduser()
+    try:
+        items = json.loads((run / "newsletters.json").read_text())["items"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise MonitorError(f"cannot read newsletters.json: {clean(exc)}") from exc
+    today = datetime.now(timezone.utc).date()
+    cutoff = (today - timedelta(days=SHOWN_DAYS)).isoformat()
+    path = monitor_newsletters_dir() / "shown.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = [r for r in read_json_lines(path) if str(r.get("date", "")) >= cutoff]
+    rows += [{"url": canonical_url(i["url"]), "date": today.isoformat()}
+             for i in items if isinstance(i, dict) and isinstance(i.get("url"), str)]
+    write_json_lines(path, rows)
+    print(json.dumps({"shown": True}))
+    return 0
+
+
+def cmd_actions(args) -> int:
+    settings = load_settings(config_path(args.config))
+    label = settings["label"] if settings["enabled"] else DEFAULT_LABEL
+    out = run_dir(args.run)
+    done = {r.get("message_id") for r in read_json_lines(out / "filed.jsonl")
+            if r.get("result") in ("filed", "gone")}
+    ids = [m["message_id"] for m in read_json_lines(out / "messages.jsonl")
+           if isinstance(m.get("message_id"), str) and m["message_id"] not in done]
+    print(json.dumps({"label": label, "message_ids": ids}))
+    return 0
+
+
+def cmd_done(args) -> int:
+    out = run_dir(args.run)
+    if not MESSAGE_ID_RE.match(args.message_id):
+        raise MonitorError("message id is not valid")
+    if args.message_id not in {m.get("message_id") for m in read_json_lines(out / "messages.jsonl")}:
+        raise MonitorError("message id is not in this run")
+    with (out / "filed.jsonl").open("a") as fh:
+        fh.write(json.dumps({"message_id": args.message_id, "result": args.result}) + "\n")
+    print(json.dumps({"message_id": args.message_id, "result": args.result}))
+    return 0
+
+
 class JsonParser(argparse.ArgumentParser):
     def error(self, message):
         raise MonitorError(message)
@@ -841,6 +1068,24 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "extract":
             p.add_argument("--file", required=True)
             p.add_argument("--meta", required=True)
+        p.set_defaults(func=func)
+    for name, func in (("shortlist", cmd_shortlist), ("merge", cmd_merge), ("delivered", cmd_delivered),
+                       ("actions", cmd_actions), ("done", cmd_done)):
+        p = sub.add_parser(name)
+        p.add_argument("--run", required=True)
+        if name in ("shortlist", "merge", "actions"):
+            p.add_argument("--config")
+        if name in ("shortlist", "merge"):
+            p.add_argument("--index")
+        if name == "shortlist":
+            p.add_argument("--triage", nargs="*", action="extend", default=[])
+        if name == "merge":
+            p.add_argument("--read", nargs="*", action="extend", default=[])
+            p.add_argument("--fit", nargs="*", action="extend", default=[])
+            p.add_argument("--out", required=True)
+        if name == "done":
+            p.add_argument("--message-id", required=True)
+            p.add_argument("--result", required=True, choices=RESULTS)
         p.set_defaults(func=func)
     return parser
 
