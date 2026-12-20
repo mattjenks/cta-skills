@@ -7,7 +7,8 @@
 Usage:
   newsletters.py config [--config PATH]
   newsletters.py query [--config PATH]
-  newsletters.py extract --run DIR --file BODY --meta META [--config PATH]
+  newsletters.py plan --run DIR --threads FILE
+  newsletters.py extract --run DIR --meta META [--file BODY] [--config PATH]
   newsletters.py dedupe --run DIR [--config PATH]
   newsletters.py index --out DIR [--kb PATH] [--plugins PATH] [--config PATH] [--no-gh]
   newsletters.py shortlist --run DIR --triage FILE... [--index DIR]
@@ -17,7 +18,10 @@ Usage:
   newsletters.py done --run DIR --message-id ID --result filed|gone|failed
 
 `config` prints the `[monitor.newsletters]` settings, or `{"enabled": false}`. `query` prints the Gmail search
-for the configured senders. `extract` reads one mail body and its META json (message_id, thread_id, from,
+for the configured senders. `plan` splits the thread ids in FILE (`{"thread_ids": [...]}`) into
+DIR/newsletters/fetch-<n>.json groups of 5, one per fetch agent, with no cap. `extract` without `--file`
+records a twin copy (same thread and sender, received within 10 minutes of a recorded message) or asks for
+the body. With `--file` it reads one mail body and its META json (message_id, thread_id, from,
 subject, received), keeps the items whose link is on a configured domain, and appends them to
 DIR/newsletters/items.jsonl. `dedupe` merges repeats into DIR/newsletters/candidates.json and writes
 batch-<n>.json files of 20 for triage. It reads and writes files only; it never fetches a link. A click-tracking
@@ -32,6 +36,8 @@ Exit 0 done; 2 bad input. An error is `{"error": "<message>"}` on stderr.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import ast
 import base64
 import binascii
@@ -59,6 +65,8 @@ LINK_MARKUP_RE = re.compile(r"\(\s*https?://\S+\s*\)")
 DEFAULT_LABEL = "cta/newsletters/processed"
 DEFAULT_MAX_ITEMS = 5
 BATCH_SIZE = 20
+GROUP_SIZE = 5
+TWIN_WINDOW = timedelta(minutes=10)
 BLURB_CAP = 300
 MAX_BODY_BYTES = 1024 * 1024
 DROP_CUES = ("thanks to", "sponsor", "membership", "course", "subscribe", "last chance")
@@ -363,6 +371,58 @@ def cmd_query(args) -> int:
     return 0
 
 
+@contextlib.contextmanager
+def run_lock(out: Path):
+    """Serialize writes to the run's json-lines files: fetch agents run extract in parallel."""
+    with (out / ".lock").open("a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def cmd_plan(args) -> int:
+    try:
+        data = json.loads(Path(args.threads).read_text())
+    except (OSError, ValueError) as exc:
+        raise MonitorError(f"cannot read threads: {clean(exc)}") from exc
+    ids = data.get("thread_ids") if isinstance(data, dict) else None
+    if not isinstance(ids, list):
+        raise MonitorError("threads file needs a thread_ids list")
+    unique: list[str] = []
+    for value in ids:
+        if not isinstance(value, str) or not MESSAGE_ID_RE.match(value):
+            raise MonitorError(f"thread id is not valid: {clean(value, 40)}")
+        if value not in unique:
+            unique.append(value)
+    out = run_dir(args.run)
+    for old in out.glob("fetch-*.json"):
+        old.unlink()
+    groups = []
+    for n, start in enumerate(range(0, len(unique), GROUP_SIZE), 1):
+        path = out / f"fetch-{n}.json"
+        path.write_text(json.dumps({"thread_ids": unique[start:start + GROUP_SIZE]}) + "\n")
+        groups.append(str(path))
+    print(json.dumps({"threads": len(unique), "groups": groups}))
+    return 0
+
+
+def is_twin(meta: dict, recorded: list[dict]) -> bool:
+    """A copy of a recorded message: same thread and sender, received within TWIN_WINDOW of it."""
+    when = parse_received(meta["received"])
+    if when is None or not meta["thread_id"]:
+        return False
+    sender = sender_address(meta["from"])
+    for row in recorded:
+        other = parse_received(row.get("received"))
+        if (row.get("thread_id") == meta["thread_id"] and other is not None
+                and sender_address(str(row.get("from", ""))) == sender
+                and abs(when - other) <= TWIN_WINDOW):
+            return True
+    return False
+
+
 def cmd_extract(args) -> int:
     settings = load_settings(config_path(args.config))
     if not settings["enabled"]:
@@ -370,6 +430,17 @@ def cmd_extract(args) -> int:
     meta = read_meta(Path(args.meta))
     if sender_address(meta["from"]) not in settings["senders"]:
         raise MonitorError("sender is not configured")
+    out = run_dir(args.run)
+    mid = meta["message_id"]
+    if args.file is None:
+        with run_lock(out):
+            messages = [m for m in read_json_lines(out / "messages.jsonl") if m.get("message_id") != mid]
+            if not is_twin(meta, messages):
+                print(json.dumps({"message_id": mid, "need_body": True}))
+                return 0
+            write_json_lines(out / "messages.jsonl", messages + [meta])
+        print(json.dumps({"message_id": mid, "twin": True, "items": 0}))
+        return 0
     body = Path(args.file)
     try:
         if body.stat().st_size > MAX_BODY_BYTES:
@@ -378,13 +449,12 @@ def cmd_extract(args) -> int:
     except OSError as exc:
         raise MonitorError(f"cannot read body: {clean(exc)}") from exc
     items = extract_items(text, sender_domain(meta["from"]), settings["domains"])
-    out = run_dir(args.run)
-    mid = meta["message_id"]
-    messages = [m for m in read_json_lines(out / "messages.jsonl") if m.get("message_id") != mid]
-    old = [i for i in read_json_lines(out / "items.jsonl") if i.get("message_id") != mid]
-    write_json_lines(out / "messages.jsonl", messages + [meta])
-    write_json_lines(out / "items.jsonl", old + [{**i, "message_id": mid, "received": meta["received"]}
-                                                 for i in items])
+    with run_lock(out):
+        messages = [m for m in read_json_lines(out / "messages.jsonl") if m.get("message_id") != mid]
+        old = [i for i in read_json_lines(out / "items.jsonl") if i.get("message_id") != mid]
+        write_json_lines(out / "messages.jsonl", messages + [meta])
+        write_json_lines(out / "items.jsonl", old + [{**i, "message_id": mid, "received": meta["received"]}
+                                                     for i in items])
     print(json.dumps({"message_id": mid, "items": len(items)}))
     return 0
 
@@ -1091,9 +1161,13 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--plugins")
             p.add_argument("--no-gh", action="store_true")
         if name == "extract":
-            p.add_argument("--file", required=True)
+            p.add_argument("--file")
             p.add_argument("--meta", required=True)
         p.set_defaults(func=func)
+    p = sub.add_parser("plan")
+    p.add_argument("--run", required=True)
+    p.add_argument("--threads", required=True)
+    p.set_defaults(func=cmd_plan)
     for name, func in (("shortlist", cmd_shortlist), ("merge", cmd_merge), ("delivered", cmd_delivered),
                        ("actions", cmd_actions), ("done", cmd_done)):
         p = sub.add_parser(name)
