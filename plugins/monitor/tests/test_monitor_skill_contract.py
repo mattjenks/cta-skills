@@ -290,3 +290,40 @@ def test_newsletters_index_runs_in_score_and_fit_gets_index_roots():
     score = section(body, "Score")
     assert "nl index" in score and "`roots` that `nl index` printed" in score
     assert "nl config" not in score
+
+
+def test_tasks_table_digest_args():
+    body = read("schedule", "references", "tasks.md")
+    rows = {ln.split("|")[1].strip(): ln for ln in body.splitlines() if ln.startswith("| `cta-")}
+    assert "Digest args" in body
+    assert "--newsletters" in rows["`cta-digest-am`"]
+    assert "--newsletters" not in rows["`cta-digest-pm`"]
+    assert "--newsletters" not in rows["`cta-weekly-report`"]
+
+
+def test_digest_prompt_has_args_placeholder():
+    body = read("schedule", "references", "digest-prompt.md")
+    assert body.count("{{DIGEST_ARGS}}") == 1
+    assert "Run `/monitor:digest {{DIGEST_ARGS}}` unattended" in body
+
+
+def test_schedule_fills_digest_args():
+    flat = " ".join(read("schedule", "SKILL.md").split())
+    assert "{{DIGEST_ARGS}}" in flat and "Digest args" in flat
+    assert "Change nothing else" in flat
+
+
+def test_digest_newsletters_inline_and_filed_after_delivery():
+    flat = " ".join(read("digest", "SKILL.md").split())
+    assert "/monitor:newsletters as a collector" in flat
+    assert "not a subagent" in flat
+    assert "--newsletters '<dir>/newsletters.json'" in flat
+    filing = flat[flat.index("/core:deliver --source"):]
+    assert "/monitor:newsletters file --run '<dir>'" in filing
+    assert "`emailed`" in filing and "`skipped`" in filing
+
+
+def test_digest_filed_eval_exists():
+    case = SKILLS / "digest" / "evals" / "newsletters-filed-after-delivery"
+    assert (case / "case.yaml").is_file() and (case / "prompt.md").is_file()
+    assert list((case / "graders").glob("01-*.md"))
