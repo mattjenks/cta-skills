@@ -88,3 +88,163 @@ def test_text_keys_must_be_text(capsys, monkeypatch, key):
     code, out, err = run(capsys, "toy", "rule", "add", "--stdin-json")
     assert code == 2
     assert "glue-cured" not in slugs(capsys)
+
+
+# ---- toy check and record
+
+TID = "2026-12-19-test-rattle"
+
+
+def add_design(capsys, kind="toy", audience=None, age_min=None):
+    argv = ["design", "add", "--id", TID, "--title", "Test Rattle", "--kind", kind]
+    if audience:
+        argv += ["--audience", audience]
+    if age_min is not None:
+        argv += ["--age-min", str(age_min)]
+    ok(capsys, *argv)
+
+
+def check(capsys, *extra):
+    return ok(capsys, "toy", "check", TID, *extra)
+
+
+def rule_slugs(status):
+    return [r["slug"] for r in status["rules"]]
+
+
+def record(capsys, rule, result, *extra):
+    return run(capsys, "toy", "record", TID, rule, "--result", result, *extra)
+
+
+def test_adult_design_has_no_rules(capsys):
+    add_design(capsys, audience="adult")
+    st = check(capsys)
+    assert st["applies"] is False and st["rules"] == [] and st["open"] == []
+
+
+def test_toy_without_audience_has_only_age_intent_open(capsys):
+    add_design(capsys)
+    st = check(capsys)
+    assert st["applies"] is True and rule_slugs(st) == ["age-intent"]
+    assert st["rules"][0]["result"] == "unanswered" and st["open"] == ["age-intent"]
+
+
+def test_child_age_5_gets_rules_up_to_its_age(capsys):
+    add_design(capsys, audience="child", age_min=5)
+    got = rule_slugs(check(capsys))
+    assert len(got) == 10 and "small-parts-banned" not in got
+    ok(capsys, "design", "update", TID, "--age-min", "9")
+    got = rule_slugs(check(capsys))
+    for gone in ("small-parts-banned", "small-parts-warning", "points-edges", "printed-edges"):
+        assert gone not in got
+    assert len(got) == 7
+
+
+def test_child_without_age_min_gets_every_rule(capsys):
+    add_design(capsys, audience="child")
+    st = check(capsys)
+    assert len(st["rules"]) == 11 and "age-intent" in st["open"]
+
+
+def test_record_pass_closes_rule(capsys):
+    add_design(capsys, audience="child", age_min=5)
+    code, out, err = record(capsys, "points-edges", "pass")
+    assert code == 0, err
+    body = json.loads(out)
+    assert body["check"]["result"] == "pass"
+    assert "points-edges" not in body["status"]["open"]
+    assert "points-edges" not in check(capsys)["open"]
+
+
+def test_newest_row_wins(capsys):
+    add_design(capsys, audience="child", age_min=5)
+
+    def result():
+        return next(r for r in check(capsys)["rules"] if r["slug"] == "points-edges")["result"]
+
+    record(capsys, "points-edges", "fail")
+    record(capsys, "points-edges", "pass")
+    assert result() == "pass"
+    record(capsys, "points-edges", "fail")
+    assert result() == "fail"
+
+
+def test_override_needs_a_note(capsys):
+    add_design(capsys, audience="child", age_min=5)
+    assert record(capsys, "points-edges", "override")[0] == 2
+    assert record(capsys, "points-edges", "override", "--note", "   ")[0] == 2
+    assert "points-edges" in check(capsys)["open"]
+    assert record(capsys, "points-edges", "override", "--note", "Edges are rounded by hand")[0] == 0
+    assert "points-edges" not in check(capsys)["open"]
+
+
+def test_record_refuses_retired_rule_and_rule_that_does_not_apply(capsys):
+    add_design(capsys, audience="child", age_min=9)
+    assert record(capsys, "points-edges", "pass")[0] == 2
+    ok(capsys, "toy", "rule", "retire", "tracking-record")
+    assert record(capsys, "tracking-record", "pass")[0] == 2
+    assert record(capsys, "no-such-rule", "pass")[0] == 2
+
+
+def test_record_refuses_unknown_result_and_unknown_design(capsys):
+    add_design(capsys, audience="child", age_min=5)
+    assert record(capsys, "points-edges", "maybe")[0] == 2
+    assert run(capsys, "toy", "record", TID, "points-edges")[0] == 2
+    assert run(capsys, "toy", "record", "2026-01-01-nothing", "points-edges", "--result", "pass")[0] == 2
+    assert run(capsys, "toy", "check", "2026-01-01-nothing")[0] == 2
+
+
+def test_age_change_recomputes_open_rules(capsys):
+    add_design(capsys, audience="child", age_min=5)
+    record(capsys, "points-edges", "fail")
+    assert "points-edges" in check(capsys)["open"]
+    ok(capsys, "design", "update", TID, "--age-min", "9")
+    st = check(capsys)
+    assert "points-edges" not in rule_slugs(st) and "points-edges" not in st["open"]
+
+
+def test_stage_filter(capsys):
+    add_design(capsys, audience="child", age_min=5)
+    st = check(capsys, "--stage", "closeout")
+    assert rule_slugs(st) == ["printed-edges", "tracking-record"]
+    assert set(st["open"]) == {"printed-edges", "tracking-record"}
+    assert run(capsys, "toy", "check", TID, "--stage", "other")[0] == 2
+
+
+def test_age_intent_is_computed(capsys):
+    add_design(capsys)
+    assert "age-intent" in check(capsys)["open"]
+    ok(capsys, "design", "update", TID, "--audience", "child")
+    assert "age-intent" in check(capsys)["open"]
+    ok(capsys, "design", "update", TID, "--age-min", "5")
+    st = check(capsys)
+    row = next(r for r in st["rules"] if r["slug"] == "age-intent")
+    assert row["result"] == "pass" and "age-intent" not in st["open"]
+    code, out, err = record(capsys, "age-intent", "pass")
+    assert code == 2 and "design update" in err
+
+
+def test_record_job_must_be_linked(capsys):
+    add_design(capsys, audience="child", age_min=5)
+    assert record(capsys, "points-edges", "pass", "--job", "job-9")[0] == 2
+    ok(capsys, "job", "link", "--design", TID, "--job", "job-9", "--role", "final", "--unverified")
+    code, out, err = record(capsys, "points-edges", "pass", "--job", "job-9")
+    assert code == 0, err
+    row = next(r for r in check(capsys)["rules"] if r["slug"] == "points-edges")
+    assert row["job_label"] == "job-9" and row["recorded_at"]
+
+
+def test_note_must_be_text(capsys, monkeypatch):
+    add_design(capsys, audience="child", age_min=5)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"note": 1})))
+    assert record(capsys, "points-edges", "pass", "--stdin-json")[0] == 2
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"job": 1})))
+    assert record(capsys, "points-edges", "pass", "--stdin-json")[0] == 2
+    assert "points-edges" in check(capsys)["open"]
+
+
+def test_record_is_undoable(capsys):
+    add_design(capsys, audience="child", age_min=5)
+    record(capsys, "points-edges", "pass")
+    ok(capsys, "undo")
+    assert "points-edges" in check(capsys)["open"]
