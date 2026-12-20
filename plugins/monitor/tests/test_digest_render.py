@@ -681,9 +681,9 @@ def test_newsletters_item_text_escaped(tmp_path, capsys):
 
 
 def test_newsletters_renders_at_most_ten(tmp_path, capsys):
-    doc = nl_doc(items=[nl_item(title=f"T{i}") for i in range(12)])
+    doc = nl_doc(items=[nl_item(title=f"Item-{i}-x") for i in range(12)])
     _, html, _ = render(tmp_path, capsys, newsletters_doc=doc)
-    assert "T9" in html and "T10" not in html
+    assert "Item-9-x" in html and "Item-10-x" not in html
 
 
 def test_newsletters_bullets_capped(tmp_path, capsys):
