@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.6.1](https://github.com/mattjenks/cta-skills/compare/logistics-v1.6.0...logistics-v1.6.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **inventory:** record filament order lines as filament products ([f9a9c38](https://github.com/mattjenks/cta-skills/commit/f9a9c38afc36eb61e5757ffc1fecea9de65df181))
+* **inventory:** record filament order lines as filament products ([ae53015](https://github.com/mattjenks/cta-skills/commit/ae53015462a7da5685992a7f6038a36e6aec4e7d))
+
 ## [1.6.0](https://github.com/mattjenks/cta-skills/compare/logistics-v1.5.1...logistics-v1.6.0) (2026-12-20)
 
 
