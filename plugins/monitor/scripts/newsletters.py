@@ -30,6 +30,7 @@ import os
 import re
 import sys
 import tomllib
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -376,10 +377,43 @@ def cmd_extract(args) -> int:
     return 0
 
 
+def normalize_subject(subject: str) -> str:
+    text = " ".join(subject.lower().split())
+    while True:
+        stripped = re.sub(r"^(re|fwd):\s*", "", text)
+        if stripped == text:
+            return text
+        text = stripped
+
+
+def parse_received(value) -> datetime | None:
+    try:
+        when = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+
+
+def later_twin_ids(messages: list[dict]) -> set[str]:
+    """Message ids that repeat an earlier issue: same sender domain and subject, within 24 hours of it."""
+    firsts: dict[tuple[str, str], list[datetime]] = {}
+    later = set()
+    keyed = [(parse_received(m.get("received")), m) for m in messages]
+    for when, msg in sorted((k for k in keyed if k[0]), key=lambda k: k[0]):
+        key = (sender_domain(str(msg.get("from", ""))), normalize_subject(str(msg.get("subject", ""))))
+        if any(when - first <= timedelta(hours=24) for first in firsts.get(key, [])):
+            later.add(msg.get("message_id"))
+        else:
+            firsts.setdefault(key, []).append(when)
+    return later
+
+
 def cmd_dedupe(args) -> int:
     load_settings(config_path(args.config))
     out = run_dir(args.run)
-    rows = sorted(read_json_lines(out / "items.jsonl"), key=lambda r: str(r.get("received", "")))
+    twins = later_twin_ids(read_json_lines(out / "messages.jsonl"))
+    rows = sorted((r for r in read_json_lines(out / "items.jsonl") if r.get("message_id") not in twins),
+                  key=lambda r: str(r.get("received", "")))
     seen, candidates = set(), []
     for row in rows:
         item_id = row.get("id")
@@ -398,9 +432,14 @@ def cmd_dedupe(args) -> int:
     return 0
 
 
+class JsonParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise MonitorError(message)
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="newsletters.py")
-    sub = parser.add_subparsers(dest="command", required=True)
+    parser = JsonParser(prog="newsletters.py")
+    sub = parser.add_subparsers(dest="command", required=True, parser_class=JsonParser)
     for name, func in (("config", cmd_config), ("query", cmd_query), ("extract", cmd_extract),
                        ("dedupe", cmd_dedupe)):
         p = sub.add_parser(name)
@@ -417,9 +456,6 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     try:
         args = build_parser().parse_args(argv)
-    except SystemExit as exc:
-        return 2 if exc.code else 0
-    try:
         return args.func(args)
     except MonitorError as exc:
         print(json.dumps({"error": str(exc)}), file=sys.stderr)
