@@ -74,7 +74,7 @@ def test_slice_order_and_rules():
 def test_slice_states_the_magnet_recess_gap_and_no_safety_claim():
     body = norm(text("slice"))
     for phrase in ("has no way to know", "magnet recess", "supports in a recess", "preview",
-                   "toy safety", "later"):
+                   "toy rules", "fabrication:prep", "fabrication:closeout"):
         assert phrase in body, phrase
     assert "safety check passed" not in body and "safe for children" not in body
 
