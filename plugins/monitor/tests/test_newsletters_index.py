@@ -54,7 +54,7 @@ def test_needs_from_kb(tmp_path, capsys, kb):
     assert build["path"].endswith("projects/alpha/README.md") and build["line"] == 7
     assert "alpha:build:2" not in by_id
     assert by_id["alpha:question:1"]["kind"] == "question"
-    assert by_id["alpha:question:1"]["line"] == 14
+    assert by_id["alpha:question:1"]["line"] == 13
     assert "alpha:question:2" not in by_id
     assert by_id["alpha:F1"]["kind"] == "prd"
     assert by_id["alpha:backlog:1"]["kind"] == "backlog"

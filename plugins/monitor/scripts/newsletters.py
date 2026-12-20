@@ -9,25 +9,30 @@ Usage:
   newsletters.py query [--config PATH]
   newsletters.py extract --run DIR --file BODY --meta META [--config PATH]
   newsletters.py dedupe --run DIR [--config PATH]
+  newsletters.py index --out DIR [--kb PATH] [--plugins PATH] [--config PATH] [--no-gh]
 
 `config` prints the `[monitor.newsletters]` settings, or `{"enabled": false}`. `query` prints the Gmail search
 for the configured senders. `extract` reads one mail body and its META json (message_id, thread_id, from,
 subject, received), keeps the items whose link is on a configured domain, and appends them to
 DIR/newsletters/items.jsonl. `dedupe` merges repeats into DIR/newsletters/candidates.json and writes
 batch-<n>.json files of 20 for triage. It reads and writes files only; it never fetches a link. A click-tracking
-link is decoded from its own text and never opened.
+link is decoded from its own text and never opened. `index` writes needs.json (open needs), built.json (what
+exists) and triage-view.md from the KB, the CTA plugins, allowed local repos and `gh`. It never reads
+gigatech-kb or any path under it.
 
 Exit 0 done; 2 bad input. An error is `{"error": "<message>"}` on stderr.
 """
 from __future__ import annotations
 
 import argparse
+import ast
 import base64
 import binascii
 import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tomllib
 from datetime import datetime, timedelta, timezone
@@ -432,6 +437,388 @@ def cmd_dedupe(args) -> int:
     return 0
 
 
+FORBIDDEN_DEFAULT = "~/Development/gigatech-kb"
+DONE_MARKERS = ("Done", "done", "~~", "[x]", "Shipped", "Dropped")
+QUESTION_HEADINGS = ("open questions", "next decisions", "questions to answer before committing",
+                     "before implementation")
+LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*\S)\s*$")
+HEADING_LINE_RE = re.compile(r"^#{1,6}\s+(.*\S)\s*$")
+PRD_ROW_RE = re.compile(r"^\|\s*F(\d+)\s*\|(.*)$")
+TEXT_CAP = 300
+VIEW_LINE_CAP = 160
+VIEW_BYTE_CAP = 12 * 1024
+GH_TIMEOUT = 30
+
+
+def forbidden_roots() -> list[Path]:
+    roots = [Path(FORBIDDEN_DEFAULT).expanduser().resolve()]
+    extra = os.environ.get("CTA_FORBIDDEN_ROOT")
+    if extra:
+        roots.append(Path(extra).expanduser().resolve())
+    return roots
+
+
+def is_forbidden(path: Path) -> bool:
+    """True when the resolved path is a forbidden root (gigatech-kb) or under one."""
+    resolved = Path(path).expanduser().resolve()
+    return any(resolved == root or root in resolved.parents for root in forbidden_roots())
+
+
+def contains_forbidden(path: Path) -> bool:
+    resolved = Path(path).expanduser().resolve()
+    return any(resolved in root.parents for root in forbidden_roots())
+
+
+def root_candidates(settings: dict, config: dict) -> list[tuple[str, Path]]:
+    raw: list[str] = []
+    kb = config.get("kb")
+    if isinstance(kb, str) and kb:
+        raw.append(kb)
+    projects = config.get("projects")
+    if isinstance(projects, dict):
+        raw.extend(k for k in projects if isinstance(k, str))
+    raw.extend(settings.get("repos", []))
+    return [(r, Path(r).expanduser().resolve()) for r in raw]
+
+
+def allowed_roots(settings: dict, config: dict) -> list[Path]:
+    """Resolved roots the index may read. A root that is, is under or contains gigatech-kb is dropped."""
+    out: list[Path] = []
+    for _, path in root_candidates(settings, config):
+        if is_forbidden(path) or contains_forbidden(path) or path in out:
+            continue
+        out.append(path)
+    return out
+
+
+class Indexer:
+    """Collects notes and a hash of every input it reads. Resolves each path before reading it."""
+
+    def __init__(self) -> None:
+        self.notes: list[str] = []
+        self.digest = hashlib.sha256()
+
+    def note(self, text: str) -> None:
+        if text not in self.notes:
+            self.notes.append(text)
+
+    def usable(self, path: Path) -> Path | None:
+        resolved = path.resolve()
+        if is_forbidden(resolved):
+            self.note(f"skipped {clean(path, 300)}: it is under gigatech-kb")
+            return None
+        return resolved
+
+    def read(self, path: Path) -> str | None:
+        resolved = self.usable(path)
+        if resolved is None or not resolved.is_file():
+            return None
+        try:
+            text = resolved.read_text(errors="replace")
+        except OSError:
+            return None
+        self.digest.update(f"\0file:{path}\0".encode() + text.encode())
+        return text
+
+    def children(self, path: Path, pattern: str) -> list[Path]:
+        resolved = self.usable(path)
+        if resolved is None or not resolved.is_dir():
+            return []
+        return sorted(p for p in path.glob(pattern) if self.usable(p) is not None)
+
+
+def is_done(line: str) -> bool:
+    return any(m in line for m in DONE_MARKERS)
+
+
+def table_cells(line: str) -> list[str]:
+    return [c.strip() for c in line.strip().strip("|").split("|")]
+
+
+def need(project, kind, number, text, path, line, priority, id_=None) -> dict:
+    return {"id": id_ or f"{project}:{kind}:{number}", "project": project, "kind": kind,
+            "text": clean(text, TEXT_CAP), "path": str(path), "line": line, "priority": priority}
+
+
+def focus_sections(text: str) -> list[tuple[str, str, int]]:
+    """(heading, body, line) for each `## ` section of the personal-focus file, in order."""
+    sections: list[list] = []
+    for n, line in enumerate(text.splitlines(), 1):
+        if line.startswith("## "):
+            sections.append([line[3:].strip(), [], n])
+        elif sections:
+            sections[-1][1].append(line)
+    return [(h, "\n".join(b), n) for h, b, n in sections]
+
+
+def project_priority(name: str, sections: list[tuple[str, str, int]]) -> int:
+    pattern = re.compile(r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![A-Za-z0-9])", re.I)
+    for n, (heading, body, _) in enumerate(sections, 1):
+        if pattern.search(heading + "\n" + body):
+            return n
+    return len(sections) + 1
+
+
+def readme_needs(project: str, path: Path, text: str, priority: int) -> list[dict]:
+    needs, counts, kind = [], {"build": 0, "question": 0}, None
+    for n, line in enumerate(text.splitlines(), 1):
+        heading = HEADING_LINE_RE.match(line)
+        if heading:
+            title = heading.group(1).strip().rstrip(":").lower()
+            kind = "build" if title == "build order" else "question" if title in QUESTION_HEADINGS else None
+            continue
+        item = LIST_ITEM_RE.match(line)
+        if kind and item:
+            counts[kind] += 1
+            if not is_done(line):
+                needs.append(need(project, kind, counts[kind], item.group(1), path, n, priority))
+    return needs
+
+
+def backlog_needs(project: str, path: Path, text: str, priority: int) -> list[dict]:
+    needs, count = [], 0
+    lines = text.splitlines()
+    for n, line in enumerate(lines, 1):
+        stripped = line.strip()
+        if stripped.startswith("|"):
+            cells = table_cells(stripped)
+            if all(re.fullmatch(r":?-{2,}:?", c) or not c for c in cells):
+                continue
+            nxt = lines[n].strip() if n < len(lines) else ""
+            if nxt.startswith("|") and all(re.fullmatch(r":?-{2,}:?", c) for c in table_cells(nxt)):
+                continue
+            body = " - ".join(c for c in cells if c)
+        else:
+            item = LIST_ITEM_RE.match(line)
+            if not item:
+                continue
+            body = item.group(1)
+        count += 1
+        if not is_done(line):
+            needs.append(need(project, "backlog", count, body, path, n, priority))
+    return needs
+
+
+def prd_needs(project: str, path: Path, text: str, priority: int) -> list[dict]:
+    needs = []
+    for n, line in enumerate(text.splitlines(), 1):
+        row = PRD_ROW_RE.match(line.strip())
+        if row and not is_done(line):
+            body = " - ".join(c for c in table_cells("|" + row.group(2)) if c)
+            needs.append(need(project, "prd", int(row.group(1)), body, path, n, priority,
+                              id_=f"{project}:F{row.group(1)}"))
+    return needs
+
+
+def run_gh(args: list[str], idx: Indexer, what: str):
+    try:
+        done = subprocess.run(["gh", *args], timeout=GH_TIMEOUT, capture_output=True, text=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        idx.note(f"gh skipped ({what}): {clean(exc)}")
+        return None
+    if done.returncode != 0:
+        idx.note(f"gh skipped ({what}): exit {done.returncode}")
+        return None
+    try:
+        data = json.loads(done.stdout)
+    except ValueError:
+        idx.note(f"gh skipped ({what}): output is not json")
+        return None
+    idx.digest.update(f"\0gh:{what}\0".encode() + done.stdout.encode())
+    return data if isinstance(data, list) else None
+
+
+def gh_data(idx: Indexer, priority: int) -> tuple[list[dict], list[dict]]:
+    repos = run_gh(["repo", "list", "--json", "name,nameWithOwner,description,repositoryTopics,primaryLanguage",
+                    "--limit", "100"], idx, "repo list")
+    needs, built = [], []
+    for repo in repos or []:
+        if not isinstance(repo, dict) or not isinstance(repo.get("name"), str):
+            continue
+        name = clean(repo["name"], 100)
+        full = clean(repo.get("nameWithOwner") or name, 200)
+        topics = [clean(t.get("name"), 40) for t in repo.get("repositoryTopics") or [] if isinstance(t, dict)]
+        lang = repo.get("primaryLanguage")
+        lang = clean(lang.get("name"), 40) if isinstance(lang, dict) else ""
+        summary = " ".join(x for x in (clean(repo.get("description"), 200), lang, " ".join(topics)) if x)
+        built.append({"id": f"gh_repo:{name}", "kind": "gh_repo", "name": name, "summary": summary,
+                      "path": f"https://github.com/{full}"})
+        issues = run_gh(["issue", "list", "--repo", full, "--state", "open", "--json", "number,title",
+                         "--limit", "50"], idx, f"issues {name}")
+        for issue in issues or []:
+            if isinstance(issue, dict) and isinstance(issue.get("number"), int):
+                needs.append(need(name, "issue", issue["number"], issue.get("title"), f"https://github.com/{full}",
+                                  0, priority, id_=f"gh:{name}#{issue['number']}"))
+    return needs, built
+
+
+def frontmatter(text: str) -> dict:
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}
+    out, key = {}, None
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        match = re.match(r"^([A-Za-z_-]+):\s*(.*)$", line)
+        if match:
+            key = match.group(1)
+            out[key] = "" if match.group(2) in (">", "|", ">-", "|-") else match.group(2).strip()
+        elif key and line.startswith((" ", "\t")):
+            out[key] = (out[key] + " " + line.strip()).strip()
+    return out
+
+
+def plugin_dirs(arg: str | None) -> list[tuple[str, Path]]:
+    """(label, plugin root) pairs: from --plugins, else the newest cached version of each, else the repo."""
+    if arg:
+        base = Path(arg).expanduser()
+        return [(d.name, d) for d in sorted(base.iterdir()) if d.is_dir()] if base.is_dir() else []
+    cache = Path("~/.claude/plugins/cache/cta").expanduser()
+    found = []
+    if cache.is_dir():
+        for plugin in sorted(d for d in cache.iterdir() if d.is_dir()):
+            versions = [v for v in plugin.iterdir() if v.is_dir()]
+            if versions:
+                found.append((plugin.name, max(versions, key=lambda v: [int(x) for x in re.findall(r"\d+", v.name)])))
+    repo = Path(__file__).resolve().parents[2]
+    return found or [(d.name, d) for d in sorted(repo.iterdir()) if d.is_dir()]
+
+
+def plugin_built(idx: Indexer, plugin: Path, label: str) -> list[dict]:
+    built = []
+    for skill in idx.children(plugin / "skills", "*/SKILL.md"):
+        text = idx.read(skill)
+        if text is None:
+            continue
+        meta = frontmatter(text)
+        name = clean(meta.get("name") or skill.parent.name, 100)
+        built.append({"id": f"skill:{label}:{name}", "kind": "skill", "name": name,
+                      "summary": clean(meta.get("description"), TEXT_CAP), "path": str(skill)})
+    for script in idx.children(plugin / "scripts", "*.py"):
+        text = idx.read(script)
+        if text is None:
+            continue
+        try:
+            doc = ast.get_docstring(ast.parse(text)) or ""
+        except SyntaxError:
+            doc = ""
+        built.append({"id": f"script:{label}:{script.name}", "kind": "script", "name": script.name,
+                      "summary": clean(doc.strip().splitlines()[0] if doc.strip() else "", TEXT_CAP),
+                      "path": str(script)})
+    text = idx.read(plugin / ".mcp.json")
+    if text:
+        try:
+            servers = json.loads(text).get("mcpServers", {})
+        except (ValueError, AttributeError):
+            servers = {}
+        for key in sorted(servers if isinstance(servers, dict) else []):
+            built.append({"id": f"mcp:{label}:{clean(key, 60)}", "kind": "mcp", "name": clean(key, 60),
+                          "summary": f"MCP server declared by {label}", "path": str(plugin / ".mcp.json")})
+    return built
+
+
+def readme_summary(text: str) -> str:
+    para: list[str] = []
+    for line in text.splitlines():
+        if not line.strip() or line.startswith(("#", "<", "[", "!", "|", "```")):
+            if para:
+                break
+            continue
+        para.append(line.strip())
+    return clean(" ".join(para), TEXT_CAP)
+
+
+def design_built(idx: Indexer, kb: Path) -> list[dict]:
+    built = []
+    for design in idx.children(kb, "projects/*/builds/*/*-design.md"):
+        text = idx.read(design)
+        if text is None:
+            continue
+        lines = text.splitlines()
+        title = next((m.group(1) for m in map(HEADING_LINE_RE.match, lines) if m), design.stem)
+        status = next((ln.strip() for ln in lines if re.match(r"^\W*Status\b", ln.strip())), "")
+        built.append({"id": f"design:{design.parents[2].name}:{design.parent.name}", "kind": "design",
+                      "name": clean(title, 200), "summary": clean(status, TEXT_CAP), "path": str(design)})
+    return built
+
+
+def build_view(needs: list[dict], built: list[dict]) -> str:
+    lines = [clean(f"{n['id']} | {n['project']} | {n['text']}", VIEW_LINE_CAP) for n in needs]
+    size = sum(len(x.encode()) + 1 for x in lines)
+    for entry in built:
+        line = clean(f"{entry['name']}: {entry['summary']}", VIEW_LINE_CAP)
+        size += len(line.encode()) + 1
+        if size > VIEW_BYTE_CAP:
+            break
+        lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
+def cmd_index(args) -> int:
+    cfg_path = config_path(args.config)
+    settings = load_settings(cfg_path)
+    config = read_config(cfg_path)
+    if args.kb:
+        config = {**config, "kb": args.kb}
+    if not isinstance(config.get("kb"), str) or not config["kb"]:
+        raise MonitorError("no knowledge base: pass --kb or set kb in the config")
+    kb = Path(config["kb"]).expanduser()
+    if is_forbidden(kb):
+        raise MonitorError("the knowledge base path is under gigatech-kb")
+    idx = Indexer()
+    for raw, resolved in root_candidates(settings, config):
+        if is_forbidden(resolved) or contains_forbidden(resolved):
+            idx.note(f"skipped root {clean(raw, 300)}: it is or holds gigatech-kb")
+    roots = allowed_roots(settings, config)
+    focus_text = idx.read(kb / "priorities" / "personal-focus.md") or ""
+    sections = focus_sections(focus_text)
+    focus_path = kb / "priorities" / "personal-focus.md"
+    needs = [need("", "focus", n, heading, focus_path, line, n, id_=f"focus:{n}")
+             for n, (heading, _, line) in enumerate(sections, 1)]
+    for pdir in idx.children(kb, "projects/*"):
+        if not pdir.is_dir():
+            continue
+        name = pdir.name
+        prio = project_priority(name, sections)
+        for filename, func in (("README.md", readme_needs), ("backlog.md", backlog_needs), ("prd.md", prd_needs)):
+            text = idx.read(pdir / filename)
+            if text is not None:
+                needs += func(name, pdir / filename, text, prio)
+    built: list[dict] = []
+    for label, plugin in plugin_dirs(args.plugins):
+        if idx.usable(plugin) is not None:
+            built += plugin_built(idx, plugin, label)
+    built += design_built(idx, kb)
+    for root in roots:
+        text = idx.read(root / "README.md")
+        if text:
+            built.append({"id": f"repo:{root.name}", "kind": "repo", "name": root.name,
+                          "summary": readme_summary(text), "path": str(root / "README.md")})
+    if args.no_gh:
+        idx.note("gh skipped: --no-gh")
+    else:
+        gh_needs, gh_built = gh_data(idx, len(sections) + 1)
+        needs += gh_needs
+        built += gh_built
+    out = Path(args.out).expanduser() if args.out else (
+        Path(os.environ.get("CTA_MONITOR_DIR") or "~/.local/share/cta/monitor").expanduser() / "newsletters")
+    out.mkdir(parents=True, exist_ok=True)
+    paths = {"needs_path": str(out / "needs.json"), "built_path": str(out / "built.json"),
+             "view_path": str(out / "triage-view.md")}
+    hash_file = out / "index-hash.txt"
+    digest = idx.digest.hexdigest()
+    unchanged = (hash_file.exists() and hash_file.read_text().strip() == digest
+                 and all(Path(p).exists() for p in paths.values()))
+    if not unchanged:
+        Path(paths["needs_path"]).write_text(json.dumps({"needs": needs}, indent=2) + "\n")
+        Path(paths["built_path"]).write_text(json.dumps({"built": built}, indent=2) + "\n")
+        Path(paths["view_path"]).write_text(build_view(needs, built))
+        hash_file.write_text(digest + "\n")
+    print(json.dumps({**paths, "rebuilt": not unchanged, "notes": idx.notes}))
+    return 0
+
+
 class JsonParser(argparse.ArgumentParser):
     def error(self, message):
         raise MonitorError(message)
@@ -441,11 +828,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser = JsonParser(prog="newsletters.py")
     sub = parser.add_subparsers(dest="command", required=True, parser_class=JsonParser)
     for name, func in (("config", cmd_config), ("query", cmd_query), ("extract", cmd_extract),
-                       ("dedupe", cmd_dedupe)):
+                       ("dedupe", cmd_dedupe), ("index", cmd_index)):
         p = sub.add_parser(name)
         p.add_argument("--config")
         if name in ("extract", "dedupe"):
             p.add_argument("--run", required=True)
+        if name == "index":
+            p.add_argument("--out")
+            p.add_argument("--kb")
+            p.add_argument("--plugins")
+            p.add_argument("--no-gh", action="store_true")
         if name == "extract":
             p.add_argument("--file", required=True)
             p.add_argument("--meta", required=True)
