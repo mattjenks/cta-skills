@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.7.0](https://github.com/mattjenks/cta-skills/compare/logistics-v1.6.1...logistics-v1.7.0) (2026-12-20)
+
+
+### Features
+
+* **monitor:** newsletter insights in the morning digest; logistics archive marks read ([d34d460](https://github.com/mattjenks/cta-skills/commit/d34d460bfc60aa94d206308490e74c77c12deb0a))
+
+
+### Bug Fixes
+
+* **logistics:** mark archived mail read and file it under cta/logistics/captured ([5167b7c](https://github.com/mattjenks/cta-skills/commit/5167b7c618f1fd3d27d592630dcef7e299a684ac))
+
 ## [1.6.1](https://github.com/mattjenks/cta-skills/compare/logistics-v1.6.0...logistics-v1.6.1) (2026-12-20)
 
 
