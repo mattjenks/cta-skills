@@ -44,8 +44,7 @@ skip it; the others still run. Tabs are closed once, in section 5.
 
 1. `mail since '<label>' --today '<YYYY-MM-DD>'` gives the date to search from.
 2. `via = gmail`: `search_threads` with the query `after:<date> (category:purchases OR tracking OR shipped OR
-   shipment OR delivery OR delivered OR dispatched) -from:informeddelivery.usps.com`.
-   The Informed Delivery digest has its own section below. `via = browser`: read the page as
+   shipment OR delivery OR delivered OR dispatched) -from:informeddelivery.usps.com`. `via = browser`: read the page as
    `references/mailboxes.md` says (read-only page actions, one fixed address). Collect message ids.
 3. `mail check '<label>' <ids>` splits them into new and seen. Skip the seen ones.
 
@@ -98,15 +97,9 @@ even with no tracking number. `references/order-mail.md` has the status table an
 
 ## Informed Delivery digest
 
-The USPS Daily Digest lists packages expected today, in 1-2 days, awaiting from the sender, and outbound. It
-is a catch-all: most of its packages are already tracked. `informed sync` looks each number up first, under
-any carrier and with or without a `420`+ZIP prefix, so it never adds a package twice. A known package keeps its
-store and direction, gets an empty store filled in, and its status only moves forward.
-`references/informed-delivery.md` has the steps. Read it before the first digest.
-
-- Only today's digest, never older ones. The newest in the inbox first; if none, the newest in Trash.
-- At most one digest per run, and only one that `mail check` lists as new.
-- A synced digest is trashed, whatever the mailbox's `after_capture`. A digest that fails to parse is kept.
+The USPS digest is a catch-all: most of its packages are already tracked. Sync only today's digest, inbox
+first, else Trash, with `informed sync`, which looks each number up and never adds one twice. A synced digest
+is trashed. `references/informed-delivery.md` has the steps; read it before the first digest.
 
 ## 4. Tidy, after all parsing
 
