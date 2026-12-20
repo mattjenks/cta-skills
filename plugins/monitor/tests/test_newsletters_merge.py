@@ -54,7 +54,8 @@ class Env:
 
     def shortlist(self, scores, capsys):
         self.candidates(max(len(scores), 1))
-        return run_ok(["shortlist", *self.common(), "--triage", self.triage(scores)], capsys)["shortlist"]
+        return run_ok(["shortlist", "--run", str(self.run), "--index", str(self.idx),
+                       "--triage", self.triage(scores)], capsys)["shortlist"]
 
     def reply(self, name, doc):
         path = self.tmp / name
@@ -150,10 +151,12 @@ def test_merge_rejects_unknown_need_and_outside_evidence(env, capsys, tmp_path, 
     make_short(env, capsys, 4)
     outside = tmp_path / "outside.md"
     outside.write_text("x")
+    link = env.kb / "link.md"
+    link.symlink_to(_forbidden / "secret.md")
     # id01: evidence outside the roots; id02: evidence in the forbidden folder; id03: fit id not in shortlist
     # id00: need removed from needs.json after the shortlist was made
     fits = [env.fit("id01", evidence=[str(outside)]),
-            env.fit("id02", evidence=[str(_forbidden / "secret.md")]),
+            env.fit("id02", evidence=[str(link)]),
             env.fit("id03", evidence=[str(env.kb / "missing.md")]),
             env.fit("id99")]
     doc = env.merge(capsys, [], fits)
@@ -214,7 +217,7 @@ def test_merge_caps_at_max_items(env, capsys):
 
 def test_merge_empty_shortlist_still_writes(env, capsys):
     env.candidates(1)
-    run_ok(["shortlist", *env.common(), "--triage", env.triage([])], capsys)
+    run_ok(["shortlist", "--run", str(env.run), "--index", str(env.idx), "--triage", env.triage([])], capsys)
     doc = env.merge(capsys, [], [])
     assert doc["items"] == [] and doc["ok"] is True
 
@@ -274,3 +277,39 @@ def test_delivered_appends_and_prunes(env, capsys, tmp_path):
     run_ok(["delivered", "--run", str(env.run)], capsys)
     rows = [json.loads(l) for l in shown.read_text().splitlines()]
     assert rows == [{"url": "https://example.com/p0", "date": date.today().isoformat()}]
+
+
+def shortlist_raw(env, files, capsys):
+    return run(["shortlist", "--run", str(env.run), "--index", str(env.idx), "--triage", *files], capsys)
+
+
+def test_shortlist_skips_bad_field_types(env, capsys):
+    env.candidates(3)
+    path = env.triage([sc("id00", 9, ["x"]), {"id": {"a": 1}, "score": 9, "need_id": "n1", "reason": "r"},
+                       sc("id01", 9, "n1")])
+    code, out, _ = shortlist_raw(env, [path], capsys)
+    assert code == 0
+    assert [s["id"] for s in json.loads(out)["shortlist"]] == ["id01"]
+
+
+@pytest.mark.parametrize("score", ["NaN", "11", "-1", "true", "Infinity", "99"])
+def test_shortlist_rejects_out_of_range_scores(env, capsys, score):
+    env.candidates(2)
+    path = env.reply("triage-1.json", '{"schema": "cta.monitor.newsletters.triage", "version": 1, "scores": ['
+                     '{"id": "id00", "score": %s, "need_id": "n1", "reason": "r"},'
+                     '{"id": "id01", "score": 10, "need_id": "n1", "reason": "r"}]}' % score)
+    code, out, _ = shortlist_raw(env, [path], capsys)
+    assert code == 0
+    assert [s["id"] for s in json.loads(out)["shortlist"]] == ["id01"]
+
+
+def test_bad_triage_file_becomes_envelope_error(env, capsys):
+    env.candidates(2)
+    bad = env.reply("triage-bad.json", "not json {")
+    good = env.triage([sc("id00", 9, "n1")])
+    shortlist_raw(env, [bad, good], capsys)
+    saved = json.loads((env.run / "newsletters" / "shortlist.json").read_text())
+    assert saved["errors"] == ["triage reply triage-bad: reply is not JSON"]
+    doc = env.merge(capsys, [], [env.fit("id00"), env.reply("fit-id01.json", "bad")])
+    assert doc["errors"][0] == "triage reply triage-bad: reply is not JSON"
+    assert len(doc["errors"]) == 2 and len(doc["items"]) == 1
