@@ -71,8 +71,8 @@ committed; every change is logged and can be undone.
 
 ## What happens to captured email
 
-- In your own mailbox, a captured email is archived (removed from the inbox) and labelled
-  `Logistics/Captured`. That is the default, `after_capture = "archive"`. It is fully recoverable.
+- In your own mailbox, a captured email is archived: it leaves the inbox, is marked read, and gets the label
+  `cta/logistics/captured`. That is the default, `after_capture = "archive"`. It is fully recoverable.
 - `after_capture = "trash"` is opt-in per mailbox. It moves the mail to Gmail's bin, where it can be
   restored for 30 days.
 - `after_capture = "keep"` leaves the mail where it is.

@@ -48,9 +48,10 @@ def test_archive_removes_unread():
     assert len(lines) == 1
     for word in ["INBOX", "UNREAD", "cta/logistics/captured"]:
         assert word in lines[0]
+    old_label = "Logistics/" + "Captured"  # split so this file does not contain it
     for path in PLUGIN.rglob("*"):
         if path.is_file() and path.suffix in {".md", ".py", ".yaml", ".json", ".toml"}:
-            assert "Logistics/Captured" not in path.read_text(), path
+            assert old_label not in path.read_text(), path
 
 
 def test_readme_config_example_is_invented():
