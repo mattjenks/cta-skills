@@ -2792,6 +2792,69 @@ def cmd_closeout_close(conn, a) -> dict:
     return {"design": _design_row(conn, a.design_id)}
 
 
+# ------------------------------------------------------------------ toy rules
+
+TOY_STAGES = ("start", "concept", "prep", "closeout")
+TOY_RESULTS = ("pass", "fail", "override")
+TOY_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+TOY_RULE_ADD_KEYS = {"slug", "title", "check_text", "stage", "max_age", "source"}
+
+
+def _text_option(name: str, value) -> None:
+    if value is not None and not isinstance(value, str):
+        raise FabError(f"--{name.replace('_', '-')} must be text")
+
+
+def _toy_rule(conn, slug: str) -> dict:
+    row = conn.execute("SELECT * FROM toy_rule WHERE slug=?", (slug,)).fetchone()
+    if row is None:
+        raise FabError(f"no toy rule '{slug}'")
+    return dict(row)
+
+
+def cmd_toy_rule_list(conn, a) -> dict:
+    if a.all:
+        rows = conn.execute("SELECT * FROM toy_rule ORDER BY id").fetchall()
+    else:
+        rows = conn.execute("SELECT * FROM toy_rule WHERE status='active' ORDER BY id").fetchall()
+    return {"rules": [dict(r) for r in rows]}
+
+
+def cmd_toy_rule_add(conn, a) -> dict:
+    read_stdin_json(a, TOY_RULE_ADD_KEYS)
+    for name in ("slug", "title", "check_text", "source"):
+        _text_option(name, getattr(a, name))
+    _need(a, "slug", "title", "check_text", "stage", "max_age")
+    if not TOY_SLUG_RE.match(a.slug):
+        raise FabError("--slug must be lowercase words joined by single hyphens")
+    if a.stage not in TOY_STAGES:
+        raise FabError(f"--stage must be one of {', '.join(TOY_STAGES)}")
+    try:
+        age = int(a.max_age)
+        if isinstance(a.max_age, bool) or str(a.max_age).strip() != str(age):
+            raise ValueError
+    except (TypeError, ValueError):
+        raise FabError("--max-age must be a whole number from 0 to 17") from None
+    if not 0 <= age <= 17:
+        raise FabError("--max-age must be a whole number from 0 to 17")
+    if conn.execute("SELECT 1 FROM toy_rule WHERE slug=?", (a.slug,)).fetchone():
+        raise FabError(f"toy rule '{a.slug}' already exists")
+    fab_db.write(conn, "toy_rule", "insert", {
+        "slug": a.slug, "title": a.title, "check_text": a.check_text, "stage": a.stage,
+        "max_age": age, "source": a.source})
+    return {"rule": _toy_rule(conn, a.slug)}
+
+
+def cmd_toy_rule_retire(conn, a) -> dict:
+    _text_option("slug", a.slug)
+    rule = _toy_rule(conn, a.slug)
+    if rule["status"] == "retired":
+        raise FabError(f"toy rule '{a.slug}' is already retired")
+    fab_db.write(conn, "toy_rule", "update", {
+        "status": "retired", "retired_at": datetime.now().strftime("%Y-%m-%dT%H:%M:%S")}, rule["id"])
+    return {"rule": _toy_rule(conn, a.slug)}
+
+
 # ------------------------------------------------------------------ Apple Photos
 
 def _check_photo_ids(ids) -> list[str]:
@@ -4447,6 +4510,18 @@ def build_parser() -> argparse.ArgumentParser:
     d = closeout.add_parser("default")
     d.add_argument("design_id")
     d.set_defaults(fn=cmd_closeout_default)
+
+    toy = top.add_parser("toy").add_subparsers(dest="sub", required=True)
+    rule = toy.add_parser("rule").add_subparsers(dest="rule_sub", required=True)
+    d = rule.add_parser("list")
+    d.add_argument("--all", action="store_true", default=False)
+    d.set_defaults(fn=cmd_toy_rule_list)
+    d = rule.add_parser("add")
+    _opts(d, "slug", "title", "check_text", "stage", "max_age", "source", flags=("stdin_json",))
+    d.set_defaults(fn=cmd_toy_rule_add)
+    d = rule.add_parser("retire")
+    d.add_argument("slug")
+    d.set_defaults(fn=cmd_toy_rule_retire)
 
     ideas = top.add_parser("ideas").add_subparsers(dest="sub", required=True)
     ideas.add_parser("scan").set_defaults(fn=cmd_ideas_scan)
