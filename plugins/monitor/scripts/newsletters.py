@@ -465,15 +465,21 @@ def forbidden_roots() -> list[Path]:
     return roots
 
 
+def folded_parts(path: Path) -> tuple[str, ...]:
+    """Case-folded parts of the resolved path: APFS ignores case but resolve() keeps the spelling given."""
+    return tuple(part.casefold() for part in Path(path).expanduser().resolve().parts)
+
+
 def is_forbidden(path: Path) -> bool:
-    """True when the resolved path is a forbidden root (gigatech-kb) or under one."""
-    resolved = Path(path).expanduser().resolve()
-    return any(resolved == root or root in resolved.parents for root in forbidden_roots())
+    """True when the resolved path is a forbidden root (gigatech-kb) or under one, whatever its letter case."""
+    parts = folded_parts(path)
+    return any(parts[:len(root)] == root for root in map(folded_parts, forbidden_roots()))
 
 
 def contains_forbidden(path: Path) -> bool:
-    resolved = Path(path).expanduser().resolve()
-    return any(resolved in root.parents for root in forbidden_roots())
+    parts = folded_parts(path)
+    return any(len(parts) < len(root) and root[:len(parts)] == parts
+               for root in map(folded_parts, forbidden_roots()))
 
 
 def root_candidates(settings: dict, config: dict) -> list[tuple[str, Path]]:
@@ -928,15 +934,20 @@ def cmd_shortlist(args) -> int:
     return 0
 
 
-def evidence_ok(value, roots: list[Path]) -> bool:
+def evidence_ok(value, roots: list[Path], need_path: str = "") -> bool:
     if not isinstance(value, str) or not value:
         return False
+    if value.startswith(("https://", "http://")):  # an issue need's own URL is its only URL evidence
+        return value == need_path and bool(GITHUB_NEED_RE.match(value))
     try:
         path = Path(value).expanduser().resolve()
         return (path.exists() and not is_forbidden(path)
                 and any(path.is_relative_to(root) for root in roots))
     except (OSError, RuntimeError, ValueError):
         return False
+
+
+GITHUB_NEED_RE = re.compile(r"^https://github\.com/[^/\s]+/[^/\s]+$")
 
 
 def valid_repo_url(value) -> bool:
@@ -972,12 +983,15 @@ def cmd_merge(args) -> int:
     prior = short_doc.get("errors", [])
     errors: list[str] = [clean(e, 300) for e in prior if isinstance(e, str)] if isinstance(prior, list) else []
     repo_urls: dict[str, str | None] = {}
+    techniques: set[str] = set()
     for path in args.read:
         doc, problem = checked_reply(path, "read")
         if problem:
             errors.append(problem)
         elif doc["id"] in by_id:
             repo_urls[doc["id"]] = doc["repo_url"] if valid_repo_url(doc.get("repo_url")) else None
+            if isinstance(doc.get("technique"), str) and doc["technique"].strip():
+                techniques.add(doc["id"])
     fits: dict[str, dict] = {}
     for path in args.fit:
         doc, problem = checked_reply(path, "fit")
@@ -988,13 +1002,15 @@ def cmd_merge(args) -> int:
     items = []
     for id_, entry in by_id.items():
         fit = fits.get(id_)
+        if id_ not in techniques:  # a failed fetch drops the item
+            continue
         if fit is None or fit.get("keep") is not True or fit.get("already_built") is not False:
             continue
         need_row = needs.get(entry.get("need", {}).get("id"))
         if need_row is None or fit.get("effort") not in EFFORTS:
             continue
         evidence, bullets = fit.get("evidence"), fit.get("bullets")
-        if not isinstance(evidence, list) or not evidence or not all(evidence_ok(e, roots) for e in evidence):
+        if not isinstance(evidence, list) or not evidence or not all(evidence_ok(e, roots, str(need_row.get("path", ""))) for e in evidence):
             continue
         if (not isinstance(bullets, list) or len(bullets) != 2
                 or not all(isinstance(b, str) and b.strip() for b in bullets)):

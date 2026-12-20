@@ -204,3 +204,19 @@ def test_index_prints_filtered_roots(tmp_path, capsys, kb, _forbidden):
     assert str(kb.resolve()) in roots and str(ok_repo.resolve()) in roots
     assert all(not newsletters.is_forbidden(Path(r)) for r in roots)
     assert str(_forbidden.resolve()) not in roots
+
+
+def test_forbidden_case_variant(tmp_path, _forbidden):
+    variant = Path(str(_forbidden.resolve()).swapcase())
+    assert str(variant) != str(_forbidden.resolve())
+    assert newsletters.is_forbidden(variant)
+    assert newsletters.is_forbidden(variant / "secret.md")
+    assert newsletters.contains_forbidden(Path(str(_forbidden.resolve().parent).swapcase()))
+    default = Path(str(Path("~/Development/gigatech-kb").expanduser()).swapcase())
+    assert newsletters.is_forbidden(default / "anything.md")
+    config = tmp_path / "config.toml"
+    config.write_text("[monitor.newsletters]\n"
+                      'senders = ["a@example.com"]\ndomains = ["example.com"]\n'
+                      f'repos = ["{variant}", "{variant / "sub"}"]\n')
+    roots = newsletters.allowed_roots(newsletters.load_settings(config), newsletters.read_config(config))
+    assert roots == []

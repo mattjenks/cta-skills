@@ -212,7 +212,8 @@ def test_merge_oversize_reply_is_an_error(env, capsys):
 def test_merge_caps_at_max_items(env, capsys):
     make_short(env, capsys, 7)
     fits = [env.fit(f"id{i:02d}") for i in range(7)]
-    assert len(env.merge(capsys, [], fits)["items"]) == 5
+    reads = [env.read(f"id{i:02d}") for i in range(7)]
+    assert len(env.merge(capsys, reads, fits)["items"]) == 5
 
 
 def test_merge_empty_shortlist_still_writes(env, capsys):
@@ -268,7 +269,7 @@ def test_actions_skip_filed_and_done_records(env, capsys):
 
 def test_delivered_appends_and_prunes(env, capsys, tmp_path):
     make_short(env, capsys)
-    doc = env.merge(capsys, [], [env.fit("id00")])
+    doc = env.merge(capsys, [env.read("id00")], [env.fit("id00")])
     (env.run / "newsletters.json").write_text(json.dumps(doc))
     shown = tmp_path / "monitor" / "newsletters" / "shown.jsonl"
     shown.parent.mkdir(parents=True, exist_ok=True)
@@ -310,6 +311,42 @@ def test_bad_triage_file_becomes_envelope_error(env, capsys):
     shortlist_raw(env, [bad, good], capsys)
     saved = json.loads((env.run / "newsletters" / "shortlist.json").read_text())
     assert saved["errors"] == ["triage reply triage-bad: reply is not JSON"]
-    doc = env.merge(capsys, [], [env.fit("id00"), env.reply("fit-id01.json", "bad")])
+    doc = env.merge(capsys, [env.read("id00")], [env.fit("id00"), env.reply("fit-id01.json", "bad")])
     assert doc["errors"][0] == "triage reply triage-bad: reply is not JSON"
     assert len(doc["errors"]) == 2 and len(doc["items"]) == 1
+
+
+def test_merge_issue_need_kept(env, capsys):
+    url = "https://github.com/o/r"
+    env.needs[0].update(kind="issue", path=url, line=0)
+    (env.idx / "needs.json").write_text(json.dumps({"needs": env.needs}))
+    make_short(env, capsys)
+    doc = env.merge(capsys, [env.read("id00")], [env.fit("id00", evidence=[url])])
+    assert len(doc["items"]) == 1
+    assert doc["items"][0]["need"]["path"] == url
+
+
+def test_merge_other_url_evidence_rejected(env, capsys):
+    env.needs[0].update(kind="issue", path="https://github.com/o/r", line=0)
+    (env.idx / "needs.json").write_text(json.dumps({"needs": env.needs}))
+    make_short(env, capsys)
+    doc = env.merge(capsys, [env.read("id00")],
+                    [env.fit("id00", evidence=["https://github.com/o/other"])])
+    assert doc["items"] == []
+    doc = env.merge(capsys, [env.read("id00")],
+                    [env.fit("id00", evidence=["https://github.com/o/r", "https://evil.io/x"])])
+    assert doc["items"] == []
+
+
+def test_merge_url_evidence_needs_url_need(env, capsys):
+    make_short(env, capsys)
+    doc = env.merge(capsys, [env.read("id00")], [env.fit("id00", evidence=["https://github.com/o/r"])])
+    assert doc["items"] == []
+
+
+def test_merge_drops_item_without_read_reply(env, capsys):
+    make_short(env, capsys, 3)
+    doc = env.merge(capsys,
+                    [env.read("id01"), env.read("id02", technique="")],
+                    [env.fit("id00"), env.fit("id01"), env.fit("id02")])
+    assert [i["url"] for i in doc["items"]] == ["https://example.com/p1"]
