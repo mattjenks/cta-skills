@@ -2663,13 +2663,14 @@ def _closeout_state(conn, design_id: str) -> dict:
     accepted = _json_list(design["accepted_missing"])
     open_views = [v for v in missing if v not in accepted]
     job_ok = bool(jobs) or "job" in accepted
+    toy_open = list(_toy_status(conn, design)["open"])
     ready = (not open_views and job_ok and design["one_shot"] is not None
-             and design["hand_tools"] is not None)
+             and design["hand_tools"] is not None and not toy_open)
     return {"design": design, "missing_views": missing, "jobs": [dict(j) for j in jobs],
             "one_shot": design["one_shot"], "hand_tools": design["hand_tools"],
             "accepted_missing": accepted, "history_incomplete": bool(accepted),
             "defaulted_answers": _json_list(design["defaulted_answers"]),
-            "gallery_set": _gallery_set(conn, design), "ready": ready}
+            "gallery_set": _gallery_set(conn, design), "toy_open": toy_open, "ready": ready}
 
 
 def cmd_closeout_check(conn, a) -> dict:
@@ -2785,6 +2786,8 @@ def cmd_closeout_close(conn, a) -> dict:
         problems.append("no --one-shot answer: use closeout record")
     if design["hand_tools"] is None:
         problems.append("no --hand-tools answer: use closeout record")
+    if state["toy_open"]:
+        problems.append("open toy rules: " + ", ".join(state["toy_open"]) + ": use toy record")
     if problems:
         raise FabError("cannot close " + a.design_id + ": " + "; ".join(problems))
     fab_db.write(conn, "design", "update", {
