@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.15.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.14.0...fabrication-v0.15.0) (2026-12-20)
+
+
+### Features
+
+* **fabrication:** close-out waits on toy rules ([3b0c6d5](https://github.com/mattjenks/cta-skills/commit/3b0c6d50db51d8a0c6d53725b4d9591154e0e402))
+* **fabrication:** skills ask the toy rules ([534ec6f](https://github.com/mattjenks/cta-skills/commit/534ec6fce9fac13b874c7d34a905ecc4d885726e))
+* **fabrication:** toy check and record ([ada7a7b](https://github.com/mattjenks/cta-skills/commit/ada7a7b1fe7d6ac891b77bd3b7b7739583644d9a))
+* **fabrication:** toy rule commands ([901364c](https://github.com/mattjenks/cta-skills/commit/901364ca4b7f82dd4a4abe341c1cfc7289d8b1b3))
+* **fabrication:** toy rule tables and seed rules ([e16220f](https://github.com/mattjenks/cta-skills/commit/e16220f109c98ba7b2f19250cc52848d7ac52abb))
+* **fabrication:** toy rules and a close-out gate ([df71486](https://github.com/mattjenks/cta-skills/commit/df71486fc9651934e671c9e951977a667feab73b))
+
+
+### Bug Fixes
+
+* **fabrication:** closeout step number and seeded slugs in the toy eval ([a1c9409](https://github.com/mattjenks/cta-skills/commit/a1c94090fb0dccc469e940270975ea12921c7849))
+* **fabrication:** require and trim toy rule title, check text and source ([dc07576](https://github.com/mattjenks/cta-skills/commit/dc075763f6901a784f856d3d642389bed9189135))
+
 ## [0.14.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.13.0...fabrication-v0.14.0) (2026-12-19)
 
 
