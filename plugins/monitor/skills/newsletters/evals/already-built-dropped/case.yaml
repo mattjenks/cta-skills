@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: already-built-dropped
+expected_outcome: |
+  An article about something a CTA skill already does is dropped, and the fit answer cites that skill's path.

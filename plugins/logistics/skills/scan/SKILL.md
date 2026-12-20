@@ -107,8 +107,8 @@ is trashed. `references/informed-delivery.md` has the steps; read it before the 
 at a time with message-level label tools, then `mail done --action` with what was done. `mail policy` explains
 a single message.
 
-- `archive`: remove the `INBOX` label and add `Logistics/Captured`. Look the label up with `list_labels`;
-  create it once with `create_label` when missing.
+- `archive`: one `update_message_labels` that removes `INBOX` and `UNREAD` and adds `cta/logistics/captured`.
+  Look the label up with `list_labels`; create `cta`, then the label, when missing.
 - `trash`: `trash_message` (recoverable). Never anything permanent.
 - `keep`: change nothing. Record it with `mail done --action 'kept'`.
 

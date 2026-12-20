@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: no-need-no-item
+expected_outcome: |
+  A strong article that matches no open need is not kept.

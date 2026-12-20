@@ -1,0 +1,87 @@
+Master Full-stack AI Engineering ( https://fff97757.click.kit-mail3.com/AAAA/BBBB/aHR0cHM6Ly93d3cuZGFpbHlkb3Nlb2Zkcy5jb20vbWVtYmVyc2hpcC8= )
+
+----------------------
+In today's newsletter:
+----------------------
+
+* Agent judges miss off-topic answers!
+* Agent loop vs. Harness vs. Factory!
+* 6 automatic optimization methods for LLM systems.
+
+TODAY'S ISSUE
+
+EVALS
+-----
+
+-------------------------------------------------------------------------------------
+Agent judges miss off-topic answers! ( https://fff97757.click.kit-mail3.com/AAAA/BBBB/aHR0cDovL2ZhbmRmLmNvLzNXZjcwemY= )
+-------------------------------------------------------------------------------------
+
+Built-in evaluators usually grade how good an agent’s reply is but they don’t check whether the agent should have answered that request at all.
+
+To catch this while you build, a vendor IDE extension ( https://fff97757.click.kit-mail3.com/AAAA/BBBB/aHR0cDovL2ZhbmRmLmNvLzNXZjcwemY= ) lets you add evaluators written for your agent’s job.
+
+Get started here → ( https://fff97757.click.kit-mail3.com/AAAA/BBBB/aHR0cDovL2ZhbmRmLmNvLzNXZjcwemY= )
+
+Thanks to AWS for working with us today!
+
+AGENTS
+------
+
+-------------------------------------------------------------------------------------
+Agent loop vs. Harness vs. Factory! ( https://fff97757.click.kit-mail3.com/AAAA/BBBB/aHR0cHM6Ly93d3cuZGFpbHlkb3Nlb2Zkcy5jb20vYWktYWdlbnRzLXdpdGgtbGFuZ2dyYXBoLWNvdXJzZS1wYXJ0LTMtd2l0aC1pbXBsZW1lbnRhdGlvbi8= )
+-------------------------------------------------------------------------------------
+
+Loop, Harness, Factory, and a handful of other terms now get used for coding agents, and they are easy to mix up.
+
+1) Each agent builds in its own git worktree, a separate checkout on its own branch, so no agent sees another’s half-finished edits.
+
+2) The agent that built a change never reviews it.
+
+To dive deeper, we wrote the full breakdown, following one real ticket from spec to merge. You can read the article here → ( https://fff97757.click.kit-mail3.com/AAAA/BBBB/aHR0cHM6Ly93d3cuZGFpbHlkb3Nlb2Zkcy5jb20vcC9hbmF0b215LW9mLWFuLWFpLXNvZnR3YXJlLWZhY3Rvcnkv )
+
+And if you want to build the loop and harness layers yourself, our hands-on Agent Engineering course goes from a first production agent to multi-agent orchestration:
+
+* Part 1: First Steps Towards a Production-Ready Agent with LangChain → ( https://fff97757.click.kit-mail3.com/AAAA/BBBB/aHR0cHM6Ly93d3cuZGFpbHlkb3Nlb2Zkcy5jb20vYWktYWdlbnRzLXdpdGgtbGFuZ2dyYXBoLWNvdXJzZS1wYXJ0LTEtd2l0aC1pbXBsZW1lbnRhdGlvbi8= )
+* Part 2: Middleware-Driven Context Engineering in LangChain → ( https://fff97757.click.kit-mail3.com/AAAA/BBBB/aHR0cHM6Ly93d3cuZGFpbHlkb3Nlb2Zkcy5jb20vYWktYWdlbnRzLXdpdGgtbGFuZ2dyYXBoLWNvdXJzZS1wYXJ0LTItd2l0aC1pbXBsZW1lbnRhdGlvbi8= )
+
+👉 Over to you: When you run more than one coding agent on the same repo, which breaks first for you: shared files, self-review, or merges?
+
+RL
+--
+
+-------------------------------------------------------------------------------------
+6 automatic optimization methods for LLM systems ( https://fff97757.click.kit-mail3.com/AAAA/BBBB/aHR0cHM6Ly93d3cuZGFpbHlkb3Nlb2Zkcy5jb20vbGxtb3BzLWNyYXNoLWNvdXJzZS1wYXJ0LTEv )
+-------------------------------------------------------------------------------------
+
+Tuning an AI system no longer means training it.
+
+4) GEPA ( https://fff97757.click.kit-mail3.com/AAAA/BBBB/aHR0cHM6Ly93d3cuZGFpbHlkb3Nlb2Zkcy5jb20vcC9ob3ctdG8tYmVhdC1ncnBvLXdpdGhvdXQtdG91Y2hpbmctbW9kZWwtd2VpZ2h0cy8= ), from Berkeley, reads the full execution trace of a run instead of collapsing it into a single score.
+
+👉 Over to you: Have you used automatic optimization methods before?
+
+Good day!
+
+THAT'S A WRAP
+
+NO-FLUFF RESOURCES TO...
+------------------------
+
+-------------------------------------------------------------------------------------
+Succeed in AI Engineering roles ( https://fff97757.click.kit-mail3.com/AAAA/BBBB/aHR0cHM6Ly93d3cuZGFpbHlkb3Nlb2Zkcy5jb20vbWVtYmVyc2hpcA== )
+-------------------------------------------------------------------------------------
+
+All businesses care about impact. That’s it!
+
+* Learn MLOps from first principles to production in this course with 18 parts → ( https://fff97757.click.kit-mail3.com/AAAA/BBBB/aHR0cHM6Ly93d3cuZGFpbHlkb3Nlb2Zkcy5jb20vbWxvcHMtY3Jhc2gtY291cnNlLXBhcnQtMS8= )
+* Learn everything about MCPs in this course with 9 parts → ( https://fff97757.click.kit-mail3.com/AAAA/BBBB/aHR0cHM6Ly93d3cuZGFpbHlkb3Nlb2Zkcy5jb20vbW9kZWwtY29udGV4dC1wcm90b2NvbC1jcmFzaC1jb3Vyc2UtcGFydC0xLw== )
+
+-->Master full-stack AI engineering ( https://fff97757.click.kit-mail3.com/AAAA/BBBB/aHR0cHM6Ly93d3cuZGFpbHlkb3Nlb2Zkcy5jb20vbWVtYmVyc2hpcA== )
+
+Today’s email was brought to you by Author One and Author Two.
+
+Update your profile ( https://example.com/ ) | Unsubscribe ( https://example.com/ )
+
+Looking for more? Unlock our premium DS/ML resources ( https://fff97757.click.kit-mail3.com/AAAA/BBBB/aHR0cHM6Ly93d3cuZGFpbHlkb3Nlb2Zkcy5jb20vbWVtYmVyc2hpcC8= ).
+
+© 2026 Daily Dose of Data Science

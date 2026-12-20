@@ -13,9 +13,9 @@ Tools, as loaded in the owner's sessions: `search_threads`, `get_thread`, `get_m
   one `mail since` gave. Take the message ids from the threads; `get_message` reads one.
 - **Received time:** use the time the message arrived (the connector's received or internal date), not the
   `Date` header the sender wrote.
-- **Archive:** `list_labels` once for `Logistics/Captured`; `create_label` only when it is missing. Then for
-  one message id that `mail actions` listed as `archive`: `unlabel_message` for `INBOX` and `label_message`
-  for `Logistics/Captured` (or one `update_message_labels` doing both). Then `mail done --action 'archived'`.
+- **Archive:** for one message id that `mail actions` listed as `archive`, make one `update_message_labels` call.
+  It removes `INBOX` and `UNREAD` and adds `cta/logistics/captured`. Look the label up with `list_labels` first;
+  create `cta`, then the label, with `create_label` only when missing. Then `mail done --action 'archived'`.
 - **Trash:** `trash_message` for an id listed as `trash`. It is recoverable. Then `mail done --action 'trashed'`.
 - **Never call** `send_message`, `reply`, `forward`, `create_draft`, `update_draft`, `trash_thread`,
   `delete_label`, `delete_draft`, `mark_message_spam`, `mark_thread_spam`, or any `delete_` tool. Never act on

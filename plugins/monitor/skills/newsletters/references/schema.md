@@ -1,0 +1,79 @@
+# Newsletter reply schemas
+
+Every reply and the collector envelope is one JSON object with `"version": 1`. The controller writes each reply
+to a file with the Write tool. `newsletters.py merge` reads each file with a 1 MB cap. A reply that is not valid
+JSON, or has the wrong `schema` or `version`, becomes one line in the envelope `errors`.
+
+## Triage: `cta.monitor.newsletters.triage`
+
+One reply per `batch-<n>.json`. `score` is 0 to 10. `need_id` is an `id` from `needs.json`, or `null`.
+
+```json
+{"schema": "cta.monitor.newsletters.triage", "version": 1,
+ "scores": [{"id": "a1b2c3d4e5f6", "score": 8, "need_id": "alpha:backlog:1",
+             "reason": "Shows how to cache parsed widgets."}]}
+```
+
+`shortlist` keeps an item when `score` is 7 or more and `need_id` is in `needs.json`. It drops items already in
+`shown.jsonl`, sorts by the need `priority` and then by score, and keeps at most 8. `score` must be a number from
+0 to 10; `id` and `need_id` must be text (`need_id` may be `null`). A score that breaks these rules is skipped.
+
+`shortlist` writes `DIR/newsletters/shortlist.json` as `{"shortlist": [...], "errors": [...]}`. Each `errors`
+line names a triage file by its name stem and the problem kind, such as `triage reply triage-2: reply is not
+JSON`. Stdout holds only `{"shortlist": [...]}`. `merge` puts these lines first in the envelope `errors`.
+
+## Read: `cta.monitor.newsletters.read`
+
+One reply per shortlisted item. `repo_url` is `null` unless the page links `https://github.com/<owner>/<repo>`.
+`merge` keeps `repo_url` only in that exact form.
+
+```json
+{"schema": "cta.monitor.newsletters.read", "version": 1, "id": "a1b2c3d4e5f6",
+ "technique": "Cache parsed widgets by content hash.",
+ "prerequisites": "A stable hash of the widget source.",
+ "repo_url": "https://github.com/example/widget-cache"}
+```
+
+## Fit: `cta.monitor.newsletters.fit`
+
+One reply per read reply. `effort` is `small`, `medium` or `large`. `bullets` holds exactly two strings, cut to
+300 characters. Each `evidence` entry is a path that exists under an allowed root and not under `gigatech-kb`.
+
+```json
+{"schema": "cta.monitor.newsletters.fit", "version": 1, "id": "a1b2c3d4e5f6",
+ "keep": true, "already_built": false,
+ "evidence": ["/home/me/kb/projects/alpha/README.md"],
+ "first_step": "Add a hash key to the parser in plugins/alpha/scripts/parse.py.",
+ "effort": "small",
+ "bullets": ["Serves the widget-parsing backlog item in projects/alpha/README.md.",
+             "plugins/alpha/scripts/parse.py has no cache today."]}
+```
+
+`merge` drops an item when `keep` is false, `already_built` is true, the need is no longer in `needs.json`,
+`evidence` is empty, or any evidence path is missing, outside the allowed roots, or under `gigatech-kb`.
+`title`, `url`, `source` and the need come from `shortlist.json` by `id`. A reply cannot change them. Only
+`bullets` and `repo_url` come from replies. A reply whose `id` is not in the shortlist is dropped.
+
+## Collector envelope: `cta.monitor.newsletters`
+
+Written by `merge --out PATH`. The keys are exactly `schema`, `version`, `ok`, `errors` and `items`. The
+envelope holds no counts. `items` holds at most `max_items` entries (default 5).
+
+```json
+{"schema": "cta.monitor.newsletters", "version": 1, "ok": true, "errors": [],
+ "items": [{"title": "Cache parsed widgets", "project": "alpha",
+            "need": {"text": "Speed up widget parsing", "path": "/home/me/kb/projects/alpha/README.md"},
+            "bullets": ["Serves the widget-parsing backlog item.", "The parser has no cache today."],
+            "url": "https://example.com/cache-widgets",
+            "repo_url": "https://github.com/example/widget-cache",
+            "source": "Towards Data Science"}]}
+```
+
+## Filing records
+
+- `delivered --run DIR` reads `DIR/newsletters.json` and appends each item's canonical URL and today's date to
+  `<CTA_MONITOR_DIR>/newsletters/shown.jsonl`. It drops entries older than 30 days.
+- `actions --run DIR` prints `{"label", "message_ids"}`: each id in `messages.jsonl` not yet filed.
+- `done --run DIR --message-id ID --result filed|gone|failed` appends to `DIR/newsletters/filed.jsonl`. An id
+  that does not match the message id pattern, or is not in `messages.jsonl`, exits 2. A `failed` record does not
+  hide the id from `actions`.

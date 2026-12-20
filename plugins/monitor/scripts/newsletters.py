@@ -1,0 +1,1128 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# ///
+"""Newsletter reader: turns newsletter mail into candidate items for triage. Standard library only.
+
+Usage:
+  newsletters.py config [--config PATH]
+  newsletters.py query [--config PATH]
+  newsletters.py extract --run DIR --file BODY --meta META [--config PATH]
+  newsletters.py dedupe --run DIR [--config PATH]
+  newsletters.py index --out DIR [--kb PATH] [--plugins PATH] [--config PATH] [--no-gh]
+  newsletters.py shortlist --run DIR --triage FILE... [--index DIR]
+  newsletters.py merge --run DIR --read FILE... --fit FILE... --out PATH [--index DIR] [--config PATH]
+  newsletters.py delivered --run DIR
+  newsletters.py actions --run DIR [--config PATH]
+  newsletters.py done --run DIR --message-id ID --result filed|gone|failed
+
+`config` prints the `[monitor.newsletters]` settings, or `{"enabled": false}`. `query` prints the Gmail search
+for the configured senders. `extract` reads one mail body and its META json (message_id, thread_id, from,
+subject, received), keeps the items whose link is on a configured domain, and appends them to
+DIR/newsletters/items.jsonl. `dedupe` merges repeats into DIR/newsletters/candidates.json and writes
+batch-<n>.json files of 20 for triage. It reads and writes files only; it never fetches a link. A click-tracking
+link is decoded from its own text and never opened. `index` writes needs.json (open needs), built.json (what
+exists) and triage-view.md from the KB, the CTA plugins, allowed local repos and `gh`. It never reads
+gigatech-kb or any path under it. `shortlist` picks up to 8 scored items that serve an open need, `merge` joins
+the read and fit replies to them and writes the collector envelope, `delivered` records what was shown, and
+`actions` and `done` track which mail is filed.
+
+Exit 0 done; 2 bad input. An error is `{"error": "<message>"}` on stderr.
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import base64
+import binascii
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tomllib
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+MESSAGE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
+DOMAIN_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
+SENDER_RE = re.compile(r"^[^@\s<>]+@[^@\s<>]+$")
+LABEL_RE = re.compile(r"^[A-Za-z0-9/_-]{1,100}$")
+TRACKING_HOST_RE = re.compile(r"^[a-z0-9]+\.click\.(convertkit-mail|kit-mail)\d*\.com$")
+B64_RE = re.compile(r"^[A-Za-z0-9_=-]+$")
+LINK_LINE_RE = re.compile(r"^<(https?://\S+)>$")
+HEADING_RE = re.compile(r"^(.*\S) \( (https?://\S+) \)$")
+RULE_RE = re.compile(r"^-{2,}$")
+LINK_MARKUP_RE = re.compile(r"\(\s*https?://\S+\s*\)")
+DEFAULT_LABEL = "cta/newsletters/processed"
+DEFAULT_MAX_ITEMS = 5
+BATCH_SIZE = 20
+BLURB_CAP = 300
+MAX_BODY_BYTES = 1024 * 1024
+DROP_CUES = ("thanks to", "sponsor", "membership", "course", "subscribe", "last chance")
+SENDER_RULES: dict[str, dict] = {
+    "email.towardsdatascience.com": {
+        "name": "Towards Data Science",
+        "item_style": "title_then_link",
+        "stop_markers": ["Your learning corner", "Also From the IMG Family"],
+    },
+    "dailydoseofds.com": {
+        "name": "Daily Dose of Data Science",
+        "item_style": "heading_with_link",
+        "stop_markers": ["THAT'S A WRAP"],
+    },
+}
+
+
+class MonitorError(Exception):
+    """Bad input: reported on stderr with exit 2."""
+
+
+def clean(value, cap: int = 200) -> str:
+    text = "" if value is None else str(value)
+    return "".join(c for c in text if c.isprintable())[:cap]
+
+
+def config_path(arg: str | None) -> Path:
+    if arg:
+        return Path(arg).expanduser()
+    return Path(os.environ.get("CTA_CONFIG") or "~/.config/cta/config.toml").expanduser()
+
+
+def read_config(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    try:
+        return tomllib.loads(path.read_text())
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise MonitorError(f"cannot read config: {clean(exc)}") from exc
+
+
+def string_list(table: dict, key: str, check, what: str) -> list[str]:
+    values = table.get(key, [])
+    if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+        raise MonitorError(f"[monitor.newsletters] {key} must be a list of strings")
+    out = [v.strip().lower() for v in values]
+    for value in out:
+        if not check(value):
+            raise MonitorError(f"[monitor.newsletters] {key}: {what}: {clean(value)}")
+    return out
+
+
+def load_settings(config_path: Path) -> dict:
+    monitor = read_config(config_path).get("monitor", {})
+    table = monitor.get("newsletters") if isinstance(monitor, dict) else None
+    if not isinstance(table, dict) or table.get("enabled") is False:
+        return {"enabled": False}
+    senders = string_list(table, "senders", lambda s: bool(SENDER_RE.match(s)), "not an email address")
+    if not senders:
+        raise MonitorError("[monitor.newsletters] senders is empty")
+    domains = string_list(table, "domains", lambda d: bool(DOMAIN_RE.match(d)),
+                          "a bare domain such as example.com")
+    max_items = table.get("max_items", DEFAULT_MAX_ITEMS)
+    if isinstance(max_items, bool) or not isinstance(max_items, int) or not 1 <= max_items <= 10:
+        raise MonitorError("[monitor.newsletters] max_items must be a whole number from 1 to 10")
+    label = table.get("label", DEFAULT_LABEL)
+    if not isinstance(label, str) or not LABEL_RE.match(label):
+        raise MonitorError("[monitor.newsletters] label is not a valid label name")
+    repos = table.get("repos", [])
+    if not isinstance(repos, list) or not all(isinstance(r, str) for r in repos):
+        raise MonitorError("[monitor.newsletters] repos must be a list of strings")
+    return {"enabled": True, "senders": senders, "domains": domains, "label": label,
+            "max_items": max_items, "repos": repos}
+
+
+def run_dir(arg: str) -> Path:
+    path = Path(arg).expanduser() / "newsletters"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def host_allowed(host: str | None, domains: list[str]) -> bool:
+    """Display rule: a configured domain or any subdomain of it."""
+    if not host:
+        return False
+    host = host.lower()
+    return any(host == d or host.endswith("." + d) for d in domains)
+
+
+def item_host_allowed(host: str | None, domains: list[str]) -> bool:
+    """Item rule: a configured domain or its www. form, nothing else."""
+    if not host:
+        return False
+    return host.lower() in {x for d in domains for x in (d, "www." + d)}
+
+
+def canonical_url(url: str) -> str:
+    parts = urlsplit(url.strip())
+    query = urlencode([(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
+                       if not k.lower().startswith("utm_")])
+    path = parts.path[:-1] if parts.path.endswith("/") else parts.path
+    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), path, query, ""))
+
+
+def plain_https(url: str) -> bool:
+    """True for an https URL with a host, no userinfo and no port."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    return (parts.scheme == "https" and bool(parts.hostname) and "@" not in parts.netloc
+            and ":" not in parts.netloc)
+
+
+def decode_tracking(url: str) -> str | None:
+    """Decode a kit click-tracking link from its last path segment. Never fetches."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    if not parts.hostname or not TRACKING_HOST_RE.match(parts.hostname.lower()):
+        return None
+    segment = parts.path.rsplit("/", 1)[-1]
+    if not segment or not B64_RE.match(segment):
+        return None
+    try:
+        text = base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4)).decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError):
+        return None
+    return text if plain_https(text) else None
+
+
+def resolve(url: str) -> str | None:
+    """The real target of a mail link: decoded when it is a tracking link, else itself."""
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return None
+    if TRACKING_HOST_RE.match(host):
+        return decode_tracking(url)
+    return url
+
+
+def has_cue(text: str) -> bool:
+    lower = text.lower()
+    return any(cue in lower for cue in DROP_CUES)
+
+
+def make_blurb(lines: list[str]) -> str:
+    kept = []
+    for line in lines:
+        if has_cue(line):
+            break
+        kept.append(line)
+    text = LINK_MARKUP_RE.sub("", " ".join(kept))
+    text = " ".join(text.replace("→", " ").split())
+    return "".join(c for c in text if c.isprintable())[:BLURB_CAP].strip()
+
+
+def stop_index(lines: list[str], markers: list[str]) -> int:
+    for n, line in enumerate(lines):
+        stripped = line.strip().lower()
+        if any(stripped.startswith(m.lower()) for m in markers):
+            return n
+    return len(lines)
+
+
+def split_title_then_link(lines: list[str]) -> list[tuple[str, str, str]]:
+    found = []
+    for n in range(len(lines) - 1):
+        title = lines[n].strip()
+        link = LINK_LINE_RE.match(lines[n + 1].strip())
+        if not title or title.startswith("<") or not link:
+            continue
+        rest = [x.strip() for x in lines[n + 2:n + 8] if x.strip()]
+        if rest and rest[0].lower().startswith("by "):
+            found.append((title, link.group(1), make_blurb(rest[:1])))
+    return found
+
+
+def split_heading_with_link(lines: list[str]) -> list[tuple[str, str, str]]:
+    found = []
+    for n in range(1, len(lines) - 1):
+        heading = HEADING_RE.match(lines[n].strip())
+        if not heading or not RULE_RE.match(lines[n - 1].strip()) or not RULE_RE.match(lines[n + 1].strip()):
+            continue
+        block = []
+        for k in range(n + 2, len(lines)):
+            if RULE_RE.match(lines[k].strip()):
+                if block and block[-1].strip():
+                    block.pop()  # the section label that sits above its underline
+                break
+            block.append(lines[k])
+        found.append((heading.group(1), heading.group(2), make_blurb([x.strip() for x in block if x.strip()])))
+    return found
+
+
+def split_generic(lines: list[str]) -> list[tuple[str, str, str]]:
+    found = []
+    for n in range(len(lines) - 1):
+        title = lines[n].strip()
+        link = LINK_LINE_RE.match(lines[n + 1].strip())
+        if title and not title.startswith("<") and link:
+            following = [x.strip() for x in lines[n + 2:n + 5] if x.strip() and not x.strip().startswith("<")]
+            found.append((title, link.group(1), make_blurb(following[:1])))
+    return found
+
+
+def sender_domain(sender: str) -> str:
+    match = re.search(r"<([^<>]+)>", sender)
+    address = (match.group(1) if match else sender).strip().lower()
+    return address.rsplit("@", 1)[-1]
+
+
+def sender_address(sender: str) -> str:
+    match = re.search(r"<([^<>]+)>", sender)
+    return (match.group(1) if match else sender).strip().lower()
+
+
+def rule_for(domain: str) -> dict | None:
+    for key, rule in SENDER_RULES.items():
+        if domain == key or domain.endswith("." + key):
+            return rule
+    return None
+
+
+def extract_items(text: str, domain: str, domains: list[str]) -> list[dict]:
+    rule = rule_for(domain)
+    lines = text.splitlines()
+    if rule:
+        lines = lines[:stop_index(lines, rule["stop_markers"])]
+        splitter = {"title_then_link": split_title_then_link,
+                    "heading_with_link": split_heading_with_link}[rule["item_style"]]
+        source = rule["name"]
+    else:
+        splitter, source = split_generic, domain
+    items, seen = [], set()
+    for title, raw, blurb in splitter(lines):
+        target = resolve(raw)
+        if not target or not plain_https(target) or has_cue(title):
+            continue
+        url = canonical_url(target)
+        if not item_host_allowed(urlsplit(url).hostname, domains):
+            continue
+        item_id = hashlib.sha256(url.encode()).hexdigest()[:12]
+        if item_id in seen:
+            continue
+        seen.add(item_id)
+        items.append({"id": item_id, "url": url, "title": clean(title, 300), "blurb": blurb, "source": source})
+    return items
+
+
+def read_json_lines(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    rows = []
+    for line in path.read_text().splitlines():
+        if line.strip():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict):
+                rows.append(row)
+    return rows
+
+
+def write_json_lines(path: Path, rows: list[dict]) -> None:
+    path.write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows))
+
+
+def read_meta(path: Path) -> dict:
+    try:
+        meta = json.loads(Path(path).read_text())
+    except (OSError, ValueError) as exc:
+        raise MonitorError(f"cannot read meta: {clean(exc)}") from exc
+    if not isinstance(meta, dict):
+        raise MonitorError("meta is not a json object")
+    message_id = meta.get("message_id")
+    if not isinstance(message_id, str) or not MESSAGE_ID_RE.match(message_id):
+        raise MonitorError("meta message_id is not valid")
+    out = {"message_id": message_id}
+    for key in ("thread_id", "from", "subject", "received"):
+        value = meta.get(key, "")
+        if not isinstance(value, str):
+            raise MonitorError(f"meta {key} is not text")
+        out[key] = "".join(c for c in value if c.isprintable())[:500]
+    return out
+
+
+def cmd_config(args) -> int:
+    print(json.dumps(load_settings(config_path(args.config))))
+    return 0
+
+
+def cmd_query(args) -> int:
+    settings = load_settings(config_path(args.config))
+    if not settings["enabled"]:
+        raise MonitorError("newsletters are not configured")
+    senders = " ".join(f"from:{s}" for s in settings["senders"])
+    print(json.dumps({"query": "in:inbox {" + senders + "}"}))
+    return 0
+
+
+def cmd_extract(args) -> int:
+    settings = load_settings(config_path(args.config))
+    if not settings["enabled"]:
+        raise MonitorError("newsletters are not configured")
+    meta = read_meta(Path(args.meta))
+    if sender_address(meta["from"]) not in settings["senders"]:
+        raise MonitorError("sender is not configured")
+    body = Path(args.file)
+    try:
+        if body.stat().st_size > MAX_BODY_BYTES:
+            raise MonitorError("mail body is over 1 MB")
+        text = body.read_text(errors="replace")
+    except OSError as exc:
+        raise MonitorError(f"cannot read body: {clean(exc)}") from exc
+    items = extract_items(text, sender_domain(meta["from"]), settings["domains"])
+    out = run_dir(args.run)
+    mid = meta["message_id"]
+    messages = [m for m in read_json_lines(out / "messages.jsonl") if m.get("message_id") != mid]
+    old = [i for i in read_json_lines(out / "items.jsonl") if i.get("message_id") != mid]
+    write_json_lines(out / "messages.jsonl", messages + [meta])
+    write_json_lines(out / "items.jsonl", old + [{**i, "message_id": mid, "received": meta["received"]}
+                                                 for i in items])
+    print(json.dumps({"message_id": mid, "items": len(items)}))
+    return 0
+
+
+def normalize_subject(subject: str) -> str:
+    text = " ".join(subject.lower().split())
+    while True:
+        stripped = re.sub(r"^(re|fwd):\s*", "", text)
+        if stripped == text:
+            return text
+        text = stripped
+
+
+def parse_received(value) -> datetime | None:
+    try:
+        when = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+
+
+def later_twin_ids(messages: list[dict]) -> set[str]:
+    """Message ids that repeat an earlier issue: same sender domain and subject, within 24 hours of it."""
+    firsts: dict[tuple[str, str], list[datetime]] = {}
+    later = set()
+    keyed = [(parse_received(m.get("received")), m) for m in messages]
+    for when, msg in sorted((k for k in keyed if k[0]), key=lambda k: k[0]):
+        key = (sender_domain(str(msg.get("from", ""))), normalize_subject(str(msg.get("subject", ""))))
+        if any(when - first <= timedelta(hours=24) for first in firsts.get(key, [])):
+            later.add(msg.get("message_id"))
+        else:
+            firsts.setdefault(key, []).append(when)
+    return later
+
+
+def cmd_dedupe(args) -> int:
+    load_settings(config_path(args.config))
+    out = run_dir(args.run)
+    twins = later_twin_ids(read_json_lines(out / "messages.jsonl"))
+    rows = sorted((r for r in read_json_lines(out / "items.jsonl") if r.get("message_id") not in twins),
+                  key=lambda r: str(r.get("received", "")))
+    seen, candidates = set(), []
+    for row in rows:
+        item_id = row.get("id")
+        if item_id in seen:
+            continue
+        seen.add(item_id)
+        candidates.append({k: row.get(k, "") for k in ("id", "url", "title", "blurb", "source")})
+    path = out / "candidates.json"
+    path.write_text(json.dumps({"candidates": candidates}, indent=2) + "\n")
+    batches = []
+    for n, start in enumerate(range(0, len(candidates), BATCH_SIZE), 1):
+        batch = out / f"batch-{n}.json"
+        batch.write_text(json.dumps({"candidates": candidates[start:start + BATCH_SIZE]}, indent=2) + "\n")
+        batches.append(str(batch))
+    print(json.dumps({"candidates_path": str(path), "batches": batches}))
+    return 0
+
+
+FORBIDDEN_DEFAULT = "~/Development/gigatech-kb"
+DONE_MARKERS = ("Done", "done", "~~", "[x]", "Shipped", "Dropped")
+QUESTION_HEADINGS = ("open questions", "next decisions", "questions to answer before committing",
+                     "before implementation")
+LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*\S)\s*$")
+HEADING_LINE_RE = re.compile(r"^#{1,6}\s+(.*\S)\s*$")
+PRD_ROW_RE = re.compile(r"^\|\s*F(\d+)\s*\|(.*)$")
+TEXT_CAP = 300
+VIEW_LINE_CAP = 160
+VIEW_BYTE_CAP = 12 * 1024
+GH_TIMEOUT = 30
+
+
+def forbidden_roots() -> list[Path]:
+    roots = [Path(FORBIDDEN_DEFAULT).expanduser().resolve()]
+    extra = os.environ.get("CTA_FORBIDDEN_ROOT")
+    if extra:
+        roots.append(Path(extra).expanduser().resolve())
+    return roots
+
+
+def folded_parts(path: Path) -> tuple[str, ...]:
+    """Case-folded parts of the resolved path: APFS ignores case but resolve() keeps the spelling given."""
+    return tuple(part.casefold() for part in Path(path).expanduser().resolve().parts)
+
+
+def is_forbidden(path: Path) -> bool:
+    """True when the resolved path is a forbidden root (gigatech-kb) or under one, whatever its letter case."""
+    parts = folded_parts(path)
+    return any(parts[:len(root)] == root for root in map(folded_parts, forbidden_roots()))
+
+
+def contains_forbidden(path: Path) -> bool:
+    parts = folded_parts(path)
+    return any(len(parts) < len(root) and root[:len(parts)] == parts
+               for root in map(folded_parts, forbidden_roots()))
+
+
+def root_candidates(settings: dict, config: dict) -> list[tuple[str, Path]]:
+    raw: list[str] = []
+    kb = config.get("kb")
+    if isinstance(kb, str) and kb:
+        raw.append(kb)
+    projects = config.get("projects")
+    if isinstance(projects, dict):
+        raw.extend(k for k in projects if isinstance(k, str))
+    raw.extend(settings.get("repos", []))
+    return [(r, Path(r).expanduser().resolve()) for r in raw]
+
+
+def allowed_roots(settings: dict, config: dict) -> list[Path]:
+    """Resolved roots the index may read. A root that is, is under or contains gigatech-kb is dropped."""
+    out: list[Path] = []
+    for _, path in root_candidates(settings, config):
+        if is_forbidden(path) or contains_forbidden(path) or path in out:
+            continue
+        out.append(path)
+    return out
+
+
+class Indexer:
+    """Collects notes and a hash of every input it reads. Resolves each path before reading it."""
+
+    def __init__(self) -> None:
+        self.notes: list[str] = []
+        self.digest = hashlib.sha256()
+
+    def note(self, text: str) -> None:
+        if text not in self.notes:
+            self.notes.append(text)
+
+    def usable(self, path: Path) -> Path | None:
+        resolved = path.resolve()
+        if is_forbidden(resolved):
+            self.note(f"skipped {clean(path, 300)}: it is under gigatech-kb")
+            return None
+        return resolved
+
+    def read(self, path: Path) -> str | None:
+        resolved = self.usable(path)
+        if resolved is None or not resolved.is_file():
+            return None
+        try:
+            text = resolved.read_text(errors="replace")
+        except OSError:
+            return None
+        self.digest.update(f"\0file:{path}\0".encode() + text.encode())
+        return text
+
+    def children(self, path: Path, pattern: str) -> list[Path]:
+        resolved = self.usable(path)
+        if resolved is None or not resolved.is_dir():
+            return []
+        return sorted(p for p in path.glob(pattern) if self.usable(p) is not None)
+
+
+def is_done(line: str) -> bool:
+    return any(m in line for m in DONE_MARKERS)
+
+
+def table_cells(line: str) -> list[str]:
+    return [c.strip() for c in line.strip().strip("|").split("|")]
+
+
+def need(project, kind, number, text, path, line, priority, id_=None) -> dict:
+    return {"id": id_ or f"{project}:{kind}:{number}", "project": project, "kind": kind,
+            "text": clean(text, TEXT_CAP), "path": str(path), "line": line, "priority": priority}
+
+
+def focus_sections(text: str) -> list[tuple[str, str, int]]:
+    """(heading, body, line) for each `## ` section of the personal-focus file, in order."""
+    sections: list[list] = []
+    for n, line in enumerate(text.splitlines(), 1):
+        if line.startswith("## "):
+            sections.append([line[3:].strip(), [], n])
+        elif sections:
+            sections[-1][1].append(line)
+    return [(h, "\n".join(b), n) for h, b, n in sections]
+
+
+def project_priority(name: str, sections: list[tuple[str, str, int]]) -> int:
+    pattern = re.compile(r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![A-Za-z0-9])", re.I)
+    for n, (heading, body, _) in enumerate(sections, 1):
+        if pattern.search(heading + "\n" + body):
+            return n
+    return len(sections) + 1
+
+
+def readme_needs(project: str, path: Path, text: str, priority: int) -> list[dict]:
+    needs, counts, kind = [], {"build": 0, "question": 0}, None
+    for n, line in enumerate(text.splitlines(), 1):
+        heading = HEADING_LINE_RE.match(line)
+        if heading:
+            title = heading.group(1).strip().rstrip(":").lower()
+            kind = "build" if title == "build order" else "question" if title in QUESTION_HEADINGS else None
+            continue
+        item = LIST_ITEM_RE.match(line)
+        if kind and item:
+            counts[kind] += 1
+            if not is_done(line):
+                needs.append(need(project, kind, counts[kind], item.group(1), path, n, priority))
+    return needs
+
+
+def backlog_needs(project: str, path: Path, text: str, priority: int) -> list[dict]:
+    needs, count = [], 0
+    lines = text.splitlines()
+    for n, line in enumerate(lines, 1):
+        stripped = line.strip()
+        if stripped.startswith("|"):
+            cells = table_cells(stripped)
+            if all(re.fullmatch(r":?-{2,}:?", c) or not c for c in cells):
+                continue
+            nxt = lines[n].strip() if n < len(lines) else ""
+            if nxt.startswith("|") and all(re.fullmatch(r":?-{2,}:?", c) for c in table_cells(nxt)):
+                continue
+            body = " - ".join(c for c in cells if c)
+        else:
+            item = LIST_ITEM_RE.match(line)
+            if not item:
+                continue
+            body = item.group(1)
+        count += 1
+        if not is_done(line):
+            needs.append(need(project, "backlog", count, body, path, n, priority))
+    return needs
+
+
+def prd_needs(project: str, path: Path, text: str, priority: int) -> list[dict]:
+    needs = []
+    for n, line in enumerate(text.splitlines(), 1):
+        row = PRD_ROW_RE.match(line.strip())
+        if row and not is_done(line):
+            body = " - ".join(c for c in table_cells("|" + row.group(2)) if c)
+            needs.append(need(project, "prd", int(row.group(1)), body, path, n, priority,
+                              id_=f"{project}:F{row.group(1)}"))
+    return needs
+
+
+def run_gh(args: list[str], idx: Indexer, what: str):
+    try:
+        done = subprocess.run(["gh", *args], timeout=GH_TIMEOUT, capture_output=True, text=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        idx.note(f"gh skipped ({what}): {clean(exc)}")
+        return None
+    if done.returncode != 0:
+        idx.note(f"gh skipped ({what}): exit {done.returncode}")
+        return None
+    try:
+        data = json.loads(done.stdout)
+    except ValueError:
+        idx.note(f"gh skipped ({what}): output is not json")
+        return None
+    idx.digest.update(f"\0gh:{what}\0".encode() + done.stdout.encode())
+    return data if isinstance(data, list) else None
+
+
+def gh_data(idx: Indexer, priority: int) -> tuple[list[dict], list[dict]]:
+    repos = run_gh(["repo", "list", "--json", "name,nameWithOwner,description,repositoryTopics,primaryLanguage",
+                    "--limit", "100"], idx, "repo list")
+    needs, built = [], []
+    for repo in repos or []:
+        if not isinstance(repo, dict) or not isinstance(repo.get("name"), str):
+            continue
+        name = clean(repo["name"], 100)
+        full = clean(repo.get("nameWithOwner") or name, 200)
+        topics = [clean(t.get("name"), 40) for t in repo.get("repositoryTopics") or [] if isinstance(t, dict)]
+        lang = repo.get("primaryLanguage")
+        lang = clean(lang.get("name"), 40) if isinstance(lang, dict) else ""
+        summary = " ".join(x for x in (clean(repo.get("description"), 200), lang, " ".join(topics)) if x)
+        built.append({"id": f"gh_repo:{name}", "kind": "gh_repo", "name": name, "summary": summary,
+                      "path": f"https://github.com/{full}"})
+        issues = run_gh(["issue", "list", "--repo", full, "--state", "open", "--json", "number,title",
+                         "--limit", "50"], idx, f"issues {name}")
+        for issue in issues or []:
+            if isinstance(issue, dict) and isinstance(issue.get("number"), int):
+                needs.append(need(name, "issue", issue["number"], issue.get("title"), f"https://github.com/{full}",
+                                  0, priority, id_=f"gh:{name}#{issue['number']}"))
+    return needs, built
+
+
+def frontmatter(text: str) -> dict:
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}
+    out, key = {}, None
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        match = re.match(r"^([A-Za-z_-]+):\s*(.*)$", line)
+        if match:
+            key = match.group(1)
+            out[key] = "" if match.group(2) in (">", "|", ">-", "|-") else match.group(2).strip()
+        elif key and line.startswith((" ", "\t")):
+            out[key] = (out[key] + " " + line.strip()).strip()
+    return out
+
+
+def plugin_dirs(arg: str | None) -> list[tuple[str, Path]]:
+    """(label, plugin root) pairs: from --plugins, else the newest cached version of each, else the repo."""
+    if arg:
+        base = Path(arg).expanduser()
+        return [(d.name, d) for d in sorted(base.iterdir()) if d.is_dir()] if base.is_dir() else []
+    cache = Path("~/.claude/plugins/cache/cta").expanduser()
+    found = []
+    if cache.is_dir():
+        for plugin in sorted(d for d in cache.iterdir() if d.is_dir()):
+            versions = [v for v in plugin.iterdir() if v.is_dir()]
+            if versions:
+                found.append((plugin.name, max(versions, key=lambda v: [int(x) for x in re.findall(r"\d+", v.name)])))
+    repo = Path(__file__).resolve().parents[2]
+    return found or [(d.name, d) for d in sorted(repo.iterdir()) if d.is_dir()]
+
+
+def plugin_built(idx: Indexer, plugin: Path, label: str) -> list[dict]:
+    built = []
+    for skill in idx.children(plugin / "skills", "*/SKILL.md"):
+        text = idx.read(skill)
+        if text is None:
+            continue
+        meta = frontmatter(text)
+        name = clean(meta.get("name") or skill.parent.name, 100)
+        built.append({"id": f"skill:{label}:{name}", "kind": "skill", "name": name,
+                      "summary": clean(meta.get("description"), TEXT_CAP), "path": str(skill)})
+    for script in idx.children(plugin / "scripts", "*.py"):
+        text = idx.read(script)
+        if text is None:
+            continue
+        try:
+            doc = ast.get_docstring(ast.parse(text)) or ""
+        except SyntaxError:
+            doc = ""
+        built.append({"id": f"script:{label}:{script.name}", "kind": "script", "name": script.name,
+                      "summary": clean(doc.strip().splitlines()[0] if doc.strip() else "", TEXT_CAP),
+                      "path": str(script)})
+    text = idx.read(plugin / ".mcp.json")
+    if text:
+        try:
+            servers = json.loads(text).get("mcpServers", {})
+        except (ValueError, AttributeError):
+            servers = {}
+        for key in sorted(servers if isinstance(servers, dict) else []):
+            built.append({"id": f"mcp:{label}:{clean(key, 60)}", "kind": "mcp", "name": clean(key, 60),
+                          "summary": f"MCP server declared by {label}", "path": str(plugin / ".mcp.json")})
+    return built
+
+
+def readme_summary(text: str) -> str:
+    para: list[str] = []
+    for line in text.splitlines():
+        if not line.strip() or line.startswith(("#", "<", "[", "!", "|", "```")):
+            if para:
+                break
+            continue
+        para.append(line.strip())
+    return clean(" ".join(para), TEXT_CAP)
+
+
+def design_built(idx: Indexer, kb: Path) -> list[dict]:
+    built = []
+    for design in idx.children(kb, "projects/*/builds/*/*-design.md"):
+        text = idx.read(design)
+        if text is None:
+            continue
+        lines = text.splitlines()
+        title = next((m.group(1) for m in map(HEADING_LINE_RE.match, lines) if m), design.stem)
+        status = next((ln.strip() for ln in lines if re.match(r"^\W*Status\b", ln.strip())), "")
+        built.append({"id": f"design:{design.parents[2].name}:{design.parent.name}", "kind": "design",
+                      "name": clean(title, 200), "summary": clean(status, TEXT_CAP), "path": str(design)})
+    return built
+
+
+def build_view(needs: list[dict], built: list[dict]) -> str:
+    lines = [clean(f"{n['id']} | {n['project']} | {n['text']}", VIEW_LINE_CAP) for n in needs]
+    size = sum(len(x.encode()) + 1 for x in lines)
+    for entry in built:
+        line = clean(f"{entry['name']}: {entry['summary']}", VIEW_LINE_CAP)
+        size += len(line.encode()) + 1
+        if size > VIEW_BYTE_CAP:
+            break
+        lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
+def cmd_index(args) -> int:
+    cfg_path = config_path(args.config)
+    settings = load_settings(cfg_path)
+    config = read_config(cfg_path)
+    if args.kb:
+        config = {**config, "kb": args.kb}
+    if not isinstance(config.get("kb"), str) or not config["kb"]:
+        raise MonitorError("no knowledge base: pass --kb or set kb in the config")
+    kb = Path(config["kb"]).expanduser()
+    if is_forbidden(kb):
+        raise MonitorError("the knowledge base path is under gigatech-kb")
+    idx = Indexer()
+    for raw, resolved in root_candidates(settings, config):
+        if is_forbidden(resolved) or contains_forbidden(resolved):
+            idx.note(f"skipped root {clean(raw, 300)}: it is or holds gigatech-kb")
+    roots = allowed_roots(settings, config)
+    focus_text = idx.read(kb / "priorities" / "personal-focus.md") or ""
+    sections = focus_sections(focus_text)
+    focus_path = kb / "priorities" / "personal-focus.md"
+    needs = [need("", "focus", n, heading, focus_path, line, n, id_=f"focus:{n}")
+             for n, (heading, _, line) in enumerate(sections, 1)]
+    for pdir in idx.children(kb, "projects/*"):
+        if not pdir.is_dir():
+            continue
+        name = pdir.name
+        prio = project_priority(name, sections)
+        for filename, func in (("README.md", readme_needs), ("backlog.md", backlog_needs), ("prd.md", prd_needs)):
+            text = idx.read(pdir / filename)
+            if text is not None:
+                needs += func(name, pdir / filename, text, prio)
+    built: list[dict] = []
+    for label, plugin in plugin_dirs(args.plugins):
+        if idx.usable(plugin) is not None:
+            built += plugin_built(idx, plugin, label)
+    built += design_built(idx, kb)
+    for root in roots:
+        text = idx.read(root / "README.md")
+        if text:
+            built.append({"id": f"repo:{root.name}", "kind": "repo", "name": root.name,
+                          "summary": readme_summary(text), "path": str(root / "README.md")})
+    if args.no_gh:
+        idx.note("gh skipped: --no-gh")
+    else:
+        gh_needs, gh_built = gh_data(idx, len(sections) + 1)
+        needs += gh_needs
+        built += gh_built
+    out = Path(args.out).expanduser() if args.out else (
+        Path(os.environ.get("CTA_MONITOR_DIR") or "~/.local/share/cta/monitor").expanduser() / "newsletters")
+    out.mkdir(parents=True, exist_ok=True)
+    paths = {"needs_path": str(out / "needs.json"), "built_path": str(out / "built.json"),
+             "view_path": str(out / "triage-view.md")}
+    hash_file = out / "index-hash.txt"
+    digest = idx.digest.hexdigest()
+    unchanged = (hash_file.exists() and hash_file.read_text().strip() == digest
+                 and all(Path(p).exists() for p in paths.values()))
+    if not unchanged:
+        Path(paths["needs_path"]).write_text(json.dumps({"needs": needs}, indent=2) + "\n")
+        Path(paths["built_path"]).write_text(json.dumps({"built": built}, indent=2) + "\n")
+        Path(paths["view_path"]).write_text(build_view(needs, built))
+        hash_file.write_text(digest + "\n")
+    print(json.dumps({**paths, "roots": [str(r) for r in roots], "rebuilt": not unchanged, "notes": idx.notes}))
+    return 0
+
+
+SHORTLIST_MIN_SCORE = 7
+SHORTLIST_MAX = 8
+SHOWN_DAYS = 30
+BULLET_CAP = 300
+REPLY_MAX_BYTES = 1024 * 1024
+REPO_URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/?$")
+EFFORTS = ("small", "medium", "large")
+RESULTS = ("filed", "gone", "failed")
+ENVELOPE = "cta.monitor.newsletters"
+
+
+def monitor_newsletters_dir() -> Path:
+    base = Path(os.environ.get("CTA_MONITOR_DIR") or "~/.local/share/cta/monitor").expanduser()
+    return base / "newsletters"
+
+
+def index_dir(arg: str | None) -> Path:
+    return Path(arg).expanduser() if arg else monitor_newsletters_dir()
+
+
+def read_reply(path: str):
+    """Returns (document, problem). One of the two is None. Mirrors digest.py read_reply."""
+    try:
+        file = Path(path).expanduser()
+        if not file.is_file():
+            return None, "no reply (file missing)"
+        if file.stat().st_size > REPLY_MAX_BYTES:
+            return None, "reply over 1 MB, not read"
+        raw = file.read_bytes()
+    except OSError:
+        return None, "no reply (file unreadable)"
+    if not raw.strip():
+        return None, "no reply (empty)"
+    try:
+        return json.loads(raw.decode("utf-8")), None
+    except (ValueError, RecursionError):
+        return None, "reply is not JSON"
+
+
+def load_needs(index: Path) -> dict[str, dict]:
+    try:
+        doc = json.loads((index / "needs.json").read_text())
+    except (OSError, ValueError) as exc:
+        raise MonitorError(f"cannot read needs.json: {clean(exc)}") from exc
+    rows = doc.get("needs") if isinstance(doc, dict) else None
+    if not isinstance(rows, list):
+        raise MonitorError("needs.json has no needs list")
+    return {n["id"]: n for n in rows if isinstance(n, dict) and isinstance(n.get("id"), str)}
+
+
+def shown_urls() -> set[str]:
+    return {r.get("url") for r in read_json_lines(monitor_newsletters_dir() / "shown.jsonl")}
+
+
+def cmd_shortlist(args) -> int:
+    out = run_dir(args.run)
+    needs = load_needs(index_dir(args.index))
+    try:
+        cands = json.loads((out / "candidates.json").read_text())["candidates"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise MonitorError(f"cannot read candidates.json: {clean(exc)}") from exc
+    by_id = {c.get("id"): c for c in cands if isinstance(c, dict)}
+    shown = shown_urls()
+    best: dict[str, tuple[float, dict]] = {}
+    errors: list[str] = []
+    for path in args.triage:
+        doc, problem = read_reply(path)
+        scores = doc.get("scores") if isinstance(doc, dict) else None
+        if problem:
+            errors.append(f"triage reply {clean(Path(path).stem, 60)}: {problem}")
+            continue
+        if not isinstance(scores, list):
+            errors.append(f"triage reply {clean(Path(path).stem, 60)}: wrong shape")
+            continue
+        for row in scores:
+            if not isinstance(row, dict):
+                continue
+            score, id_, need_id = row.get("score"), row.get("id"), row.get("need_id")
+            if not isinstance(id_, str) or not (need_id is None or isinstance(need_id, str)):
+                continue
+            if (isinstance(score, bool) or not isinstance(score, (int, float))
+                    or not SHORTLIST_MIN_SCORE <= score <= 10):
+                continue
+            if id_ not in by_id or need_id not in needs:
+                continue
+            if id_ not in best or score > best[id_][0]:
+                best[id_] = (score, needs[need_id])
+    picked = []
+    for id_, (score, need_row) in best.items():
+        cand = by_id[id_]
+        if canonical_url(str(cand.get("url", ""))) in shown:
+            continue
+        picked.append((need_row.get("priority", 0), -score, id_, {
+            "id": id_, "url": cand.get("url", ""), "title": cand.get("title", ""),
+            "source": cand.get("source", ""), "need": need_row}))
+    picked.sort(key=lambda p: (p[0], p[1], p[2]))
+    shortlist = [p[3] for p in picked[:SHORTLIST_MAX]]
+    (out / "shortlist.json").write_text(json.dumps({"shortlist": shortlist, "errors": errors}, indent=2) + "\n")
+    print(json.dumps({"shortlist": shortlist}))
+    return 0
+
+
+def evidence_ok(value, roots: list[Path], need_path: str = "") -> bool:
+    if not isinstance(value, str) or not value:
+        return False
+    if value.startswith(("https://", "http://")):  # an issue need's own URL is its only URL evidence
+        return value == need_path and bool(GITHUB_NEED_RE.match(value))
+    try:
+        path = Path(value).expanduser().resolve()
+        return (path.exists() and not is_forbidden(path)
+                and any(path.is_relative_to(root) for root in roots))
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+GITHUB_NEED_RE = re.compile(r"^https://github\.com/[^/\s]+/[^/\s]+$")
+
+
+def valid_repo_url(value) -> bool:
+    return (isinstance(value, str) and bool(REPO_URL_RE.match(value))
+            and ".." not in value.split("/"))
+
+
+def checked_reply(path: str, kind: str):
+    """Returns (document, problem) for a read or fit reply, checking schema and version."""
+    doc, problem = read_reply(path)
+    label = f"{kind} reply {clean(Path(path).stem, 60)}"
+    if problem:
+        return None, f"{label}: {problem}"
+    if (not isinstance(doc, dict) or doc.get("schema") != f"{ENVELOPE}.{kind}"
+            or doc.get("version") != 1 or not isinstance(doc.get("id"), str)):
+        return None, f"{label}: wrong schema or version"
+    return doc, None
+
+
+def cmd_merge(args) -> int:
+    settings = load_settings(config_path(args.config))
+    config = read_config(config_path(args.config))
+    max_items = settings.get("max_items", DEFAULT_MAX_ITEMS)
+    out_dir = run_dir(args.run)
+    needs = load_needs(index_dir(args.index))
+    try:
+        short_doc = json.loads((out_dir / "shortlist.json").read_text())
+        short = short_doc["shortlist"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise MonitorError(f"cannot read shortlist.json: {clean(exc)}") from exc
+    by_id = {s["id"]: s for s in short if isinstance(s, dict) and "id" in s}
+    roots = allowed_roots(settings, config) if settings["enabled"] else []
+    prior = short_doc.get("errors", [])
+    errors: list[str] = [clean(e, 300) for e in prior if isinstance(e, str)] if isinstance(prior, list) else []
+    repo_urls: dict[str, str | None] = {}
+    techniques: set[str] = set()
+    for path in args.read:
+        doc, problem = checked_reply(path, "read")
+        if problem:
+            errors.append(problem)
+        elif doc["id"] in by_id:
+            repo_urls[doc["id"]] = doc["repo_url"] if valid_repo_url(doc.get("repo_url")) else None
+            if isinstance(doc.get("technique"), str) and doc["technique"].strip():
+                techniques.add(doc["id"])
+    fits: dict[str, dict] = {}
+    for path in args.fit:
+        doc, problem = checked_reply(path, "fit")
+        if problem:
+            errors.append(problem)
+        elif doc["id"] in by_id:
+            fits[doc["id"]] = doc
+    items = []
+    for id_, entry in by_id.items():
+        fit = fits.get(id_)
+        if id_ not in techniques:  # a failed fetch drops the item
+            continue
+        if fit is None or fit.get("keep") is not True or fit.get("already_built") is not False:
+            continue
+        need_row = needs.get(entry.get("need", {}).get("id"))
+        if need_row is None or fit.get("effort") not in EFFORTS:
+            continue
+        evidence, bullets = fit.get("evidence"), fit.get("bullets")
+        if not isinstance(evidence, list) or not evidence or not all(evidence_ok(e, roots, str(need_row.get("path", ""))) for e in evidence):
+            continue
+        if (not isinstance(bullets, list) or len(bullets) != 2
+                or not all(isinstance(b, str) and b.strip() for b in bullets)):
+            continue
+        items.append({"title": clean(entry.get("title"), 300), "project": clean(need_row.get("project"), 100),
+                      "need": {"text": clean(need_row.get("text"), TEXT_CAP), "path": str(need_row.get("path", ""))},
+                      "bullets": [clean(b, BULLET_CAP) for b in bullets], "url": entry.get("url", ""),
+                      "repo_url": repo_urls.get(id_), "source": clean(entry.get("source"), 100)})
+        if len(items) >= max_items:
+            break
+    envelope = {"schema": ENVELOPE, "version": 1, "ok": True, "errors": errors, "items": items}
+    out = Path(args.out).expanduser()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(envelope, indent=2) + "\n")
+    print(json.dumps({"out": str(out)}))
+    return 0
+
+
+def cmd_delivered(args) -> int:
+    run = Path(args.run).expanduser()
+    try:
+        items = json.loads((run / "newsletters.json").read_text())["items"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise MonitorError(f"cannot read newsletters.json: {clean(exc)}") from exc
+    today = datetime.now(timezone.utc).date()
+    cutoff = (today - timedelta(days=SHOWN_DAYS)).isoformat()
+    path = monitor_newsletters_dir() / "shown.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = [r for r in read_json_lines(path) if str(r.get("date", "")) >= cutoff]
+    rows += [{"url": canonical_url(i["url"]), "date": today.isoformat()}
+             for i in items if isinstance(i, dict) and isinstance(i.get("url"), str)]
+    write_json_lines(path, rows)
+    print(json.dumps({"shown": True}))
+    return 0
+
+
+def cmd_actions(args) -> int:
+    settings = load_settings(config_path(args.config))
+    label = settings["label"] if settings["enabled"] else DEFAULT_LABEL
+    out = run_dir(args.run)
+    done = {r.get("message_id") for r in read_json_lines(out / "filed.jsonl")
+            if r.get("result") in ("filed", "gone")}
+    ids = [m["message_id"] for m in read_json_lines(out / "messages.jsonl")
+           if isinstance(m.get("message_id"), str) and m["message_id"] not in done]
+    print(json.dumps({"label": label, "message_ids": ids}))
+    return 0
+
+
+def cmd_done(args) -> int:
+    out = run_dir(args.run)
+    if not MESSAGE_ID_RE.match(args.message_id):
+        raise MonitorError("message id is not valid")
+    if args.message_id not in {m.get("message_id") for m in read_json_lines(out / "messages.jsonl")}:
+        raise MonitorError("message id is not in this run")
+    with (out / "filed.jsonl").open("a") as fh:
+        fh.write(json.dumps({"message_id": args.message_id, "result": args.result}) + "\n")
+    print(json.dumps({"message_id": args.message_id, "result": args.result}))
+    return 0
+
+
+class JsonParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise MonitorError(message)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = JsonParser(prog="newsletters.py")
+    sub = parser.add_subparsers(dest="command", required=True, parser_class=JsonParser)
+    for name, func in (("config", cmd_config), ("query", cmd_query), ("extract", cmd_extract),
+                       ("dedupe", cmd_dedupe), ("index", cmd_index)):
+        p = sub.add_parser(name)
+        p.add_argument("--config")
+        if name in ("extract", "dedupe"):
+            p.add_argument("--run", required=True)
+        if name == "index":
+            p.add_argument("--out")
+            p.add_argument("--kb")
+            p.add_argument("--plugins")
+            p.add_argument("--no-gh", action="store_true")
+        if name == "extract":
+            p.add_argument("--file", required=True)
+            p.add_argument("--meta", required=True)
+        p.set_defaults(func=func)
+    for name, func in (("shortlist", cmd_shortlist), ("merge", cmd_merge), ("delivered", cmd_delivered),
+                       ("actions", cmd_actions), ("done", cmd_done)):
+        p = sub.add_parser(name)
+        p.add_argument("--run", required=True)
+        if name in ("merge", "actions"):
+            p.add_argument("--config")
+        if name in ("shortlist", "merge"):
+            p.add_argument("--index")
+        if name == "shortlist":
+            p.add_argument("--triage", nargs="*", action="extend", default=[])
+        if name == "merge":
+            p.add_argument("--read", nargs="*", action="extend", default=[])
+            p.add_argument("--fit", nargs="*", action="extend", default=[])
+            p.add_argument("--out", required=True)
+        if name == "done":
+            p.add_argument("--message-id", required=True)
+            p.add_argument("--result", required=True, choices=RESULTS)
+        p.set_defaults(func=func)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        args = build_parser().parse_args(argv)
+        return args.func(args)
+    except MonitorError as exc:
+        print(json.dumps({"error": str(exc)}), file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

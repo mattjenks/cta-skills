@@ -5,13 +5,14 @@
 """Digest renderer: turns the four collector replies into one email body. Standard library only.
 
 Usage:
-  digest.py render --scan PATH --board PATH --releases PATH [--status PATH] [--refresh PATH] --out DIR [--now ISO]
+  digest.py render --scan PATH --board PATH --releases PATH [--status PATH] [--refresh PATH] [--newsletters PATH] --out DIR [--now ISO]
 
 Each PATH holds a collector's raw reply, which may not be JSON. A missing or empty file is no reply, and a file
 over 1 MB is not read; each becomes a Problems line. `--status` is the inventory status collector's reply; without
 it the old Packages section renders and Problems gets `status: no reply`. `--refresh` is the carrier refresh reply;
 without it nothing is added; with it Problems gets a line naming every blocked row (or saying the browser was
-missing), and each blocked package row says "not refreshed" next to its date. Writes DIR/digest.html and DIR/digest.md and prints
+missing), and each blocked package row says "not refreshed" next to its date. `--newsletters` is the newsletters collector's envelope; with it, items render under "Worth your time"
+and hosts from `[monitor.newsletters] domains` in `CTA_CONFIG` may be linked. Writes DIR/digest.html and DIR/digest.md and prints
 `{"subject", "html_path", "md_path", "problems"}`. It reads and writes files only; it never sends anything.
 
 Exit 0 done; 2 bad input. An error is `{"error": "<message>"}` on stderr.
@@ -22,7 +23,9 @@ import argparse
 import html
 import json
 import re
+import os
 import sys
+import tomllib
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote, urlsplit
@@ -46,7 +49,12 @@ SCHEMAS = {
     "releases": "cta.monitor.releases",
     "status": "cta.inventory.status",
     "refresh": "cta.logistics.refresh",
+    "newsletters": "cta.monitor.newsletters",
 }
+MAX_NEWSLETTER_ITEMS = 10
+BULLET_CAP = 300
+# Set once in cmd_render from [monitor.newsletters] domains in CTA_CONFIG.
+EXTRA_DOMAINS: tuple[str, ...] = ()
 STYLE = {
     "body": "font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:15px;color:#1f2933;max-width:760px;",
     "table": "border-collapse:collapse;width:100%;margin:8px 0 16px;",
@@ -71,13 +79,20 @@ def clean(value, cap: int = TEXT_CAP) -> str:
     return "".join(c for c in str(value) if c.isprintable())[:cap]
 
 
-def link_ok(url) -> bool:
-    """True for an https URL with no userinfo or port on a fixed host; anything else is shown as text."""
+def host_ok(host, hosts) -> bool:
+    if host in hosts:
+        return True
+    return isinstance(host, str) and any(host == d or host.endswith("." + d) for d in EXTRA_DOMAINS)
+
+
+def link_ok(url, hosts=None) -> bool:
+    """True for an https URL with no userinfo or port on a fixed or configured host; anything else is text."""
+    hosts = LINK_HOSTS if hosts is None else hosts
     if not isinstance(url, str) or not url.isprintable() or " " in url:
         return False
     try:
         parts = urlsplit(url)
-        return (parts.scheme == "https" and parts.hostname in LINK_HOSTS and "@" not in parts.netloc
+        return (parts.scheme == "https" and host_ok(parts.hostname, hosts) and "@" not in parts.netloc
                 and parts.port is None and parts.username is None and parts.password is None)
     except ValueError:
         return False
@@ -299,7 +314,23 @@ def refresh_problem(data: dict) -> str | None:
     return None
 
 
-READERS = {"scan": read_scan, "board": read_board, "releases": read_releases, "status": read_status,
+def read_newsletters(doc) -> dict:
+    items = []
+    for raw in as_list(doc.get("items"), "items")[:MAX_NEWSLETTER_ITEMS]:
+        raw = as_dict(raw, "a newsletter item")
+        need = raw.get("need")
+        need = need if isinstance(need, dict) else {}
+        bullets = raw.get("bullets")
+        bullets = bullets if isinstance(bullets, list) else []
+        items.append({
+            "title": clean(raw.get("title")), "project": clean(raw.get("project")),
+            "need": clean(need.get("text")), "url": raw.get("url"), "repo_url": raw.get("repo_url"),
+            "bullets": [b for b in (clean(b, BULLET_CAP) for b in bullets if isinstance(b, str)) if b][:2]})
+    errors = doc.get("errors")
+    return {"items": items, "errors": [clean(e) for e in errors if isinstance(e, str)] if isinstance(errors, list) else []}
+
+
+READERS = {"newsletters": read_newsletters, "scan": read_scan, "board": read_board, "releases": read_releases, "status": read_status,
            "refresh": read_refresh}
 
 
@@ -402,7 +433,36 @@ def status_sections(status: dict, board) -> list[tuple]:
     ]
 
 
-def render_html(subject: str, scan, board, rel, problems: list[str], status=None) -> str:
+def helps(item: dict, fmt) -> str:
+    """Project and need text; a focus need has no project, so it shows the need alone."""
+    return f"{fmt(item['project'])}: {fmt(item['need'])}" if item["project"] else fmt(item["need"])
+
+
+def newsletters_html(news) -> list[str]:
+    if not news or not news["items"]:
+        return []
+    out = ["<h2>Worth your time</h2>"]
+    for it in news["items"]:
+        repo = f" ({html_link('repo', it['repo_url'])})" if link_ok(it["repo_url"]) else ""
+        bullets = "".join(f"<li>{esc(b)}</li>" for b in it["bullets"])
+        out.append(f"<h3>{html_link(it['title'], it['url'])}{repo}</h3>"
+                   f"<p>Helps: {helps(it, esc)}</p><ul>{bullets}</ul>")
+    return out
+
+
+def newsletters_md(news) -> list[str]:
+    if not news or not news["items"]:
+        return []
+    out = ["## Worth your time", ""]
+    for it in news["items"]:
+        repo = f" ({md_link('repo', it['repo_url'])})" if link_ok(it["repo_url"]) else ""
+        out += [f"### {md_link(it['title'], it['url'])}{repo}", "",
+                f"Helps: {helps(it, md_text)}", ""]
+        out += [f"- {md_text(b)}" for b in it["bullets"]] + [""]
+    return out
+
+
+def render_html(subject: str, scan, board, rel, problems: list[str], status=None, news=None) -> str:
     out = [f"<h1>{esc(subject)}</h1>"]
     if status:
         if scan_line(scan):
@@ -426,6 +486,7 @@ def render_html(subject: str, scan, board, rel, problems: list[str], status=None
         out.append(f"<ul>{items}</ul>")
     else:
         out.append("<p>No new releases.</p>")
+    out += newsletters_html(news)
     out.append("<h2>Problems</h2>")
     if problems:
         out.append("<ul>" + "".join(f"<li>{esc(p)}</li>" for p in problems) + "</ul>")
@@ -435,7 +496,7 @@ def render_html(subject: str, scan, board, rel, problems: list[str], status=None
             f'<body style="{STYLE["body"]}">' + "\n".join(out) + "</body></html>\n")
 
 
-def render_md(subject: str, scan, board, rel, problems: list[str], status=None) -> str:
+def render_md(subject: str, scan, board, rel, problems: list[str], status=None, news=None) -> str:
     out = [f"# {md_text(subject)}", ""]
     if status:
         if scan_line(scan):
@@ -456,7 +517,8 @@ def render_md(subject: str, scan, board, rel, problems: list[str], status=None) 
                 f"({md_text(r['published_at'])})" for r in rel["new"]]
     else:
         out.append("No new releases.")
-    out += ["", "## Problems", ""]
+    out += [""] + newsletters_md(news)
+    out += ["## Problems", ""]
     out += [f"- {md_text(p)}" for p in problems] if problems else ["None."]
     return "\n".join(out) + "\n"
 
@@ -470,7 +532,20 @@ def parse_now(text: str | None) -> datetime:
         raise DigestError(f"--now is not an ISO time: {clean(text)}") from exc
 
 
+def config_domains() -> tuple[str, ...]:
+    """Extra link domains from [monitor.newsletters] domains; a missing or bad config adds none."""
+    try:
+        path = Path(os.environ.get("CTA_CONFIG") or "~/.config/cta/config.toml").expanduser()
+        table = tomllib.loads(path.read_text()).get("monitor", {}).get("newsletters", {})
+        domains = table.get("domains", [])
+        return tuple(d.strip().lower().strip(".") for d in domains if isinstance(d, str) and d.strip().strip("."))
+    except (OSError, ValueError, AttributeError):
+        return ()
+
+
 def cmd_render(args) -> int:
+    global EXTRA_DOMAINS
+    EXTRA_DOMAINS = config_domains()
     now = parse_now(args.now)
     problems: list[str] = []
     scan = collect("scan", args.scan, problems)
@@ -487,12 +562,13 @@ def cmd_render(args) -> int:
     if refresh and board:
         mark_blocked(board, refresh["blocked_uids"] if refresh["browser"] != "none"
                      else {r["uid"] for r in board["en_route"] if r["url"]})
+    news = collect("newsletters", args.newsletters, problems) if args.newsletters else None
     subject = f"CTA daily digest {now:%Y-%m-%d}"
     out = Path(args.out).expanduser()
     out.mkdir(parents=True, exist_ok=True)
     html_path, md_path = out / "digest.html", out / "digest.md"
-    html_path.write_text(render_html(subject, scan, board, rel, problems, status))
-    md_path.write_text(render_md(subject, scan, board, rel, problems, status))
+    html_path.write_text(render_html(subject, scan, board, rel, problems, status, news))
+    md_path.write_text(render_md(subject, scan, board, rel, problems, status, news))
     print(json.dumps({"subject": subject, "html_path": str(html_path), "md_path": str(md_path),
                       "problems": len(problems)}))
     return 0
@@ -506,6 +582,7 @@ def build_parser() -> argparse.ArgumentParser:
         render.add_argument(f"--{name}", required=True)
     render.add_argument("--status")
     render.add_argument("--refresh")
+    render.add_argument("--newsletters")
     render.add_argument("--now")
     render.set_defaults(func=cmd_render)
     return parser
