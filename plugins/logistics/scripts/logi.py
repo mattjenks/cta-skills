@@ -26,6 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import carriers  # noqa: E402
+import informed  # noqa: E402
 import logi_config  # noqa: E402
 import logi_db  # noqa: E402
 import purchase_event  # noqa: E402
@@ -245,6 +246,93 @@ def cmd_track_add(conn, a) -> dict:
         out.append({"uid": final["uid"], "tracking_number": number, "carrier": carrier,
                     "created": created, "url": _url(final)})
     return {"shipments": out}
+
+
+# -- USPS Informed Delivery digest. A catch-all: most of its packages are already tracked, so each number is
+# looked up first and a known shipment is only filled in or moved forward, never added twice.
+INFORMED_STATUS = {"today": "out_for_delivery", "soon": "in_transit", "awaiting": "pre_transit",
+                   "outbound": "pre_transit"}
+OPEN_RANK = {"unknown": 0, "pre_transit": 1, "in_transit": 2, "out_for_delivery": 3}
+ZIP_PREFIX_LENGTHS = (8, 12)  # USPS prints some numbers with 420 and a 5 or 9 digit ZIP in front
+
+
+def same_number(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    longer, shorter = (a, b) if len(a) > len(b) else (b, a)
+    return (longer.startswith("420") and longer.endswith(shorter)
+            and len(longer) - len(shorter) in ZIP_PREFIX_LENGTHS)
+
+
+def find_known(conn, number: str):
+    """The tracked shipment with this number, under any carrier, archived ones included; else None."""
+    tail = number[-10:]
+    found = conn.execute("SELECT * FROM shipment WHERE tracking_number LIKE ? ORDER BY id",
+                         ("%" + tail,)).fetchall()
+    return next((r for r in found if same_number(carriers.normalize(r["tracking_number"]), number)), None)
+
+
+def _informed_package(conn, pkg: dict, at: str, a, recipient: str | None) -> dict:
+    number = carriers.normalize(pkg["tracking_number"])
+    status = INFORMED_STATUS[pkg["section"]]
+    event = {"at": at, "status": status, "eta": pkg["eta"], "source": "email", "source_ref": a.message_id}
+    row = find_known(conn, number)
+    if row is None:
+        values = {"direction": "out" if pkg["section"] == "outbound" else "in", "carrier": "usps",
+                  "tracking_number": number, "recipient": recipient, "store": pkg["sender"],
+                  "source_mailbox": a.mailbox}
+        row_id = logi_db.write(conn, "shipment", "insert", {k: v for k, v in values.items() if v is not None})
+        _apply_event(conn, row_id, event)
+        result = "created"
+    else:
+        row_id = row["id"]
+        if pkg["sender"] and not row["store"]:
+            logi_db.write(conn, "shipment", "update", {"store": pkg["sender"]}, row_id)
+        row = conn.execute("SELECT * FROM shipment WHERE id=?", (row_id,)).fetchone()
+        if row["archived"] or row["status"] not in OPEN_RANK:
+            result = "unchanged"  # delivered, returned, an exception or archived: the digest never overrides it
+        elif OPEN_RANK[status] > OPEN_RANK[row["status"]]:
+            result = "advanced" if _apply_event(conn, row_id, event) else "unchanged"
+        else:
+            eta = _eta_values(row, pkg["eta"], "email")
+            if eta:
+                logi_db.write(conn, "shipment", "update", eta, row_id)
+            result = "eta" if eta else "unchanged"
+    final = conn.execute("SELECT * FROM shipment WHERE id=?", (row_id,)).fetchone()
+    return {"uid": final["uid"], "tracking_number": final["tracking_number"], "section": pkg["section"],
+            "result": result, "status": final["status"], "url": _url(final)}
+
+
+def cmd_informed_parse(conn, a) -> dict:
+    try:
+        return informed.parse(informed.read_html(a.file), _iso_date(a.date, "date"))
+    except informed.DigestError as exc:
+        raise LogiError(str(exc)) from None
+
+
+def cmd_informed_sync(conn, a) -> dict:
+    mb = _mailbox(a.mailbox)
+    if not a.message_id.strip():
+        raise LogiError("message id is empty")
+    seen = _mail_row(conn, a.mailbox, a.message_id)
+    if seen is not None and seen["outcome"] in CAPTURED:
+        return {"synced": False, "reason": "this digest was already synced", "packages": []}
+    at = _event_time(a.at)
+    try:
+        parsed = informed.parse(informed.read_html(a.file), _iso_date(a.date, "date"))
+    except informed.DigestError as exc:
+        raise LogiError(str(exc)) from None
+    recipient = logi_config.guess_recipient(logi_config.load(), None, a.mailbox)
+    rows = [_informed_package(conn, pkg, at, a, recipient) for pkg in parsed["packages"]]
+    outcome = "captured" if any(r["result"] == "created" for r in rows) else "updated"
+    if seen is None:
+        logi_db.write(conn, "mail_seen", "insert", {"mailbox": a.mailbox, "message_id": a.message_id,
+                                                    "seen_at": _now(), "outcome": outcome, "kind": "informed"})
+    else:  # an older scan marked it no_tracking before digests were understood
+        logi_db.write(conn, "mail_seen", "update", {"outcome": outcome, "kind": "informed"}, seen["id"])
+    counts = {k: sum(1 for r in rows if r["result"] == k) for k in ("created", "advanced", "eta", "unchanged")}
+    return {"synced": True, "outcome": outcome, "action": _mail_action(mb, _mail_row(conn, a.mailbox,
+            a.message_id))[0], "counts": counts, "packages": rows}
 
 
 LIFECYCLE_TO_SHIPMENT = {
@@ -648,6 +736,10 @@ def _mail_row(conn, label: str, message_id: str):
 def _mail_action(mb, row) -> tuple[str, str]:
     if row is None or row["outcome"] not in CAPTURED:
         return "keep", "no tracking was captured from this message"
+    if "kind" in row.keys() and row["kind"] == "informed":
+        if mb.delegated or mb.via != "gmail":
+            return "keep", "delegated mailbox: never changed"
+        return "trash", "an Informed Delivery digest is trashed once synced"
     action = logi_config.policy(mb)
     why = "delegated mailbox: never changed" if mb.delegated else f"after_capture is {action}"
     return action, why
@@ -989,6 +1081,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", dest="dry_run", action="store_true", help="validate and print, write nothing")
     p.set_defaults(fn=cmd_intake)
 
+    inf = group("informed")
+    p = inf.add_parser("parse")
+    p.add_argument("--file", required=True, help="the digest: raw HTML, or a get_message JSON with htmlBody")
+    p.add_argument("--date", required=True, help="the digest's date, YYYY-MM-DD")
+    p.set_defaults(fn=cmd_informed_parse, no_db=True)
+    p = inf.add_parser("sync")
+    p.add_argument("mailbox")
+    p.add_argument("message_id")
+    p.add_argument("--file", required=True, help="the digest: raw HTML, or a get_message JSON with htmlBody")
+    p.add_argument("--date", required=True, help="the digest's date, YYYY-MM-DD")
+    p.add_argument("--at", required=True, help="the message's received time")
+    p.set_defaults(fn=cmd_informed_sync)
     p = top.add_parser("events-dir")
     p.set_defaults(fn=cmd_events_dir, no_db=True)
 

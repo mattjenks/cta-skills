@@ -38,9 +38,9 @@ def test_dir_from_config_rejects_relative_and_dotdot(tmp_path, monkeypatch):
     assert logi_db.logistics_dir() == default
 
 
-def test_connect_migrates_to_version_3():
+def test_connect_migrates_to_version_4():
     conn = logi_db.connect()
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
     assert TABLES <= _tables(conn)
     cols = {r["name"] for r in conn.execute("SELECT name FROM pragma_table_info('shipment')")}
     assert {"destination_city", "destination_state"} <= cols
