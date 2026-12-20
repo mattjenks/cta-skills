@@ -159,10 +159,10 @@ def test_merge_rejects_unknown_need_and_outside_evidence(env, capsys, tmp_path, 
             env.fit("id02", evidence=[str(link)]),
             env.fit("id03", evidence=[str(env.kb / "missing.md")]),
             env.fit("id99")]
-    doc = env.merge(capsys, [], fits)
+    doc = env.merge(capsys, [env.read(f"id0{i}") for i in range(4)], fits)
     assert doc["items"] == []
     (env.idx / "needs.json").write_text(json.dumps({"needs": []}))
-    doc = env.merge(capsys, [], [env.fit("id00")])
+    doc = env.merge(capsys, [env.read("id00")], [env.fit("id00")])
     assert doc["items"] == []
 
 
