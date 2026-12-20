@@ -282,3 +282,11 @@ def test_newsletters_has_evals():
         case = SKILLS / "newsletters" / "evals" / n
         assert (case / "case.yaml").is_file() and (case / "prompt.md").is_file(), n
         assert list((case / "graders").glob("01-*.md")), n
+
+
+def test_newsletters_index_runs_in_score_and_fit_gets_index_roots():
+    body = read("newsletters", "SKILL.md")
+    assert "nl index" not in section(body, "Collect")
+    score = section(body, "Score")
+    assert "nl index" in score and "`roots` that `nl index` printed" in score
+    assert "nl config" not in score

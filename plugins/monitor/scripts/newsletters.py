@@ -822,7 +822,7 @@ def cmd_index(args) -> int:
         Path(paths["built_path"]).write_text(json.dumps({"built": built}, indent=2) + "\n")
         Path(paths["view_path"]).write_text(build_view(needs, built))
         hash_file.write_text(digest + "\n")
-    print(json.dumps({**paths, "rebuilt": not unchanged, "notes": idx.notes}))
+    print(json.dumps({**paths, "roots": [str(r) for r in roots], "rebuilt": not unchanged, "notes": idx.notes}))
     return 0
 
 

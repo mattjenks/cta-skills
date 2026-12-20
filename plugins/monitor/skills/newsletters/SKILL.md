@@ -35,28 +35,29 @@ Dispatch one sonnet subagent (general type) to run this section. It returns only
    `subject`) to `DIR/newsletters/mail/<message_id>.json`, with the Write tool.
 4. Run `nl extract --run 'DIR' --file 'DIR/newsletters/mail/<message_id>.txt' --meta 'DIR/newsletters/mail/<message_id>.json'`.
    Exit 2 means leave that message alone; it is not filed.
-5. Run `nl dedupe --run 'DIR'`, then `nl index`. Keep the printed `batches`, `needs_path`, `built_path` and
-   `view_path`.
+5. Run `nl dedupe --run 'DIR'`.
 6. Add each failure to `errors` as one short line; set `ok` to `false` if a step stopped the run.
 
-Write the subagent's answer to `DIR/newsletters/collect.json`. Read only `ok`. If `false`, go to Report.
+Write the subagent's answer to `DIR/newsletters/collect.json`. Read only `ok` and `enabled`. If `ok` is `false` or `enabled` is `false`, go straight to Report.
 
 ## Score
 
 Keep the scoring prompts in `references/scoring.md`; the agents carry them. Read it only to change them.
 
-1. **Triage.** In one message, start one `monitor:newsletter-triage` agent (sonnet, tools: Read) per
-   `batch-<n>.json`. Give each the paths of `triage-view.md` and its batch. Write each answer to
+1. **Index.** Run `nl index`. It reads only the owner's files, never mail, and is cached. Keep `view_path`
+   and `roots`. List `DIR/newsletters/batch-*.json`.
+2. **Triage.** In one message, start one `monitor:newsletter-triage` agent (sonnet, tools: Read) per
+   batch file. Give each the `view_path` and its batch path. Write each answer to
    `DIR/newsletters/triage-<n>.json`.
-2. Run `nl shortlist --run 'DIR' --triage 'DIR/newsletters/triage-1.json' ...`, one path per file.
-3. **Read.** In one message, start one `web-fetch` agent (sonnet) per shortlisted item. The prompt is the read
+3. Run `nl shortlist --run 'DIR' --triage 'DIR/newsletters/triage-1.json' ...`, one path per file.
+4. **Read.** In one message, start one `web-fetch` agent (sonnet) per shortlisted item. The prompt is the read
    prompt in `references/scoring.md` plus that item's `url` from `shortlist.json`. Write each answer to
    `DIR/newsletters/read-<id>.json`.
-4. **Fit.** In one message, start one `monitor:newsletter-fit` agent (sonnet, tools: Read, Grep, Glob) per read
+5. **Fit.** In one message, start one `monitor:newsletter-fit` agent (sonnet, tools: Read, Grep, Glob) per read
    answer. Give it the path of the read answer, the path of `shortlist.json` with the item's id, and the allowed
-   roots: the knowledge base and the `repos` that `nl config` printed. Write each answer to
+   roots: the `roots` that `nl index` printed, and nothing else. Write each answer to
    `DIR/newsletters/fit-<id>.json`.
-5. Run `nl merge --run 'DIR' --read 'DIR/newsletters/read-<id>.json' ... --fit 'DIR/newsletters/fit-<id>.json' ... --out 'DIR/newsletters.json'`.
+6. Run `nl merge --run 'DIR' --read 'DIR/newsletters/read-<id>.json' ... --fit 'DIR/newsletters/fit-<id>.json' ... --out 'DIR/newsletters.json'`.
    With an empty shortlist, still run `merge` with no files.
 
 ## File

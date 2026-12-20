@@ -188,3 +188,19 @@ def test_gh_output_becomes_needs_and_built(tmp_path, capsys, kb, monkeypatch):
     entry = next(b for b in load(result, "built_path")["built"] if b["kind"] == "gh_repo")
     assert entry["name"] == "alpha-repo" and "An alpha repo" in entry["summary"]
     assert "python" in entry["summary"].lower()
+
+
+def test_index_prints_filtered_roots(tmp_path, capsys, kb, _forbidden):
+    ok_repo = tmp_path / "ok-repo"
+    ok_repo.mkdir()
+    config = tmp_path / "config.toml"
+    config.write_text(
+        "[monitor.newsletters]\n"
+        'senders = ["a@example.com"]\n'
+        'domains = ["example.com"]\n'
+        f'repos = ["{_forbidden}", "{ok_repo}"]\n')
+    result = index(tmp_path, capsys, kb, config=config)
+    roots = result["roots"]
+    assert str(kb.resolve()) in roots and str(ok_repo.resolve()) in roots
+    assert all(not newsletters.is_forbidden(Path(r)) for r in roots)
+    assert str(_forbidden.resolve()) not in roots
