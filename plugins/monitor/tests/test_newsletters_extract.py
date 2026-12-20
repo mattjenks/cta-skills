@@ -302,3 +302,58 @@ def test_dedupe_same_url_across_issues(tmp_path, capsys):
     extract_twin(tmp_path, capsys, "msg-bbbb2", "2026-12-19T06:00:00Z", "Tuesday issue")
     got = run_ok(["dedupe", "--run", str(tmp_path / "run"), "--config", str(write_config(tmp_path))], capsys)
     assert len(json.loads(Path(got["candidates_path"]).read_text())["candidates"]) == 2
+
+
+def extract_body(tmp_path, capsys, text, message_id, received, subject):
+    body = tmp_path / f"{message_id}.txt"
+    body.write_text(text)
+    meta = make_meta(tmp_path, message_id, DDODS_SENDER, subject=subject, message_id=message_id,
+                     received=received)
+    code, out, err = do_extract(tmp_path, capsys, body, meta, write_config(tmp_path))
+    assert code == 0, err
+
+
+def dd_item(slug):
+    rule = "-" * 40
+    return f"{rule}\nTitle {slug} ( {kit('https://www.dailydoseofds.com/' + slug + '/')} )\n{rule}\n\nText.\n\n"
+
+
+def dedupe_urls(tmp_path, capsys):
+    got = run_ok(["dedupe", "--run", str(tmp_path / "run"), "--config", str(write_config(tmp_path))], capsys)
+    return [c["url"] for c in json.loads(Path(got["candidates_path"]).read_text())["candidates"]]
+
+
+def test_dedupe_twin_extra_item_dropped(tmp_path, capsys):
+    extract_body(tmp_path, capsys, dd_item("one"), "msg-aaaa1", "2026-12-18T06:00:00Z", "Daily Dose")
+    extract_body(tmp_path, capsys, dd_item("one") + dd_item("extra"), "msg-bbbb2",
+                 "2026-12-18T06:10:00Z", "Re: Daily Dose")
+    assert dedupe_urls(tmp_path, capsys) == ["https://www.dailydoseofds.com/one"]
+    lines = (tmp_path / "run" / "newsletters" / "messages.jsonl").read_text().splitlines()
+    assert len(lines) == 2
+
+
+def test_dedupe_same_subject_over_24h_not_twins(tmp_path, capsys):
+    extract_body(tmp_path, capsys, dd_item("one"), "msg-aaaa1", "2026-12-18T06:00:00Z", "Daily Dose")
+    extract_body(tmp_path, capsys, dd_item("two"), "msg-bbbb2", "2026-12-19T07:00:00Z", "Daily Dose")
+    assert sorted(dedupe_urls(tmp_path, capsys)) == [
+        "https://www.dailydoseofds.com/one", "https://www.dailydoseofds.com/two"]
+
+
+def test_normalize_subject():
+    assert newsletters.normalize_subject("Re:  Agent   Loop") == newsletters.normalize_subject("agent loop")
+    assert newsletters.normalize_subject("Fwd: X") == "x"
+
+
+def test_extract_keeps_nothing_without_domains(tmp_path, capsys):
+    config = write_config(tmp_path, '[monitor.newsletters]\nsenders = ["daily@email.towardsdatascience.com"]\n')
+    meta = make_meta(tmp_path, "m", TDS_SENDER)
+    code, out, err = do_extract(tmp_path, capsys, FIXTURES / "tds-body.txt", meta, config)
+    assert code == 0, err
+    assert json.loads(out)["items"] == 0
+    assert read_items(tmp_path) == []
+
+
+def test_argparse_error_is_json(tmp_path, capsys):
+    code, out, err = run(["dedupe"], capsys)
+    assert code == 2
+    assert "error" in json.loads(err)
