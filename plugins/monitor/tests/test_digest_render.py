@@ -689,3 +689,18 @@ def test_newsletters_renders_at_most_ten(tmp_path, capsys):
 def test_newsletters_bullets_capped(tmp_path, capsys):
     _, html, _ = render(tmp_path, capsys, newsletters_doc=nl_doc(items=[nl_item(bullets=["x" * 400, "y"])]))
     assert "x" * 300 in html and "x" * 301 not in html
+
+
+def test_newsletters_ok_false_envelope_is_a_problem_and_no_section(tmp_path, capsys):
+    doc = nl_doc(items=[], ok=False, errors=["newsletters step failed: collect"])
+    _, html, md = render(tmp_path, capsys, newsletters_doc=doc)
+    assert "- newsletters: newsletters step failed: collect" in problems_of(md)
+    assert "newsletters: newsletters step failed: collect" in html
+    assert "Worth your time" not in html and "Worth your time" not in md
+
+
+def test_newsletters_focus_need_has_no_empty_project(tmp_path, capsys):
+    doc = nl_doc(items=[nl_item(project="")])
+    _, html, md = render(tmp_path, capsys, newsletters_doc=doc)
+    assert "Helps: Speed up widget parsing" in html and "Helps: Speed up widget parsing" in md
+    assert "Helps: :" not in html and "Helps: :" not in md

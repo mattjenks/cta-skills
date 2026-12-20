@@ -433,6 +433,11 @@ def status_sections(status: dict, board) -> list[tuple]:
     ]
 
 
+def helps(item: dict, fmt) -> str:
+    """Project and need text; a focus need has no project, so it shows the need alone."""
+    return f"{fmt(item['project'])}: {fmt(item['need'])}" if item["project"] else fmt(item["need"])
+
+
 def newsletters_html(news) -> list[str]:
     if not news or not news["items"]:
         return []
@@ -441,7 +446,7 @@ def newsletters_html(news) -> list[str]:
         repo = f" ({html_link('repo', it['repo_url'])})" if link_ok(it["repo_url"]) else ""
         bullets = "".join(f"<li>{esc(b)}</li>" for b in it["bullets"])
         out.append(f"<h3>{html_link(it['title'], it['url'])}{repo}</h3>"
-                   f"<p>Helps: {esc(it['project'])}: {esc(it['need'])}</p><ul>{bullets}</ul>")
+                   f"<p>Helps: {helps(it, esc)}</p><ul>{bullets}</ul>")
     return out
 
 
@@ -452,7 +457,7 @@ def newsletters_md(news) -> list[str]:
     for it in news["items"]:
         repo = f" ({md_link('repo', it['repo_url'])})" if link_ok(it["repo_url"]) else ""
         out += [f"### {md_link(it['title'], it['url'])}{repo}", "",
-                f"Helps: {md_text(it['project'])}: {md_text(it['need'])}", ""]
+                f"Helps: {helps(it, md_text)}", ""]
         out += [f"- {md_text(b)}" for b in it["bullets"]] + [""]
     return out
 
