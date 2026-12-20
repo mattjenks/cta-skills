@@ -50,6 +50,10 @@ Then, one after the other, two more sonnet subagents: the first runs
 Inventory not installed: dispatch neither and write no `status.json`; `render` reports the missing reply as a
 Problems line and shows the Packages section.
 
+With `--newsletters` in the arguments, after the inventory subagents, load
+`/monitor:newsletters as a collector --run '<dir>'` yourself (not a subagent: it starts its own subagents).
+It writes `<dir>/newsletters.json`. Without the flag, skip this step.
+
 ## 3. Write and render
 
 Write the scan reply to `<dir>/scan.json`, the refresh reply to `<dir>/refresh.json`, the monitor reply to
@@ -57,12 +61,20 @@ Write the scan reply to `<dir>/scan.json`, the refresh reply to `<dir>/refresh.j
 
 `digest.py render --scan '<dir>/scan.json' --refresh '<dir>/refresh.json' --board '<dir>/board.json' --releases '<dir>/releases.json' --status '<dir>/status.json' --out '<dir>'`
 
+Add `--newsletters '<dir>/newsletters.json'` to this command only when the newsletters step ran.
+
 It prints `subject`, `html_path`, `md_path` and `problems`. Exit 2: report the message and stop.
 
 ## 4. Deliver
 
 Run `/core:deliver --source 'CTA Digest' --subject '<subject>' --html '<html_path>' --md '<md_path>'`, using the
 `subject` exactly as printed.
+
+## 4a. File newsletters
+
+Only when the newsletters step ran and `core:deliver` said `emailed` or `skipped`: run
+`/monitor:newsletters file --run '<dir>'`. A notification fallback or a failure files nothing, so the mail stays
+in the inbox for the next run.
 
 ## 5. Finish
 

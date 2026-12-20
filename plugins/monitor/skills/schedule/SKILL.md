@@ -23,6 +23,7 @@ Read the prompt file each row of `tasks.md` names: `references/digest-prompt.md`
 `references/weekly-prompt.md` for `cta-weekly-report`, both under `${CLAUDE_PLUGIN_ROOT}/skills/schedule/`. Pass each row's prompt
 file content as that task's `prompt` verbatim: do not paraphrase, shorten or add to it. Each run starts fresh, so the
 file is the whole instruction.
+Replace `{{DIGEST_ARGS}}` with the row's `Digest args` value, or with nothing when it is `—`. Change nothing else.
 
 ## 3. List, then update or create
 
