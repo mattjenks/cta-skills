@@ -79,3 +79,36 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design link remove 3
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design show '2026-12-08-small-dragon'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design list
 ```
+
+## Toy rules
+
+`toy check` is read only. It lists the rules that apply to the design now, each with its newest result, and
+`open`: the slugs still unanswered, failed, or overridden with no reason.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" toy check '2026-12-08-small-dragon' --stage 'start'
+```
+
+Answer: `{"applies": true, "age": 5, "rules": [{"slug", "title", "check_text", "stage", "max_age", "result",
+"note", "job_label", "recorded_at"}], "open": ["<slug>"]}`. `result` is `unanswered`, `pass`, `fail` or
+`override`. `age-intent` passes once `audience` and `age_min` are set with `design update`; it is never
+recorded.
+
+Record a result only after the owner answers that rule in this conversation. A pass or a fail needs no free
+text:
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" toy record '2026-12-08-small-dragon' 'rule-slug' --result 'pass'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" toy record '2026-12-08-small-dragon' 'rule-slug' --result 'fail'
+```
+
+A reason, and any override, go on stdin. An override needs the owner's reason, which is never left blank:
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" toy record '2026-12-08-small-dragon' 'rule-slug' --result 'override' --stdin-json <<'FAB_EOF'
+{"note": "The owner's reason, in their words."}
+FAB_EOF
+```
+
+Add `--job '<job-label>'` when the owner ties the answer to a linked print job. Echo each write in one line,
+such as `toy:rule-slug pass (checked by you)`. Exit 2 means the rule or job does not apply: fix it or ask.

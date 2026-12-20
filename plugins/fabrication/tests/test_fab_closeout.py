@@ -23,8 +23,13 @@ def ok(capsys, *argv):
     return json.loads(out)
 
 
-def add_design(capsys, design_id=DID):
-    return ok(capsys, "design", "add", "--id", design_id, "--title", "Test Dragon", "--kind", "toy")
+def add_design(capsys, design_id=DID, audience="adult", age_min=None):
+    argv = ["design", "add", "--id", design_id, "--title", "Test Dragon", "--kind", "toy"]
+    if audience:
+        argv += ["--audience", audience]
+    if age_min is not None:
+        argv += ["--age-min", str(age_min)]
+    return ok(capsys, *argv)
 
 
 def add_asset(capsys, name, kind, view="none", approved=False, design=DID):
@@ -581,3 +586,73 @@ def test_default_undated_completed_job_is_first(capsys):
     link(capsys, "j-dated")
     link(capsys, "j-undated")
     assert dflt(capsys)["one_shot"] == 1
+
+
+# ---- toy rules gate close-out
+
+def make_ready(capsys, audience, age_min=None):
+    add_design(capsys, audience=audience, age_min=age_min)
+    link_job(capsys)
+    answer(capsys)
+    for view, n in (("front", "f"), ("back", "b"), ("right", "r")):
+        add_asset(capsys, n + ".jpg", "final_photo", view)
+
+
+def test_child_toy_not_ready_until_rules_answered(capsys):
+    make_ready(capsys, "child", 5)
+    out = ok(capsys, "closeout", "check", DID)
+    assert out["ready"] is False and len(out["toy_open"]) == 9  # 10 apply; age-intent is answered
+    for slug in out["toy_open"]:
+        ok(capsys, "toy", "record", DID, slug, "--result", "pass")
+    out = ok(capsys, "closeout", "check", DID)
+    assert out["toy_open"] == [] and out["ready"] is True
+
+
+def test_close_refuses_with_open_toy_rules(capsys):
+    make_ready(capsys, "child", 5)
+    toy_open = ok(capsys, "closeout", "check", DID)["toy_open"]
+    code, _, err = run(capsys, "closeout", "close", DID)
+    assert code == 2 and "open toy rules: " + ", ".join(toy_open) + ": use toy record" in err
+    assert status()["status"] == "idea"
+
+
+def test_override_with_note_lets_close(capsys):
+    make_ready(capsys, "child", 5)
+    for slug in ok(capsys, "closeout", "check", DID)["toy_open"]:
+        ok(capsys, "toy", "record", DID, slug, "--result", "override", "--note", "Checked by hand")
+    assert ok(capsys, "closeout", "close", DID)["design"]["status"] == "closed"
+
+
+def test_adult_toy_closeout_unchanged(capsys):
+    make_ready(capsys, "adult")
+    out = ok(capsys, "closeout", "check", DID)
+    assert out["toy_open"] == [] and out["ready"] is True
+
+
+def test_retired_rule_with_fail_no_longer_blocks(capsys):
+    make_ready(capsys, "child", 5)
+    for slug in ok(capsys, "closeout", "check", DID)["toy_open"]:
+        ok(capsys, "toy", "record", DID, slug, "--result", "pass")
+    ok(capsys, "toy", "record", DID, "points-edges", "--result", "fail")
+    assert ok(capsys, "closeout", "check", DID)["toy_open"] == ["points-edges"]
+    ok(capsys, "toy", "rule", "retire", "points-edges")
+    out = ok(capsys, "closeout", "check", DID)
+    assert out["toy_open"] == [] and out["ready"] is True
+    conn = fab_db.connect()
+    try:
+        rows = [r["result"] for r in conn.execute(
+            "SELECT c.result FROM design_toy_check c JOIN toy_rule r ON r.id=c.rule_id "
+            "WHERE c.design_id=? AND r.slug='points-edges' ORDER BY c.id", (DID,))]
+        total = conn.execute("SELECT COUNT(*) FROM design_toy_check WHERE design_id=?",
+                             (DID,)).fetchone()[0]
+    finally:
+        conn.close()
+    assert rows == ["pass", "fail"] and total == 10  # retiring a rule keeps its rows
+
+
+def test_toy_without_audience_blocks_on_age_intent(capsys):
+    make_ready(capsys, None)
+    out = ok(capsys, "closeout", "check", DID)
+    assert out["toy_open"] == ["age-intent"] and out["ready"] is False
+    code, _, err = run(capsys, "closeout", "close", DID)
+    assert code == 2 and "age-intent" in err

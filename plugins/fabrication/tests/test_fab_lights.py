@@ -5,7 +5,7 @@ import fab_db
 
 def test_migration_4_seeds_yizhet():
     conn = fab_db.connect()
-    assert fab_db.migrate(conn) == 10
+    assert fab_db.migrate(conn) == 11
     assert "light_source" in fab_db.TABLES
     rows = conn.execute("SELECT * FROM light_source").fetchall()
     assert len(rows) == 1

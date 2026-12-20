@@ -2663,13 +2663,14 @@ def _closeout_state(conn, design_id: str) -> dict:
     accepted = _json_list(design["accepted_missing"])
     open_views = [v for v in missing if v not in accepted]
     job_ok = bool(jobs) or "job" in accepted
+    toy_open = list(_toy_status(conn, design)["open"])
     ready = (not open_views and job_ok and design["one_shot"] is not None
-             and design["hand_tools"] is not None)
+             and design["hand_tools"] is not None and not toy_open)
     return {"design": design, "missing_views": missing, "jobs": [dict(j) for j in jobs],
             "one_shot": design["one_shot"], "hand_tools": design["hand_tools"],
             "accepted_missing": accepted, "history_incomplete": bool(accepted),
             "defaulted_answers": _json_list(design["defaulted_answers"]),
-            "gallery_set": _gallery_set(conn, design), "ready": ready}
+            "gallery_set": _gallery_set(conn, design), "toy_open": toy_open, "ready": ready}
 
 
 def cmd_closeout_check(conn, a) -> dict:
@@ -2785,11 +2786,161 @@ def cmd_closeout_close(conn, a) -> dict:
         problems.append("no --one-shot answer: use closeout record")
     if design["hand_tools"] is None:
         problems.append("no --hand-tools answer: use closeout record")
+    if state["toy_open"]:
+        problems.append("open toy rules: " + ", ".join(state["toy_open"]) + ": use toy record")
     if problems:
         raise FabError("cannot close " + a.design_id + ": " + "; ".join(problems))
     fab_db.write(conn, "design", "update", {
         "status": "closed", "closed_at": datetime.now().strftime("%Y-%m-%dT%H:%M:%S")}, design["id"])
     return {"design": _design_row(conn, a.design_id)}
+
+
+# ------------------------------------------------------------------ toy rules
+
+TOY_STAGES = ("start", "concept", "prep", "closeout")
+TOY_RESULTS = ("pass", "fail", "override")
+TOY_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+TOY_RULE_ADD_KEYS = {"slug", "title", "check_text", "stage", "max_age", "source"}
+
+
+def _text_option(name: str, value) -> None:
+    if value is not None and not isinstance(value, str):
+        raise FabError(f"--{name.replace('_', '-')} must be text")
+
+
+def _toy_rule(conn, slug: str) -> dict:
+    row = conn.execute("SELECT * FROM toy_rule WHERE slug=?", (slug,)).fetchone()
+    if row is None:
+        raise FabError(f"no toy rule '{slug}'")
+    return dict(row)
+
+
+def cmd_toy_rule_list(conn, a) -> dict:
+    if a.all:
+        rows = conn.execute("SELECT * FROM toy_rule ORDER BY id").fetchall()
+    else:
+        rows = conn.execute("SELECT * FROM toy_rule WHERE status='active' ORDER BY id").fetchall()
+    return {"rules": [dict(r) for r in rows]}
+
+
+def cmd_toy_rule_add(conn, a) -> dict:
+    read_stdin_json(a, TOY_RULE_ADD_KEYS)
+    for name in ("slug", "title", "check_text", "source"):
+        _text_option(name, getattr(a, name))
+        value = getattr(a, name)
+        if isinstance(value, str):
+            setattr(a, name, value.strip())
+    _need(a, "slug", "title", "check_text", "source", "stage", "max_age")
+    if not TOY_SLUG_RE.match(a.slug):
+        raise FabError("--slug must be lowercase words joined by single hyphens")
+    if a.stage not in TOY_STAGES:
+        raise FabError(f"--stage must be one of {', '.join(TOY_STAGES)}")
+    try:
+        age = int(a.max_age)
+        if isinstance(a.max_age, bool) or str(a.max_age).strip() != str(age):
+            raise ValueError
+    except (TypeError, ValueError):
+        raise FabError("--max-age must be a whole number from 0 to 17") from None
+    if not 0 <= age <= 17:
+        raise FabError("--max-age must be a whole number from 0 to 17")
+    if conn.execute("SELECT 1 FROM toy_rule WHERE slug=?", (a.slug,)).fetchone():
+        raise FabError(f"toy rule '{a.slug}' already exists")
+    fab_db.write(conn, "toy_rule", "insert", {
+        "slug": a.slug, "title": a.title, "check_text": a.check_text, "stage": a.stage,
+        "max_age": age, "source": a.source})
+    return {"rule": _toy_rule(conn, a.slug)}
+
+
+def cmd_toy_rule_retire(conn, a) -> dict:
+    _text_option("slug", a.slug)
+    rule = _toy_rule(conn, a.slug)
+    if rule["status"] == "retired":
+        raise FabError(f"toy rule '{a.slug}' is already retired")
+    fab_db.write(conn, "toy_rule", "update", {
+        "status": "retired", "retired_at": datetime.now().strftime("%Y-%m-%dT%H:%M:%S")}, rule["id"])
+    return {"rule": _toy_rule(conn, a.slug)}
+
+
+TOY_RECORD_KEYS = {"note", "job"}
+TOY_RULE_FIELDS = ("slug", "title", "check_text", "stage", "max_age")
+
+
+def _toy_status(conn, design: dict) -> dict:
+    """The toy rules that apply to a design now, with each rule's newest result."""
+    audience, age_min = design["audience"], design["age_min"]
+    applies = audience == "child" or (design["kind"] == "toy" and audience is None)
+    status = {"applies": applies, "age": age_min, "rules": [], "open": []}
+    if not applies:
+        return status
+    rules = conn.execute("SELECT * FROM toy_rule WHERE status='active' ORDER BY id").fetchall()
+    for rule in rules:
+        if audience is None:
+            if rule["slug"] != "age-intent":
+                continue
+        elif (age_min or 0) > rule["max_age"]:
+            continue
+        entry = {f: rule[f] for f in TOY_RULE_FIELDS}
+        if rule["slug"] == "age-intent":
+            done = audience is not None and age_min is not None
+            entry.update(result="pass" if done else "unanswered", note=None, job_label=None,
+                         recorded_at=None)
+            is_open = not done
+        else:
+            row = conn.execute(
+                "SELECT * FROM design_toy_check WHERE design_id=? AND rule_id=? ORDER BY id DESC LIMIT 1",
+                (design["design_id"], rule["id"])).fetchone()
+            if row is None:
+                entry.update(result="unanswered", note=None, job_label=None, recorded_at=None)
+                is_open = True
+            else:
+                entry.update(result=row["result"], note=row["note"], job_label=row["job_label"],
+                             recorded_at=row["created_at"])
+                is_open = (row["result"] == "fail"
+                           or (row["result"] == "override" and not (row["note"] or "").strip()))
+        status["rules"].append(entry)
+        if is_open:
+            status["open"].append(rule["slug"])
+    return status
+
+
+def cmd_toy_check(conn, a) -> dict:
+    _text_option("stage", a.stage)
+    if a.stage is not None and a.stage not in TOY_STAGES:
+        raise FabError(f"--stage must be one of {', '.join(TOY_STAGES)}")
+    status = _toy_status(conn, _design_row(conn, a.design_id))
+    if a.stage is not None:
+        status["rules"] = [r for r in status["rules"] if r["stage"] == a.stage]
+        keep = {r["slug"] for r in status["rules"]}
+        status["open"] = [s for s in status["open"] if s in keep]
+    return status
+
+
+def cmd_toy_record(conn, a) -> dict:
+    read_stdin_json(a, TOY_RECORD_KEYS)
+    for name in ("note", "job"):
+        _text_option(name, getattr(a, name))
+    design = _design_row(conn, a.design_id)
+    rule = _toy_rule(conn, a.rule)
+    if rule["slug"] == "age-intent":
+        raise FabError("set audience and age_min with design update")
+    if a.result not in TOY_RESULTS:
+        raise FabError(f"--result must be one of {', '.join(TOY_RESULTS)}")
+    if rule["status"] != "active":
+        raise FabError(f"toy rule '{a.rule}' is retired")
+    if a.rule not in {r["slug"] for r in _toy_status(conn, design)["rules"]}:
+        raise FabError(f"toy rule '{a.rule}' does not apply to {a.design_id}")
+    note = a.note.strip() if a.note is not None else None
+    if a.result == "override" and not note:
+        raise FabError("an override needs a --note that says why")
+    if a.job is not None and not conn.execute(
+            "SELECT 1 FROM design_job WHERE design_id=? AND job_label=?",
+            (a.design_id, a.job)).fetchone():
+        raise FabError(f"job {a.job!r} is not linked to {a.design_id}")
+    row_id = fab_db.write(conn, "design_toy_check", "insert", {
+        "design_id": a.design_id, "rule_id": rule["id"], "result": a.result,
+        "note": note or None, "job_label": a.job})
+    check = dict(conn.execute("SELECT * FROM design_toy_check WHERE id=?", (row_id,)).fetchone())
+    return {"check": check, "status": _toy_status(conn, design)}
 
 
 # ------------------------------------------------------------------ Apple Photos
@@ -4447,6 +4598,28 @@ def build_parser() -> argparse.ArgumentParser:
     d = closeout.add_parser("default")
     d.add_argument("design_id")
     d.set_defaults(fn=cmd_closeout_default)
+
+    toy = top.add_parser("toy").add_subparsers(dest="sub", required=True)
+    rule = toy.add_parser("rule").add_subparsers(dest="rule_sub", required=True)
+    d = rule.add_parser("list")
+    d.add_argument("--all", action="store_true", default=False)
+    d.set_defaults(fn=cmd_toy_rule_list)
+    d = rule.add_parser("add")
+    _opts(d, "slug", "title", "check_text", "stage", "max_age", "source", flags=("stdin_json",))
+    d.set_defaults(fn=cmd_toy_rule_add)
+    d = rule.add_parser("retire")
+    d.add_argument("slug")
+    d.set_defaults(fn=cmd_toy_rule_retire)
+
+    d = toy.add_parser("check")
+    d.add_argument("design_id")
+    _opts(d, "stage")
+    d.set_defaults(fn=cmd_toy_check)
+    d = toy.add_parser("record")
+    d.add_argument("design_id")
+    d.add_argument("rule")
+    _opts(d, "result", "job", "note", flags=("stdin_json",))
+    d.set_defaults(fn=cmd_toy_record)
 
     ideas = top.add_parser("ideas").add_subparsers(dest="sub", required=True)
     ideas.add_parser("scan").set_defaults(fn=cmd_ideas_scan)

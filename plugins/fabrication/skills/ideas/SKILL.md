@@ -55,7 +55,7 @@ for a slug.
 ## 3. Import (one command per group)
 
 On a yes, run one `ideas import` per group, listing that group's photo ids with `--photo`. It creates the
-design when new, and registers each photo as an `idea_photo`. It is safe to run twice: `skipped` lists photos
+design when new, and registers each photo as an `idea_photo`. Running it twice does no harm: `skipped` lists photos
 already registered. Echo each import in one line. Read `failed` in the answer: report each failed photo and
 offer to re-run that group.
 

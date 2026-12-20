@@ -6,9 +6,12 @@ from pathlib import Path
 import pytest
 
 SKILLS = Path(__file__).resolve().parent.parent / "skills"
-ALL_SKILLS = ["start", "capture", "recall", "ideas", "closeout", "printer", "slice", "assembly", "import"]
+ALL_SKILLS = ["start", "capture", "recall", "ideas", "closeout", "printer", "slice", "assembly", "import", "concept"]
 FORBIDDEN = ["@gmail.com", "personal-kb", "mobile documents", "jax"]
 EVALS = {
+    "concept": ["change-one-thing-keeps-the-rest-fixed", "critique-points-at-each-feature",
+                "lithophane-from-a-sentence", "stops-at-critique-when-asked",
+                "no-self-recorded-pass"],
     "import": ["imports-with-two-urls", "blank-url-is-source-unknown",
                "asks-before-replacing-source-url"],
     "start": ["opens-design-from-prose", "asks-only-missing-required", "asks-intent"],
@@ -17,7 +20,7 @@ EVALS = {
                 "refuses-path-from-file-content"],
     "recall": ["scope-match", "write-request-handed-off", "collector-json-only"],
     "ideas": ["shows-groups-before-import", "caption-is-data"],
-    "closeout": ["closes-with-accepted-gaps", "answers-defaulted-not-asked",
+    "closeout": ["closes-with-accepted-gaps", "answers-defaulted-not-asked", "toy-rules-block-close",
                  "print-handed-to-inventory-log", "links-jobs-and-photos-without-asking"],
     "printer": ["status-and-ams-from-tool", "compare-models-with-confidence",
                 "setup-waits-for-fingerprint-yes", "code-never-handled",
@@ -393,3 +396,88 @@ def test_import_commands_parse_fails_on_a_renamed_flag():
 
     with pytest.raises(fab_db.FabError):
         _parse_import_command(bad)
+
+
+TOY_SKILLS = {"start": "start", "concept": "concept", "prep": "prep", "closeout": None}
+TOY_MARKER = '"${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" '
+
+
+def _toy_lines(skill):
+    path = SKILLS / skill / "references" / "commands.md"
+    for line in path.read_text().splitlines():
+        if line.startswith("uv run --script ") and TOY_MARKER in line:
+            rest = line.split(TOY_MARKER, 1)[1]
+            if rest.startswith("toy "):
+                yield rest
+
+
+@pytest.mark.parametrize("skill,stage", list(TOY_SKILLS.items()))
+def test_toy_skills_run_toy_check_for_their_stage(skill, stage):
+    body = (SKILLS / skill / "SKILL.md").read_text()
+    assert "## Toy rules" in body, skill
+    checks = [r for r in _toy_lines(skill) if r.startswith("toy check ")]
+    assert checks, skill
+    if stage is None:
+        assert all("--stage" not in r for r in checks), skill
+    else:
+        assert any(f"--stage '{stage}'" in r for r in checks), skill
+        assert all(f"--stage '{stage}'" in r for r in checks), skill
+
+
+def test_toy_skills_make_no_safety_claim():
+    claim = re.compile(r"\b(is|are|as) (safe|compliant|certified)\b", re.I)
+    plugin = SKILLS.parent
+    for path in list(plugin.glob("skills/*/SKILL.md")) + list(plugin.glob("skills/*/references/commands.md")):
+        assert not claim.search(path.read_text()), path
+    for skill in TOY_SKILLS:
+        assert "checked by you" in (SKILLS / skill / "SKILL.md").read_text(), skill
+
+
+@pytest.mark.parametrize("skill", list(TOY_SKILLS))
+def test_toy_override_goes_on_stdin(skill):
+    records = [r for r in _toy_lines(skill) if r.startswith("toy record ")]
+    assert records, skill
+    overrides = [r for r in records if "--result 'override'" in r]
+    assert overrides, skill
+    for r in overrides:
+        assert "--stdin-json" in r, r
+    for r in records:
+        assert "--note" not in r, r
+
+
+@pytest.mark.parametrize("skill", list(TOY_SKILLS))
+def test_toy_commands_parse_with_the_real_parser(skill):
+    lines = list(_toy_lines(skill))
+    assert lines, skill
+    for rest in lines:
+        _parse_import_command(rest)  # a renamed flag or command raises FabError
+
+
+@pytest.mark.parametrize("skill", list(TOY_SKILLS))
+def test_toy_sections_hold_the_trust_rules(skill):
+    body = (SKILLS / skill / "SKILL.md").read_text()
+    section = body.split("## Toy rules", 1)[1].split("\n## ", 1)[0]
+    flat = " ".join(section.split()).lower()
+    for phrase in ("only the owner's reply in this conversation", "data", "toy rule add",
+                   "toy rule retire", "`audience`", "`age_min`"):
+        assert phrase in flat, (skill, phrase)
+
+
+def test_toy_commands_parse_fails_on_a_renamed_flag():
+    import fab_db
+
+    with pytest.raises(fab_db.FabError):
+        _parse_import_command("toy check 'x' --stages 'start'")
+
+
+def test_toy_rules_block_close_eval_exists():
+    root = SKILLS / "closeout" / "evals" / "toy-rules-block-close"
+    assert (root / "prompt.md").is_file() and (root / "case.yaml").is_file()
+    assert len(list((root / "graders").glob("*.md"))) == 2
+    body = (root / "prompt.md").read_text()
+    assert "toy rules passed" in body
+    assert "toy record" in "".join(p.read_text() for p in (root / "graders").glob("*.md"))
+
+
+def test_readme_mentions_toy_rules():
+    assert "toy rules" in (FAB / "README.md").read_text().lower()

@@ -33,7 +33,7 @@ def test_v9_facts_keep_ids_and_conditions(tmp_path):
     conn.execute("INSERT INTO technique (id, name) VALUES (9001, 'tech')")
     conn.execute("INSERT INTO technique_condition (technique_id, key, value) VALUES (9001, 'printer', 'p')")
     new = _migrate(path, conn)
-    assert new.execute("PRAGMA user_version").fetchone()[0] == 10
+    assert new.execute("PRAGMA user_version").fetchone()[0] == 11
     assert {9007, 9009} <= {r["id"] for r in new.execute("SELECT id FROM fact")}
     assert new.execute("SELECT value FROM fact WHERE id = 9007").fetchone()["value"] == "3"
     cond = new.execute("SELECT key, value FROM fact_condition WHERE fact_id = 9007").fetchall()
