@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.4](https://github.com/mattjenks/cta-skills/compare/monitor-v0.8.3...monitor-v0.8.4) (2026-12-21)
+
+
+### Bug Fixes
+
+* **monitor:** catch reused newsletter links and score against the strongest need ([d436a3a](https://github.com/mattjenks/cta-skills/commit/d436a3ae12fd825ed4adcc6623571de0050a987b))
+
 ## [0.8.3](https://github.com/mattjenks/cta-skills/compare/monitor-v0.8.2...monitor-v0.8.3) (2026-12-21)
 
 
