@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.1](https://github.com/mattjenks/cta-skills/compare/monitor-v0.9.0...monitor-v0.9.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **monitor:** score every need an article serves and keep the best ([1eb18d4](https://github.com/mattjenks/cta-skills/commit/1eb18d48b07754edafc5e7765169228856c1dae5))
+* **monitor:** score every need an article serves and keep the best ([953002e](https://github.com/mattjenks/cta-skills/commit/953002e25c6d62818504c550b47b5db842b78150))
+
 ## [0.9.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.8.5...monitor-v0.9.0) (2026-12-21)
 
 

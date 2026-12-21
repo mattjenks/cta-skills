@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.16.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.15.0...fabrication-v0.16.0) (2026-12-21)
+
+
+### Features
+
+* **fabrication:** color regions for painted 3MF ([94c9aff](https://github.com/mattjenks/cta-skills/commit/94c9aff755c538be9b7a9c48ef57bd797d87b821))
+* **fabrication:** color skill for painted 3MF ([1056937](https://github.com/mattjenks/cta-skills/commit/1056937ceb43ed675ff223fcc22aa7474fec0b37))
+* **fabrication:** export a painted 3MF with slot read-back ([0d8702b](https://github.com/mattjenks/cta-skills/commit/0d8702baed86b01758b578f489d6ea4cfca75e93))
+* **fabrication:** numbered region renders for labelling ([0790523](https://github.com/mattjenks/cta-skills/commit/07905235afd76daf20146e2ad305dde4ae841e78))
+* **fabrication:** paint regions by label with border refinement ([a548bd0](https://github.com/mattjenks/cta-skills/commit/a548bd0dfbe8e2356be5117df9d773c5535e362d))
+* **fabrication:** painted 3MF writer and slot read-back ([adaba2f](https://github.com/mattjenks/cta-skills/commit/adaba2f33f565b53404d21863a1f2b13e2ef1434))
+* **fabrication:** repair keeps color and bodies as mesh attributes ([b2f23af](https://github.com/mattjenks/cta-skills/commit/b2f23af762dea8e755b698d1199c3533da37937f))
+* **fabrication:** segment a mesh into color regions by body or color ([ad7d6b1](https://github.com/mattjenks/cta-skills/commit/ad7d6b1b911a52a5f5d44ab44c0a11ec216be953))
+* **fabrication:** segment by shape and re-split one region ([ca31430](https://github.com/mattjenks/cta-skills/commit/ca314303589d00daeff7088b3abbbe23af2dd249))
+
+
+### Bug Fixes
+
+* **fabrication:** keep opus out of the color skill argument hint ([74ac624](https://github.com/mattjenks/cta-skills/commit/74ac624947613e08a8102287633305eee6c74057))
+* **fabrication:** pass --colors to segment in the color skill ([3617998](https://github.com/mattjenks/cta-skills/commit/3617998f7bff54b536d1429b7013ef8bec810855))
+
 ## [0.15.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.14.0...fabrication-v0.15.0) (2026-12-20)
 
 

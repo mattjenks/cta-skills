@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.7.1](https://github.com/mattjenks/cta-skills/compare/logistics-v1.7.0...logistics-v1.7.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **logistics:** make the Informed Delivery sync a numbered scan step and report it ([58fbc41](https://github.com/mattjenks/cta-skills/commit/58fbc41638af44e3fe68a111fcbc8df418f4168c))
+* **logistics:** make the Informed Delivery sync a numbered scan step and report it ([cdc5829](https://github.com/mattjenks/cta-skills/commit/cdc58290a3fcff87649fbb74306c9c11295a8c06))
+
 ## [1.7.0](https://github.com/mattjenks/cta-skills/compare/logistics-v1.6.1...logistics-v1.7.0) (2026-12-20)
 
 
