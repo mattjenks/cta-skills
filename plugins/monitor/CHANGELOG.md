@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.9.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.8.5...monitor-v0.9.0) (2026-12-21)
+
+
+### Features
+
+* **monitor:** shortlist newsletter articles scoring 8 or more, grouped by need ([1442550](https://github.com/mattjenks/cta-skills/commit/1442550f420caeadbbdb42a8a5624bf608a34941))
+* **monitor:** shortlist newsletter articles scoring 8 or more, grouped by need ([ea628af](https://github.com/mattjenks/cta-skills/commit/ea628af8f74e1ce7945c345263db3a08bcd2e7fd))
+
+
+### Bug Fixes
+
+* **monitor:** read an email-linked newsletter article from its summary ([52d964f](https://github.com/mattjenks/cta-skills/commit/52d964f5a7a33307efc8950f66779e6aad122d83))
+
 ## [0.8.5](https://github.com/mattjenks/cta-skills/compare/monitor-v0.8.4...monitor-v0.8.5) (2026-12-21)
 
 
