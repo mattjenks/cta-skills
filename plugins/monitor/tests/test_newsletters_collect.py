@@ -103,11 +103,11 @@ def messages(tmp_path):
     return [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
 
 
-def test_extract_without_body_asks_for_it(tmp_path, capsys):
+def test_extract_without_items_asks_for_them(tmp_path, capsys):
     config = write_config(tmp_path)
     code, out, _ = extract(tmp_path, capsys, config, make_meta(tmp_path, "msg-first"))
     assert code == 0
-    assert json.loads(out) == {"message_id": "msg-first", "need_body": True}
+    assert json.loads(out) == {"message_id": "msg-first", "need_items": True}
     assert messages(tmp_path) == []
 
 
@@ -127,7 +127,7 @@ def test_extract_not_twin_after_ten_minutes(tmp_path, capsys):
     code, out, _ = extract(tmp_path, capsys, config,
                            make_meta(tmp_path, "msg-later", received="2026-12-18T22:40:00Z"))
     assert code == 0
-    assert json.loads(out)["need_body"] is True
+    assert json.loads(out)["need_items"] is True
 
 
 def test_extract_not_twin_in_other_thread(tmp_path, capsys):
@@ -137,7 +137,7 @@ def test_extract_not_twin_in_other_thread(tmp_path, capsys):
                            make_meta(tmp_path, "msg-other", thread_id="thread0002",
                                      received="2026-12-18T22:27:25Z"))
     assert code == 0
-    assert json.loads(out)["need_body"] is True
+    assert json.loads(out)["need_items"] is True
 
 
 def test_parallel_extracts_keep_every_message(tmp_path):
