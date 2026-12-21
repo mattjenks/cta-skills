@@ -18,7 +18,7 @@ One reply per `batch-<n>.json`. `needs` lists every need the article serves, eac
 
 `shortlist` takes each article's best need: the highest score, then planned work over an open question, then
 the lower `priority`. A row with a top-level `score` and `need_id` is read as one need. `shortlist` keeps an
-item when that best `score` is 8 or more and its `need_id` is in `needs.json`. It drops items already in
+item when that best `score` is 7 or more and its `need_id` is in `needs.json`. It drops items already in
 `shown.jsonl` and groups the rest by need: needs by `priority`, then by their best score, and articles by score
 within a need. It keeps every item that passes. `score` must be a number from
 0 to 10; `id` and `need_id` must be text. A need that breaks these rules is skipped.

@@ -1080,7 +1080,7 @@ def cmd_index(args) -> int:
     return 0
 
 
-SHORTLIST_MIN_SCORE = 8
+SHORTLIST_MIN_SCORE = 7
 SHOWN_DAYS = 30
 BULLET_CAP = 300
 REPLY_MAX_BYTES = 1024 * 1024
