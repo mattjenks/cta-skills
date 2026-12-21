@@ -21,8 +21,11 @@ Score the value to a need, not the interest of the article:
 - 5 to 7: informs an open question.
 - 0 to 4: general interest.
 
-Set `need_id` to the `id` of the one need the article serves. With no matching need, set `need_id` to `null`
-and the score to 0. Give one short `reason` in plain words. Score every candidate in the batch.
+An article serves a need when what it teaches could be used for that need, even when the need does not name
+the article's tool or topic. Read the whole blurb, including the uses it lists. Check every need it could
+serve: planned work (`F` ids) and open questions alike. Set `need_id` to the need that gives the highest score;
+planned work the article changes scores above an open question it informs. With no need served, set `need_id`
+to `null` and the score to 0. Give one short `reason` in plain words. Score every candidate in the batch.
 
 Answer with only this JSON:
 

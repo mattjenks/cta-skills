@@ -174,6 +174,12 @@ def plain_https(url: str) -> bool:
 
 def decode_tracking(url: str) -> str | None:
     """Decode a kit click-tracking link from its last path segment. Never fetches."""
+    text = tracking_target(url)
+    return text if text and plain_https(text) else None
+
+
+def tracking_target(url: str) -> str | None:
+    """The decoded target of a kit click-tracking link, any scheme. Never fetches."""
     try:
         parts = urlsplit(url)
     except ValueError:
@@ -187,7 +193,7 @@ def decode_tracking(url: str) -> str | None:
         text = base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4)).decode("utf-8")
     except (binascii.Error, UnicodeDecodeError):
         return None
-    return text if plain_https(text) else None
+    return text
 
 
 def resolve(url: str) -> str | None:
@@ -318,17 +324,41 @@ def item_url(raw) -> str | None:
     return canonical_url(target)
 
 
-def listed_items(doc, domain: str) -> list[dict]:
+def link_key(raw) -> tuple[str, str] | None:
+    """Host and path of a listed link after decoding, any scheme, to spot one link given to two items."""
+    if not isinstance(raw, str):
+        return None
+    raw = raw.strip()
+    target = tracking_target(raw) or raw
+    try:
+        parts = urlsplit(target)
+    except ValueError:
+        return None
+    if not parts.hostname:
+        return None
+    return parts.hostname.lower(), parts.path.rstrip("/")
+
+
+def listed_items(doc, domain: str, reused: list | None = None) -> list[dict]:
+    """Items from an agent's list. A link given to an earlier item under another title is dropped and its
+    title added to `reused`, so the agent can correct it."""
     rows = doc.get("items") if isinstance(doc, dict) else None
     if not isinstance(rows, list):
         raise MonitorError("items file needs an items list")
     rule = rule_for(domain)
     source = rule["name"] if rule else domain
-    items, seen = [], set()
+    items, seen, owners = [], set(), {}
     for row in rows:
         if not isinstance(row, dict):
             continue
         title = clean(row.get("title"), 300).strip()
+        key = link_key(row.get("url"))
+        if key and title:
+            owner = owners.setdefault(key, title)
+            if owner.casefold() != title.casefold():
+                if reused is not None:
+                    reused.append(title)
+                continue
         url = item_url(row.get("url"))
         if not title or not url or has_cue(title):
             continue
@@ -469,6 +499,7 @@ def cmd_extract(args) -> int:
         print(json.dumps({"message_id": mid, "twin": True, "items": 0}))
         return 0
     path = Path(args.items or args.file)
+    reused: list[str] = []
     try:
         if path.stat().st_size > MAX_BODY_BYTES:
             raise MonitorError("input file is over 1 MB")
@@ -480,7 +511,7 @@ def cmd_extract(args) -> int:
             doc = json.loads(text)
         except ValueError as exc:
             raise MonitorError("items file is not JSON") from exc
-        items = listed_items(doc, sender_domain(meta["from"]))
+        items = listed_items(doc, sender_domain(meta["from"]), reused)
     else:
         items = extract_items(text, sender_domain(meta["from"]))
     with run_lock(out):
@@ -489,7 +520,10 @@ def cmd_extract(args) -> int:
         write_json_lines(out / "messages.jsonl", messages + [meta])
         write_json_lines(out / "items.jsonl", old + [{**i, "message_id": mid, "received": meta["received"]}
                                                      for i in items])
-    print(json.dumps({"message_id": mid, "items": len(items)}))
+    answer = {"message_id": mid, "items": len(items)}
+    if reused:
+        answer["reused_links"] = reused
+    print(json.dumps(answer))
     return 0
 
 

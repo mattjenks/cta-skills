@@ -221,3 +221,24 @@ def test_enrich_reports_bad_reply(tmp_path, capsys):
     code, out, _ = run(["enrich", "--run", str(tmp_path / "run"), "--read", str(bad)], capsys)
     assert code == 0
     assert json.loads(out)["errors"] == ["read reply bad: reply is not JSON"]
+
+
+def test_items_flag_link_reused_under_another_title(tmp_path, capsys):
+    code, out, err = extract_items(tmp_path, capsys, "msg-dd-0101", DDODS, [
+        {"title": "Beacon: cross-harness agent memory", "url": kit("http://github.com/Asymptote-Labs/agent-beacon"),
+         "summary": "", "kind": "teaser"},
+        {"title": "Jev, clearly explained", "url": kit("https://github.com/Asymptote-Labs/agent-beacon"),
+         "summary": "Explains Jev.", "kind": "full"}])
+    assert code == 0, err
+    assert json.loads(out)["reused_links"] == ["Jev, clearly explained"]
+    assert read_rows(tmp_path, "items.jsonl") == []
+
+
+def test_items_same_link_same_title_is_not_flagged(tmp_path, capsys):
+    url = kit("https://www.dailydoseofds.com/p/jev-clearly-explained")
+    code, out, err = extract_items(tmp_path, capsys, "msg-dd-0102", DDODS, [
+        {"title": "Jev, clearly explained", "url": url, "summary": "x", "kind": "full"},
+        {"title": "Jev, clearly explained", "url": url, "summary": "", "kind": "teaser"}])
+    assert code == 0, err
+    assert "reused_links" not in json.loads(out)
+    assert [r["title"] for r in read_rows(tmp_path, "items.jsonl")] == ["Jev, clearly explained"]

@@ -42,12 +42,15 @@ Every message in the inbox query is collected, however old: there is no cap. Raw
      is a copy of one already recorded: it is done.
    - On `need_items`, read the email and list its articles in `DIR/newsletters/mail/<message_id>.items.json`
      with the Write tool: `{"items": [{"title", "url", "summary", "kind"}]}`. Never copy the body.
-     - `url` is the article's link exactly as the email gives it, tracking link included. Never open it.
+     - `url` is the link the email gives to that same article, exactly as written, tracking link included.
+       For a `full` article it is the article's title link, else the email's read-online link. Never give
+       one item another item's link, and never open a link.
      - `kind` is `full` when the email holds the whole article, `teaser` when it holds only a title or a line
        and a link out.
      - `summary` says what a `full` article teaches and how, in up to 200 words. Leave it empty for a `teaser`.
      - Skip sponsor blocks, ads, course lists, footers and promos for other sites.
-   - Then run the same command with `--items 'DIR/newsletters/mail/<message_id>.items.json'` added.
+   - Then run the same command with `--items 'DIR/newsletters/mail/<message_id>.items.json'` added. If its
+     answer lists `reused_links`, give those titles their own links in the items file and run it again.
    - Exit 2 means leave that message alone; it is not filed. Add it to `errors` as one short line.
    - Process every message in the group. Set `ok` to `false` only if the group could not be finished.
 5. Run `nl dedupe --run 'DIR'`.
