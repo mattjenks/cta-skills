@@ -267,11 +267,12 @@ def test_newsletters_collect_in_subagent():
     assert "get_thread" not in section(body, "Score")
 
 
-def test_newsletter_triage_takes_strongest_need():
+def test_newsletter_triage_scores_every_need():
     agent = (Path(__file__).resolve().parents[1] / "agents" / "newsletter-triage.md").read_text()
     rubric = read("newsletters", "references/scoring.md")
     for text in (agent, rubric):
-        assert "Check every need it could" in text and "highest score" in text
+        assert "Check every need it could" in text and "score each need on its own" in text
+        assert '"needs": [{"need_id"' in text
         assert "even when the need does not name" in text
 
 
