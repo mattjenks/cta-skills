@@ -1,7 +1,7 @@
 ---
 name: color
 description: Paints the regions of one mesh for a multicolor 3D print - splits it into numbered regions, has a read-only labeller name each color, shows labelled renders, takes corrections, then paints on the owner's yes. Use when asked to "color this model", "paint the regions", "set up the colors", "multicolor print", "fix the hat colors".
-argument-hint: "<the design id and the .blend path> [--label-model opus|sonnet]"
+argument-hint: "<the design id and the .blend path> [--label-model <model>]"
 ---
 
 # Color
