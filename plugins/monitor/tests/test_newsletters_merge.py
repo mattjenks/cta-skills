@@ -91,7 +91,7 @@ def sc(id_, score, need):
 
 
 def test_shortlist_threshold_and_need(env, capsys):
-    short = env.shortlist([sc("id00", 9, "n1"), sc("id01", 9, None), sc("id02", 6, "n1"),
+    short = env.shortlist([sc("id00", 9, "n1"), sc("id01", 9, None), sc("id02", 7, "n1"),
                            sc("id03", 9, "nope")], capsys)
     assert [s["id"] for s in short] == ["id00"]
     s = short[0]
@@ -101,12 +101,17 @@ def test_shortlist_threshold_and_need(env, capsys):
     assert saved == {"shortlist": short, "errors": []}
 
 
-def test_shortlist_order_and_cap(env, capsys):
-    scores = [sc(f"id{i:02d}", 7 + (i % 4), f"n{1 + i % 3}") for i in range(10)]
+def test_shortlist_keeps_eight_and_up_with_no_cap(env, capsys):
+    scores = [sc(f"id{i:02d}", 8 + i % 3, "n1") for i in range(12)] + [sc("id12", 7, "n1")]
     short = env.shortlist(scores, capsys)
-    assert len(short) == 8
-    keys = [(s["need"]["priority"], -next(x["score"] for x in scores if x["id"] == s["id"])) for s in short]
-    assert keys == sorted(keys)
+    assert len(short) == 12 and "id12" not in {s["id"] for s in short}
+
+
+def test_shortlist_groups_by_need(env, capsys):
+    short = env.shortlist([sc("id00", 8, "n2"), sc("id01", 9, "n1"), sc("id02", 10, "n2"),
+                           sc("id03", 8, "n1"), sc("id04", 9, "n2")], capsys)
+    assert [(s["need"]["id"], s["id"]) for s in short] == [
+        ("n1", "id01"), ("n1", "id03"), ("n2", "id02"), ("n2", "id04"), ("n2", "id00")]
 
 
 def test_shown_items_not_repeated(env, capsys, tmp_path):
@@ -209,11 +214,11 @@ def test_merge_oversize_reply_is_an_error(env, capsys):
     assert doc["items"] == [] and len(doc["errors"]) == 1
 
 
-def test_merge_caps_at_max_items(env, capsys):
+def test_merge_has_no_item_cap(env, capsys):
     make_short(env, capsys, 7)
     fits = [env.fit(f"id{i:02d}") for i in range(7)]
     reads = [env.read(f"id{i:02d}") for i in range(7)]
-    assert len(env.merge(capsys, reads, fits)["items"]) == 5
+    assert len(env.merge(capsys, reads, fits)["items"]) == 7
 
 
 def test_merge_empty_shortlist_still_writes(env, capsys):

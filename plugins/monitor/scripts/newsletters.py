@@ -68,7 +68,6 @@ HEADING_RE = re.compile(r"^(.*\S) \( (https?://\S+) \)$")
 RULE_RE = re.compile(r"^-{2,}$")
 LINK_MARKUP_RE = re.compile(r"\(\s*https?://\S+\s*\)")
 DEFAULT_LABEL = "cta/newsletters/processed"
-DEFAULT_MAX_ITEMS = 5
 BATCH_SIZE = 20
 GROUP_SIZE = 5
 TWIN_WINDOW = timedelta(minutes=10)
@@ -137,9 +136,6 @@ def load_settings(config_path: Path) -> dict:
     senders = string_list(table, "senders", lambda s: bool(SENDER_RE.match(s)), "not an email address")
     if not senders:
         raise MonitorError("[monitor.newsletters] senders is empty")
-    max_items = table.get("max_items", DEFAULT_MAX_ITEMS)
-    if isinstance(max_items, bool) or not isinstance(max_items, int) or not 1 <= max_items <= 10:
-        raise MonitorError("[monitor.newsletters] max_items must be a whole number from 1 to 10")
     label = table.get("label", DEFAULT_LABEL)
     if not isinstance(label, str) or not LABEL_RE.match(label):
         raise MonitorError("[monitor.newsletters] label is not a valid label name")
@@ -147,7 +143,7 @@ def load_settings(config_path: Path) -> dict:
     if not isinstance(repos, list) or not all(isinstance(r, str) for r in repos):
         raise MonitorError("[monitor.newsletters] repos must be a list of strings")
     return {"enabled": True, "senders": senders, "label": label,
-            "max_items": max_items, "repos": repos}
+            "repos": repos}
 
 
 def run_dir(arg: str) -> Path:
@@ -1084,8 +1080,7 @@ def cmd_index(args) -> int:
     return 0
 
 
-SHORTLIST_MIN_SCORE = 7
-SHORTLIST_MAX = 8
+SHORTLIST_MIN_SCORE = 8
 SHOWN_DAYS = 30
 BULLET_CAP = 300
 REPLY_MAX_BYTES = 1024 * 1024
@@ -1171,16 +1166,15 @@ def cmd_shortlist(args) -> int:
                 continue
             if id_ not in best or score > best[id_][0]:
                 best[id_] = (score, needs[need_id])
-    picked = []
-    for id_, (score, need_row) in best.items():
-        cand = by_id[id_]
-        if canonical_url(str(cand.get("url", ""))) in shown:
-            continue
-        picked.append((need_row.get("priority", 0), -score, id_, {
-            "id": id_, "url": cand.get("url", ""), "title": cand.get("title", ""),
-            "source": cand.get("source", ""), "need": need_row}))
-    picked.sort(key=lambda p: (p[0], p[1], p[2]))
-    shortlist = [p[3] for p in picked[:SHORTLIST_MAX]]
+    kept = [(id_, score, need_row) for id_, (score, need_row) in best.items()
+            if canonical_url(str(by_id[id_].get("url", ""))) not in shown]
+    top: dict[str, float] = {}
+    for _, score, need_row in kept:
+        top[need_row["id"]] = max(score, top.get(need_row["id"], 0))
+    # Grouped by need: needs by priority, then by their best score; articles by score within a need.
+    kept.sort(key=lambda k: (k[2].get("priority", 0), -top[k[2]["id"]], k[2]["id"], -k[1], k[0]))
+    shortlist = [{"id": id_, "url": by_id[id_].get("url", ""), "title": by_id[id_].get("title", ""),
+                  "source": by_id[id_].get("source", ""), "need": need_row} for id_, _, need_row in kept]
     (out / "shortlist.json").write_text(json.dumps({"shortlist": shortlist, "errors": errors}, indent=2) + "\n")
     print(json.dumps({"shortlist": shortlist}))
     return 0
@@ -1222,7 +1216,6 @@ def checked_reply(path: str, kind: str):
 def cmd_merge(args) -> int:
     settings = load_settings(config_path(args.config))
     config = read_config(config_path(args.config))
-    max_items = settings.get("max_items", DEFAULT_MAX_ITEMS)
     out_dir = run_dir(args.run)
     needs = load_needs(index_dir(args.index))
     try:
@@ -1271,8 +1264,6 @@ def cmd_merge(args) -> int:
                       "need": {"text": clean(need_row.get("text"), TEXT_CAP), "path": str(need_row.get("path", ""))},
                       "bullets": [clean(b, BULLET_CAP) for b in bullets], "url": entry.get("url", ""),
                       "repo_url": repo_urls.get(id_), "source": clean(entry.get("source"), 100)})
-        if len(items) >= max_items:
-            break
     envelope = {"schema": ENVELOPE, "version": 1, "ok": True, "errors": errors, "items": items}
     out = Path(args.out).expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)

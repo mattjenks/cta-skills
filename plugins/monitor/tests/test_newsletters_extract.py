@@ -91,7 +91,6 @@ def test_config_defaults(tmp_path, capsys):
     assert got["enabled"] is True
     assert got["senders"] == ["a@x.com"]
     assert got["label"] == "cta/newsletters/processed"
-    assert got["max_items"] == 5
     assert got["repos"] == [] and "domains" not in got
 
 
@@ -101,9 +100,13 @@ def test_config_ignores_old_domains_key(tmp_path, capsys):
     assert got["enabled"] is True and "domains" not in got
 
 
+def test_config_ignores_old_max_items_key(tmp_path, capsys):
+    config = write_config(tmp_path, '[monitor.newsletters]\nsenders = ["a@x.com"]\nmax_items = 0\n')
+    got = run_ok(["config", "--config", str(config)], capsys)
+    assert got["enabled"] is True and "max_items" not in got
+
+
 @pytest.mark.parametrize("extra", [
-    "max_items = 0",
-    "max_items = 11",
     'senders = ["no-at-sign"]',
 ])
 def test_config_rejects_bad_values(tmp_path, capsys, extra):

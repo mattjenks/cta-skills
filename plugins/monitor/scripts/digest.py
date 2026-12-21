@@ -49,7 +49,6 @@ SCHEMAS = {
     "refresh": "cta.logistics.refresh",
     "newsletters": "cta.monitor.newsletters",
 }
-MAX_NEWSLETTER_ITEMS = 10
 BULLET_CAP = 300
 STYLE = {
     "body": "font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:15px;color:#1f2933;max-width:760px;",
@@ -307,7 +306,7 @@ def refresh_problem(data: dict) -> str | None:
 
 def read_newsletters(doc) -> dict:
     items = []
-    for raw in as_list(doc.get("items"), "items")[:MAX_NEWSLETTER_ITEMS]:
+    for raw in as_list(doc.get("items"), "items"):
         raw = as_dict(raw, "a newsletter item")
         need = raw.get("need")
         need = need if isinstance(need, dict) else {}
@@ -429,15 +428,28 @@ def helps(item: dict, fmt) -> str:
     return f"{fmt(item['project'])}: {fmt(item['need'])}" if item["project"] else fmt(item["need"])
 
 
+def need_groups(items: list[dict]) -> list[list[dict]]:
+    """Runs of items that share a need; the shortlist already orders them need by need."""
+    groups: list[list[dict]] = []
+    for it in items:
+        if groups and (groups[-1][0]["project"], groups[-1][0]["need"]) == (it["project"], it["need"]):
+            groups[-1].append(it)
+        else:
+            groups.append([it])
+    return groups
+
+
 def newsletters_html(news) -> list[str]:
     if not news or not news["items"]:
         return []
     out = ["<h2>Worth your time</h2>"]
-    for it in news["items"]:
-        repo = f" ({html_link('repo', it['repo_url'])})" if link_ok(it["repo_url"]) else ""
-        bullets = "".join(f"<li>{esc(b)}</li>" for b in it["bullets"])
-        out.append(f"<h3>{html_link(it['title'], it['url'], any_host=True)}{repo}</h3>"
-                   f"<p>Helps: {helps(it, esc)}</p><ul>{bullets}</ul>")
+    for group in need_groups(news["items"]):
+        out.append(f"<h3>Helps: {helps(group[0], esc)}</h3>")
+        for it in group:
+            repo = f" ({html_link('repo', it['repo_url'])})" if link_ok(it["repo_url"]) else ""
+            bullets = "".join(f"<li>{esc(b)}</li>" for b in it["bullets"])
+            out.append(f"<p><strong>{html_link(it['title'], it['url'], any_host=True)}</strong>{repo}</p>"
+                       f"<ul>{bullets}</ul>")
     return out
 
 
@@ -445,11 +457,12 @@ def newsletters_md(news) -> list[str]:
     if not news or not news["items"]:
         return []
     out = ["## Worth your time", ""]
-    for it in news["items"]:
-        repo = f" ({md_link('repo', it['repo_url'])})" if link_ok(it["repo_url"]) else ""
-        out += [f"### {md_link(it['title'], it['url'], any_host=True)}{repo}", "",
-                f"Helps: {helps(it, md_text)}", ""]
-        out += [f"- {md_text(b)}" for b in it["bullets"]] + [""]
+    for group in need_groups(news["items"]):
+        out += [f"### Helps: {helps(group[0], md_text)}", ""]
+        for it in group:
+            repo = f" ({md_link('repo', it['repo_url'])})" if link_ok(it["repo_url"]) else ""
+            out += [f"**{md_link(it['title'], it['url'], any_host=True)}**{repo}", ""]
+            out += [f"- {md_text(b)}" for b in it["bullets"]] + [""]
     return out
 
 
