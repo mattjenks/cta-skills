@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.5](https://github.com/mattjenks/cta-skills/compare/monitor-v0.8.4...monitor-v0.8.5) (2026-12-21)
+
+
+### Bug Fixes
+
+* **monitor:** link a newsletter article to its email when its link names another page ([81b9cf9](https://github.com/mattjenks/cta-skills/commit/81b9cf9ea3a43569d3724f8ff17d363de4803c2e))
+* **monitor:** link newsletter articles to their email when the link names another page ([30de5f4](https://github.com/mattjenks/cta-skills/commit/30de5f4f3a099df115ced685297a87b3ccb376c0))
+
 ## [0.8.4](https://github.com/mattjenks/cta-skills/compare/monitor-v0.8.3...monitor-v0.8.4) (2026-12-21)
 
 
