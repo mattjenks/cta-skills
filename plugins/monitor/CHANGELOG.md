@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.1](https://github.com/mattjenks/cta-skills/compare/monitor-v0.8.0...monitor-v0.8.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **monitor:** collect newsletters with one fetch agent per five threads ([2c8c934](https://github.com/mattjenks/cta-skills/commit/2c8c9342f095ff609f04aa40b82a2abff66843b0))
+* **monitor:** collect newsletters with one fetch agent per five threads ([99c6efe](https://github.com/mattjenks/cta-skills/commit/99c6efed4ce732955264ee7e95430c2970a267ca))
+
 ## [0.8.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.7.3...monitor-v0.8.0) (2026-12-20)
 
 
