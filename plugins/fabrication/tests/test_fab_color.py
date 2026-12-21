@@ -962,3 +962,21 @@ def test_bambu_reads_paint(capsys, design, monkeypatch, tmp_path):
                                   settings=files[:2], filaments=files[2:], bed=None, name="sliced.3mf")
     grams = result["plates"][0]["grams"]
     assert len(grams) == 3 and all(g > 0 for g in grams), grams
+
+
+def test_failed_readback_removes_3mf(capsys, design, monkeypatch, tmp_path):
+    painted = painted_capsule(capsys, monkeypatch, tmp_path)
+
+    def broken(path, expected, colors):
+        assert path.is_file(), "the file exists when the read-back runs"
+        raise FabError("read-back failed")
+
+    monkeypatch.setattr(fab, "_check_painted_export", broken)
+    code, _, err = export_3mf(capsys, painted["outputs"]["blend"])
+    assert code == 2 and "read-back failed" in err
+    assert not list((ws() / "exports" / DID).glob("*.3mf"))
+
+
+def test_ops_never_inserts_into_sys_path():
+    text = (Path(fab_blender.__file__).parent / "blender" / "ops.py").read_text()
+    assert "sys.path.insert" not in text and "sys.path.append" in text
