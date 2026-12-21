@@ -221,3 +221,55 @@ def test_enrich_reports_bad_reply(tmp_path, capsys):
     code, out, _ = run(["enrich", "--run", str(tmp_path / "run"), "--read", str(bad)], capsys)
     assert code == 0
     assert json.loads(out)["errors"] == ["read reply bad: reply is not JSON"]
+
+
+def test_items_flag_link_reused_under_another_title(tmp_path, capsys):
+    code, out, err = extract_items(tmp_path, capsys, "msg-dd-0101", DDODS, [
+        {"title": "Beacon: cross-harness agent memory", "url": kit("http://github.com/Asymptote-Labs/agent-beacon"),
+         "summary": "", "kind": "teaser"},
+        {"title": "Jev, clearly explained", "url": kit("https://github.com/Asymptote-Labs/agent-beacon"),
+         "summary": "Explains Jev.", "kind": "full"}])
+    assert code == 0, err
+    assert json.loads(out)["reused_links"] == ["Jev, clearly explained"]
+    assert read_rows(tmp_path, "items.jsonl") == []
+
+
+def test_items_same_link_same_title_is_not_flagged(tmp_path, capsys):
+    url = kit("https://www.dailydoseofds.com/p/jev-clearly-explained")
+    code, out, err = extract_items(tmp_path, capsys, "msg-dd-0102", DDODS, [
+        {"title": "Jev, clearly explained", "url": url, "summary": "x", "kind": "full"},
+        {"title": "Jev, clearly explained", "url": url, "summary": "", "kind": "teaser"}])
+    assert code == 0, err
+    assert "reused_links" not in json.loads(out)
+    assert [r["title"] for r in read_rows(tmp_path, "items.jsonl")] == ["Jev, clearly explained"]
+
+
+def test_items_link_full_article_without_link_to_its_email(tmp_path, capsys):
+    code, out, err = extract_items(tmp_path, capsys, "msg-dd-0103", DDODS, [
+        {"title": "Jev, clearly explained", "url": "", "summary": "Explains Jev.", "kind": "full"},
+        {"title": "A teaser with no link", "url": "", "summary": "", "kind": "teaser"},
+        {"title": "A full article with no summary", "url": "", "summary": "", "kind": "full"}])
+    assert code == 0, err
+    rows = read_rows(tmp_path, "items.jsonl")
+    assert [(r["title"], r["url"]) for r in rows] == [
+        ("Jev, clearly explained", "https://mail.google.com/mail/u/0/#all/t-msg-dd-0103")]
+
+
+def test_items_full_article_without_link_has_same_id_in_twin_emails(tmp_path, capsys):
+    item = {"title": "Jev, clearly explained", "url": "", "summary": "Explains Jev.", "kind": "full"}
+    extract_items(tmp_path, capsys, "msg-dd-0104", DDODS, [item])
+    extract_items(tmp_path, capsys, "msg-dd-0105", DDODS, [item])
+    ids = {r["id"] for r in read_rows(tmp_path, "items.jsonl")}
+    assert len(ids) == 1
+
+
+def test_mail_link_rejects_odd_thread_ids():
+    assert newsletters.mail_link("1a0c57cfa4ceb674").endswith("#all/1a0c57cfa4ceb674")
+    assert newsletters.mail_link("../x") is None and newsletters.mail_link(None) is None
+
+
+def test_canonical_url_keeps_gmail_thread_only():
+    a = newsletters.canonical_url("https://mail.google.com/mail/u/0/#all/aaa")
+    b = newsletters.canonical_url("https://mail.google.com/mail/u/0/#all/bbb")
+    assert a != b and a.endswith("#all/aaa")
+    assert newsletters.canonical_url("https://example.com/p/x#part-2") == "https://example.com/p/x"

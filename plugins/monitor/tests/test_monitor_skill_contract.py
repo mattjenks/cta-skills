@@ -261,9 +261,18 @@ def test_newsletters_collect_in_subagent():
     assert "no cap" in collect
     assert "need_items" in collect and "twin" in collect
     assert "Never copy the body" in collect and "--items" in collect and "--file" not in collect
-    for phrase in ("`full`", "`teaser`", "Never open it", "Skip sponsor blocks"):
+    for phrase in ("`full`", "`teaser`", "never open a link", "Never give", "reused_links",
+                   "Skip sponsor blocks"):
         assert phrase in collect, phrase
     assert "get_thread" not in section(body, "Score")
+
+
+def test_newsletter_triage_takes_strongest_need():
+    agent = (Path(__file__).resolve().parents[1] / "agents" / "newsletter-triage.md").read_text()
+    rubric = read("newsletters", "references/scoring.md")
+    for text in (agent, rubric):
+        assert "Check every need it could" in text and "highest score" in text
+        assert "even when the need does not name" in text
 
 
 def test_newsletters_reads_every_teaser_before_triage():

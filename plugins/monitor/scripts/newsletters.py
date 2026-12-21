@@ -75,6 +75,8 @@ TWIN_WINDOW = timedelta(minutes=10)
 BLURB_CAP = 300
 SUMMARY_CAP = 1500
 KINDS = ("full", "teaser")
+THREAD_ID_RE = re.compile(r"[0-9A-Za-z_-]{1,64}")
+MAIL_HOST = "mail.google.com"  # a Gmail link names its thread in the fragment
 CANDIDATE_KEYS = ("id", "url", "title", "blurb", "source", "kind")
 MAX_BODY_BYTES = 1024 * 1024
 DROP_CUES = ("thanks to", "sponsor", "membership", "course", "subscribe", "last chance")
@@ -159,7 +161,8 @@ def canonical_url(url: str) -> str:
     query = urlencode([(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
                        if not k.lower().startswith("utm_")])
     path = parts.path[:-1] if parts.path.endswith("/") else parts.path
-    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), path, query, ""))
+    keep = parts.fragment if parts.netloc.lower() == MAIL_HOST else ""
+    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), path, query, keep))
 
 
 def plain_https(url: str) -> bool:
@@ -174,6 +177,12 @@ def plain_https(url: str) -> bool:
 
 def decode_tracking(url: str) -> str | None:
     """Decode a kit click-tracking link from its last path segment. Never fetches."""
+    text = tracking_target(url)
+    return text if text and plain_https(text) else None
+
+
+def tracking_target(url: str) -> str | None:
+    """The decoded target of a kit click-tracking link, any scheme. Never fetches."""
     try:
         parts = urlsplit(url)
     except ValueError:
@@ -187,7 +196,7 @@ def decode_tracking(url: str) -> str | None:
         text = base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4)).decode("utf-8")
     except (binascii.Error, UnicodeDecodeError):
         return None
-    return text if plain_https(text) else None
+    return text
 
 
 def resolve(url: str) -> str | None:
@@ -318,26 +327,64 @@ def item_url(raw) -> str | None:
     return canonical_url(target)
 
 
-def listed_items(doc, domain: str) -> list[dict]:
+def link_key(raw) -> tuple[str, str] | None:
+    """Host and path of a listed link after decoding, any scheme, to spot one link given to two items."""
+    if not isinstance(raw, str):
+        return None
+    raw = raw.strip()
+    target = tracking_target(raw) or raw
+    try:
+        parts = urlsplit(target)
+    except ValueError:
+        return None
+    if not parts.hostname:
+        return None
+    return parts.hostname.lower(), parts.path.rstrip("/")
+
+
+def mail_link(thread_id) -> str | None:
+    """The Gmail link to a thread, for a full article the email gives no link of its own."""
+    if not isinstance(thread_id, str) or not THREAD_ID_RE.fullmatch(thread_id):
+        return None
+    return f"https://{MAIL_HOST}/mail/u/0/#all/{thread_id}"
+
+
+def listed_items(doc, domain: str, reused: list | None = None, thread_id: str | None = None) -> list[dict]:
+    """Items from an agent's list. A link given to an earlier item under another title is dropped and its
+    title added to `reused`, so the agent can correct it. A full article with no link is kept and linked to
+    its email; its id comes from the sender and title, so twin copies of the email share it."""
     rows = doc.get("items") if isinstance(doc, dict) else None
     if not isinstance(rows, list):
         raise MonitorError("items file needs an items list")
     rule = rule_for(domain)
     source = rule["name"] if rule else domain
-    items, seen = [], set()
+    items, seen, owners = [], set(), {}
     for row in rows:
         if not isinstance(row, dict):
             continue
         title = clean(row.get("title"), 300).strip()
-        url = item_url(row.get("url"))
-        if not title or not url or has_cue(title):
+        key = link_key(row.get("url"))
+        if key and title:
+            owner = owners.setdefault(key, title)
+            if owner.casefold() != title.casefold():
+                if reused is not None:
+                    reused.append(title)
+                continue
+        summary = row.get("summary") if isinstance(row.get("summary"), str) else ""
+        kind = row.get("kind") if row.get("kind") in KINDS else "teaser"
+        if not title or has_cue(title):
             continue
-        item_id = hashlib.sha256(url.encode()).hexdigest()[:12]
+        url = item_url(row.get("url"))
+        if url:
+            item_id = hashlib.sha256(url.encode()).hexdigest()[:12]
+        elif kind == "full" and summary.strip() and not row.get("url") and mail_link(thread_id):
+            url = mail_link(thread_id)
+            item_id = hashlib.sha256(f"mail:{domain}:{title.casefold()}".encode()).hexdigest()[:12]
+        else:
+            continue
         if item_id in seen:
             continue
         seen.add(item_id)
-        summary = row.get("summary") if isinstance(row.get("summary"), str) else ""
-        kind = row.get("kind") if row.get("kind") in KINDS else "teaser"
         items.append({"id": item_id, "url": url, "title": title,
                       "blurb": " ".join(clean(summary, SUMMARY_CAP * 2).split())[:SUMMARY_CAP],
                       "source": source, "kind": kind})
@@ -469,6 +516,7 @@ def cmd_extract(args) -> int:
         print(json.dumps({"message_id": mid, "twin": True, "items": 0}))
         return 0
     path = Path(args.items or args.file)
+    reused: list[str] = []
     try:
         if path.stat().st_size > MAX_BODY_BYTES:
             raise MonitorError("input file is over 1 MB")
@@ -480,7 +528,7 @@ def cmd_extract(args) -> int:
             doc = json.loads(text)
         except ValueError as exc:
             raise MonitorError("items file is not JSON") from exc
-        items = listed_items(doc, sender_domain(meta["from"]))
+        items = listed_items(doc, sender_domain(meta["from"]), reused, meta["thread_id"])
     else:
         items = extract_items(text, sender_domain(meta["from"]))
     with run_lock(out):
@@ -489,7 +537,10 @@ def cmd_extract(args) -> int:
         write_json_lines(out / "messages.jsonl", messages + [meta])
         write_json_lines(out / "items.jsonl", old + [{**i, "message_id": mid, "received": meta["received"]}
                                                      for i in items])
-    print(json.dumps({"message_id": mid, "items": len(items)}))
+    answer = {"message_id": mid, "items": len(items)}
+    if reused:
+        answer["reused_links"] = reused
+    print(json.dumps(answer))
     return 0
 
 
