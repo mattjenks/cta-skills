@@ -14,8 +14,9 @@ One reply per `batch-<n>.json`. `score` is 0 to 10. `need_id` is an `id` from `n
              "reason": "Shows how to cache parsed widgets."}]}
 ```
 
-`shortlist` keeps an item when `score` is 7 or more and `need_id` is in `needs.json`. It drops items already in
-`shown.jsonl`, sorts by the need `priority` and then by score, and keeps at most 8. `score` must be a number from
+`shortlist` keeps an item when `score` is 8 or more and `need_id` is in `needs.json`. It drops items already in
+`shown.jsonl` and groups the rest by need: needs by `priority`, then by their best score, and articles by score
+within a need. It keeps every item that passes. `score` must be a number from
 0 to 10; `id` and `need_id` must be text (`need_id` may be `null`). A score that breaks these rules is skipped.
 
 `shortlist` writes `DIR/newsletters/shortlist.json` as `{"shortlist": [...], "errors": [...]}`. Each `errors`
@@ -75,7 +76,8 @@ One reply per read reply. `effort` is `small`, `medium` or `large`. `bullets` ho
 ## Collector envelope: `cta.monitor.newsletters`
 
 Written by `merge --out PATH`. The keys are exactly `schema`, `version`, `ok`, `errors` and `items`. The
-envelope holds no counts. `items` holds at most `max_items` entries (default 5).
+envelope holds no counts. `items` keeps the shortlist order, so articles for one need sit together; the digest
+shows each need once with its articles under it.
 
 ```json
 {"schema": "cta.monitor.newsletters", "version": 1, "ok": true, "errors": [],

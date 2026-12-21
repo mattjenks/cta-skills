@@ -663,10 +663,20 @@ def test_newsletters_item_text_escaped(tmp_path, capsys):
     assert "&lt;script&gt;" in md
 
 
-def test_newsletters_renders_at_most_ten(tmp_path, capsys):
+def test_newsletters_renders_every_item(tmp_path, capsys):
     doc = nl_doc(items=[nl_item(title=f"Item-{i}-x") for i in range(12)])
     _, html, _ = render(tmp_path, capsys, newsletters_doc=doc)
-    assert "Item-9-x" in html and "Item-10-x" not in html
+    assert "Item-0-x" in html and "Item-11-x" in html
+
+
+def test_newsletters_group_items_under_one_need(tmp_path, capsys):
+    doc = nl_doc(items=[nl_item(title="First-x"), nl_item(title="Second-x"),
+                        nl_item(title="Third-x", project="beta")])
+    _, html, md = render(tmp_path, capsys, newsletters_doc=doc)
+    for text in (html, md):
+        assert text.count("Helps: alpha: Speed up widget parsing") == 1
+        assert text.count("Helps: beta: Speed up widget parsing") == 1
+        assert text.index("First-x") < text.index("Second-x") < text.index("Helps: beta") < text.index("Third-x")
 
 
 def test_newsletters_bullets_capped(tmp_path, capsys):
