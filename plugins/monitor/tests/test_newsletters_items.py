@@ -273,3 +273,29 @@ def test_canonical_url_keeps_gmail_thread_only():
     b = newsletters.canonical_url("https://mail.google.com/mail/u/0/#all/bbb")
     assert a != b and a.endswith("#all/aaa")
     assert newsletters.canonical_url("https://example.com/p/x#part-2") == "https://example.com/p/x"
+
+
+def test_items_link_full_article_to_its_email_when_its_link_names_another_page(tmp_path, capsys):
+    code, out, err = extract_items(tmp_path, capsys, "msg-dd-0106", DDODS, [
+        {"title": "Build a Jev Judge", "kind": "full",
+         "url": "https://www.dailydoseofds.com/building-llama-4-from-scratch-with-python/",
+         "summary": "Judges agent runs with Jev and records the scores in Opik."},
+        {"title": "Beacon shared memory", "kind": "full",
+         "url": "https://www.dailydoseofds.com/p/beacon-shared-memory/",
+         "summary": "Gives coding agents one shared memory."},
+        {"title": "LLMOps crash notes", "kind": "teaser",
+         "url": "https://www.dailydoseofds.com/llmops-crash-course-part-1/", "summary": ""}])
+    assert code == 0, err
+    rows = {r["title"]: r["url"] for r in read_rows(tmp_path, "items.jsonl")}
+    assert rows["Build a Jev Judge"] == "https://mail.google.com/mail/u/0/#all/t-msg-dd-0106"
+    assert rows["Beacon shared memory"] == "https://www.dailydoseofds.com/p/beacon-shared-memory"
+    assert rows["LLMOps crash notes"] == "https://www.dailydoseofds.com/llmops-crash-course-part-1"
+
+
+def test_link_names_other_page_only_judges_worded_page_names():
+    other = newsletters.link_names_other_page
+    assert other(("example.com", "/building-llama-4-from-scratch"), "Jev judge", "Scores agent runs.")
+    assert not other(("example.com", "/p/jev-judge-guide"), "Build a Jev judge", "")
+    assert not other(("fandf.co", "/4rt2zfx"), "A course", "About agents.")
+    assert not other(("example.com", "/p/agents"), "Memory", "Shared memory.")
+    assert not other(None, "Memory", "Shared memory.")

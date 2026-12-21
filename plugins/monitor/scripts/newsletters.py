@@ -342,6 +342,27 @@ def link_key(raw) -> tuple[str, str] | None:
     return parts.hostname.lower(), parts.path.rstrip("/")
 
 
+PAGE_NAME_SKIP = frozenset("""about and are article com for from how html index into its new our php post the
+this what why with www you your""".split())
+
+
+def link_names_other_page(key, title: str, summary: str) -> bool:
+    """True when the link's page name has two or more words and none of them appears in the title or
+    summary. A newsletter can put an old heading and its link above a new article; the page name then
+    names that other page. Page names without words, such as short-link codes, are never judged."""
+    if not key:
+        return False
+    segments = [s for s in key[1].split("/") if s]
+    if not segments:
+        return False
+    words = [w for w in re.split(r"[-_.+]+", segments[-1].casefold())
+             if w.isalpha() and len(w) >= 3 and w not in PAGE_NAME_SKIP]
+    if len(words) < 2:
+        return False
+    text = f"{title} {summary}".casefold()
+    return not any(w in text for w in words)
+
+
 def mail_link(thread_id) -> str | None:
     """The Gmail link to a thread, for a full article the email gives no link of its own."""
     if not isinstance(thread_id, str) or not THREAD_ID_RE.fullmatch(thread_id):
@@ -351,8 +372,9 @@ def mail_link(thread_id) -> str | None:
 
 def listed_items(doc, domain: str, reused: list | None = None, thread_id: str | None = None) -> list[dict]:
     """Items from an agent's list. A link given to an earlier item under another title is dropped and its
-    title added to `reused`, so the agent can correct it. A full article with no link is kept and linked to
-    its email; its id comes from the sender and title, so twin copies of the email share it."""
+    title added to `reused`, so the agent can correct it. A full article with no link, or with a link
+    whose page name names another page, is linked to its email; its id comes from the sender and title, so
+    twin copies of the email share it."""
     rows = doc.get("items") if isinstance(doc, dict) else None
     if not isinstance(rows, list):
         raise MonitorError("items file needs an items list")
@@ -375,9 +397,13 @@ def listed_items(doc, domain: str, reused: list | None = None, thread_id: str | 
         if not title or has_cue(title):
             continue
         url = item_url(row.get("url"))
+        if url and kind == "full" and summary.strip() and mail_link(thread_id) \
+                and link_names_other_page(key, title, summary):
+            url = None
         if url:
             item_id = hashlib.sha256(url.encode()).hexdigest()[:12]
-        elif kind == "full" and summary.strip() and not row.get("url") and mail_link(thread_id):
+        elif kind == "full" and summary.strip() and mail_link(thread_id) \
+                and (not row.get("url") or link_names_other_page(key, title, summary)):
             url = mail_link(thread_id)
             item_id = hashlib.sha256(f"mail:{domain}:{title.casefold()}".encode()).hexdigest()[:12]
         else:
