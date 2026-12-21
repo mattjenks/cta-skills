@@ -11,8 +11,8 @@ Each PATH holds a collector's raw reply, which may not be JSON. A missing or emp
 over 1 MB is not read; each becomes a Problems line. `--status` is the inventory status collector's reply; without
 it the old Packages section renders and Problems gets `status: no reply`. `--refresh` is the carrier refresh reply;
 without it nothing is added; with it Problems gets a line naming every blocked row (or saying the browser was
-missing), and each blocked package row says "not refreshed" next to its date. `--newsletters` is the newsletters collector's envelope; with it, items render under "Worth your time"
-and hosts from `[monitor.newsletters] domains` in `CTA_CONFIG` may be linked. Writes DIR/digest.html and DIR/digest.md and prints
+missing), and each blocked package row says "not refreshed" next to its date. `--newsletters` is the newsletters collector's envelope; with it, items render under "Worth your time",
+each linked to its article on any https host. Writes DIR/digest.html and DIR/digest.md and prints
 `{"subject", "html_path", "md_path", "problems"}`. It reads and writes files only; it never sends anything.
 
 Exit 0 done; 2 bad input. An error is `{"error": "<message>"}` on stderr.
@@ -23,9 +23,7 @@ import argparse
 import html
 import json
 import re
-import os
 import sys
-import tomllib
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote, urlsplit
@@ -53,8 +51,6 @@ SCHEMAS = {
 }
 MAX_NEWSLETTER_ITEMS = 10
 BULLET_CAP = 300
-# Set once in cmd_render from [monitor.newsletters] domains in CTA_CONFIG.
-EXTRA_DOMAINS: tuple[str, ...] = ()
 STYLE = {
     "body": "font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:15px;color:#1f2933;max-width:760px;",
     "table": "border-collapse:collapse;width:100%;margin:8px 0 16px;",
@@ -79,20 +75,15 @@ def clean(value, cap: int = TEXT_CAP) -> str:
     return "".join(c for c in str(value) if c.isprintable())[:cap]
 
 
-def host_ok(host, hosts) -> bool:
-    if host in hosts:
-        return True
-    return isinstance(host, str) and any(host == d or host.endswith("." + d) for d in EXTRA_DOMAINS)
-
-
-def link_ok(url, hosts=None) -> bool:
-    """True for an https URL with no userinfo or port on a fixed or configured host; anything else is text."""
+def link_ok(url, hosts=None, any_host=False) -> bool:
+    """True for an https URL with no userinfo or port on a fixed host, or any host with any_host; else text."""
     hosts = LINK_HOSTS if hosts is None else hosts
     if not isinstance(url, str) or not url.isprintable() or " " in url:
         return False
     try:
         parts = urlsplit(url)
-        return (parts.scheme == "https" and host_ok(parts.hostname, hosts) and "@" not in parts.netloc
+        return (parts.scheme == "https" and bool(parts.hostname) and (any_host or parts.hostname in hosts)
+                and "@" not in parts.netloc
                 and parts.port is None and parts.username is None and parts.password is None)
     except ValueError:
         return False
@@ -359,14 +350,14 @@ def esc(text: str) -> str:
     return html.escape(text, quote=True)
 
 
-def html_link(text: str, url) -> str:
-    if link_ok(url):
+def html_link(text: str, url, any_host=False) -> str:
+    if link_ok(url, any_host=any_host):
         return f'<a href="{esc(url)}">{esc(text)}</a>'
     return esc(text)
 
 
-def md_link(text: str, url) -> str:
-    if link_ok(url) and ")" not in url and "(" not in url:
+def md_link(text: str, url, any_host=False) -> str:
+    if link_ok(url, any_host=any_host) and ")" not in url and "(" not in url:
         return f"[{md_text(text)}]({url})"
     return md_text(text)
 
@@ -445,7 +436,7 @@ def newsletters_html(news) -> list[str]:
     for it in news["items"]:
         repo = f" ({html_link('repo', it['repo_url'])})" if link_ok(it["repo_url"]) else ""
         bullets = "".join(f"<li>{esc(b)}</li>" for b in it["bullets"])
-        out.append(f"<h3>{html_link(it['title'], it['url'])}{repo}</h3>"
+        out.append(f"<h3>{html_link(it['title'], it['url'], any_host=True)}{repo}</h3>"
                    f"<p>Helps: {helps(it, esc)}</p><ul>{bullets}</ul>")
     return out
 
@@ -456,7 +447,7 @@ def newsletters_md(news) -> list[str]:
     out = ["## Worth your time", ""]
     for it in news["items"]:
         repo = f" ({md_link('repo', it['repo_url'])})" if link_ok(it["repo_url"]) else ""
-        out += [f"### {md_link(it['title'], it['url'])}{repo}", "",
+        out += [f"### {md_link(it['title'], it['url'], any_host=True)}{repo}", "",
                 f"Helps: {helps(it, md_text)}", ""]
         out += [f"- {md_text(b)}" for b in it["bullets"]] + [""]
     return out
@@ -532,20 +523,7 @@ def parse_now(text: str | None) -> datetime:
         raise DigestError(f"--now is not an ISO time: {clean(text)}") from exc
 
 
-def config_domains() -> tuple[str, ...]:
-    """Extra link domains from [monitor.newsletters] domains; a missing or bad config adds none."""
-    try:
-        path = Path(os.environ.get("CTA_CONFIG") or "~/.config/cta/config.toml").expanduser()
-        table = tomllib.loads(path.read_text()).get("monitor", {}).get("newsletters", {})
-        domains = table.get("domains", [])
-        return tuple(d.strip().lower().strip(".") for d in domains if isinstance(d, str) and d.strip().strip("."))
-    except (OSError, ValueError, AttributeError):
-        return ()
-
-
 def cmd_render(args) -> int:
-    global EXTRA_DOMAINS
-    EXTRA_DOMAINS = config_domains()
     now = parse_now(args.now)
     problems: list[str] = []
     scan = collect("scan", args.scan, problems)

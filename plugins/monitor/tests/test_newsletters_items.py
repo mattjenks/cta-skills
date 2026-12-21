@@ -12,7 +12,7 @@ def write_config(tmp_path):
     path = tmp_path / "config.toml"
     path.write_text("[monitor.newsletters]\n"
                     'senders = ["avi@dailydoseofds.com", "newsletter@email.towardsdatascience.com"]\n'
-                    'domains = ["dailydoseofds.com", "towardsdatascience.com"]\n')
+                    '')
     return path
 
 
@@ -45,13 +45,12 @@ def read_rows(tmp_path, name):
     return [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
 
 
-def test_items_reject_unlisted_subdomain_after_decode(tmp_path, capsys):
+def test_items_keep_any_subdomain_after_decode(tmp_path, capsys):
     code, out, err = extract_items(tmp_path, capsys, "msg-dd-0001", DDODS, [
         {"title": "10 LLM latency metrics", "url": kit("https://blog.dailydoseofds.com/p/latency"),
          "summary": "x", "kind": "full"}])
     assert code == 0, err
-    assert json.loads(out)["items"] == 0
-    assert read_rows(tmp_path, "items.jsonl") == []
+    assert [r["url"] for r in read_rows(tmp_path, "items.jsonl")] == ["https://blog.dailydoseofds.com/p/latency"]
     assert [m["message_id"] for m in read_rows(tmp_path, "messages.jsonl")] == ["msg-dd-0001"]
 
 
@@ -80,16 +79,18 @@ def test_items_keep_tds_redirect_link_as_teaser(tmp_path, capsys):
     assert row["kind"] == "teaser"
 
 
-def test_items_redirect_host_only_for_its_sender(tmp_path, capsys):
+def test_items_keep_links_on_any_host(tmp_path, capsys):
     code, _, _ = extract_items(tmp_path, capsys, "msg-dd-0003", DDODS, [
-        {"title": "Odd", "url": "https://links.towardsdatascience.com/s/abc123", "summary": "x", "kind": "full"}])
+        {"title": "A repo", "url": "https://github.com/owner/repo", "summary": "", "kind": "teaser"},
+        {"title": "Elsewhere", "url": kit("https://thenewstack.io/a/"), "summary": "x", "kind": "full"}])
     assert code == 0
-    assert read_rows(tmp_path, "items.jsonl") == []
+    assert [r["url"] for r in read_rows(tmp_path, "items.jsonl")] == [
+        "https://github.com/owner/repo", "https://thenewstack.io/a"]
 
 
 def test_items_drop_bad_entries(tmp_path, capsys):
     code, out, _ = extract_items(tmp_path, capsys, "msg-dd-0004", DDODS, [
-        {"title": "Evil", "url": "https://evil.example.com/x", "summary": "x", "kind": "full"},
+        {"title": "Userinfo", "url": "https://user@www.dailydoseofds.com/x", "summary": "x", "kind": "full"},
         {"title": "Plain http", "url": "http://www.dailydoseofds.com/a", "summary": "x", "kind": "full"},
         {"title": "Sponsor: try our course", "url": "https://www.dailydoseofds.com/c", "summary": "x",
          "kind": "full"},
@@ -188,7 +189,7 @@ def test_enrich_ignores_bad_final_url_and_empty_technique(tmp_path, capsys):
     t1, t2 = [c for c in cands if c["kind"] == "teaser"][:2]
     reads = write_reads(tmp_path, [
         {"id": t1["id"], "technique": "Real summary.", "prerequisites": "", "repo_url": None,
-         "final_url": "https://evil.example.com/phish"},
+         "final_url": "http://plain.example.com/a"},
         {"id": t2["id"], "technique": "", "prerequisites": "", "repo_url": None}])
     code, _, _ = run(["enrich", "--run", str(tmp_path / "run"), "--read", str(reads),
                           "--config", str(write_config(tmp_path))], capsys)
@@ -198,6 +199,19 @@ def test_enrich_ignores_bad_final_url_and_empty_technique(tmp_path, capsys):
     assert after[t1["id"]]["url"] == t1["url"] and after[t1["id"]]["kind"] == "full"
     assert after[t2["id"]]["kind"] == "teaser"
     assert not (out_dir / f"read-{t2['id']}.json").exists()
+
+
+def test_enrich_takes_final_url_on_any_host(tmp_path, capsys):
+    cands = seed_candidates(tmp_path, capsys)
+    t1 = [c for c in cands if c["kind"] == "teaser"][0]
+    reads = write_reads(tmp_path, [
+        {"id": t1["id"], "technique": "Real summary.", "prerequisites": "", "repo_url": None,
+         "final_url": "https://medium.com/some/article/?utm_source=x"}])
+    code, _, _ = run(["enrich", "--run", str(tmp_path / "run"), "--read", str(reads)], capsys)
+    assert code == 0
+    out_dir = tmp_path / "run" / "newsletters"
+    after = {c["id"]: c for c in json.loads((out_dir / "candidates.json").read_text())["candidates"]}
+    assert after[t1["id"]]["url"] == "https://medium.com/some/article"
 
 
 def test_enrich_reports_bad_reply(tmp_path, capsys):

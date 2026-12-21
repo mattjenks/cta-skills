@@ -33,14 +33,14 @@ have built and what you need, and files the mail after the digest is delivered. 
 
 ```toml
 [monitor.newsletters]
-senders = ["newsletter@example.com", "editor@example.org"]
-domains = ["example.com", "example.org"]   # article hosts that may be fetched and linked
-label = "cta/newsletters/processed"        # default
-max_items = 5                              # default
+senders = ["newsletter@example.com", "editor@example.org"]   # the newsletters to process
+label = "cta/newsletters/processed"                          # default
+max_items = 5                                                # default
 ```
 
-With no `[monitor.newsletters]` section or no senders, the step is skipped with no Problems line. `github.com` is
-always an allowed link host for repo links. It is never fetched.
+`senders` lists the newsletters to process; mail from anyone else is ignored. Articles and repos they link to are
+read on whatever site they live. With no `[monitor.newsletters]` section or no senders, the step is skipped with
+no Problems line.
 
 ## Skills
 

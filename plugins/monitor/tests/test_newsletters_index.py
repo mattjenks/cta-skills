@@ -135,7 +135,6 @@ def test_index_never_reads_gigatech(tmp_path, capsys, kb, _forbidden):
     config.write_text(
         "[monitor.newsletters]\n"
         'senders = ["a@example.com"]\n'
-        'domains = ["example.com"]\n'
         f'repos = ["{gig}", "{gig / "sub"}", "{link}", "{parent}"]\n')
     result = index(tmp_path, capsys, kb, config=config)
     for path in (tmp_path / "out").iterdir():
@@ -197,7 +196,6 @@ def test_index_prints_filtered_roots(tmp_path, capsys, kb, _forbidden):
     config.write_text(
         "[monitor.newsletters]\n"
         'senders = ["a@example.com"]\n'
-        'domains = ["example.com"]\n'
         f'repos = ["{_forbidden}", "{ok_repo}"]\n')
     result = index(tmp_path, capsys, kb, config=config)
     roots = result["roots"]
@@ -216,7 +214,7 @@ def test_forbidden_case_variant(tmp_path, _forbidden):
     assert newsletters.is_forbidden(default / "anything.md")
     config = tmp_path / "config.toml"
     config.write_text("[monitor.newsletters]\n"
-                      'senders = ["a@example.com"]\ndomains = ["example.com"]\n'
+                      'senders = ["a@example.com"]\n'
                       f'repos = ["{variant}", "{variant / "sub"}"]\n')
     roots = newsletters.allowed_roots(newsletters.load_settings(config), newsletters.read_config(config))
     assert roots == []

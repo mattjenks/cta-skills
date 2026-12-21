@@ -584,12 +584,6 @@ def nl_doc(items=None, **extra):
     return {"schema": "cta.monitor.newsletters", "version": 1, "ok": True, "errors": [], "items": items, **extra}
 
 
-def nl_config(tmp_path, monkeypatch, domains):
-    path = tmp_path / "config.toml"
-    path.write_text("[monitor.newsletters]\ndomains = [" + ", ".join(f'"{d}"' for d in domains) + "]\n")
-    monkeypatch.setenv("CTA_CONFIG", str(path))
-
-
 def test_no_newsletters_flag_no_section(tmp_path, capsys):
     _, html, md = render(tmp_path, capsys)
     for text in (html, md):
@@ -597,8 +591,7 @@ def test_no_newsletters_flag_no_section(tmp_path, capsys):
         assert "newsletters:" not in text
 
 
-def test_newsletters_section_renders(tmp_path, capsys, monkeypatch):
-    nl_config(tmp_path, monkeypatch, ["example.com"])
+def test_newsletters_section_renders(tmp_path, capsys):
     _, html, md = render(tmp_path, capsys, newsletters_doc=nl_doc())
     for text in (html, md):
         order = [text.index(h) for h in ("Reference skills", "Worth your time", "Problems")]
@@ -631,10 +624,9 @@ def test_newsletters_errors_become_problems(tmp_path, capsys):
     assert "newsletters: fit reply abc: not JSON" in html
 
 
-def test_link_hosts_subdomain_not_lookalike(tmp_path, capsys, monkeypatch):
-    nl_config(tmp_path, monkeypatch, ["towardsdatascience.com"])
-    good = "https://www.towardsdatascience.com/a"
-    bad = ["https://towardsdatascience.com.evil.io/a", "https://eviltowardsdatascience.com/a"]
+def test_article_links_any_https_host_only(tmp_path, capsys):
+    good = "https://thenewstack.io/a"
+    bad = ["http://thenewstack.io/a", "https://user@thenewstack.io/a", "https://thenewstack.io:8443/a"]
     doc = nl_doc(items=[nl_item(title="Good", url=good, repo_url=None)]
                  + [nl_item(title=f"Bad{i}", url=u, repo_url=None) for i, u in enumerate(bad)])
     _, html, md = render(tmp_path, capsys, newsletters_doc=doc)
@@ -643,22 +635,13 @@ def test_link_hosts_subdomain_not_lookalike(tmp_path, capsys, monkeypatch):
         assert f'href="{url}"' not in html and f"]({url})" not in md
 
 
-def test_config_domains_do_not_widen_without_config(tmp_path, capsys):
-    _, html, _ = render(tmp_path, capsys, newsletters_doc=nl_doc())
-    assert 'href="https://example.com/cache-widgets"' not in html
-    assert '<a href="https://github.com/example/widget-cache">' in html
+def test_other_links_keep_fixed_hosts(tmp_path, capsys):
+    assert digest.link_ok("https://github.com/example/widget-cache")
+    assert not digest.link_ok("https://example.com/a")
+    assert digest.link_ok("https://example.com/a", any_host=True)
 
 
-def test_bad_config_means_no_extra_domains(tmp_path, capsys, monkeypatch):
-    path = tmp_path / "config.toml"
-    path.write_text("[monitor.newsletters\n")
-    monkeypatch.setenv("CTA_CONFIG", str(path))
-    _, html, _ = render(tmp_path, capsys, newsletters_doc=nl_doc())
-    assert "Worth your time" in html and 'href="https://example.com/' not in html
-
-
-def test_newsletters_no_counts(tmp_path, capsys, monkeypatch):
-    nl_config(tmp_path, monkeypatch, ["example.com"])
+def test_newsletters_no_counts(tmp_path, capsys):
     _, html, md = render(tmp_path, capsys, newsletters_doc=nl_doc())
     section_md = md.split("## Worth your time", 1)[1].split("## Problems", 1)[0]
     section_html = html.split("Worth your time", 1)[1].split("<h2>Problems", 1)[0]
