@@ -745,6 +745,15 @@ def test_paint_stale_map(capsys, design, monkeypatch, tmp_path):
     assert not list(ws().rglob("*-paint*"))
 
 
+def test_paint_face_without_region(capsys, design, monkeypatch, tmp_path):
+    seg, _, truth = segmented_capsule(capsys, tmp_path, color_fixtures.textured_capsule_gltf)
+    blend = tweak_blend(seg["outputs"]["blend"], "noregion", tmp_path, in_place=True)
+    assert blend == seg["outputs"]["blend"]  # same path, so the segment report still matches
+    code, _, err = paint(capsys, monkeypatch, blend, payload(truth))
+    assert code == 2 and "a face has no region" in err and "run segment again" in err
+    assert not list(ws().rglob("*-paint*"))
+
+
 # ------------------------------------------------------------------ export a painted 3MF (task 7)
 
 TWEAK = '''
@@ -756,6 +765,8 @@ if mode == "zero":
     mesh.attributes["fab_slot"].data[0].value = 0
 elif mode == "nocolors":
     del mesh["fab_colors"]
+elif mode == "noregion":
+    mesh.attributes["fab_region"].data[0].value = 0
 bpy.ops.wm.save_as_mainfile(filepath=out)
 '''
 
@@ -771,11 +782,11 @@ def painted_capsule(capsys, monkeypatch, tmp_path, colors=("green", "white", "re
     return json.loads(out)
 
 
-def tweak_blend(blend_rel: str, mode: str, tmp_path: Path) -> str:
-    """Save a changed copy of a .blend beside it; return its workspace path."""
+def tweak_blend(blend_rel: str, mode: str, tmp_path: Path, in_place: bool = False) -> str:
+    """Save a changed copy of a .blend beside it (or over it); return its workspace path."""
     script = tmp_path / "tweak.py"
     script.write_text(TWEAK)
-    target = (ws() / blend_rel).with_name(f"tweaked-{mode}.blend")
+    target = ws() / blend_rel if in_place else (ws() / blend_rel).with_name(f"tweaked-{mode}.blend")
     subprocess.run([str(fab_blender.find_blender()), "-b", "--factory-startup", "--disable-autoexec",
                     str(ws() / blend_rel), "--python", str(script), "--", mode, str(target)],
                    check=True, capture_output=True, timeout=120)
