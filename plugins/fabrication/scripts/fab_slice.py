@@ -253,6 +253,51 @@ def _count_triangles(zf: zipfile.ZipFile, info: zipfile.ZipInfo, budget: list[in
             raise SliceError(f"{info.filename} is not valid XML") from e
 
 
+def _paint_slot(code: str) -> int | None:
+    """A Bambu paint_color code to its filament slot; None when the code is unknown.
+
+    Slot 1 is absent or "4" (Bambu writes "4" when it paints extruder 1), slot 2 is "8", and
+    slot n >= 3 is the hex of n - 3 followed by "C".
+    """
+    if code in ("", "4"):
+        return 1
+    if code == "8":
+        return 2
+    match = re.fullmatch(r"([0-9A-D])C", code)
+    return int(match.group(1), 16) + 3 if match else None
+
+
+def painted_slots(path: Path) -> dict[int, int]:
+    """Slot to triangle count for every triangle in the 3MF's model files."""
+    counts: dict[int, int] = {}
+    budget, total = [MAX_MODELS_TOTAL], [0]
+    try:
+        with zipfile.ZipFile(path) as zf:
+            by_name = _check_archive(zf)
+            for name, info in by_name.items():
+                if not name.lower().endswith(".model"):
+                    continue
+                if info.file_size > MAX_MODEL_BYTES:
+                    raise _too_large(name)
+                with zf.open(info) as fh:
+                    reader = _GuardedReader(fh, name, MAX_MODEL_BYTES, budget)
+                    for _event, elem in ET.iterparse(reader, events=("end",)):
+                        if elem.tag.rsplit("}", 1)[-1] != "triangle":
+                            continue
+                        total[0] += 1
+                        if total[0] > MAX_TRIANGLES:
+                            raise _too_large(name)
+                        slot = _paint_slot(elem.get("paint_color", ""))
+                        if slot is None:
+                            raise SliceError(f"{clean_text(name, 120)} has an unknown "
+                                             f"paint_color: {clean_text(elem.get('paint_color'), 20)}")
+                        counts[slot] = counts.get(slot, 0) + 1
+                        elem.clear()
+    except (zipfile.BadZipFile, ET.ParseError, OSError) as e:
+        raise SliceError("not a readable 3MF archive") from e
+    return counts
+
+
 def _has_control(text: str) -> bool:
     return any(unicodedata.category(c) in _CONTROL_CATEGORIES for c in text)
 

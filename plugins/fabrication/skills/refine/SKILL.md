@@ -75,6 +75,7 @@ command needs the design id and writes a new file; nothing is overwritten.
    the part prints on a brim or has no flat face (a sphere); a flat cut would ruin it.
    Offer `--rotate` to re-orient
    and `--cut-mm` for a deeper flat cut; report `metrics.contact_mm2`.
+   For a multicolor design, run `fabrication:color`, which ends at `paint`; then Recess, previews and `export --format '3mf'` as usual.
 4. **Recess.** `blender recess` only for hardware the owner measured (use `fabrication:fit`). Report
    `metrics.recess` (x, y, diameter, depth). A refusal is exit 2 with the reason: say it, never force it.
 5. **Previews.** `blender preview` writes the `front`, `back`, `right` and `underside` PNGs.

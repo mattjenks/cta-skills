@@ -505,13 +505,15 @@ def cmd_generate_spend(conn, a) -> dict:
 BLEND_INPUTS = {
     "repair": {".glb", ".gltf", ".obj", ".stl", ".blend"},
     "size": {".blend"}, "base": {".blend"}, "recess": {".blend"}, "preview": {".blend"},
-    "export": {".blend"}, "analyze": {".blend", ".stl"}, "coupon": set(),
+    "export": {".blend"}, "analyze": {".blend", ".stl"}, "coupon": set(), "segment": {".blend"},
+    "region-preview": {".blend"},
+    "paint": {".blend"},
     "image-prep": {".png", ".jpg", ".jpeg", ".webp"},
 }
 BLEND_OUTPUTS = {  # op -> (kind, extension)
     "repair": ("blend", ".blend"), "size": ("blend", ".blend"), "base": ("blend", ".blend"),
     "recess": ("blend", ".blend"), "export": ("stl", ".stl"), "coupon": ("stl", ".stl"),
-    "image-prep": ("reference", ".png"),
+    "image-prep": ("reference", ".png"), "segment": ("blend", ".blend"), "paint": ("blend", ".blend"),
 }
 IMAGE_MAX_INPUTS = 4
 IMAGE_MAX_PIXELS = 50_000_000
@@ -520,8 +522,20 @@ IMAGE_FLIPS = ("none", "vertical", "horizontal")
 IMAGE_RATIO_MAX = 100
 IMAGE_CONTRAST = (0.5, 3.0)
 PREVIEW_VIEWS = ("front", "back", "right", "underside")
+REGION_VIEWS = ("front", "back", "left", "right", "top", "underside")
+CLOSEUPS_MAX = 8
 BLEND_OPTS = ("input", "size_mm", "axis", "rotate", "cut_mm", "diameter", "depth", "x", "y", "margin",
-              "cover", "min_wall", "steps")
+              "cover", "min_wall", "steps", "signal", "colors", "angle", "merge_share", "bump_mm",
+              "region")
+SEGMENT_SIGNALS = ("auto", "body", "color", "shape")
+PAINT_KEYS = {"colors", "labels", "proposed", "label_model", "border_passes"}
+PAINT_MODELS = ("opus", "sonnet", "fable")
+PAINT_TEXT_MAX = 1_000_000  # a mesh with thousands of regions still fits
+EXPORT_FORMATS = ("stl", "3mf")
+COLOR_NAME_RE = re.compile(r"[A-Za-z0-9 ._-]{1,32}")
+REGION_ID_RE = re.compile(r"[1-9][0-9]{0,6}")
+COLORS_MAX = 16
+SEGMENT_REPORT_MAX = 8 * 1024 * 1024
 AXES = ("x", "y", "z", "longest")
 DEFAULT_STEPS = "0.05,0.1,0.15,0.2,0.25"
 SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
@@ -679,10 +693,126 @@ def _image_header(path: Path) -> tuple[str, int, int]:
     return kind, width, height
 
 
+def _whole(name: str, raw, lo: int, hi: int) -> int:
+    value = _num(name, raw, lo, hi)
+    if value != int(value):
+        raise FabError(f"--{name.replace('_', '-')} must be a whole number")
+    return int(value)
+
+
+def _segment_params(a) -> dict:
+    signal = a.signal if a.signal is not None else "auto"
+    if signal not in SEGMENT_SIGNALS:
+        raise FabError(f"--signal must be one of {', '.join(SEGMENT_SIGNALS)}")
+    colors = None if a.colors is None else _whole("colors", a.colors, 1, 16)
+    if signal == "color" and colors is None:
+        raise FabError("--colors is required when --signal is color")
+    angle = 7.0 if a.angle is None else _num("angle", a.angle, 1, 45)
+    share = 0.002 if a.merge_share is None else _num("merge_share", a.merge_share, 0, 0.05)
+    bump = 0.6 if a.bump_mm is None else _num("bump_mm", a.bump_mm, 0.1, 10)
+    region = None if a.region is None else _whole("region", a.region, 1, 10_000_000)
+    return {"signal": signal, "colors": colors, "angle": angle, "merge_share": share,
+            "bump_mm": bump, "region": region}
+
+
+def _paint_labels(colors: str, labels: str, region_ids: set[int]) -> tuple[list[str], dict[int, int]]:
+    """Check the paint answer; return the colors in slot order and each region id's 1-based slot.
+
+    `colors` is comma-separated names (slot n is the nth); `labels` is `id=color` pairs joined by
+    commas. Every region id must be labelled once and no other id may appear.
+    """
+    if not isinstance(colors, str) or not isinstance(labels, str):
+        raise FabError("colors and labels must be text")
+    names = colors.split(",")
+    if not 1 <= len(names) <= COLORS_MAX:
+        raise FabError(f"give 1 to {COLORS_MAX} colors")
+    seen: set[str] = set()
+    for name in names:
+        if not COLOR_NAME_RE.fullmatch(name) or name != name.strip():
+            raise FabError("a color name is 1 to 32 letters, digits, spaces, '.', '_' or '-', "
+                           "with no space at either end")
+        if name.casefold() in seen:
+            raise FabError(f"color {name!r} is listed twice")
+        seen.add(name.casefold())
+    slot_of_color = {name: n for n, name in enumerate(names, 1)}
+    slots: dict[int, int] = {}
+    for pair in labels.split(","):
+        left, sep, color = pair.partition("=")
+        if not sep or "=" in color or not REGION_ID_RE.fullmatch(left):
+            raise FabError("labels must look like 1=red,2=white with whole region ids")
+        rid = int(left)
+        if rid in slots:
+            raise FabError(f"region {rid} is labelled twice")
+        if color not in slot_of_color:
+            raise FabError(f"region {rid}: the color is not in the list")
+        slots[rid] = slot_of_color[color]
+    unknown = sorted(set(slots) - region_ids)
+    if unknown:
+        raise FabError(f"labels name unknown regions: {', '.join(map(str, unknown[:5]))}")
+    missing = sorted(region_ids - set(slots))
+    if missing:
+        raise FabError(f"labels miss regions: {', '.join(map(str, missing[:5]))}")
+    return names, slots
+
+
+def _segment_report_regions(a, source: Path, root: Path) -> set[int]:
+    """The region ids of the segment report whose input is `source`; exit 2 when there is none.
+
+    Only `validation-reports/<design>/<design>-segment*.json` is opened, never a path read from a
+    report, and only a plain file of a bounded size with "kind": "segment".
+    """
+    wanted = source.relative_to(root).as_posix()
+    folder = _stage_folder("report", a.design)
+    for path in sorted(folder.glob(f"{a.design}-segment*.json")):
+        try:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > SEGMENT_REPORT_MAX:
+                continue
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict) or data.get("kind") != "segment" or data.get("input") != wanted:
+            continue
+        listing = data.get("regions")
+        ids = {r.get("id") for r in listing if isinstance(r, dict)} if isinstance(listing, list) else set()
+        if ids and all(isinstance(i, int) and not isinstance(i, bool) and i >= 1 for i in ids):
+            return ids
+    raise FabError("no segment report for this file; run segment again")
+
+
+def _paint_input(a, source: Path, root: Path) -> dict:
+    """Read and check the paint answer from stdin; return the params for Blender and the report."""
+    if not getattr(a, "stdin_json", None):
+        raise FabError("blender paint needs --stdin-json")
+    read_stdin_json(a, PAINT_KEYS)
+    for key in ("colors", "labels", "proposed", "label_model"):
+        value = getattr(a, key, None)
+        if not isinstance(value, str) or not value or len(value) > PAINT_TEXT_MAX:
+            raise FabError(f"--stdin-json: {key!r} must be text of 1 to {PAINT_TEXT_MAX} characters")
+    if a.label_model not in PAINT_MODELS:
+        raise FabError(f"label_model must be one of {', '.join(PAINT_MODELS)}")
+    passes = 2 if a.border_passes is None else _whole("border_passes", a.border_passes, 0, 3)
+    ids = _segment_report_regions(a, source, root)
+    colors, slots = _paint_labels(a.colors, a.labels, ids)
+    _, proposed = _paint_labels(a.colors, a.proposed, ids)
+    return {"params": {"colors": colors, "slots": {str(r): s for r, s in slots.items()},
+                       "border_passes": passes},
+            "colors": colors, "labels": {str(r): colors[s - 1] for r, s in sorted(slots.items())},
+            "proposed": {str(r): colors[s - 1] for r, s in sorted(proposed.items())},
+            "corrected": sum(1 for r in slots if slots[r] != proposed[r]),
+            "label_model": a.label_model}
+
+
 def _blender_params(op: str, a) -> dict:
     """Validate every number given; return the params the op uses, with defaults filled in."""
     if op == "image-prep":
         return _image_prep_params(a)
+    if op == "paint":
+        return {}  # its answer is checked after the input, in _paint_input
+    if op == "export":
+        fmt = a.format if getattr(a, "format", None) is not None else "stl"
+        if fmt not in EXPORT_FORMATS:
+            raise FabError(f"--format must be one of: {', '.join(EXPORT_FORMATS)}")
+        return {"format": fmt}
 
     def get(name, default, lo, hi, **kw):
         raw = getattr(a, name, None)
@@ -712,6 +842,8 @@ def _blender_params(op: str, a) -> dict:
         return {"rotate": rotate, "cut_mm": cut_mm}
     if op == "recess":
         return {"diameter": diameter, "depth": depth, "x": x, "y": y, "margin": margin, "cover": cover}
+    if op == "segment":
+        return _segment_params(a)
     if op == "analyze":
         params = {"min_wall": min_wall}
         if a.diameter is not None:
@@ -879,6 +1011,27 @@ def _blender_input(a, op: str, root: Path) -> Path | list[Path] | None:
     return path
 
 
+def _check_painted_export(path: Path, expected: dict[int, int], colors: int) -> dict[int, int]:
+    """Read the written 3MF back; return slot -> triangles, or refuse (exit 2) when it disagrees.
+
+    `expected` is each slot's face count in the .blend. Every slot with faces there must have
+    triangles in the file, and no slot may fall outside 1 to `colors`.
+    """
+    try:
+        found = fab_slice.painted_slots(path)
+    except fab_slice.SliceError as exc:
+        raise FabError(f"the written 3MF is not usable: {exc}") from None
+    for slot in sorted(found):
+        if not 1 <= slot <= colors:
+            raise FabError(f"the written 3MF has triangles in slot {slot}, outside the "
+                           f"{colors} colors; run paint again")
+    for slot, count in sorted(expected.items()):
+        if count > 0 and found.get(slot, 0) == 0:
+            raise FabError(f"slot {slot} has {count} faces in the .blend but no triangle in the "
+                           "written 3MF")
+    return found
+
+
 def cmd_blender(conn, a) -> dict:
     """Run one Blender op headless. Writes files only, never a row; every output is a fresh name."""
     op = a.sub
@@ -888,6 +1041,10 @@ def cmd_blender(conn, a) -> dict:
     params = _blender_params(op, a)
     root = fab_db.workspace().resolve()
     source = _blender_input(a, op, root)
+    answer = None
+    if op == "paint":
+        answer = _paint_input(a, source, root)
+        params = answer["params"]
     reserved: list[Path] = []
     outputs: dict[str, Path] = {}
 
@@ -902,6 +1059,13 @@ def cmd_blender(conn, a) -> dict:
         if op == "preview":
             for view in PREVIEW_VIEWS:
                 reserve(view, "preview", f"preview-{view}", ".png")
+        elif op == "region-preview":
+            for view in REGION_VIEWS:
+                reserve(view, "preview", f"region-preview-{view}", ".png")
+            for rank in range(1, CLOSEUPS_MAX + 1):
+                reserve(f"closeup-{rank}", "preview", f"region-preview-closeup-{rank}", ".png")
+        elif op == "export" and params["format"] == "3mf":
+            reserve("model_3mf", "model_3mf", "export", ".3mf")
         elif op in BLEND_OUTPUTS:
             kind, ext = BLEND_OUTPUTS[op]
             reserve(kind, kind, op, ext)
@@ -915,10 +1079,39 @@ def cmd_blender(conn, a) -> dict:
         if not result["ok"]:
             raise FabError(result.get("reason") or f"blender {op} failed")
         metrics = result["metrics"]
+        if op == "export" and params["format"] == "3mf":
+            expected = {int(k): int(v) for k, v in metrics.pop("expected_slots", {}).items()}
+            try:
+                found = _check_painted_export(outputs["model_3mf"], expected, len(expected))
+            except FabError:
+                outputs.pop("model_3mf").unlink(missing_ok=True)
+                raise
+            metrics["slots"] = {str(k): v for k, v in sorted(found.items())}
         if op == "analyze":
             report = {"input": source.relative_to(root).as_posix(), "input_sha256": _sha256(source),
                       "metrics": metrics}
             reserve("report", "report", "analyze", ".json")
+            outputs["report"].write_text(json.dumps(report, indent=2) + "\n")
+        elif op == "region-preview":
+            used = {f"closeup-{rank}" for rank in metrics.get("closeups", {})}
+            for rank in range(1, CLOSEUPS_MAX + 1):
+                name = f"closeup-{rank}"
+                if name not in used:  # a reserved close-up the run did not need
+                    outputs.pop(name).unlink(missing_ok=True)
+        elif op == "paint":
+            report = {"kind": "paint", "input": source.relative_to(root).as_posix(),
+                      "colors": answer["colors"], "labels": answer["labels"],
+                      "proposed": answer["proposed"], "corrected": answer["corrected"],
+                      "label_model": answer["label_model"], "regions": metrics.get("regions")}
+            metrics["corrected"] = answer["corrected"]
+            reserve("report", "report", "paint", ".json")
+            outputs["report"].write_text(json.dumps(report, indent=2) + "\n")
+        elif op == "segment":
+            listing = metrics.pop("region_list", [])
+            report = {"kind": "segment", "input": outputs["blend"].relative_to(root).as_posix(),
+                      "signal": metrics.get("signal"), "regions": listing,
+                      "sampled_faces": metrics.get("sampled_faces", 0)}
+            reserve("report", "report", "segment", ".json")
             outputs["report"].write_text(json.dumps(report, indent=2) + "\n")
     except BaseException:
         for target in reserved:  # a failed run leaves no empty reserved file behind
@@ -4490,6 +4683,10 @@ def build_parser() -> argparse.ArgumentParser:
         if op == "image-prep":
             _opts(d, "design", "ratio", "flip", "contrast")
             d.add_argument("--input", dest="input", action="append", default=None)
+        elif op == "paint":  # free text arrives on stdin only, never on the command line
+            _opts(d, "design", "input", "border_passes", flags=("stdin_json",))
+        elif op == "export":
+            _opts(d, "design", *BLEND_OPTS, "format")
         else:
             _opts(d, "design", *BLEND_OPTS)
         d.set_defaults(fn=cmd_blender)
