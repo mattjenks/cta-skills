@@ -9,6 +9,7 @@ import json
 import math
 import re
 import sys
+from pathlib import Path
 
 import bmesh
 import bpy
@@ -413,6 +414,26 @@ def fill_holes(bm):
         bmesh.ops.holes_fill(bm, edges=edges, sides=0)
 
 
+def carry_slots(bm):
+    """Give every face at slot 0 the slot of its nearest painted face; no-op without `fab_slot`."""
+    layer = bm.faces.layers.int.get("fab_slot")
+    if layer is None:
+        return
+    bm.faces.ensure_lookup_table()
+    painted = [f for f in bm.faces if f[layer] > 0]
+    bare = [f for f in bm.faces if f[layer] <= 0]
+    if not painted or not bare:
+        return
+    from mathutils.kdtree import KDTree
+    tree = KDTree(len(painted))
+    for i, face in enumerate(painted):
+        tree.insert(face.calc_center_median(), i)
+    tree.balance()
+    slots = [f[layer] for f in painted]
+    for face in bare:
+        face[layer] = slots[tree.find(face.calc_center_median())[1]]
+
+
 def finish_mesh(bm):
     bmesh.ops.triangulate(bm, faces=bm.faces[:])
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
@@ -610,6 +631,7 @@ def op_base(p):
                     v.co.z = plane
             fill_holes(bm)
         finish_mesh(bm)
+        carry_slots(bm)
         lo, hi = bm_bounds(bm)
         bm.transform(Matrix.Translation(((-(lo[0] + hi[0]) / 2), -(lo[1] + hi[1]) / 2, -lo[2])))
         for v in bm.verts:
@@ -656,7 +678,7 @@ def op_recess(p):
         boolean(obj, cutter, "DIFFERENCE")
     finally:
         drop_object(cutter)
-    edit_mesh(obj, finish_mesh)
+    edit_mesh(obj, lambda bm: (finish_mesh(bm), carry_slots(bm)))
     save_blend(p["outputs"]["blend"])
     result = metrics(obj)
     result["recess"] = {"x": x, "y": y, "diameter": diameter, "depth": depth}
@@ -766,8 +788,42 @@ def op_preview(p):
     return {"metrics": metrics(obj)}
 
 
+def painted_triangles(obj):
+    """A triangulated copy of the mesh as (vertices, triangles, slots, colors); the mesh is not touched."""
+    mesh = obj.data
+    attr = mesh.attributes.get(SLOT)
+    if attr is None or attr.domain != "FACE" or attr.data_type != "INT":
+        raise OpFailed("the mesh has no fab_slot; run paint first")
+    if "fab_colors" not in mesh:
+        raise OpFailed("the mesh has colors on faces but no fab_colors; run paint again")
+    colors = [str(c) for c in mesh["fab_colors"]]
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(mesh)
+        bmesh.ops.triangulate(bm, faces=bm.faces[:])
+        layer = bm.faces.layers.int[SLOT]
+        slots = [int(f[layer]) for f in bm.faces]
+        if not slots:
+            raise OpFailed("the mesh has no faces")
+        if min(slots) < 1 or max(slots) > len(colors):
+            raise OpFailed("a face has no color slot; run paint again")
+        verts = [tuple(v.co) for v in bm.verts]
+        tris = [tuple(v.index for v in f.verts) for f in bm.faces]
+    finally:
+        bm.free()
+    return verts, tris, slots, colors
+
+
 def op_export(p):
     obj = get_model(p)
+    if p["params"].get("format") == "3mf":
+        sys.path.append(str(Path(__file__).resolve().parent.parent))  # never insert(0)
+        import fab_3mf
+        verts, tris, slots, colors = painted_triangles(obj)
+        fab_3mf.write_painted(p["outputs"]["model_3mf"], verts, tris, slots)
+        result = metrics(obj)
+        result["expected_slots"] = {str(n): slots.count(n) for n in range(1, len(colors) + 1)}
+        return {"metrics": result}
     bpy.ops.wm.stl_export(filepath=p["outputs"]["stl"], ascii_format=False,
                           export_selected_objects=False, global_scale=1.0, use_scene_unit=False,
                           apply_modifiers=True, forward_axis="Y", up_axis="Z")

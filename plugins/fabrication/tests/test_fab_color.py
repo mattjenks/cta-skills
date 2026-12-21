@@ -743,3 +743,222 @@ def test_paint_stale_map(capsys, design, monkeypatch, tmp_path):
     code, _, err = paint(capsys, monkeypatch, plain["outputs"]["blend"], payload(truth))
     assert code == 2 and "run segment again" in err
     assert not list(ws().rglob("*-paint*"))
+
+
+# ------------------------------------------------------------------ export a painted 3MF (task 7)
+
+TWEAK = '''
+import sys
+import bpy
+mode, out = sys.argv[-2], sys.argv[-1]
+mesh = next(o for o in bpy.data.objects if o.type == "MESH").data
+if mode == "zero":
+    mesh.attributes["fab_slot"].data[0].value = 0
+elif mode == "nocolors":
+    del mesh["fab_colors"]
+bpy.ops.wm.save_as_mainfile(filepath=out)
+'''
+
+
+def painted_capsule(capsys, monkeypatch, tmp_path, colors=("green", "white", "red")) -> dict:
+    """Paint the capsule with `colors` (a list: regions map onto it by band); return the paint output."""
+    seg, _, truth = segmented_capsule(capsys, tmp_path, color_fixtures.textured_capsule_gltf)
+    band = {"green": 0, "white": 1, "red": 2}
+    names = {rid: colors[min(band[n], len(colors) - 1)] for rid, n in truth.items()}
+    code, out, err = paint(capsys, monkeypatch, seg["outputs"]["blend"],
+                           payload(names, colors=",".join(colors)))
+    assert code == 0, err
+    return json.loads(out)
+
+
+def tweak_blend(blend_rel: str, mode: str, tmp_path: Path) -> str:
+    """Save a changed copy of a .blend beside it; return its workspace path."""
+    script = tmp_path / "tweak.py"
+    script.write_text(TWEAK)
+    target = (ws() / blend_rel).with_name(f"tweaked-{mode}.blend")
+    subprocess.run([str(fab_blender.find_blender()), "-b", "--factory-startup", "--disable-autoexec",
+                    str(ws() / blend_rel), "--python", str(script), "--", mode, str(target)],
+                   check=True, capture_output=True, timeout=120)
+    return target.relative_to(ws()).as_posix()
+
+
+def export_3mf(capsys, blend: str):
+    return run(capsys, "blender", "export", "--design", DID, "--input", blend, "--format", "3mf")
+
+
+def exports_empty() -> bool:
+    folder = ws() / "exports" / DID
+    return not folder.exists() or not list(folder.iterdir())
+
+
+def test_recess_keeps_paint(capsys, design, monkeypatch, tmp_path):
+    painted = painted_capsule(capsys, monkeypatch, tmp_path)
+    based = ok(capsys, "blender", "base", "--design", DID, "--input", painted["outputs"]["blend"],
+               "--cut-mm", "2")
+    recessed = ok(capsys, "blender", "recess", "--design", DID, "--input", based["outputs"]["blend"])
+    before = inspect(painted["outputs"]["blend"], tmp_path)
+    for step in (based, recessed):
+        dump = inspect(step["outputs"]["blend"], tmp_path, extra=True)
+        slot = [int(v) for v in dump["attributes"]["fab_slot"]["values"]]
+        assert min(slot) >= 1 and max(slot) <= 3, "a new face has no slot"
+        assert dump["props"]["fab_colors"] == before["props"]["fab_colors"] == ["green", "white", "red"]
+    info = recessed["metrics"]["recess"]
+    centres = dump["centroids"]
+
+    def away(c):
+        return math.hypot(c[0] - info["x"], c[1] - info["y"])
+
+    wall = [i for i, c in enumerate(centres) if 0.2 < c[2] < 2.0 and away(c) < 3.3]
+    floor = [i for i, c in enumerate(centres) if abs(c[2]) < 1e-3 and away(c) > 3.3]
+    assert len(wall) > 20 and floor, "the recess has no walls"
+
+    def around(i):  # the slot of the base face beside this wall face, at the same height along the part
+        near = min(floor, key=lambda j: math.hypot(centres[j][0] - centres[i][0],
+                                                   centres[j][1] - centres[i][1]))
+        return slot[near]
+
+    same = sum(1 for i in wall if slot[i] == around(i))
+    assert same >= 0.8 * len(wall), f"{same} of {len(wall)} wall faces take the slot around them"
+
+
+def test_export_slot_zero_refused(capsys, design, monkeypatch, tmp_path):
+    painted = painted_capsule(capsys, monkeypatch, tmp_path)
+    zero = tweak_blend(painted["outputs"]["blend"], "zero", tmp_path)
+    code, _, err = export_3mf(capsys, zero)
+    assert code == 2 and "run paint again" in err
+    assert exports_empty()
+    nocolors = tweak_blend(painted["outputs"]["blend"], "nocolors", tmp_path)
+    code, _, err = export_3mf(capsys, nocolors)
+    assert code == 2 and "run paint again" in err
+    assert exports_empty()
+
+
+def three_mf_slots(path: Path) -> dict:
+    import fab_slice
+    return fab_slice.painted_slots(path)
+
+
+def test_export_3mf_slots(capsys, design, monkeypatch, tmp_path):
+    painted = painted_capsule(capsys, monkeypatch, tmp_path)
+    out = ok(capsys, "blender", "export", "--design", DID, "--input", painted["outputs"]["blend"],
+             "--format", "3mf")
+    rel = out["outputs"]["model_3mf"]
+    assert rel.startswith(f"exports/{DID}/") and rel.endswith(".3mf")
+    slots = out["metrics"]["slots"]
+    assert sorted(slots) == ["1", "2", "3"]
+    found = three_mf_slots(ws() / rel)
+    assert {str(k): v for k, v in found.items()} == slots
+    import zipfile
+    with zipfile.ZipFile(ws() / rel) as zf:
+        assert zf.read("3D/3dmodel.model").decode().count("<triangle ") == sum(slots.values())
+    dump = inspect(painted["outputs"]["blend"], tmp_path)  # the painted mesh holds quads; triangles are more
+    assert sum(slots.values()) >= dump["faces"]
+
+
+def test_export_3mf_one_color(capsys, design, monkeypatch, tmp_path):
+    painted = painted_capsule(capsys, monkeypatch, tmp_path, colors=("green",))
+    out = ok(capsys, "blender", "export", "--design", DID, "--input", painted["outputs"]["blend"],
+             "--format", "3mf")
+    count = inspect(painted["outputs"]["blend"], tmp_path)["faces"]
+    assert out["metrics"]["slots"] == {"1": count}
+    import zipfile
+    with zipfile.ZipFile(ws() / out["outputs"]["model_3mf"]) as zf:
+        assert "paint_color" not in zf.read("3D/3dmodel.model").decode()
+
+
+def test_export_3mf_needs_paint(capsys, design, tmp_path):
+    color_fixtures.textured_capsule_gltf(ws() / "cap.gltf")
+    plain = repair(capsys, "cap.gltf")
+    code, _, err = export_3mf(capsys, plain["outputs"]["blend"])
+    assert code == 2 and "paint" in err
+    assert exports_empty()
+
+
+def test_export_stl_unchanged(capsys, design, monkeypatch, tmp_path):
+    painted = painted_capsule(capsys, monkeypatch, tmp_path)
+    out = ok(capsys, "blender", "export", "--design", DID, "--input", painted["outputs"]["blend"])
+    assert list(out["outputs"]) == ["stl"] and out["outputs"]["stl"].endswith(".stl")
+    assert "slots" not in out["metrics"]
+    code, _, err = run(capsys, "blender", "export", "--design", DID,
+                       "--input", painted["outputs"]["blend"], "--format", "obj")
+    assert code == 2
+
+
+def test_export_check_refuses_bad_files(tmp_path):
+    import fab_3mf
+    verts = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)]
+    tris = [(0, 1, 2), (0, 1, 3), (0, 2, 3), (1, 2, 3)]
+    good = tmp_path / "good.3mf"
+    fab_3mf.write_painted(str(good), verts, tris, [1, 1, 2, 3])
+    fab._check_painted_export(good, {1: 2, 2: 1, 3: 1}, 3)
+    short = tmp_path / "short.3mf"  # slot 3 was used in the .blend but has no triangle in the file
+    fab_3mf.write_painted(str(short), verts, tris, [1, 1, 2, 2])
+    with pytest.raises(FabError, match="slot 3"):
+        fab._check_painted_export(short, {1: 2, 2: 1, 3: 1}, 3)
+    import zipfile
+    unknown = tmp_path / "unknown.3mf"
+    with zipfile.ZipFile(good) as src, zipfile.ZipFile(unknown, "w") as dst:
+        for item in src.namelist():
+            dst.writestr(item, src.read(item).replace(b'paint_color="8"', b'paint_color="ZZ"'))
+    with pytest.raises(FabError):
+        fab._check_painted_export(unknown, {1: 2, 2: 1, 3: 1}, 3)
+    over = tmp_path / "over.3mf"  # a slot past the color list
+    fab_3mf.write_painted(str(over), verts, tris, [1, 1, 2, 4])
+    with pytest.raises(FabError, match="slot 4"):
+        fab._check_painted_export(over, {1: 2, 2: 1, 4: 1}, 3)
+
+
+def test_paint_text_limit_fits_many_regions(capsys, design, monkeypatch):
+    count = 2000
+    names = [f"c{n}" for n in range(16)]
+    labels = ",".join(f"{rid}=c{rid % 16}" for rid in range(1, count + 1))
+    assert len(labels) > 4096
+    source = ws() / "blender-projects" / DID / "many.blend"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(b"x")
+    report = ws() / "validation-reports" / DID / f"{DID}-segment-1.json"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text(json.dumps({"kind": "segment", "input": source.relative_to(ws()).as_posix(),
+                                  "regions": [{"id": r} for r in range(1, count + 1)]}))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(
+        {"colors": ",".join(names), "labels": labels, "proposed": labels, "label_model": "opus"})))
+    args = fab.build_parser().parse_args(["blender", "paint", "--design", DID,
+                                          "--input", source.relative_to(ws()).as_posix(),
+                                          "--stdin-json"])
+    answer = fab._paint_input(args, source, ws())
+    assert len(answer["labels"]) == count and answer["colors"] == names
+
+
+def _bambu_app():
+    import fab_slice
+    exe = fab_slice._app() / "Contents" / "MacOS" / "BambuStudio"
+    return exe.is_file()
+
+
+@pytest.mark.skipif(not _bambu_app(), reason="Bambu Studio is not installed")
+def test_bambu_reads_paint(capsys, design, monkeypatch, tmp_path):
+    """The real Bambu Studio CLI slices our painted 3MF on temp files and uses every slot's filament."""
+    import fab_slice
+    monkeypatch.setenv("CTA_BAMBU_PROFILES", str(fab_slice._app() / "Contents" / "Resources"
+                                                 / "profiles" / "BBL"))
+    painted = painted_capsule(capsys, monkeypatch, tmp_path)
+    out = ok(capsys, "blender", "export", "--design", DID, "--input", painted["outputs"]["blend"],
+             "--format", "3mf")
+    run_dir = tmp_path / "slice"
+    run_dir.mkdir()
+    files = []
+    for i, (kind, name) in enumerate((("machine", "Bambu Lab P2S 0.4 nozzle"),
+                                      ("process", "0.20mm Standard @BBL P2S"),
+                                      ("filament", "Bambu PLA Basic @BBL P2S"),
+                                      ("filament", "Bambu PLA Matte @BBL P2S"),
+                                      ("filament", "Bambu PLA Silk @BBL P2S"))):
+        path = run_dir / f"{i}.json"
+        preset = fab_slice.resolve_preset(kind, name)
+        if kind == "filament":  # equal colors make Bambu see one filament, and it then crashes
+            preset["filament_colour"] = [("#FF0000", "#FFFFFF", "#0000FF")[i - 2]]
+        path.write_text(json.dumps(preset))
+        files.append(path)
+    result = fab_slice.run_slicer(ws() / out["outputs"]["model_3mf"], run_dir / "out",
+                                  settings=files[:2], filaments=files[2:], bed=None, name="sliced.3mf")
+    grams = result["plates"][0]["grams"]
+    assert len(grams) == 3 and all(g > 0 for g in grams), grams

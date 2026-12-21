@@ -530,7 +530,8 @@ BLEND_OPTS = ("input", "size_mm", "axis", "rotate", "cut_mm", "diameter", "depth
 SEGMENT_SIGNALS = ("auto", "body", "color", "shape")
 PAINT_KEYS = {"colors", "labels", "proposed", "label_model", "border_passes"}
 PAINT_MODELS = ("opus", "sonnet", "fable")
-PAINT_TEXT_MAX = 4096
+PAINT_TEXT_MAX = 1_000_000  # a mesh with thousands of regions still fits
+EXPORT_FORMATS = ("stl", "3mf")
 COLOR_NAME_RE = re.compile(r"[A-Za-z0-9 ._-]{1,32}")
 REGION_ID_RE = re.compile(r"[1-9][0-9]{0,6}")
 COLORS_MAX = 16
@@ -807,6 +808,11 @@ def _blender_params(op: str, a) -> dict:
         return _image_prep_params(a)
     if op == "paint":
         return {}  # its answer is checked after the input, in _paint_input
+    if op == "export":
+        fmt = a.format if getattr(a, "format", None) is not None else "stl"
+        if fmt not in EXPORT_FORMATS:
+            raise FabError(f"--format must be one of: {', '.join(EXPORT_FORMATS)}")
+        return {"format": fmt}
 
     def get(name, default, lo, hi, **kw):
         raw = getattr(a, name, None)
@@ -1005,6 +1011,27 @@ def _blender_input(a, op: str, root: Path) -> Path | list[Path] | None:
     return path
 
 
+def _check_painted_export(path: Path, expected: dict[int, int], colors: int) -> dict[int, int]:
+    """Read the written 3MF back; return slot -> triangles, or refuse (exit 2) when it disagrees.
+
+    `expected` is each slot's face count in the .blend. Every slot with faces there must have
+    triangles in the file, and no slot may fall outside 1 to `colors`.
+    """
+    try:
+        found = fab_slice.painted_slots(path)
+    except fab_slice.SliceError as exc:
+        raise FabError(f"the written 3MF is not usable: {exc}") from None
+    for slot in sorted(found):
+        if not 1 <= slot <= colors:
+            raise FabError(f"the written 3MF has triangles in slot {slot}, outside the "
+                           f"{colors} colors; run paint again")
+    for slot, count in sorted(expected.items()):
+        if count > 0 and found.get(slot, 0) == 0:
+            raise FabError(f"slot {slot} has {count} faces in the .blend but no triangle in the "
+                           "written 3MF")
+    return found
+
+
 def cmd_blender(conn, a) -> dict:
     """Run one Blender op headless. Writes files only, never a row; every output is a fresh name."""
     op = a.sub
@@ -1037,6 +1064,8 @@ def cmd_blender(conn, a) -> dict:
                 reserve(view, "preview", f"region-preview-{view}", ".png")
             for rank in range(1, CLOSEUPS_MAX + 1):
                 reserve(f"closeup-{rank}", "preview", f"region-preview-closeup-{rank}", ".png")
+        elif op == "export" and params["format"] == "3mf":
+            reserve("model_3mf", "model_3mf", "export", ".3mf")
         elif op in BLEND_OUTPUTS:
             kind, ext = BLEND_OUTPUTS[op]
             reserve(kind, kind, op, ext)
@@ -1050,6 +1079,14 @@ def cmd_blender(conn, a) -> dict:
         if not result["ok"]:
             raise FabError(result.get("reason") or f"blender {op} failed")
         metrics = result["metrics"]
+        if op == "export" and params["format"] == "3mf":
+            expected = {int(k): int(v) for k, v in metrics.pop("expected_slots", {}).items()}
+            try:
+                found = _check_painted_export(outputs["model_3mf"], expected, len(expected))
+            except FabError:
+                outputs.pop("model_3mf").unlink(missing_ok=True)
+                raise
+            metrics["slots"] = {str(k): v for k, v in sorted(found.items())}
         if op == "analyze":
             report = {"input": source.relative_to(root).as_posix(), "input_sha256": _sha256(source),
                       "metrics": metrics}
@@ -4648,6 +4685,8 @@ def build_parser() -> argparse.ArgumentParser:
             d.add_argument("--input", dest="input", action="append", default=None)
         elif op == "paint":  # free text arrives on stdin only, never on the command line
             _opts(d, "design", "input", "border_passes", flags=("stdin_json",))
+        elif op == "export":
+            _opts(d, "design", *BLEND_OPTS, "format")
         else:
             _opts(d, "design", *BLEND_OPTS)
         d.set_defaults(fn=cmd_blender)
