@@ -18,7 +18,7 @@ def write_config(tmp_path, body=None):
         body = (
             "[monitor.newsletters]\n"
             'senders = ["daily@email.towardsdatascience.com", "digest@dailydoseofds.com"]\n'
-            'domains = ["towardsdatascience.com", "dailydoseofds.com"]\n'
+            ''
         )
     path = tmp_path / "config.toml"
     path.write_text(body)
@@ -92,13 +92,16 @@ def test_config_defaults(tmp_path, capsys):
     assert got["senders"] == ["a@x.com"]
     assert got["label"] == "cta/newsletters/processed"
     assert got["max_items"] == 5
-    assert got["domains"] == [] and got["repos"] == []
+    assert got["repos"] == [] and "domains" not in got
+
+
+def test_config_ignores_old_domains_key(tmp_path, capsys):
+    config = write_config(tmp_path, '[monitor.newsletters]\nsenders = ["a@x.com"]\ndomains = ["x.com"]\n')
+    got = run_ok(["config", "--config", str(config)], capsys)
+    assert got["enabled"] is True and "domains" not in got
 
 
 @pytest.mark.parametrize("extra", [
-    'domains = ["https://x.com"]',
-    'domains = ["*.x.com"]',
-    'domains = ["x.com/path"]',
     "max_items = 0",
     "max_items = 11",
     'senders = ["no-at-sign"]',
@@ -121,16 +124,18 @@ def test_query_is_inbox_only(tmp_path, capsys):
 
 def test_extract_tds_items(tmp_path, capsys):
     items = extract_fixture(tmp_path, capsys, "tds-body.txt", TDS_SENDER)
-    assert len(items) == 4
+    assert len(items) == 6
     for item in items:
-        assert item["url"].startswith("https://towardsdatascience.com/")
+        assert item["url"].startswith("https://")
         assert "utm_" not in item["url"]
         assert item["title"].strip()
         assert item["source"] == "Towards Data Science"
         assert item["message_id"] == "msg-0001"
-    urls = " ".join(i["url"] for i in items)
-    for banned in ("thenewstack", "codecut", "roadmap.sh", "introducing-shipai"):
-        assert banned not in urls
+    urls = [i["url"] for i in items]
+    assert all(u.startswith("https://towardsdatascience.com/") for u in urls[:4])
+    assert any("thenewstack.io" in u for u in urls) and any("codecut" in u for u in urls)
+    for banned in ("roadmap.sh", "introducing-shipai"):
+        assert banned not in " ".join(urls)
     assert items[0]["title"] == "Protecting Your AI Crown Jewels: 3 Defense Principles"
 
 
@@ -154,25 +159,26 @@ def tds_block(url, title="A Title"):
 
 
 @pytest.mark.parametrize("url", [
-    "https://towardsdatascience.com.evil.io/x",
-    "https://evil-towardsdatascience.com/x",
     "https://user@towardsdatascience.com/x",
     "https://towardsdatascience.com:8443/x",
     "http://towardsdatascience.com/x",
-    "https://email.towardsdatascience.com/c/x",
 ])
-def test_extract_rejects_lookalike_hosts(tmp_path, capsys, url):
+def test_extract_rejects_unsafe_links(tmp_path, capsys, url):
     code, out, err = extract_text(tmp_path, capsys, tds_block(url), TDS_SENDER)
     assert code == 0, err
     assert json.loads(out)["items"] == 0
     assert read_items(tmp_path) == []
 
 
-def test_extract_rejects_tracking_subdomain_on_ddods(tmp_path, capsys):
-    text = "-" * 40 + "\nA Title ( https://click.dailydoseofds.com/x )\n" + "-" * 40 + "\n\nText.\n"
-    code, out, err = extract_text(tmp_path, capsys, text, DDODS_SENDER)
+@pytest.mark.parametrize("url", [
+    "https://github.com/owner/repo",
+    "https://thenewstack.io/some-article",
+    "https://email.towardsdatascience.com/c/x",
+])
+def test_extract_keeps_any_https_host(tmp_path, capsys, url):
+    code, out, err = extract_text(tmp_path, capsys, tds_block(url), TDS_SENDER)
     assert code == 0, err
-    assert json.loads(out)["items"] == 0
+    assert [i["url"] for i in read_items(tmp_path)] == [url]
 
 
 def test_extract_keeps_www_subdomain(tmp_path, capsys):
@@ -180,15 +186,6 @@ def test_extract_keeps_www_subdomain(tmp_path, capsys):
     code, out, err = extract_text(tmp_path, capsys, tds_block(url), TDS_SENDER)
     assert code == 0, err
     assert [i["url"] for i in read_items(tmp_path)] == ["https://www.towardsdatascience.com/x-y"]
-
-
-def test_host_rules():
-    assert newsletters.host_allowed("a.b.x.com", ["x.com"])
-    assert newsletters.host_allowed("x.com", ["x.com"])
-    assert not newsletters.host_allowed("evilx.com", ["x.com"])
-    assert not newsletters.host_allowed(None, ["x.com"])
-    assert newsletters.item_host_allowed("www.x.com", ["x.com"])
-    assert not newsletters.item_host_allowed("a.x.com", ["x.com"])
 
 
 def test_canonical_url():
@@ -224,12 +221,12 @@ def test_decode_tracking_ignores_other_hosts():
 def test_kitmail_bad_segments_dropped(tmp_path, capsys):
     bad = ["https://fff.click.kit-mail3.com/AAAA/BBBB/!!!notbase64",
            kit("javascript:alert(1)"), kit("http://www.dailydoseofds.com/a"),
-           kit("https://evil.example.org/a")]
+           kit("https://other.example.org/a")]
     rule = "-" * 40
     text = "".join(f"{rule}\nTitle {n} ( {u} )\n{rule}\n\nBody.\n\n" for n, u in enumerate(bad))
     code, out, err = extract_text(tmp_path, capsys, text, DDODS_SENDER)
     assert code == 0, err
-    assert json.loads(out)["items"] == 0
+    assert [i["url"] for i in read_items(tmp_path)] == ["https://other.example.org/a"]
 
 
 def test_extract_refuses_unconfigured_sender(tmp_path, capsys):
@@ -344,13 +341,12 @@ def test_normalize_subject():
     assert newsletters.normalize_subject("Fwd: X") == "x"
 
 
-def test_extract_keeps_nothing_without_domains(tmp_path, capsys):
+def test_extract_needs_no_domains_setting(tmp_path, capsys):
     config = write_config(tmp_path, '[monitor.newsletters]\nsenders = ["daily@email.towardsdatascience.com"]\n')
     meta = make_meta(tmp_path, "m", TDS_SENDER)
     code, out, err = do_extract(tmp_path, capsys, FIXTURES / "tds-body.txt", meta, config)
     assert code == 0, err
-    assert json.loads(out)["items"] == 0
-    assert read_items(tmp_path) == []
+    assert json.loads(out)["items"] > 0
 
 
 def test_argparse_error_is_json(tmp_path, capsys):

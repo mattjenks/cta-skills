@@ -59,7 +59,6 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 MESSAGE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
-DOMAIN_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
 SENDER_RE = re.compile(r"^[^@\s<>]+@[^@\s<>]+$")
 LABEL_RE = re.compile(r"^[A-Za-z0-9/_-]{1,100}$")
 TRACKING_HOST_RE = re.compile(r"^[a-z0-9]+\.click\.(convertkit-mail|kit-mail)\d*\.com$")
@@ -84,7 +83,6 @@ SENDER_RULES: dict[str, dict] = {
         "name": "Towards Data Science",
         "item_style": "title_then_link",
         "stop_markers": ["Your learning corner", "Also From the IMG Family"],
-        "redirect_hosts": ["links.towardsdatascience.com"],
     },
     "dailydoseofds.com": {
         "name": "Daily Dose of Data Science",
@@ -137,8 +135,6 @@ def load_settings(config_path: Path) -> dict:
     senders = string_list(table, "senders", lambda s: bool(SENDER_RE.match(s)), "not an email address")
     if not senders:
         raise MonitorError("[monitor.newsletters] senders is empty")
-    domains = string_list(table, "domains", lambda d: bool(DOMAIN_RE.match(d)),
-                          "a bare domain such as example.com")
     max_items = table.get("max_items", DEFAULT_MAX_ITEMS)
     if isinstance(max_items, bool) or not isinstance(max_items, int) or not 1 <= max_items <= 10:
         raise MonitorError("[monitor.newsletters] max_items must be a whole number from 1 to 10")
@@ -148,7 +144,7 @@ def load_settings(config_path: Path) -> dict:
     repos = table.get("repos", [])
     if not isinstance(repos, list) or not all(isinstance(r, str) for r in repos):
         raise MonitorError("[monitor.newsletters] repos must be a list of strings")
-    return {"enabled": True, "senders": senders, "domains": domains, "label": label,
+    return {"enabled": True, "senders": senders, "label": label,
             "max_items": max_items, "repos": repos}
 
 
@@ -156,21 +152,6 @@ def run_dir(arg: str) -> Path:
     path = Path(arg).expanduser() / "newsletters"
     path.mkdir(parents=True, exist_ok=True)
     return path
-
-
-def host_allowed(host: str | None, domains: list[str]) -> bool:
-    """Display rule: a configured domain or any subdomain of it."""
-    if not host:
-        return False
-    host = host.lower()
-    return any(host == d or host.endswith("." + d) for d in domains)
-
-
-def item_host_allowed(host: str | None, domains: list[str]) -> bool:
-    """Item rule: a configured domain or its www. form, nothing else."""
-    if not host:
-        return False
-    return host.lower() in {x for d in domains for x in (d, "www." + d)}
 
 
 def canonical_url(url: str) -> str:
@@ -303,7 +284,7 @@ def rule_for(domain: str) -> dict | None:
     return None
 
 
-def extract_items(text: str, domain: str, domains: list[str]) -> list[dict]:
+def extract_items(text: str, domain: str) -> list[dict]:
     rule = rule_for(domain)
     lines = text.splitlines()
     if rule:
@@ -319,8 +300,6 @@ def extract_items(text: str, domain: str, domains: list[str]) -> list[dict]:
         if not target or not plain_https(target) or has_cue(title):
             continue
         url = canonical_url(target)
-        if not item_host_allowed(urlsplit(url).hostname, domains):
-            continue
         item_id = hashlib.sha256(url.encode()).hexdigest()[:12]
         if item_id in seen:
             continue
@@ -329,21 +308,17 @@ def extract_items(text: str, domain: str, domains: list[str]) -> list[dict]:
     return items
 
 
-def item_url(raw, rule: dict | None, domains: list[str]) -> str | None:
-    """The kept URL for an agent-listed item: decoded, https, on a configured domain or the sender's redirect host."""
+def item_url(raw) -> str | None:
+    """The kept URL for an agent-listed item: tracking decoded, plain https, any host."""
     if not isinstance(raw, str):
         return None
     target = resolve(raw.strip())
     if not target or not plain_https(target):
         return None
-    url = canonical_url(target)
-    host = (urlsplit(url).hostname or "").lower()
-    if item_host_allowed(host, domains) or (rule and host in rule.get("redirect_hosts", [])):
-        return url
-    return None
+    return canonical_url(target)
 
 
-def listed_items(doc, domain: str, domains: list[str]) -> list[dict]:
+def listed_items(doc, domain: str) -> list[dict]:
     rows = doc.get("items") if isinstance(doc, dict) else None
     if not isinstance(rows, list):
         raise MonitorError("items file needs an items list")
@@ -354,7 +329,7 @@ def listed_items(doc, domain: str, domains: list[str]) -> list[dict]:
         if not isinstance(row, dict):
             continue
         title = clean(row.get("title"), 300).strip()
-        url = item_url(row.get("url"), rule, domains)
+        url = item_url(row.get("url"))
         if not title or not url or has_cue(title):
             continue
         item_id = hashlib.sha256(url.encode()).hexdigest()[:12]
@@ -505,9 +480,9 @@ def cmd_extract(args) -> int:
             doc = json.loads(text)
         except ValueError as exc:
             raise MonitorError("items file is not JSON") from exc
-        items = listed_items(doc, sender_domain(meta["from"]), settings["domains"])
+        items = listed_items(doc, sender_domain(meta["from"]))
     else:
-        items = extract_items(text, sender_domain(meta["from"]), settings["domains"])
+        items = extract_items(text, sender_domain(meta["from"]))
     with run_lock(out):
         messages = [m for m in read_json_lines(out / "messages.jsonl") if m.get("message_id") != mid]
         old = [i for i in read_json_lines(out / "items.jsonl") if i.get("message_id") != mid]
@@ -605,8 +580,6 @@ def cmd_teasers(args) -> int:
 
 
 def cmd_enrich(args) -> int:
-    settings = load_settings(config_path(args.config))
-    domains = settings.get("domains", []) if settings["enabled"] else []
     out = run_dir(args.run)
     candidates = load_candidates(out)
     by_id = {c.get("id"): c for c in candidates}
@@ -634,9 +607,7 @@ def cmd_enrich(args) -> int:
             cand["kind"] = "full"
             final = read.get("final_url")
             if isinstance(final, str) and plain_https(final):
-                url = canonical_url(final)
-                if item_host_allowed(urlsplit(url).hostname, domains):
-                    cand["url"] = url
+                cand["url"] = canonical_url(final)
             prereq = read.get("prerequisites") if isinstance(read.get("prerequisites"), str) else ""
             repo = read.get("repo_url") if valid_repo_url(read.get("repo_url")) else None
             (out / f"read-{cand['id']}.json").write_text(json.dumps(

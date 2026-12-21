@@ -31,7 +31,7 @@ class Env:
         self.config = tmp_path / "config.toml"
         self.config.write_text(
             f'kb = "{self.kb}"\n[monitor.newsletters]\n'
-            'senders = ["a@b.com"]\ndomains = ["example.com"]\n')
+            'senders = ["a@b.com"]\n')
         self.needs = [
             {"id": f"n{p}", "project": "alpha", "kind": "backlog", "text": f"Need {p}",
              "path": str(self.evidence), "line": 1, "priority": p} for p in range(1, 4)]

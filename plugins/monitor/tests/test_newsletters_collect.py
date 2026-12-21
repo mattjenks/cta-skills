@@ -14,7 +14,7 @@ def write_config(tmp_path):
     path = tmp_path / "config.toml"
     path.write_text("[monitor.newsletters]\n"
                     'senders = ["avi@dailydoseofds.com"]\n'
-                    'domains = ["dailydoseofds.com"]\n')
+                    '')
     return path
 
 
