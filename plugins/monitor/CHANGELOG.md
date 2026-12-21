@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.3](https://github.com/mattjenks/cta-skills/compare/monitor-v0.8.2...monitor-v0.8.3) (2026-12-21)
+
+
+### Bug Fixes
+
+* **monitor:** read newsletter links on any site ([58fa35d](https://github.com/mattjenks/cta-skills/commit/58fa35dc003fb8ad9088c7352017527ed950a051))
+* **monitor:** read newsletter links on any site ([9266a87](https://github.com/mattjenks/cta-skills/commit/9266a8795d80966805bc32e4244afc7cfa2b5e9a))
+
 ## [0.8.2](https://github.com/mattjenks/cta-skills/compare/monitor-v0.8.1...monitor-v0.8.2) (2026-12-21)
 
 
