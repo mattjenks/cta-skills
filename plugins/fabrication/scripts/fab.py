@@ -506,6 +506,7 @@ BLEND_INPUTS = {
     "repair": {".glb", ".gltf", ".obj", ".stl", ".blend"},
     "size": {".blend"}, "base": {".blend"}, "recess": {".blend"}, "preview": {".blend"},
     "export": {".blend"}, "analyze": {".blend", ".stl"}, "coupon": set(), "segment": {".blend"},
+    "region-preview": {".blend"},
     "image-prep": {".png", ".jpg", ".jpeg", ".webp"},
 }
 BLEND_OUTPUTS = {  # op -> (kind, extension)
@@ -520,6 +521,8 @@ IMAGE_FLIPS = ("none", "vertical", "horizontal")
 IMAGE_RATIO_MAX = 100
 IMAGE_CONTRAST = (0.5, 3.0)
 PREVIEW_VIEWS = ("front", "back", "right", "underside")
+REGION_VIEWS = ("front", "back", "left", "right", "top", "underside")
+CLOSEUPS_MAX = 8
 BLEND_OPTS = ("input", "size_mm", "axis", "rotate", "cut_mm", "diameter", "depth", "x", "y", "margin",
               "cover", "min_wall", "steps", "signal", "colors", "angle", "merge_share", "bump_mm",
               "region")
@@ -928,6 +931,11 @@ def cmd_blender(conn, a) -> dict:
         if op == "preview":
             for view in PREVIEW_VIEWS:
                 reserve(view, "preview", f"preview-{view}", ".png")
+        elif op == "region-preview":
+            for view in REGION_VIEWS:
+                reserve(view, "preview", f"region-preview-{view}", ".png")
+            for rank in range(1, CLOSEUPS_MAX + 1):
+                reserve(f"closeup-{rank}", "preview", f"region-preview-closeup-{rank}", ".png")
         elif op in BLEND_OUTPUTS:
             kind, ext = BLEND_OUTPUTS[op]
             reserve(kind, kind, op, ext)
@@ -946,6 +954,12 @@ def cmd_blender(conn, a) -> dict:
                       "metrics": metrics}
             reserve("report", "report", "analyze", ".json")
             outputs["report"].write_text(json.dumps(report, indent=2) + "\n")
+        elif op == "region-preview":
+            used = {f"closeup-{rank}" for rank in metrics.get("closeups", {})}
+            for rank in range(1, CLOSEUPS_MAX + 1):
+                name = f"closeup-{rank}"
+                if name not in used:  # a reserved close-up the run did not need
+                    outputs.pop(name).unlink(missing_ok=True)
         elif op == "segment":
             listing = metrics.pop("region_list", [])
             report = {"kind": "segment", "input": outputs["blend"].relative_to(root).as_posix(),

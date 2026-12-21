@@ -482,3 +482,82 @@ def test_sliver_joins_sharper_neighbour(capsys, design, tmp_path):
                   "--merge-share", "0.02")
     joined = {name: region_at(out, fixture[name]) for name in ("sliver", "floor", "wall")}
     assert joined["sliver"] == joined["wall"] != joined["floor"]
+
+
+# ------------------------------------------------------------------ numbered region renders
+
+VIEW_NAMES = ("front", "back", "left", "right", "top", "underside")
+
+
+def png_size(path: Path) -> tuple[int, int]:
+    head = path.read_bytes()[:24]
+    assert head[:8] == b"\x89PNG\r\n\x1a\n"
+    return struct.unpack(">II", head[16:24])
+
+
+def region_preview(capsys, blend: str) -> dict:
+    return ok(capsys, "blender", "region-preview", "--design", DID, "--input", blend)
+
+
+def segmented_plates(capsys, tmp_path):
+    fixture = color_fixtures.plates_cylinder_stl(ws() / "plates.stl")
+    base = repair(capsys, "plates.stl")
+    out = segment(capsys, base["outputs"]["blend"], "--signal", "shape", "--bump-mm", "5")
+    dump = inspect(out["outputs"]["blend"], tmp_path)
+    return fixture, out, region_ids(dump), truth_by_face(dump, fixture)
+
+
+def test_region_preview_files(capsys, design, tmp_path):
+    _, seg, _, _ = segmented_plates(capsys, tmp_path)
+    out = region_preview(capsys, seg["outputs"]["blend"])
+    for view in VIEW_NAMES:
+        path = ws() / out["outputs"][view]
+        assert path.is_file() and path.stat().st_size > 0
+        assert png_size(path) == (1024, 1024)
+    assert set(out["metrics"]["visible"]) == set(VIEW_NAMES)
+
+
+def test_region_preview_visible(capsys, design, tmp_path):
+    fixture, seg, regions, labels = segmented_plates(capsys, tmp_path)
+    out = region_preview(capsys, seg["outputs"]["blend"])
+    visible = out["metrics"]["visible"]
+    seen = {rid for ids in visible.values() for rid in ids}
+    for n in range(1, fixture["plates"] + 1):
+        rid, _ = dominant_region(regions, labels, f"plate{n}")
+        assert rid in seen, f"plate{n} (region {rid}) has no label in any view"
+    under, _ = dominant_region(regions, labels, "cap_bottom")
+    assert under in visible["underside"]
+    assert under not in visible["top"]
+    assert all(ids == sorted(ids) for ids in visible.values())
+
+
+def test_region_preview_closeups(capsys, design, tmp_path):
+    fixture = color_fixtures.eyes_sphere_stl(ws() / "eyes.stl")
+    base = repair(capsys, "eyes.stl")
+    seg = segment(capsys, base["outputs"]["blend"], "--signal", "shape", "--angle", "20",
+                  "--bump-mm", "0.4")
+    dump = inspect(seg["outputs"]["blend"], tmp_path)
+    regions, labels = region_ids(dump), truth_by_face(dump, fixture)
+    out = region_preview(capsys, seg["outputs"]["blend"])
+    closeups = out["metrics"]["closeups"]
+    assert 1 <= len(closeups) <= 8
+    for name in ("eye1", "eye2"):
+        rid, _ = dominant_region(regions, labels, name)
+        assert rid in closeups.values(), f"{name} (region {rid}) has no close-up"
+    for rank in closeups:
+        path = ws() / out["outputs"][f"closeup-{rank}"]
+        assert png_size(path) == (1024, 1024)
+    unused = [k for k in out["outputs"] if k.startswith("closeup-") and k[8:] not in closeups]
+    assert unused == []
+    folder = (ws() / out["outputs"]["front"]).parent
+    assert len(list(folder.glob("*region-preview-closeup-*.png"))) == len(closeups)
+
+
+def test_region_preview_needs_regions(capsys, design):
+    color_fixtures.plates_cylinder_stl(ws() / "bare.stl")
+    base = repair(capsys, "bare.stl")
+    code, _, err = run(capsys, "blender", "region-preview", "--design", DID, "--input",
+                       base["outputs"]["blend"])
+    assert code == 2
+    assert "run segment first" in err
+    assert not list(ws().rglob("*region-preview*"))

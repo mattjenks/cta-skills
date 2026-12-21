@@ -1382,6 +1382,220 @@ def op_segment(p):
     return {"metrics": result}
 
 
+REGION_VIEWS = {  # name -> (camera euler in radians, direction the camera looks)
+    "front": ((math.pi / 2, 0, 0), (0, 1, 0)),
+    "back": ((math.pi / 2, 0, math.pi), (0, -1, 0)),
+    "left": ((math.pi / 2, 0, -math.pi / 2), (1, 0, 0)),
+    "right": ((math.pi / 2, 0, math.pi / 2), (-1, 0, 0)),
+    "top": ((0, 0, 0), (0, 0, -1)),
+    "underside": ((math.pi, 0, 0), (0, 0, 1)),
+}
+REGION_PALETTE = (  # 20 fixed colors, picked apart by hue and lightness; none is near white or black
+    (0.89, 0.10, 0.11), (0.22, 0.49, 0.72), (0.30, 0.69, 0.29), (1.00, 0.50, 0.00),
+    (0.60, 0.31, 0.64), (0.95, 0.85, 0.15), (0.65, 0.34, 0.16), (0.97, 0.51, 0.75),
+    (0.00, 0.75, 0.75), (0.55, 0.55, 0.00), (0.40, 0.00, 0.20), (0.00, 0.30, 0.45),
+    (0.75, 0.55, 0.85), (0.50, 0.80, 0.40), (0.95, 0.70, 0.60), (0.35, 0.35, 0.80),
+    (0.80, 0.25, 0.50), (0.15, 0.55, 0.40), (0.60, 0.60, 0.60), (0.85, 0.45, 0.25),
+)
+REGION = "fab_region"
+SLOT = "fab_slot"
+CLOSEUP_SHARE = 0.02
+CLOSEUPS_MAX = 8
+LABEL_FACING = 0.2  # a label is drawn only on a face turned at least this much toward the camera
+
+
+def flat_material(name, rgb):
+    mat = bpy.data.materials.new(name)
+    mat.diffuse_color = (*rgb, 1.0)
+    return mat
+
+
+def label_pair(text, size, materials):
+    """Two text objects for one label: black text over a slightly larger white copy (the outline)."""
+    objs = []
+    for tag, offset, extrude, mat in (("outline", size * 0.12, 0.1, materials[1]),
+                                      ("text", 0.0, 0.3, materials[0])):
+        curve = bpy.data.curves.new(f"fab_label_{tag}", "FONT")
+        curve.body = text
+        curve.size = size
+        curve.offset = offset
+        curve.extrude = extrude
+        curve.align_x = "CENTER"
+        curve.align_y = "CENTER"
+        curve.materials.append(mat)
+        obj = bpy.data.objects.new(f"fab_label_{tag}", curve)
+        obj.show_in_front = True
+        bpy.context.scene.collection.objects.link(obj)
+        objs.append(obj)
+    return objs
+
+
+def region_stats(obj, ids):
+    """Per region id: area, area-weighted centroid and normal, most central face, bounding radius."""
+    import numpy as np
+    mesh = obj.data
+    count = len(mesh.polygons)
+    area = np.empty(count, dtype=np.float64)
+    mesh.polygons.foreach_get("area", area)
+    centre = np.empty(count * 3, dtype=np.float64)
+    mesh.polygons.foreach_get("center", centre)
+    centre = centre.reshape(-1, 3)
+    normal = np.empty(count * 3, dtype=np.float64)
+    mesh.polygons.foreach_get("normal", normal)
+    normal = normal.reshape(-1, 3)
+    stats = {}
+    for rid in np.unique(ids):
+        faces = np.nonzero(ids == rid)[0]
+        w = area[faces]
+        mid = (centre[faces] * w[:, None]).sum(axis=0) / max(w.sum(), 1e-12)
+        nrm = (normal[faces] * w[:, None]).sum(axis=0)
+        length = np.linalg.norm(nrm)
+        dist = np.linalg.norm(centre[faces] - mid, axis=1)
+        best = int(faces[int(np.argmin(dist))])
+        stats[int(rid)] = {"faces": faces, "area": float(w.sum()), "centroid": mid,
+                           "normal": nrm / length if length > 1e-9 else normal[best],
+                           "face": best, "radius": float(dist.max()) if len(dist) else 0.0}
+    return stats, centre, normal
+
+
+def op_region_preview(p):
+    import numpy as np
+    obj = get_model(p)
+    mesh = obj.data
+    attr = mesh.attributes.get(REGION)
+    if attr is None or attr.domain != "FACE" or attr.data_type != "INT":
+        raise OpFailed("the mesh has no fab_region; run segment first")
+    if not len(mesh.polygons):
+        raise OpFailed("the mesh has no faces")
+    ids = np.empty(len(mesh.polygons), dtype=np.int32)
+    attr.data.foreach_get("value", ids)
+    slots = None
+    sattr = mesh.attributes.get(SLOT)
+    if sattr is not None and sattr.domain == "FACE" and sattr.data_type == "INT":
+        slots = np.empty(len(mesh.polygons), dtype=np.int32)
+        sattr.data.foreach_get("value", slots)
+    stats, centre, normal = region_stats(obj, ids)
+    total = sum(s["area"] for s in stats.values()) or 1.0
+    # a flat color per region: its slot's color when the mesh is painted, else by region id
+    pal = {}
+    for rid, s in stats.items():
+        key = rid
+        if slots is not None:
+            found = slots[s["faces"]]
+            found = found[found > 0]
+            if len(found):
+                key = int(np.bincount(found).argmax())
+        pal[rid] = REGION_PALETTE[(key - 1) % len(REGION_PALETTE)]
+    mats = {}
+    mesh.materials.clear()
+    index = np.zeros(len(mesh.polygons), dtype=np.int32)
+    for rid in sorted(stats):
+        rgb = pal[rid]
+        if rgb not in mats:
+            mats[rgb] = len(mesh.materials)
+            mesh.materials.append(flat_material(f"fab_region_{len(mats)}", rgb))
+        index[stats[rid]["faces"]] = mats[rgb]
+    mesh.polygons.foreach_set("material_index", index)
+    mesh.update()
+    label_mats = (flat_material("fab_label_black", (0.0, 0.0, 0.0)),
+                  flat_material("fab_label_white", (1.0, 1.0, 1.0)))
+    scene = bpy.context.scene
+    scene.render.engine = "BLENDER_WORKBENCH"
+    scene.render.resolution_x = 1024
+    scene.render.resolution_y = 1024
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.use_file_extension = False
+    scene.render.film_transparent = False
+    scene.view_settings.view_transform = "Standard"
+    shading = scene.display.shading
+    shading.light = "FLAT"
+    shading.color_type = "MATERIAL"
+    shading.show_object_outline = False
+    if scene.world is None:
+        scene.world = bpy.data.worlds.new("fab_world")
+    scene.world.color = (0.85, 0.85, 0.87)
+    corners = [Vector(c) for c in obj.bound_box]
+    lo = Vector((min(c.x for c in corners), min(c.y for c in corners), min(c.z for c in corners)))
+    hi = Vector((max(c.x for c in corners), max(c.y for c in corners), max(c.z for c in corners)))
+    centre_all = (lo + hi) / 2
+    radius = (hi - lo).length / 2 or 1.0
+    cam_data = bpy.data.cameras.new("fab_camera")
+    cam_data.type = "ORTHO"
+    cam_data.clip_start = 0.1
+    cam_data.clip_end = radius * 10 + 100
+    cam = bpy.data.objects.new("fab_camera", cam_data)
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+    reach = radius * 3 + 10
+
+    def shoot(path, euler, look, target, extent_of, window=None):
+        """Render from `target - look * reach`; return the ids of the regions whose label was drawn."""
+        cam.rotation_euler = euler
+        direction = Vector(look)
+        cam.location = target - direction * reach
+        bpy.context.view_layer.update()
+        rot = cam.matrix_world.to_3x3()
+        right, up = rot @ Vector((1, 0, 0)), rot @ Vector((0, 1, 0))
+        cam_data.ortho_scale = extent_of(right, up)
+        size = cam_data.ortho_scale * 0.05
+        drawn, made = [], []
+        for rid, s in sorted(stats.items()):
+            face = s["face"]
+            spot = Vector(centre[face])
+            facing = -Vector(normal[face]).dot(direction)
+            offset = spot - target
+            if facing < LABEL_FACING:
+                continue
+            if max(abs(offset.dot(right)), abs(offset.dot(up))) > cam_data.ortho_scale * 0.48:
+                continue
+            start = spot - direction * reach
+            hit, _, _, hit_face = obj.ray_cast(start, direction)
+            if not hit or hit_face != face:
+                continue
+            for text in label_pair(str(rid), size, label_mats):
+                text.rotation_euler = cam.rotation_euler
+                text.location = spot + Vector(normal[face]) * 1.0
+                made.append(text)
+            drawn.append(rid)
+        bpy.context.view_layer.update()
+        scene.render.filepath = path
+        bpy.ops.render.render(write_still=True)
+        for text in made:
+            curve = text.data
+            bpy.data.objects.remove(text, do_unlink=True)
+            bpy.data.curves.remove(curve)
+        return sorted(drawn)
+
+    def whole(right, up):
+        width = max(abs((c - centre_all).dot(right)) for c in corners) * 2
+        height = max(abs((c - centre_all).dot(up)) for c in corners) * 2
+        return max(width, height, 1.0) * 1.15
+
+    visible = {}
+    for name, (euler, look) in REGION_VIEWS.items():
+        visible[name] = shoot(p["outputs"][name], euler, look, centre_all, whole)
+    small = sorted((s["area"], rid) for rid, s in stats.items() if s["area"] / total < CLOSEUP_SHARE)
+    closeups = {}
+    for rank, (_, rid) in enumerate(small[:CLOSEUPS_MAX], 1):
+        s = stats[rid]
+        look_dir = -Vector(s["normal"])
+        helper = Vector((0, 0, 1)) if abs(look_dir.z) < 0.95 else Vector((0, 1, 0))
+        # camera -Z looks along look_dir; its up axis is the world axis `helper` projected
+        z_axis = -look_dir
+        x_axis = helper.cross(z_axis).normalized()
+        y_axis = z_axis.cross(x_axis)
+        euler = Matrix((x_axis, y_axis, z_axis)).transposed().to_euler()
+        span = max(s["radius"] * 2, 1.0) * 3.0
+        closeups[str(rank)] = rid
+        shoot(p["outputs"][f"closeup-{rank}"], euler, tuple(look_dir), Vector(s["centroid"]),
+              lambda right, up, span=span: span)
+    result = metrics(obj)
+    result.update({"regions": len(stats), "visible": {k: [int(i) for i in v] for k, v in visible.items()},
+                   "closeups": closeups, "color_by": "slot" if slots is not None else "region"})
+    return {"metrics": result}
+
+
 OPS = {name[3:].replace("_", "-"): fn for name, fn in globals().items() if name.startswith("op_")}
 
 
