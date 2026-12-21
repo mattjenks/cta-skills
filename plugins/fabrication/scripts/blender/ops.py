@@ -1,4 +1,4 @@
-"""The eight fabrication ops, run inside headless Blender: `blender -b ... --python ops.py -- <json>`.
+"""The fabrication ops, run inside headless Blender: `blender -b ... --python ops.py -- <json>`.
 
 Uses only bpy, bmesh, mathutils and the standard library. Units: 1 Blender unit = 1 mm. Everything read
 from a file (names, extras, text, materials) is untrusted: repair scrubs it, so a saved .blend holds
@@ -944,6 +944,338 @@ def op_image_prep(p):
         bpy.data.images.remove(img)
     return {"metrics": {"width": int(width), "height": int(height), "ratio": [ratio_w, ratio_h],
                         "flip": flip, "contrast": contrast, "inputs": len(paths)}}
+
+
+# ------------------------------------------------------------------ segment
+
+SEED = 20261220
+REGION = "fab_region"
+
+
+def face_table(mesh):
+    """Per-face numpy arrays of a mesh: area, centroid, mean color (alpha-weighted), alpha, body, and
+    the pairs of faces that share an edge with that edge's length."""
+    import numpy as np
+    count = len(mesh.polygons)
+    area = np.empty(count, dtype=np.float32)
+    mesh.polygons.foreach_get("area", area)
+    centre = np.empty(count * 3, dtype=np.float32)
+    mesh.polygons.foreach_get("center", centre)
+    poly_of_loop, _ = poly_loops(mesh)
+    sizes = np.bincount(poly_of_loop, minlength=count).astype(np.float64)
+    rgb = np.zeros((count, 3))
+    alpha = np.zeros(count)
+    attr = mesh.attributes.get(COLOR)
+    if attr is not None and attr.domain == "CORNER" and len(attr.data) == len(mesh.loops):
+        buf = np.empty(len(mesh.loops) * 4, dtype=np.float32)
+        attr.data.foreach_get("color", buf)
+        corners = buf.reshape(-1, 4).astype(np.float64)
+        alpha_sum = np.bincount(poly_of_loop, weights=corners[:, 3], minlength=count)
+        for channel in range(3):
+            weighted = np.bincount(poly_of_loop, weights=corners[:, channel] * corners[:, 3],
+                                   minlength=count)
+            rgb[:, channel] = np.divide(weighted, alpha_sum, out=np.zeros(count),
+                                        where=alpha_sum > 0)
+        alpha = alpha_sum / np.maximum(sizes, 1.0)
+    body = np.zeros(count, dtype=np.int64)
+    battr = mesh.attributes.get(BODY)
+    if battr is not None and battr.domain == "FACE" and battr.data_type == "INT":
+        battr.data.foreach_get("value", body)
+    # shared edges: an edge with exactly two corners joins its two faces
+    edge_of_loop = np.empty(len(mesh.loops), dtype=np.int64)
+    mesh.loops.foreach_get("edge_index", edge_of_loop)
+    edges = np.empty(len(mesh.edges) * 2, dtype=np.int64)
+    mesh.edges.foreach_get("vertices", edges)
+    edges = edges.reshape(-1, 2)
+    verts = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
+    mesh.vertices.foreach_get("co", verts)
+    verts = verts.reshape(-1, 3).astype(np.float64)
+    length = np.linalg.norm(verts[edges[:, 0]] - verts[edges[:, 1]], axis=1)
+    order = np.argsort(edge_of_loop, kind="stable")
+    sorted_edge, sorted_face = edge_of_loop[order], poly_of_loop[order]
+    per_edge = np.bincount(edge_of_loop, minlength=len(edges))
+    first = np.nonzero((sorted_edge[1:] == sorted_edge[:-1])
+                       & (per_edge[sorted_edge[:-1]] == 2))[0]
+    return {"count": count, "area": area.astype(np.float64),
+            "centre": centre.reshape(-1, 3).astype(np.float64), "rgb": rgb, "alpha": alpha,
+            "body": body, "fa": sorted_face[first], "fb": sorted_face[first + 1],
+            "weight": length[sorted_edge[first]]}
+
+
+def linear_to_lab(rgb):
+    """CIE Lab (D65) of linear sRGB colors, shape (n, 3); no gamma step."""
+    import numpy as np
+    matrix = np.array([[0.4124564, 0.3575761, 0.1804375],
+                       [0.2126729, 0.7151522, 0.0721750],
+                       [0.0193339, 0.1191920, 0.9503041]])
+    xyz = np.clip(rgb, 0.0, None) @ matrix.T / np.array([0.95047, 1.0, 1.08883])
+    delta = 6.0 / 29.0
+    f = np.where(xyz > delta ** 3, np.cbrt(xyz), xyz / (3 * delta ** 2) + 4.0 / 29.0)
+    return np.stack([116 * f[:, 1] - 16, 500 * (f[:, 0] - f[:, 1]), 200 * (f[:, 1] - f[:, 2])], axis=1)
+
+
+def nearest(points, centres):
+    import numpy as np
+    dist = ((points[:, None, :] - centres[None, :, :]) ** 2).sum(axis=2)
+    return dist.argmin(axis=1)
+
+
+def kmeans(points, k, rng, rounds=40):
+    """Lloyd's k-means with k-means++ seeding; returns the centres (at most k, fewer if the data has
+    fewer distinct colors)."""
+    import numpy as np
+    k = max(1, min(k, len(points)))
+    centres = [points[rng.integers(len(points))]]
+    spread = ((points - centres[0]) ** 2).sum(axis=1)
+    while len(centres) < k and spread.sum() > 1.0e-9:
+        pick = rng.choice(len(points), p=spread / spread.sum())
+        centres.append(points[pick])
+        spread = np.minimum(spread, ((points - points[pick]) ** 2).sum(axis=1))
+    centres = np.array(centres)
+    labels = None
+    for _ in range(rounds):
+        new = nearest(points, centres)
+        if labels is not None and (new == labels).all():
+            break
+        labels = new
+        for c in range(len(centres)):
+            members = points[labels == c]
+            if len(members):
+                centres[c] = members.mean(axis=0)
+    return centres
+
+
+def majority_pass(labels, fa, fb, groups, only_unset=False):
+    """One neighbour-majority pass. Faces with label -1 are ignored as neighbours. With `only_unset`
+    just the faces at -1 change; otherwise a labelled face changes when another label holds strictly
+    more of its neighbours than its own does. Returns the new labels and how many changed."""
+    import numpy as np
+    count = len(labels)
+    la, lb = labels[fa], labels[fb]
+    into_a = lb >= 0  # b's label counts for a
+    into_b = la >= 0
+    tally = np.bincount(np.concatenate([fa[into_a] * groups + lb[into_a],
+                                        fb[into_b] * groups + la[into_b]]),
+                        minlength=count * groups).reshape(count, groups)
+    best = tally.argmax(axis=1)
+    top = tally[np.arange(count), best]
+    if only_unset:
+        change = (labels < 0) & (top > 0)
+    else:
+        own = tally[np.arange(count), np.maximum(labels, 0)]
+        change = (labels >= 0) & (top > own)
+    out = labels.copy()
+    out[change] = best[change]
+    return out, int(change.sum())
+
+
+def connected_regions(labels, fa, fb):
+    """Region id per face: faces joined by shared edges that carry the same label, from 0 in face order."""
+    import numpy as np
+    count = len(labels)
+    parent = list(range(count))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    same = labels[fa] == labels[fb]
+    for a, b in zip(fa[same].tolist(), fb[same].tolist()):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[max(ra, rb)] = min(ra, rb)
+    roots = np.array([find(i) for i in range(count)])
+    _, first, inverse = np.unique(roots, return_index=True, return_inverse=True)
+    rank = np.argsort(np.argsort(first))
+    return rank[inverse.reshape(-1)]
+
+
+def merge_small(region, table, share_floor, by_color=True):
+    """Merge regions made only of uncolored faces, then regions under `share_floor` of the area, each
+    into the neighbour sharing the longest border (the nearest centre when it has none). Without
+    `by_color` (the body signal) no region counts as uncolored."""
+    import heapq
+    import numpy as np
+    area, centre = table["area"], table["centre"]
+    total = float(area.sum()) or 1.0
+    count = int(region.max()) + 1
+    r_area = np.bincount(region, weights=area, minlength=count)
+    painted = (table["alpha"] > 0) if by_color else np.ones(len(region), dtype=bool)
+    r_colored = np.bincount(region, weights=painted.astype(np.float64), minlength=count)
+    r_sum = np.stack([np.bincount(region, weights=area * centre[:, a], minlength=count)
+                      for a in range(3)], axis=1)
+    ra, rb = region[table["fa"]], region[table["fb"]]
+    across = ra != rb
+    lo, hi = np.minimum(ra[across], rb[across]), np.maximum(ra[across], rb[across])
+    nbr = [dict() for _ in range(count)]
+    if across.any():
+        keys, inverse = np.unique(lo * count + hi, return_inverse=True)
+        lengths = np.bincount(inverse.reshape(-1), weights=table["weight"][across])
+        for key, length in zip(keys.tolist(), lengths.tolist()):
+            a, b = divmod(key, count)
+            nbr[a][b] = length
+            nbr[b][a] = length
+    alive = [True] * count
+    colored = r_colored.tolist()
+    sizes = r_area.tolist()
+    sums = r_sum.tolist()
+    parent = list(range(count))
+
+    def key(r):
+        return (0 if colored[r] == 0 else 1, sizes[r], r)
+
+    heap = [key(r) for r in range(count)]
+    heapq.heapify(heap)
+    left = count
+    while heap and left > 1:
+        entry = heapq.heappop(heap)
+        r = entry[2]
+        if not alive[r] or key(r) != entry:
+            continue
+        if entry[0] == 1 and sizes[r] >= share_floor * total:
+            break
+        if nbr[r]:
+            target = max(nbr[r].items(), key=lambda kv: (kv[1], -kv[0]))[0]
+        else:
+            pool = [s for s in range(count) if alive[s] and s != r and colored[s] > 0] or [
+                s for s in range(count) if alive[s] and s != r]
+            here = np.array(sums[r]) / max(sizes[r], 1e-12)
+            target = min(pool, key=lambda s: (float(np.linalg.norm(np.array(sums[s]) / max(sizes[s], 1e-12)
+                                                                   - here)), s))
+        for s, length in nbr[r].items():
+            if s == target:
+                continue
+            nbr[s].pop(r, None)
+            nbr[s][target] = nbr[s].get(target, 0.0) + length
+            nbr[target][s] = nbr[target].get(s, 0.0) + length
+        nbr[target].pop(r, None)
+        nbr[r] = {}
+        sizes[target] += sizes[r]
+        colored[target] += colored[r]
+        sums[target] = [x + y for x, y in zip(sums[target], sums[r])]
+        alive[r] = False
+        parent[r] = target
+        left -= 1
+        heapq.heappush(heap, key(target))
+    final = np.arange(count)
+    for r in range(count):
+        t = r
+        while parent[t] != t:
+            t = parent[t]
+        final[r] = t
+    merged = final[region]
+    _, first, inverse = np.unique(merged, return_index=True, return_inverse=True)
+    return np.argsort(np.argsort(first))[inverse.reshape(-1)]
+
+
+def color_regions(table, colors, info):
+    """Cluster the colored faces in Lab, smooth, fill the uncolored ones, split into islands."""
+    import numpy as np
+    colored = np.nonzero(table["alpha"] > 0)[0]
+    if not len(colored):
+        raise OpFailed("the mesh has no color to segment by")
+    lab = linear_to_lab(table["rgb"][colored])
+    rng = np.random.default_rng(SEED)
+    limit = MAX_SAMPLES * 10
+    if len(colored) > limit:
+        fit = np.sort(rng.choice(len(colored), size=limit, replace=False))
+    else:
+        fit = np.arange(len(colored))
+    info["sampled_faces"] = int(len(fit))
+    centres = kmeans(lab[fit], colors, rng)
+    labels = np.full(table["count"], -1, dtype=np.int64)
+    labels[colored] = nearest(lab, centres)
+    groups = len(centres)
+    fa, fb = table["fa"], table["fb"]
+    for _ in range(2):
+        labels, _changed = majority_pass(labels, fa, fb, groups)
+    while (labels < 0).any():
+        labels, changed = majority_pass(labels, fa, fb, groups, only_unset=True)
+        if not changed:
+            break  # a part with no colored face at all: merge_small joins it to a colored region
+    return connected_regions(labels, fa, fb)
+
+
+def body_regions(table):
+    import numpy as np
+    _, regions = np.unique(table["body"], return_inverse=True)
+    return regions.reshape(-1)
+
+
+def region_report(region, table, signal):
+    import numpy as np
+    count = int(region.max()) + 1
+    area, centre = table["area"], table["centre"]
+    total = float(area.sum()) or 1.0
+    r_area = np.bincount(region, weights=area, minlength=count)
+    r_faces = np.bincount(region, minlength=count)
+    cen = np.stack([np.bincount(region, weights=area * centre[:, a], minlength=count)
+                    for a in range(3)], axis=1) / np.maximum(r_area, 1e-12)[:, None]
+    paint = np.where(table["alpha"] > 0, area, 0.0)
+    r_paint = np.bincount(region, weights=paint, minlength=count)
+    rgb = np.stack([np.bincount(region, weights=paint * table["rgb"][:, a], minlength=count)
+                    for a in range(3)], axis=1) / np.maximum(r_paint, 1e-12)[:, None]
+    out = []
+    for r in range(count):
+        out.append({"id": r + 1, "faces": int(r_faces[r]), "area_mm2": round(float(r_area[r]), 4),
+                    "share": round(float(r_area[r]) / total, 6),
+                    "centroid": [round(float(v), 4) for v in cen[r]],
+                    "mean_rgb": ([round(float(v), 4) for v in rgb[r]] if r_paint[r] > 0 else None),
+                    "signal": signal})
+    return out
+
+
+def op_segment(p):
+    import numpy as np
+    prm = p["params"]
+    signal = prm.get("signal", "auto")
+    share_floor = float(prm.get("merge_share", 0.002))
+    colors = prm.get("colors")
+    if prm.get("region") is not None:
+        raise OpFailed("--region arrives in a later task")
+    obj = get_model(p)
+    mesh = obj.data
+    if not len(mesh.polygons):
+        raise OpFailed("the mesh has no faces")
+    table = face_table(mesh)
+    total = float(table["area"].sum()) or 1.0
+    bodies = np.unique(table["body"])
+    body_area = {int(b): float(table["area"][table["body"] == b].sum()) for b in bodies}
+    big_bodies = [b for b, a in body_area.items() if a / total > share_floor]
+    colored_share = float((table["alpha"] > 0).mean())
+    if signal == "auto":
+        if len(big_bodies) >= 2:
+            signal = "body"
+        elif colored_share > 0.5:
+            signal = "color"
+        else:
+            signal = "shape"
+    info = {"sampled_faces": 0}
+    if signal == "shape":
+        raise OpFailed("shape signal arrives in a later task")
+    if signal == "body":
+        if len(bodies) < 2:
+            raise OpFailed("the mesh has one body; try --signal color")
+        region = body_regions(table)
+    else:
+        if colors is None:
+            raise OpFailed("--colors is required when the signal is color")
+        region = color_regions(table, int(colors), info)
+    region = merge_small(region, table, share_floor, by_color=signal != "body")
+    ids = (region + 1).astype(np.int32)
+    if REGION in mesh.attributes:
+        mesh.attributes.remove(mesh.attributes[REGION])
+    attr = mesh.attributes.new(REGION, "INT", "FACE")
+    attr.data.foreach_set("value", ids)
+    mesh.update()
+    save_blend(p["outputs"]["blend"])
+    listing = region_report(region, table, signal)
+    result = metrics(obj)
+    result.update({"signal": signal, "regions": len(listing), "sampled_faces": info["sampled_faces"],
+                   "region_list": listing})
+    return {"metrics": result}
 
 
 OPS = {name[3:].replace("_", "-"): fn for name, fn in globals().items() if name.startswith("op_")}

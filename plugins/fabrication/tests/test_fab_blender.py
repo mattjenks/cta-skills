@@ -197,6 +197,11 @@ def _outside(tmp_path):
     return ["repair", "--input", str(path)]
 
 
+def SEGMENT(*opts):
+    put(f"blender-projects/{DID}/in.blend")
+    return ["segment", "--input", f"blender-projects/{DID}/in.blend", *opts]
+
+
 CASES = {
     "outside-workspace": lambda tmp: _outside(tmp),
     "blend-outside-blender-projects": lambda tmp: (
@@ -247,6 +252,20 @@ CASES = {
     "bad-margin": lambda tmp: ["coupon", "--margin", "11"],
     "bad-cover": lambda tmp: ["coupon", "--cover", "0.1"],
     "bad-min-wall": lambda tmp: ["coupon", "--min-wall", "6"],
+    "segment-colors-17": lambda tmp: SEGMENT("--colors", "17"),
+    "segment-colors-0": lambda tmp: SEGMENT("--colors", "0"),
+    "segment-colors-fraction": lambda tmp: SEGMENT("--colors", "2.5"),
+    "segment-angle-0": lambda tmp: SEGMENT("--colors", "3", "--angle", "0"),
+    "segment-angle-46": lambda tmp: SEGMENT("--colors", "3", "--angle", "46"),
+    "segment-merge-share-high": lambda tmp: SEGMENT("--colors", "3", "--merge-share", "0.06"),
+    "segment-merge-share-negative": lambda tmp: SEGMENT("--colors", "3", "--merge-share", "-0.1"),
+    "segment-bump-low": lambda tmp: SEGMENT("--colors", "3", "--bump-mm", "0.05"),
+    "segment-bump-high": lambda tmp: SEGMENT("--colors", "3", "--bump-mm", "11"),
+    "segment-region-0": lambda tmp: SEGMENT("--region", "0"),
+    "segment-region-fraction": lambda tmp: SEGMENT("--region", "1.5"),
+    "segment-bad-signal": lambda tmp: SEGMENT("--signal", "magic"),
+    "segment-stl-input": lambda tmp: (put("in.stl"), ["segment", "--input", "in.stl"])[1],
+    "segment-color-needs-colors": lambda tmp: SEGMENT("--signal", "color"),
 }
 
 
@@ -656,3 +675,39 @@ def test_image_prep_failed_run_leaves_no_file(capsys, design, fake_blender):
     assert "nope" in err
     folder = ws() / "reference-images" / DID
     assert not list(folder.glob("*"))
+
+
+def test_segment_color_needs_colors(capsys, design, fake_blender):
+    fake_blender(WRITE_BLEND)
+    code, _, err = run(capsys, "blender", *SEGMENT("--signal", "color")[:1], "--design", DID,
+                       *SEGMENT("--signal", "color")[1:])
+    assert code == 2
+    assert "--colors is required" in json.loads(err)["error"]
+
+
+def test_segment_bounds(capsys, design, fake_blender):
+    fake_blender(WRITE_BLEND)
+    for opts, flag in ((("--colors", "17"), "--colors"), (("--colors", "3", "--angle", "0"), "--angle")):
+        tail = SEGMENT(*opts)
+        code, _, err = run(capsys, "blender", tail[0], "--design", DID, *tail[1:])
+        assert code == 2 and flag in json.loads(err)["error"]
+    assert [n for n in blend_files() if n != "in.blend"] == []
+
+
+def test_segment_report_comes_from_metrics(capsys, design, fake_blender):
+    fake_blender("""\
+        open(payload["outputs"]["blend"], "wb").write(b"blend")
+        emit({"ok": True, "op": "segment", "metrics": {"signal": "body", "regions": 1,
+              "sampled_faces": 0, "region_list": [{"id": 1, "faces": 12, "area_mm2": 6.0, "share": 1.0,
+              "centroid": [0, 0, 0], "mean_rgb": None, "signal": "body"}]}})
+    """)
+    tail = SEGMENT("--signal", "body")
+    out = ok(capsys, "blender", tail[0], "--design", DID, *tail[1:])
+    assert out["outputs"] == {"blend": f"blender-projects/{DID}/{DID}-segment-1.blend",
+                              "report": f"validation-reports/{DID}/{DID}-segment-1.json"}
+    assert "region_list" not in out["metrics"] and out["metrics"]["regions"] == 1
+    report = json.loads((ws() / out["outputs"]["report"]).read_text())
+    assert report == {"kind": "segment", "input": out["outputs"]["blend"], "signal": "body",
+                      "regions": [{"id": 1, "faces": 12, "area_mm2": 6.0, "share": 1.0,
+                                   "centroid": [0, 0, 0], "mean_rgb": None, "signal": "body"}],
+                      "sampled_faces": 0}

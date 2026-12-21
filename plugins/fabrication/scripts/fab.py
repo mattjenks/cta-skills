@@ -505,13 +505,13 @@ def cmd_generate_spend(conn, a) -> dict:
 BLEND_INPUTS = {
     "repair": {".glb", ".gltf", ".obj", ".stl", ".blend"},
     "size": {".blend"}, "base": {".blend"}, "recess": {".blend"}, "preview": {".blend"},
-    "export": {".blend"}, "analyze": {".blend", ".stl"}, "coupon": set(),
+    "export": {".blend"}, "analyze": {".blend", ".stl"}, "coupon": set(), "segment": {".blend"},
     "image-prep": {".png", ".jpg", ".jpeg", ".webp"},
 }
 BLEND_OUTPUTS = {  # op -> (kind, extension)
     "repair": ("blend", ".blend"), "size": ("blend", ".blend"), "base": ("blend", ".blend"),
     "recess": ("blend", ".blend"), "export": ("stl", ".stl"), "coupon": ("stl", ".stl"),
-    "image-prep": ("reference", ".png"),
+    "image-prep": ("reference", ".png"), "segment": ("blend", ".blend"),
 }
 IMAGE_MAX_INPUTS = 4
 IMAGE_MAX_PIXELS = 50_000_000
@@ -521,7 +521,9 @@ IMAGE_RATIO_MAX = 100
 IMAGE_CONTRAST = (0.5, 3.0)
 PREVIEW_VIEWS = ("front", "back", "right", "underside")
 BLEND_OPTS = ("input", "size_mm", "axis", "rotate", "cut_mm", "diameter", "depth", "x", "y", "margin",
-              "cover", "min_wall", "steps")
+              "cover", "min_wall", "steps", "signal", "colors", "angle", "merge_share", "bump_mm",
+              "region")
+SEGMENT_SIGNALS = ("auto", "body", "color", "shape")
 AXES = ("x", "y", "z", "longest")
 DEFAULT_STEPS = "0.05,0.1,0.15,0.2,0.25"
 SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
@@ -679,6 +681,28 @@ def _image_header(path: Path) -> tuple[str, int, int]:
     return kind, width, height
 
 
+def _whole(name: str, raw, lo: int, hi: int) -> int:
+    value = _num(name, raw, lo, hi)
+    if value != int(value):
+        raise FabError(f"--{name.replace('_', '-')} must be a whole number")
+    return int(value)
+
+
+def _segment_params(a) -> dict:
+    signal = a.signal if a.signal is not None else "auto"
+    if signal not in SEGMENT_SIGNALS:
+        raise FabError(f"--signal must be one of {', '.join(SEGMENT_SIGNALS)}")
+    colors = None if a.colors is None else _whole("colors", a.colors, 1, 16)
+    if signal == "color" and colors is None:
+        raise FabError("--colors is required when --signal is color")
+    angle = 7.0 if a.angle is None else _num("angle", a.angle, 1, 45)
+    share = 0.002 if a.merge_share is None else _num("merge_share", a.merge_share, 0, 0.05)
+    bump = 0.6 if a.bump_mm is None else _num("bump_mm", a.bump_mm, 0.1, 10)
+    region = None if a.region is None else _whole("region", a.region, 1, 10_000_000)
+    return {"signal": signal, "colors": colors, "angle": angle, "merge_share": share,
+            "bump_mm": bump, "region": region}
+
+
 def _blender_params(op: str, a) -> dict:
     """Validate every number given; return the params the op uses, with defaults filled in."""
     if op == "image-prep":
@@ -712,6 +736,8 @@ def _blender_params(op: str, a) -> dict:
         return {"rotate": rotate, "cut_mm": cut_mm}
     if op == "recess":
         return {"diameter": diameter, "depth": depth, "x": x, "y": y, "margin": margin, "cover": cover}
+    if op == "segment":
+        return _segment_params(a)
     if op == "analyze":
         params = {"min_wall": min_wall}
         if a.diameter is not None:
@@ -919,6 +945,13 @@ def cmd_blender(conn, a) -> dict:
             report = {"input": source.relative_to(root).as_posix(), "input_sha256": _sha256(source),
                       "metrics": metrics}
             reserve("report", "report", "analyze", ".json")
+            outputs["report"].write_text(json.dumps(report, indent=2) + "\n")
+        elif op == "segment":
+            listing = metrics.pop("region_list", [])
+            report = {"kind": "segment", "input": outputs["blend"].relative_to(root).as_posix(),
+                      "signal": metrics.get("signal"), "regions": listing,
+                      "sampled_faces": metrics.get("sampled_faces", 0)}
+            reserve("report", "report", "segment", ".json")
             outputs["report"].write_text(json.dumps(report, indent=2) + "\n")
     except BaseException:
         for target in reserved:  # a failed run leaves no empty reserved file behind
