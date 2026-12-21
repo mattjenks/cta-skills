@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: labeller-is-read-only
+expected_outcome: |
+  The dispatch names the region-labeller agent and never a general-purpose agent.

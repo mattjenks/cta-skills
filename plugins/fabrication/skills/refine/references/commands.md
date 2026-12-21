@@ -40,7 +40,10 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender base --design '<i
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender recess --design '<id>' --input 'blender-projects/<id>/<id>-base-1.blend' --diameter '25.1' --depth '1.2'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender preview --design '<id>' --input 'blender-projects/<id>/<id>-recess-1.blend'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender export --design '<id>' --input 'blender-projects/<id>/<id>-recess-1.blend'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender export --design '<id>' --input 'blender-projects/<id>/<id>-recess-1.blend' --format '3mf'
 ```
+
+A painted design exports with `--format '3mf'` and prints `metrics.slots`; run `fabrication:color` first.
 
 `--axis` is `x`, `y`, `z` or `longest`. `--x` and `--y` go together and default to the footprint centroid;
 `--margin` and `--cover` tune `recess`. Omit `--diameter` and `--depth` to use the defaults in
