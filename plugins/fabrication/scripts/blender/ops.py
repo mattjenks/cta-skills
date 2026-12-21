@@ -18,6 +18,11 @@ from mathutils.bvhtree import BVHTree
 MODEL = "Model"
 JITTER = ((1.0e-4, 0.7e-4), (-0.6e-4, 1.1e-4), (0.3e-4, -1.3e-4))
 MAX_SAMPLES = 2000
+IMAGE_MAX_PIXELS = 50_000_000
+COLOR = "fab_color"
+BODY = "fab_body"
+UV = "fab_uv"
+TEXTURE = "fab_texture"
 
 
 class OpFailed(Exception):
@@ -67,18 +72,191 @@ def link_orphans():
     bpy.context.view_layer.update()
 
 
-def gather_bm():
-    """One bmesh of every mesh object, modifiers applied and transforms baked into world space."""
+def poly_loops(mesh):
+    """(poly index of every corner, polygon count) for a mesh whose polygons are contiguous loops."""
+    import numpy as np
+    count = len(mesh.polygons)
+    starts = np.empty(count, dtype=np.int64)
+    mesh.polygons.foreach_get("loop_start", starts)
+    sizes = np.diff(np.append(starts, len(mesh.loops)))
+    return np.repeat(np.arange(count), sizes), count
+
+
+def base_color_image(material):
+    """The image feeding a material's Principled Base Color (searched upstream), or None."""
+    if material is None or material.node_tree is None:
+        return None
+    nodes = material.node_tree.nodes
+    principled = next((n for n in nodes if n.type == "BSDF_PRINCIPLED"), None)
+    socket = principled.inputs.get("Base Color") if principled else None
+    if socket is None or not socket.is_linked:
+        return None
+    queue, seen = [socket.links[0].from_node], set()
+    while queue and len(seen) < 64:
+        node = queue.pop(0)
+        if node.name in seen:
+            continue
+        seen.add(node.name)
+        if node.type == "TEX_IMAGE" and node.image is not None:
+            return node.image
+        for inp in node.inputs:
+            queue += [link.from_node for link in inp.links]
+    return None
+
+
+def fit_image(img, state):
+    """Downscale an image over IMAGE_MAX_PIXELS to fit, once; note it in `state`."""
+    if img.name in state["fitted"]:
+        return
+    state["fitted"].add(img.name)
+    width, height = img.size
+    if width * height > IMAGE_MAX_PIXELS:
+        shrink = math.sqrt(IMAGE_MAX_PIXELS / (width * height))
+        img.scale(max(1, int(width * shrink)), max(1, int(height * shrink)))
+        state["downscaled"] = True
+
+
+def image_pixels(img, state):
+    import numpy as np
+    if img.name not in state["pixels"]:
+        fit_image(img, state)
+        width, height = img.size
+        buf = np.empty(width * height * 4, dtype=np.float32)
+        img.pixels.foreach_get(buf)
+        pixels = buf.reshape(height, width, 4)
+        if img.colorspace_settings.name.lower().startswith("srgb"):
+            rgb = pixels[:, :, :3]  # fab_color is linear, like every float color attribute
+            pixels[:, :, :3] = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+        state["pixels"][img.name] = pixels
+    return state["pixels"][img.name]
+
+
+def sample_colors(obj, mesh=None, state=None):
+    """Fill the corner attribute `fab_color` of `mesh` (default `obj.data`) and name its source.
+
+    Each face takes the nearest pixel of the base-color image of its material, read through the
+    active UV map; faces without a texture take the first color attribute; the rest keep alpha 0.
+    The active UV map is renamed `fab_uv`. Returns "texture", "vertex_color" or "none".
+    """
+    import numpy as np
+    mesh = mesh if mesh is not None else obj.data
+    state = state if state is not None else new_color_state()
+    loops = len(mesh.loops)
+    if COLOR in mesh.attributes and mesh.attributes[COLOR].domain == "CORNER":
+        return "vertex_color"  # a mesh this tool already colored: keep it
+    attr = mesh.color_attributes.new(COLOR, "FLOAT_COLOR", "CORNER")
+    rgba = np.zeros((loops, 4), dtype=np.float32)
+    source = "none"
+    other = next((a for a in mesh.color_attributes if a.name != COLOR), None)
+    if other is not None and loops:
+        values = np.empty(len(other.data) * 4, dtype=np.float32)
+        other.data.foreach_get("color", values)
+        values = values.reshape(-1, 4)
+        if other.domain == "POINT":
+            corner_vert = np.empty(loops, dtype=np.int64)
+            mesh.loops.foreach_get("vertex_index", corner_vert)
+            values = values[corner_vert]
+        if len(values) == loops:
+            rgba[:] = values
+            rgba[:, 3] = 1.0
+            source = "vertex_color"
+    uv_layer = mesh.uv_layers.active
+    if uv_layer is not None and loops:
+        poly_of_loop, count = poly_loops(mesh)
+        face_mat = np.zeros(count, dtype=np.int64)
+        mesh.polygons.foreach_get("material_index", face_mat)
+        slot_image = [base_color_image(m) for m in mesh.materials]
+        uv = np.empty(loops * 2, dtype=np.float32)
+        uv_layer.uv.foreach_get("vector", uv)
+        uv = uv.reshape(-1, 2)
+        loop_slot = np.clip(face_mat, 0, max(len(slot_image) - 1, 0))[poly_of_loop]
+        for slot, img in enumerate(slot_image):
+            if img is None:
+                continue
+            mask = loop_slot == slot
+            if not mask.any():
+                continue
+            pixels = image_pixels(img, state)
+            height, width = pixels.shape[:2]
+            fx = np.mod(uv[mask, 0], 1.0)
+            fy = np.mod(uv[mask, 1], 1.0)
+            xs = np.minimum((fx * width).astype(np.int64), width - 1)
+            ys = np.minimum((fy * height).astype(np.int64), height - 1)
+            rgba[mask] = pixels[ys, xs]
+            rgba[mask, 3] = 1.0
+            state["faces"][img.name] = (state["faces"].get(img.name, 0)
+                                        + len(np.unique(poly_of_loop[mask])))
+            source = "texture"
+        uv_layer.name = UV
+        for layer in [layer for layer in mesh.uv_layers if layer.name != UV]:
+            mesh.uv_layers.remove(layer)
+    attr.data.foreach_set("color", rgba.reshape(-1))
+    if other is not None:
+        mesh.color_attributes.remove(other)
+    return source
+
+
+def new_color_state():
+    return {"fitted": set(), "pixels": {}, "faces": {}, "downscaled": False}
+
+
+def keep_texture(state):
+    """Rename the image covering the most faces to `fab_texture` and pack it; return whether kept."""
+    if not state["faces"]:
+        return False
+    best = max(state["faces"], key=lambda name: (state["faces"][name], name))
+    stale = bpy.data.images.get(TEXTURE)
+    if stale is not None and stale.name != best:
+        stale.name = "fab_stale"
+    img = bpy.data.images[best]
+    fit_image(img, state)
+    img.name = TEXTURE
+    img.pack()
+    img.filepath = ""
+    img.filepath_raw = ""
+    img.use_fake_user = True
+    return True
+
+
+def gather_bm(info=None):
+    """One bmesh of every mesh object, modifiers applied and transforms baked into world space.
+
+    Every face gets `fab_body` (the object's index in import order) and every corner `fab_color`
+    and, when any source was textured, `fab_uv`. With `info` (a dict), fills `color_source`,
+    `bodies` and `texture_downscaled`.
+    """
     link_orphans()
     depsgraph = bpy.context.evaluated_depsgraph_get()
     bm = bmesh.new()
-    for obj in bpy.data.objects:
-        if obj.type != "MESH":
-            continue
+    body_layer = bm.faces.layers.int.new(BODY)
+    state = new_color_state()
+    objs = sorted((o for o in bpy.data.objects if o.type == "MESH"), key=lambda o: o.session_uid)
+    prepared, sources = [], []
+    for obj in objs:
         mesh = bpy.data.meshes.new_from_object(obj.evaluated_get(depsgraph))
+        if not len(mesh.polygons):
+            bpy.data.meshes.remove(mesh)
+            continue
         mesh.transform(obj.matrix_world)
+        sources.append(sample_colors(obj, mesh, state))
+        prepared.append(mesh)
+    textured = any(m.uv_layers.get(UV) is not None for m in prepared)
+    for body, mesh in enumerate(prepared):
+        if textured and mesh.uv_layers.get(UV) is None:
+            mesh.uv_layers.new(name=UV)
+        first = len(bm.faces)
         bm.from_mesh(mesh)
+        bm.faces.ensure_lookup_table()
+        for face in bm.faces[first:]:
+            face[body_layer] = body
         bpy.data.meshes.remove(mesh)
+    kept = keep_texture(state)
+    if info is not None:
+        info["bodies"] = len(prepared)
+        info["color_source"] = ("texture" if "texture" in sources else
+                                "vertex_color" if "vertex_color" in sources else "none")
+        info["texture_downscaled"] = state["downscaled"]
+        info["texture_kept"] = kept
     return bm
 
 
@@ -134,6 +312,8 @@ def scrub_all():
         if coll is None:
             continue
         for item in list(coll):
+            if name == "images" and item.name == TEXTURE:
+                continue  # the one packed texture repair keeps
             try:
                 coll.remove(item)
             except Exception:
@@ -361,7 +541,8 @@ def op_repair(p):
         import_file(path)
     if len(bpy.data.libraries):
         raise OpFailed("the file links other .blend files; refusing to keep them")
-    bm = gather_bm()
+    info = {}
+    bm = gather_bm(info)
     if not bm.faces:
         bm.free()
         raise OpFailed("the file has no mesh faces")
@@ -391,6 +572,7 @@ def op_repair(p):
     before.pop("object_names", None)
     after["metrics_before"] = before
     after["islands_removed"] = removed
+    after.update({k: info[k] for k in ("color_source", "bodies", "texture_downscaled")})
     return {"metrics": after, "metrics_before": before, "islands_removed": removed}
 
 
