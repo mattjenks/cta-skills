@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.2](https://github.com/mattjenks/cta-skills/compare/monitor-v0.8.1...monitor-v0.8.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **monitor:** list newsletter articles instead of copying mail bodies ([780db95](https://github.com/mattjenks/cta-skills/commit/780db95aa680343c326cb08c36c2782d2dca538d))
+* **monitor:** list newsletter articles instead of copying mail bodies ([8268faa](https://github.com/mattjenks/cta-skills/commit/8268faa34bb65d505fcfcc4948a981ae66504efc))
+
 ## [0.8.1](https://github.com/mattjenks/cta-skills/compare/monitor-v0.8.0...monitor-v0.8.1) (2026-12-20)
 
 
