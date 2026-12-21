@@ -818,6 +818,18 @@ def _clean(text: str) -> str:
     return "".join(c for c in text if c.isprintable())[:200]
 
 
+INFORMED_RESULTS = ("none", "failed")
+
+
+def _informed_result(conn, mb, since: str, down: dict, given: dict):
+    """The Informed Delivery step's result for one mailbox: a gmail mailbox must sync a digest or say why not."""
+    if mb.via != "gmail" or mb.label in down:
+        return None
+    synced = conn.execute("SELECT 1 FROM mail_seen WHERE mailbox=? AND kind='informed' AND seen_at >= ?",
+                          (mb.label, since)).fetchone()
+    return "synced" if synced else given.get(mb.label, "not_run")
+
+
 def cmd_mail_summary(conn, a) -> dict:
     since = _when(a.since, "since")
     down = {}
@@ -825,6 +837,14 @@ def cmd_mail_summary(conn, a) -> dict:
         label, _, reason = item.partition("=")
         _mailbox(label)
         down[label] = reason
+    informed_given = {}
+    for item in a.informed:
+        label, _, result = item.partition("=")
+        _mailbox(label)
+        if result not in INFORMED_RESULTS:
+            raise LogiError(f"informed result must be one of {', '.join(INFORMED_RESULTS)}: {_clean(result)}")
+        informed_given[label] = result
+    errors = [_clean(f"mailbox {label} unreachable: {reason}") for label, reason in down.items()]
     mailboxes = []
     for mb in logi_config.load().mailboxes:
         found = conn.execute("SELECT outcome, action FROM mail_seen WHERE mailbox=? AND seen_at >= ?",
@@ -834,8 +854,12 @@ def cmd_mail_summary(conn, a) -> dict:
         entry["skipped"] = sum(1 for r in found if r["outcome"] == "skipped")
         entry.update({k: sum(1 for r in found if r["action"] == k) for k in DONE_ACTIONS})
         entry["reachable"] = mb.label not in down
+        entry["informed"] = _informed_result(conn, mb, since, down, informed_given)
+        if entry["informed"] == "not_run":
+            errors.append(f"mailbox {mb.label}: Informed Delivery step not run")
+        elif entry["informed"] == "failed":
+            errors.append(f"mailbox {mb.label}: Informed Delivery digest did not parse")
         mailboxes.append(entry)
-    errors = [_clean(f"mailbox {label} unreachable: {reason}") for label, reason in down.items()]
     return {"schema": "cta.logistics.scan", "version": 1, "ok": not errors, "errors": errors,
             "since": since, "mailboxes": mailboxes}
 
@@ -1187,6 +1211,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = mail.add_parser("summary")
     p.add_argument("--since", required=True, help="ISO 8601 time; counts mail_seen rows seen at or after it")
     p.add_argument("--unreachable", action="append", default=[], metavar="LABEL=reason")
+    p.add_argument("--informed", action="append", default=[], metavar="LABEL=none|failed",
+                   help="no new Informed Delivery digest to sync (none), or it did not parse (failed)")
     p.set_defaults(fn=cmd_mail_summary)
     p = mail.add_parser("done")
     p.add_argument("mailbox")
