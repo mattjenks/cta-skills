@@ -91,7 +91,7 @@ def sc(id_, score, need):
 
 
 def test_shortlist_threshold_and_need(env, capsys):
-    short = env.shortlist([sc("id00", 9, "n1"), sc("id01", 9, None), sc("id02", 7, "n1"),
+    short = env.shortlist([sc("id00", 9, "n1"), sc("id01", 9, None), sc("id02", 6, "n1"),
                            sc("id03", 9, "nope")], capsys)
     assert [s["id"] for s in short] == ["id00"]
     s = short[0]
@@ -101,8 +101,8 @@ def test_shortlist_threshold_and_need(env, capsys):
     assert saved == {"shortlist": short, "errors": []}
 
 
-def test_shortlist_keeps_eight_and_up_with_no_cap(env, capsys):
-    scores = [sc(f"id{i:02d}", 8 + i % 3, "n1") for i in range(12)] + [sc("id12", 7, "n1")]
+def test_shortlist_keeps_seven_and_up_with_no_cap(env, capsys):
+    scores = [sc(f"id{i:02d}", 7 + i % 4, "n1") for i in range(12)] + [sc("id12", 6, "n1")]
     short = env.shortlist(scores, capsys)
     assert len(short) == 12 and "id12" not in {s["id"] for s in short}
 
@@ -119,7 +119,7 @@ def sn(id_, *pairs):
 
 
 def test_shortlist_takes_the_best_of_every_need_scored(env, capsys):
-    short = env.shortlist([sn("id00", ("n2", 6), ("n1", 9)), sn("id01", ("n1", 5), ("n3", 7)),
+    short = env.shortlist([sn("id00", ("n2", 6), ("n1", 9)), sn("id01", ("n1", 5), ("n3", 6)),
                            sn("id02")], capsys)
     assert [(s["id"], s["need"]["id"]) for s in short] == [("id00", "n1")]
 
