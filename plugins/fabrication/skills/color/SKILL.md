@@ -1,7 +1,7 @@
 ---
 name: color
 description: Paints the regions of one mesh for a multicolor 3D print - splits it into numbered regions, has a read-only labeller name each color, shows labelled renders, takes corrections, then paints on the owner's yes. Use when asked to "color this model", "paint the regions", "set up the colors", "multicolor print", "fix the hat colors".
-argument-hint: "<the design id and the .blend path>"
+argument-hint: "<the design id and the .blend path> [--label-model opus|sonnet]"
 ---
 
 # Color
@@ -37,7 +37,8 @@ one to 16 colors and wait. Never invent a color.
 
 ## 2. Segment and preview
 
-Run `blender segment` on the `.blend` the owner gave or the last refine step printed, then `blender
+Run `blender segment` on the `.blend` the owner gave or the last refine step printed. Pass `--colors
+'<number of colors in the design's list>'`, because a textured mesh needs it. Then run `blender
 region-preview` on its output. Report `metrics.regions` and say the shape defaults are `assumed`.
 
 ## 3. Label

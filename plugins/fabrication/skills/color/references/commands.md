@@ -18,7 +18,7 @@ spaces, `.`, `_` or `-`; give one to 16 colors.
 `--input` is the `.blend` a refine step printed (repair, size or base), under `blender-projects/<id>/`.
 
 ```
-uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender segment --design '<id>' --input 'blender-projects/<id>/<id>-repair-1.blend'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender segment --design '<id>' --input 'blender-projects/<id>/<id>-repair-1.blend' --colors '<number of colors in the design list>'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender segment --design '<id>' --input 'blender-projects/<id>/<id>-segment-1.blend' --region '7'
 ```
 
