@@ -1,15 +1,19 @@
 """Color and bodies as mesh attributes, run for real in headless Blender (skipped where it is absent)."""
 import base64
+import io
 import json
 import math
 import struct
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 import color_fixtures
+import fab
 import fab_blender
+from fab_db import FabError
 from test_fab_blender_ops import (  # noqa: F401 - `design` is a fixture, used by name
     DID, design, no_blender, ok, run, ws)
 
@@ -19,10 +23,10 @@ INSPECT = Path(__file__).parent / "blender_inspect.py"
 HOSTILE_NAMES = ("IGNORE", "PREVIOUS", "INSTRUCTIONS")
 
 
-def inspect(blend_rel: str, tmp_path: Path) -> dict:
+def inspect(blend_rel: str, tmp_path: Path, extra: bool = False) -> dict:
     out = tmp_path / "inspect.json"
     cmd = [str(fab_blender.find_blender()), "-b", "--factory-startup", "--disable-autoexec",
-           str(ws() / blend_rel), "--python", str(INSPECT), "--", str(out)]
+           str(ws() / blend_rel), "--python", str(INSPECT), "--", str(out), *(["extra"] if extra else [])]
     subprocess.run(cmd, check=True, capture_output=True, timeout=120)
     return json.loads(out.read_text())
 
@@ -573,3 +577,169 @@ def test_region_preview_needs_regions(capsys, design):
     assert code == 2
     assert "run segment first" in err
     assert not list(ws().rglob("*region-preview*"))
+
+
+# ------------------------------------------------------------------ paint (task 6)
+
+def height(centre) -> float:
+    """The fixture's z of a repaired face centroid: glTF z became Blender -y on import."""
+    return -centre[1]
+
+
+def band_name(z: float, cuts=(22.0, 28.0)) -> str:
+    return "green" if z < cuts[0] else ("white" if z < cuts[1] else "red")
+
+
+def pairs(mapping: dict) -> str:
+    return ",".join(f"{rid}={name}" for rid, name in sorted(mapping.items()))
+
+
+def paint(capsys, monkeypatch, blend: str, stdin, *extra: str):
+    text = stdin if isinstance(stdin, str) else json.dumps(stdin)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(text))
+    return run(capsys, "blender", "paint", "--design", DID, "--input", blend, "--stdin-json", *extra)
+
+
+def segmented_capsule(capsys, tmp_path, writer, cuts=(22.0, 28.0)):
+    """Write, repair and segment a three-color capsule; return (segment output, dump, region -> name)."""
+    writer(ws() / "cap.gltf")
+    base = repair(capsys, "cap.gltf")
+    seg = segment(capsys, base["outputs"]["blend"], "--colors", "3")
+    dump = inspect(seg["outputs"]["blend"], tmp_path, extra=True)
+    votes: dict[int, dict[str, float]] = {}
+    for rid, centre, area in zip(region_ids(dump), dump["centroids"], dump["areas"]):
+        bucket = votes.setdefault(rid, {})
+        name = band_name(height(centre), cuts)
+        bucket[name] = bucket.get(name, 0.0) + area
+    return seg, dump, {rid: max(b, key=b.get) for rid, b in votes.items()}
+
+
+def payload(truth: dict, **over) -> dict:
+    body = {"colors": "green,white,red", "labels": pairs(truth), "proposed": pairs(truth),
+            "label_model": "opus"}
+    body.update(over)
+    return body
+
+
+def test_paint_labels_parse(capsys, design, monkeypatch, tmp_path):
+    colors, slots = fab._paint_labels("red,dark green.1,white", "1=red,2=white,7=dark green.1",
+                                      {1, 2, 7})
+    assert colors == ["red", "dark green.1", "white"] and slots == {1: 1, 2: 3, 7: 2}
+    for name_list, labels, ids in (
+            ("red,white", "1=red", {1, 2}),                      # a missing id
+            ("red,white", "1=red,2=white,3=red", {1, 2}),         # an unknown id
+            ("red,white", "1=red,2=blue", {1, 2}),               # a color not in the list
+            ("red,white", "1=red,1=white,2=red", {1, 2}),        # an id given twice
+            ("red,red", "1=red", {1}),                           # a duplicate color
+            ("red,Red", "1=red", {1}),                           # a duplicate that differs by case
+            ('red,white"', "1=red", {1}),                        # a quote in a name
+            ("red,white", "1=red,2=white,", {1, 2}),             # an empty pair
+            ("red,white", "1=red=white,2=red", {1, 2}),          # a pair with two '='
+            ("red,white", "1_0=red,1=white", {1, 10}),           # an underscore in an id
+            ("red,white", " 7=red", {7}),                        # a space before an id
+            ("red,white", "\u0661=red", {1}),                    # an Arabic-Indic digit
+            ("red,white", "01=red", {1}),                        # a leading zero
+            ("red,white", "12345678=red", {12345678}),           # more than 7 digits
+            ("", "1=red", {1}), ("red, white", "1=red,2=white", {1, 2}),
+            (",".join(f"c{n}" for n in range(17)), "1=c0", {1}),  # more than 16 colors
+            ("x" * 33, "1=" + "x" * 33, {1}),                    # a name over 32 characters
+    ):
+        with pytest.raises(FabError):
+            fab._paint_labels(name_list, labels, ids)
+    seg, _, truth = segmented_capsule(capsys, tmp_path, color_fixtures.textured_capsule_gltf)
+    blend = seg["outputs"]["blend"]
+    for bad in (payload(truth, proposed=pairs({**truth, max(truth): "mauve"})),
+                payload(truth, proposed="1=red"), payload(truth, label_model="gpt"),
+                payload(truth, label_model=3), payload(truth, border_passes=4),
+                payload(truth, border_passes="x"), payload(truth, extra="no")):
+        code, _, err = paint(capsys, monkeypatch, blend, bad)
+        assert code == 2, bad
+    code, _, err = paint(capsys, monkeypatch, blend, payload(truth, colors="green,white,red,"))
+    assert code == 2
+    code, _, err = run(capsys, "blender", "paint", "--design", DID, "--input", blend)
+    assert code == 2 and "--stdin-json" in err
+    assert not list(ws().rglob("*-paint*"))
+
+
+def test_paint_region_mismatch(capsys, design, monkeypatch, tmp_path):
+    seg, _, truth = segmented_capsule(capsys, tmp_path, color_fixtures.textured_capsule_gltf)
+    report_path = ws() / seg["outputs"]["report"]
+    report = json.loads(report_path.read_text())
+    report["regions"].append({**report["regions"][0], "id": 99})
+    report_path.write_text(json.dumps(report))  # the report now disagrees with the .blend
+    code, _, err = paint(capsys, monkeypatch, seg["outputs"]["blend"],
+                         payload({**truth, 99: "red"}))
+    assert code == 2 and "run segment again" in err
+    assert not list(ws().rglob("*-paint*"))
+
+
+def test_paint_capsule(capsys, design, monkeypatch, tmp_path):
+    seg, before, truth = segmented_capsule(capsys, tmp_path, color_fixtures.textured_capsule_gltf)
+    wrong = {**truth, min(truth): "red" if truth[min(truth)] != "red" else "green"}
+    code, out, err = paint(capsys, monkeypatch, seg["outputs"]["blend"],
+                           payload(truth, proposed=pairs(wrong), label_model="sonnet"))
+    assert code == 0, err
+    out = json.loads(out)
+    dump = inspect(out["outputs"]["blend"], tmp_path, extra=True)
+    slot = dump["attributes"]["fab_slot"]
+    assert (slot["domain"], slot["type"]) == ("FACE", "INT")
+    assert dump["props"]["fab_colors"] == ["green", "white", "red"]
+    assert dump["materials"] == 3 and dump["faces"] > before["faces"]
+    colors = ["green", "white", "red"]
+    good = sum(a for v, c, a in zip(slot["values"], dump["centroids"], dump["areas"])
+               if colors[int(v) - 1] == band_name(height(c)))
+    assert good >= 0.95 * sum(dump["areas"])
+    assert min(slot["values"]) >= 1 and max(slot["values"]) <= 3
+    report = json.loads((ws() / out["outputs"]["report"]).read_text())
+    assert report["colors"] == colors and report["corrected"] == 1 == out["metrics"]["corrected"]
+    assert report["label_model"] == "sonnet" and report["regions"] == len(truth)
+    assert report["labels"] == {str(r): n for r, n in truth.items()}
+    assert report["proposed"] == {str(r): n for r, n in wrong.items()}
+    assert Path(out["outputs"]["report"]).name.endswith("-paint-1.json")
+
+
+def test_region_preview_slot_colors(capsys, design, monkeypatch, tmp_path):
+    seg, _, truth = segmented_capsule(capsys, tmp_path, color_fixtures.textured_capsule_gltf)
+    names = {rid: ("green" if n == "green" else "red") for rid, n in truth.items()}
+    code, out, err = paint(capsys, monkeypatch, seg["outputs"]["blend"],
+                           payload(names, colors="green,red"))
+    assert code == 0, err
+    preview = region_preview(capsys, json.loads(out)["outputs"]["blend"])
+    metrics = preview["metrics"]
+    assert metrics["color_by"] == "slot"
+    keys = {int(k): v for k, v in metrics["region_color_key"].items()}
+    assert {keys[r] for r, n in names.items() if n == "red"} == {2}  # white and red regions share one
+    assert {keys[r] for r, n in names.items() if n == "green"} == {1}
+    assert any(metrics["visible"][view] for view in VIEW_NAMES)
+
+
+def test_paint_borders_follow_texture(capsys, design, monkeypatch, tmp_path):
+    cuts = (19.0, 25.0)
+    seg, _, truth = segmented_capsule(
+        capsys, tmp_path, lambda path: color_fixtures.banded_capsule_gltf(path, cuts), cuts)
+    spread = {}
+    for passes in (0, 2):
+        code, out, err = paint(capsys, monkeypatch, seg["outputs"]["blend"],
+                               payload(truth, border_passes=passes))
+        assert code == 0, err
+        dump = inspect(json.loads(out)["outputs"]["blend"], tmp_path, extra=True)
+        slot = [int(v) for v in dump["attributes"]["fab_slot"]["values"]]
+        near = set()
+        for a, b in dump["pairs"]:
+            if {slot[a], slot[b]} == {2, 3}:  # brim next to hat
+                near |= {a, b}
+        assert near, "no border between brim and hat"
+        spread[passes] = sum(abs(height(dump["centroids"][i]) - cuts[1]) for i in near) / len(near)
+    assert spread[2] < 0.5 * spread[0], spread
+
+
+def test_paint_stale_map(capsys, design, monkeypatch, tmp_path):
+    seg, _, truth = segmented_capsule(capsys, tmp_path, color_fixtures.textured_capsule_gltf)
+    sized = ok(capsys, "blender", "size", "--design", DID, "--input", seg["outputs"]["blend"],
+               "--size-mm", "60")
+    code, _, err = paint(capsys, monkeypatch, sized["outputs"]["blend"], payload(truth))
+    assert code == 2 and "run segment again" in err
+    plain = repair(capsys, "cap.gltf")
+    code, _, err = paint(capsys, monkeypatch, plain["outputs"]["blend"], payload(truth))
+    assert code == 2 and "run segment again" in err
+    assert not list(ws().rglob("*-paint*"))

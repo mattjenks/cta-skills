@@ -507,12 +507,13 @@ BLEND_INPUTS = {
     "size": {".blend"}, "base": {".blend"}, "recess": {".blend"}, "preview": {".blend"},
     "export": {".blend"}, "analyze": {".blend", ".stl"}, "coupon": set(), "segment": {".blend"},
     "region-preview": {".blend"},
+    "paint": {".blend"},
     "image-prep": {".png", ".jpg", ".jpeg", ".webp"},
 }
 BLEND_OUTPUTS = {  # op -> (kind, extension)
     "repair": ("blend", ".blend"), "size": ("blend", ".blend"), "base": ("blend", ".blend"),
     "recess": ("blend", ".blend"), "export": ("stl", ".stl"), "coupon": ("stl", ".stl"),
-    "image-prep": ("reference", ".png"), "segment": ("blend", ".blend"),
+    "image-prep": ("reference", ".png"), "segment": ("blend", ".blend"), "paint": ("blend", ".blend"),
 }
 IMAGE_MAX_INPUTS = 4
 IMAGE_MAX_PIXELS = 50_000_000
@@ -527,6 +528,13 @@ BLEND_OPTS = ("input", "size_mm", "axis", "rotate", "cut_mm", "diameter", "depth
               "cover", "min_wall", "steps", "signal", "colors", "angle", "merge_share", "bump_mm",
               "region")
 SEGMENT_SIGNALS = ("auto", "body", "color", "shape")
+PAINT_KEYS = {"colors", "labels", "proposed", "label_model", "border_passes"}
+PAINT_MODELS = ("opus", "sonnet", "fable")
+PAINT_TEXT_MAX = 4096
+COLOR_NAME_RE = re.compile(r"[A-Za-z0-9 ._-]{1,32}")
+REGION_ID_RE = re.compile(r"[1-9][0-9]{0,6}")
+COLORS_MAX = 16
+SEGMENT_REPORT_MAX = 8 * 1024 * 1024
 AXES = ("x", "y", "z", "longest")
 DEFAULT_STEPS = "0.05,0.1,0.15,0.2,0.25"
 SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
@@ -706,10 +714,99 @@ def _segment_params(a) -> dict:
             "bump_mm": bump, "region": region}
 
 
+def _paint_labels(colors: str, labels: str, region_ids: set[int]) -> tuple[list[str], dict[int, int]]:
+    """Check the paint answer; return the colors in slot order and each region id's 1-based slot.
+
+    `colors` is comma-separated names (slot n is the nth); `labels` is `id=color` pairs joined by
+    commas. Every region id must be labelled once and no other id may appear.
+    """
+    if not isinstance(colors, str) or not isinstance(labels, str):
+        raise FabError("colors and labels must be text")
+    names = colors.split(",")
+    if not 1 <= len(names) <= COLORS_MAX:
+        raise FabError(f"give 1 to {COLORS_MAX} colors")
+    seen: set[str] = set()
+    for name in names:
+        if not COLOR_NAME_RE.fullmatch(name) or name != name.strip():
+            raise FabError("a color name is 1 to 32 letters, digits, spaces, '.', '_' or '-', "
+                           "with no space at either end")
+        if name.casefold() in seen:
+            raise FabError(f"color {name!r} is listed twice")
+        seen.add(name.casefold())
+    slot_of_color = {name: n for n, name in enumerate(names, 1)}
+    slots: dict[int, int] = {}
+    for pair in labels.split(","):
+        left, sep, color = pair.partition("=")
+        if not sep or "=" in color or not REGION_ID_RE.fullmatch(left):
+            raise FabError("labels must look like 1=red,2=white with whole region ids")
+        rid = int(left)
+        if rid in slots:
+            raise FabError(f"region {rid} is labelled twice")
+        if color not in slot_of_color:
+            raise FabError(f"region {rid}: the color is not in the list")
+        slots[rid] = slot_of_color[color]
+    unknown = sorted(set(slots) - region_ids)
+    if unknown:
+        raise FabError(f"labels name unknown regions: {', '.join(map(str, unknown[:5]))}")
+    missing = sorted(region_ids - set(slots))
+    if missing:
+        raise FabError(f"labels miss regions: {', '.join(map(str, missing[:5]))}")
+    return names, slots
+
+
+def _segment_report_regions(a, source: Path, root: Path) -> set[int]:
+    """The region ids of the segment report whose input is `source`; exit 2 when there is none.
+
+    Only `validation-reports/<design>/<design>-segment*.json` is opened, never a path read from a
+    report, and only a plain file of a bounded size with "kind": "segment".
+    """
+    wanted = source.relative_to(root).as_posix()
+    folder = _stage_folder("report", a.design)
+    for path in sorted(folder.glob(f"{a.design}-segment*.json")):
+        try:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > SEGMENT_REPORT_MAX:
+                continue
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict) or data.get("kind") != "segment" or data.get("input") != wanted:
+            continue
+        listing = data.get("regions")
+        ids = {r.get("id") for r in listing if isinstance(r, dict)} if isinstance(listing, list) else set()
+        if ids and all(isinstance(i, int) and not isinstance(i, bool) and i >= 1 for i in ids):
+            return ids
+    raise FabError("no segment report for this file; run segment again")
+
+
+def _paint_input(a, source: Path, root: Path) -> dict:
+    """Read and check the paint answer from stdin; return the params for Blender and the report."""
+    if not getattr(a, "stdin_json", None):
+        raise FabError("blender paint needs --stdin-json")
+    read_stdin_json(a, PAINT_KEYS)
+    for key in ("colors", "labels", "proposed", "label_model"):
+        value = getattr(a, key, None)
+        if not isinstance(value, str) or not value or len(value) > PAINT_TEXT_MAX:
+            raise FabError(f"--stdin-json: {key!r} must be text of 1 to {PAINT_TEXT_MAX} characters")
+    if a.label_model not in PAINT_MODELS:
+        raise FabError(f"label_model must be one of {', '.join(PAINT_MODELS)}")
+    passes = 2 if a.border_passes is None else _whole("border_passes", a.border_passes, 0, 3)
+    ids = _segment_report_regions(a, source, root)
+    colors, slots = _paint_labels(a.colors, a.labels, ids)
+    _, proposed = _paint_labels(a.colors, a.proposed, ids)
+    return {"params": {"colors": colors, "slots": {str(r): s for r, s in slots.items()},
+                       "border_passes": passes},
+            "colors": colors, "labels": {str(r): colors[s - 1] for r, s in sorted(slots.items())},
+            "proposed": {str(r): colors[s - 1] for r, s in sorted(proposed.items())},
+            "corrected": sum(1 for r in slots if slots[r] != proposed[r]),
+            "label_model": a.label_model}
+
+
 def _blender_params(op: str, a) -> dict:
     """Validate every number given; return the params the op uses, with defaults filled in."""
     if op == "image-prep":
         return _image_prep_params(a)
+    if op == "paint":
+        return {}  # its answer is checked after the input, in _paint_input
 
     def get(name, default, lo, hi, **kw):
         raw = getattr(a, name, None)
@@ -917,6 +1014,10 @@ def cmd_blender(conn, a) -> dict:
     params = _blender_params(op, a)
     root = fab_db.workspace().resolve()
     source = _blender_input(a, op, root)
+    answer = None
+    if op == "paint":
+        answer = _paint_input(a, source, root)
+        params = answer["params"]
     reserved: list[Path] = []
     outputs: dict[str, Path] = {}
 
@@ -960,6 +1061,14 @@ def cmd_blender(conn, a) -> dict:
                 name = f"closeup-{rank}"
                 if name not in used:  # a reserved close-up the run did not need
                     outputs.pop(name).unlink(missing_ok=True)
+        elif op == "paint":
+            report = {"kind": "paint", "input": source.relative_to(root).as_posix(),
+                      "colors": answer["colors"], "labels": answer["labels"],
+                      "proposed": answer["proposed"], "corrected": answer["corrected"],
+                      "label_model": answer["label_model"], "regions": metrics.get("regions")}
+            metrics["corrected"] = answer["corrected"]
+            reserve("report", "report", "paint", ".json")
+            outputs["report"].write_text(json.dumps(report, indent=2) + "\n")
         elif op == "segment":
             listing = metrics.pop("region_list", [])
             report = {"kind": "segment", "input": outputs["blend"].relative_to(root).as_posix(),
@@ -4537,6 +4646,8 @@ def build_parser() -> argparse.ArgumentParser:
         if op == "image-prep":
             _opts(d, "design", "ratio", "flip", "contrast")
             d.add_argument("--input", dest="input", action="append", default=None)
+        elif op == "paint":  # free text arrives on stdin only, never on the command line
+            _opts(d, "design", "input", "border_passes", flags=("stdin_json",))
         else:
             _opts(d, "design", *BLEND_OPTS)
         d.set_defaults(fn=cmd_blender)

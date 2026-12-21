@@ -1477,7 +1477,7 @@ def op_region_preview(p):
     stats, centre, normal = region_stats(obj, ids)
     total = sum(s["area"] for s in stats.values()) or 1.0
     # a flat color per region: its slot's color when the mesh is painted, else by region id
-    pal = {}
+    pal, keys = {}, {}
     for rid, s in stats.items():
         key = rid
         if slots is not None:
@@ -1486,6 +1486,7 @@ def op_region_preview(p):
             if len(found):
                 key = int(np.bincount(found).argmax())
         pal[rid] = REGION_PALETTE[(key - 1) % len(REGION_PALETTE)]
+        keys[str(rid)] = key
     mats = {}
     mesh.materials.clear()
     index = np.zeros(len(mesh.polygons), dtype=np.int32)
@@ -1594,7 +1595,187 @@ def op_region_preview(p):
               lambda right, up, span=span: span)
     result = metrics(obj)
     result.update({"regions": len(stats), "visible": {k: [int(i) for i in v] for k, v in visible.items()},
-                   "closeups": closeups, "color_by": "slot" if slots is not None else "region"})
+                   "closeups": closeups, "color_by": "slot" if slots is not None else "region",
+                   "region_color_key": keys})
+    return {"metrics": result}
+
+
+TEXTURE_TRUST = 35.0  # Lab distance: a texture sample must be this near a color the face already had
+PARENT = "fab_par"
+ORIGIN = "fab_orig"
+
+
+def region_means(table, ids):
+    """Per region id, the Lab of its area- and alpha-weighted mean fab_color; None when it has none."""
+    import numpy as np
+    weight = table["area"] * table["alpha"]
+    means = {}
+    for rid in np.unique(ids):
+        pick = ids == rid
+        total = float(weight[pick].sum())
+        if total <= 0:
+            means[int(rid)] = None
+            continue
+        rgb = (table["rgb"][pick] * weight[pick][:, None]).sum(axis=0) / total
+        means[int(rid)] = linear_to_lab(rgb[None, :])[0]
+    return means
+
+
+def corner_colors(mesh):
+    """(corner colors as an array, loop_start, loop_total) of the original faces, or None."""
+    import numpy as np
+    attr = mesh.attributes.get(COLOR)
+    if attr is None or attr.domain != "CORNER" or len(attr.data) != len(mesh.loops):
+        return None
+    buf = np.empty(len(mesh.loops) * 4, dtype=np.float32)
+    attr.data.foreach_get("color", buf)
+    start = np.empty(len(mesh.polygons), dtype=np.int64)
+    total = np.empty(len(mesh.polygons), dtype=np.int64)
+    mesh.polygons.foreach_get("loop_start", start)
+    mesh.polygons.foreach_get("loop_total", total)
+    return buf.reshape(-1, 4).astype(np.float64), start, total
+
+
+def refine_borders(bm, slot_of, means, corners, passes, pixels):
+    """Subdivide the faces along each border between slots and move the border to the color line.
+
+    Each new face takes the region, among those around its parent, whose mean color is nearest to
+    the texture at its centre (when the sample matches a color the original face had, else the
+    interpolated fab_color); a face with no color keeps its parent's region. A face never takes a
+    region no neighbour of its parent has. Returns the number of faces added.
+    """
+    import numpy as np
+    region_l = bm.faces.layers.int[REGION]
+    slot_l = bm.faces.layers.int[SLOT]
+    orig_l = bm.faces.layers.int[ORIGIN]
+    par_l = bm.faces.layers.int[PARENT]
+    uv_l = bm.loops.layers.uv.get(UV) if pixels is not None else None
+    color_l = bm.loops.layers.float_color.get(COLOR)
+    start_count = len(bm.faces)
+    cache = {}
+
+    def original_labs(index):
+        if index not in cache:
+            cache[index] = np.empty((0, 3))
+            if corners is not None:
+                rgba, start, total = corners
+                have = rgba[start[index]:start[index] + total[index]]
+                have = have[have[:, 3] > 0]
+                if len(have):
+                    cache[index] = linear_to_lab(have[:, :3])
+        return cache[index]
+
+    for _ in range(passes):
+        border = {}
+        for edge in bm.edges:
+            seen = edge.link_faces
+            if len(seen) == 2 and seen[0][slot_l] != seen[1][slot_l]:
+                border[seen[0]] = None
+                border[seen[1]] = None
+        if not border:
+            break
+        parents = list(border)
+        around = []
+        for k, face in enumerate(parents):
+            face[par_l] = k + 1
+            around.append((face[region_l], sorted({g[region_l] for v in face.verts for g in v.link_faces})))
+        edges = list({e for face in parents for e in face.edges})
+        bmesh.ops.subdivide_edges(bm, edges=edges, cuts=1, use_grid_fill=True)
+        kids = [f for f in bm.faces if f[par_l] > 0]
+        sampled = np.full((len(kids), 3), np.nan)
+        if uv_l is not None:
+            height, width = pixels.shape[:2]
+            centre = np.array([np.mean([l[uv_l].uv[:] for l in f.loops], axis=0) for f in kids])
+            xs = np.minimum((np.mod(centre[:, 0], 1.0) * width).astype(np.int64), width - 1)
+            ys = np.minimum((np.mod(centre[:, 1], 1.0) * height).astype(np.int64), height - 1)
+            pick = pixels[ys, xs]
+            labs = linear_to_lab(pick[:, :3].astype(np.float64))
+            for n, face in enumerate(kids):
+                near = original_labs(face[orig_l])
+                if pick[n, 3] > 0.5 and len(near) and np.linalg.norm(near - labs[n], axis=1).min() <= TEXTURE_TRUST:
+                    sampled[n] = labs[n]
+        for n, face in enumerate(kids):
+            parent_region, choices = around[face[par_l] - 1]
+            lab = sampled[n]
+            if np.isnan(lab[0]) and color_l is not None:
+                rgba = np.array([l[color_l][:] for l in face.loops], dtype=np.float64)
+                rgba = rgba[rgba[:, 3] > 0]
+                if len(rgba):
+                    lab = linear_to_lab(rgba[:, :3].mean(axis=0)[None, :])[0]
+            best, best_dist = parent_region, None
+            if not np.isnan(lab[0]):
+                for rid in choices:
+                    mean = means.get(rid)
+                    if mean is None:
+                        continue
+                    dist = float(np.linalg.norm(mean - lab))
+                    if best_dist is None or dist < best_dist:
+                        best, best_dist = rid, dist
+            face[region_l] = best
+            face[slot_l] = slot_of[best]
+            face[par_l] = 0
+    return len(bm.faces) - start_count
+
+
+def op_paint(p):
+    """Give every face a slot from the labelled regions, then refine the borders between slots."""
+    import numpy as np
+    prm = p["params"]
+    colors = [str(c) for c in prm["colors"]]
+    slot_of = {int(k): int(v) for k, v in prm["slots"].items()}
+    passes = int(prm["border_passes"])
+    obj = get_model(p)
+    mesh = obj.data
+    attr = mesh.attributes.get(REGION)
+    if attr is None or attr.domain != "FACE" or attr.data_type != "INT":
+        raise OpFailed("the mesh has no fab_region; run segment again")
+    if not len(mesh.polygons):
+        raise OpFailed("the mesh has no faces")
+    ids = np.empty(len(mesh.polygons), dtype=np.int32)
+    attr.data.foreach_get("value", ids)
+    if int(ids.min()) < 1:
+        raise OpFailed("a face has no region; run segment again")
+    if set(np.unique(ids).tolist()) != set(slot_of):
+        raise OpFailed("the labels do not match the regions in this file; run segment again")
+    table = face_table(mesh)
+    means = region_means(table, ids)
+    corners = corner_colors(mesh)
+    img = bpy.data.images.get(TEXTURE)
+    pixels = image_pixels(img, new_color_state()) if img is not None and mesh.uv_layers.get(UV) else None
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(mesh)
+        bm.faces.ensure_lookup_table()
+        region_l = bm.faces.layers.int[REGION]
+        slot_l = bm.faces.layers.int.get(SLOT) or bm.faces.layers.int.new(SLOT)
+        orig_l = bm.faces.layers.int.new(ORIGIN)
+        par_l = bm.faces.layers.int.new(PARENT)
+        for face in bm.faces:
+            face[slot_l] = slot_of[face[region_l]]
+            face[orig_l] = face.index
+        before = len(bm.faces)
+        refine_borders(bm, slot_of, means, corners, passes, pixels)
+        for face in bm.faces:
+            face[slot_l] = slot_of[face[region_l]]
+        bm.faces.layers.int.remove(orig_l)
+        bm.faces.layers.int.remove(par_l)
+        faces_after = len(bm.faces)
+        bm.to_mesh(mesh)
+    finally:
+        bm.free()
+    mesh.materials.clear()
+    for n in range(1, len(colors) + 1):
+        mesh.materials.append(flat_material(f"fab_slot_{n}", REGION_PALETTE[(n - 1) % len(REGION_PALETTE)]))
+    slots = np.empty(len(mesh.polygons), dtype=np.int32)
+    mesh.attributes[SLOT].data.foreach_get("value", slots)
+    mesh.polygons.foreach_set("material_index", (slots - 1).astype(np.int32))
+    mesh["fab_colors"] = colors
+    mesh.update()
+    save_blend(p["outputs"]["blend"])
+    result = metrics(obj)
+    result.update({"regions": len(slot_of), "border_passes": passes, "faces_before": before,
+                   "faces_after": faces_after,
+                   "slots": {str(n): int((slots == n).sum()) for n in range(1, len(colors) + 1)}})
     return {"metrics": result}
 
 

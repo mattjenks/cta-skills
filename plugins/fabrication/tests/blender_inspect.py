@@ -15,7 +15,8 @@ import numpy as np
 
 
 def main():
-    out = sys.argv[sys.argv.index("--") + 1]
+    tail = sys.argv[sys.argv.index("--") + 1:]
+    out, extra = tail[0], "extra" in tail[1:]
     meshes = [o for o in bpy.data.objects if o.type == "MESH"]
     result = {"objects": [o.name for o in meshes]}
     if meshes:
@@ -29,6 +30,18 @@ def main():
         mesh.polygons.foreach_get("center", centres)
         result["faces"] = count
         result["centroids"] = centres.reshape(count, 3).tolist()
+        result["props"] = {key: (list(mesh[key]) if hasattr(mesh[key], "__len__") and not isinstance(
+            mesh[key], str) else mesh[key]) for key in mesh.keys()}
+        if extra:  # face areas, and the pairs of faces that share an edge
+            areas = np.empty(count, dtype=np.float64)
+            mesh.polygons.foreach_get("area", areas)
+            result["areas"] = areas.tolist()
+            edge_of_loop = np.empty(len(mesh.loops), dtype=np.int64)
+            mesh.loops.foreach_get("edge_index", edge_of_loop)
+            order = np.argsort(edge_of_loop, kind="stable")
+            e_sorted, f_sorted = edge_of_loop[order], poly_of_loop[order]
+            same = np.nonzero(e_sorted[1:] == e_sorted[:-1])[0]
+            result["pairs"] = np.stack([f_sorted[same], f_sorted[same + 1]], axis=1).tolist()
         result["uv_maps"] = [layer.name for layer in mesh.uv_layers]
         attrs = {}
         for attr in mesh.attributes:
