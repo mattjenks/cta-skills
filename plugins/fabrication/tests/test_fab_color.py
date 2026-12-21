@@ -361,7 +361,8 @@ def dominant_region(regions: list[int], labels: list[str], name: str) -> tuple[i
 def test_segment_shape_plates(capsys, design, tmp_path):
     fixture = color_fixtures.plates_cylinder_stl(ws() / "plates.stl")
     base = repair(capsys, "plates.stl")
-    # the 24 mm fixture is all end effect to a smoothed copy, so bumps are switched off here
+    # --bump-mm 5 switches bumps off: this 24 mm fixture is all end effect to a smoothed copy. The
+    # default bump path is covered by test_segment_shape_eyes.
     out = segment(capsys, base["outputs"]["blend"], "--signal", "shape", "--bump-mm", "5")
     assert out["metrics"]["signal"] == "shape"
     dump = inspect(out["outputs"]["blend"], tmp_path)
@@ -458,3 +459,26 @@ def test_color_splits_at_sharp_edge(capsys, design, tmp_path):
     out = segment(capsys, base["outputs"]["blend"], "--signal", "color", "--colors", "1",
                   "--merge-share", "0")
     assert out["metrics"]["regions"] == 6
+
+
+def test_sliver_joins_sharper_neighbour(capsys, design, tmp_path):
+    """A region under --merge-share joins the neighbour across the sharper crease, not the longer or
+    first one: the sliver borders the floor at 10 degrees and the wall at 60, over equal lengths."""
+    fixture = color_fixtures.sliver_wedge_stl(ws() / "wedge.stl")
+    base = repair(capsys, "wedge.stl")
+
+    def region_at(out, point):
+        dump = inspect(out["outputs"]["blend"], tmp_path)
+        regions = region_ids(dump)
+        near = min(range(len(regions)),
+                   key=lambda i: sum((dump["centroids"][i][a] - point[a]) ** 2 for a in range(3)))
+        return regions[near]
+
+    apart = segment(capsys, base["outputs"]["blend"], "--signal", "shape", "--bump-mm", "5",
+                    "--merge-share", "0")
+    ids = {name: region_at(apart, fixture[name]) for name in ("sliver", "floor", "wall")}
+    assert len(set(ids.values())) == 3, "unmerged, the sliver is a region of its own"
+    out = segment(capsys, base["outputs"]["blend"], "--signal", "shape", "--bump-mm", "5",
+                  "--merge-share", "0.02")
+    joined = {name: region_at(out, fixture[name]) for name in ("sliver", "floor", "wall")}
+    assert joined["sliver"] == joined["wall"] != joined["floor"]

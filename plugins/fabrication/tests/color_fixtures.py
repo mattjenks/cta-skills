@@ -265,6 +265,37 @@ def eyes_sphere_stl(path) -> dict:
     return {"labels": labels, "centroids": [_centroid(t) for t in tris], "eyes": 2}
 
 
+def sliver_wedge_stl(path) -> dict:
+    """A 40 mm prism whose profile has a flat floor, a 1 mm sliver tilted 10 degrees, then a wall
+    rising 70 degrees. The sliver meets the floor at a 10 degree crease and the wall at a 60 degree
+    one, over borders of equal length; the floor comes first, so it wins a plain longest-border tie.
+
+    Returns {"sliver": (x, y, z), "floor": ..., "wall": ...}: a point on the centre of each.
+    """
+    tilt = math.radians(10.0)
+    rise = math.radians(70.0)
+    profile = [(-30.0, 0.0), (0.0, 0.0), (1.0, math.tan(tilt)),
+               (1.0 + 10 * math.cos(rise), math.tan(tilt) + 10 * math.sin(rise)), (-30.0, 9.57)]
+    length = 40.0
+    tris = []
+    for i, a in enumerate(profile):
+        b = profile[(i + 1) % len(profile)]
+        p0, p1 = (0.0, a[0], a[1]), (0.0, b[0], b[1])
+        q0, q1 = (length, a[0], a[1]), (length, b[0], b[1])
+        tris += [(p0, q0, q1), (p0, q1, p1)]
+    for i in range(1, len(profile) - 1):
+        tris.append(((0.0, *profile[0]), (0.0, *profile[i]), (0.0, *profile[i + 1])))
+        tris.append(((length, *profile[0]), (length, *profile[i + 1]), (length, *profile[i])))
+    volume = sum(sum(a[k] * (b[(k + 1) % 3] * c[(k + 2) % 3] - b[(k + 2) % 3] * c[(k + 1) % 3])
+                     for k in range(3)) for a, b, c in tris)
+    if volume < 0:
+        tris = [(a, c, b) for a, b, c in tris]
+    _write_stl(path, tris)
+    mid = length / 2
+    return {"sliver": (mid, 0.5, math.tan(tilt) / 2), "floor": (mid, -15.0, 0.0),
+            "wall": (mid, 2.7, 4.9)}
+
+
 def unit(p):
     length = math.sqrt(sum(v * v for v in p))
     return tuple(v / length for v in p)
