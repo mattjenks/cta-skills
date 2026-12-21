@@ -39,9 +39,15 @@ Every message in the inbox query is collected, however old: there is no cap. Raw
    - For each message, write its META (`message_id`, `thread_id`, `from`, `received`, `subject`) to
      `DIR/newsletters/mail/<message_id>.json` with the Write tool.
    - Run `nl extract --run 'DIR' --meta 'DIR/newsletters/mail/<message_id>.json'`. `twin` means the message
-     is a copy of one already recorded: it is done, with no body.
-   - On `need_body`, write the plain-text body to `DIR/newsletters/mail/<message_id>.txt` with the Write tool,
-     then run the same command with `--file 'DIR/newsletters/mail/<message_id>.txt'` added.
+     is a copy of one already recorded: it is done.
+   - On `need_items`, read the email and list its articles in `DIR/newsletters/mail/<message_id>.items.json`
+     with the Write tool: `{"items": [{"title", "url", "summary", "kind"}]}`. Never copy the body.
+     - `url` is the article's link exactly as the email gives it, tracking link included. Never open it.
+     - `kind` is `full` when the email holds the whole article, `teaser` when it holds only a title or a line
+       and a link out.
+     - `summary` says what a `full` article teaches and how, in up to 200 words. Leave it empty for a `teaser`.
+     - Skip sponsor blocks, ads, course lists, footers and promos for other sites.
+   - Then run the same command with `--items 'DIR/newsletters/mail/<message_id>.items.json'` added.
    - Exit 2 means leave that message alone; it is not filed. Add it to `errors` as one short line.
    - Process every message in the group. Set `ok` to `false` only if the group could not be finished.
 5. Run `nl dedupe --run 'DIR'`.
@@ -55,19 +61,26 @@ go straight to Report.
 Keep the scoring prompts in `references/scoring.md`; the agents carry them. Read it only to change them.
 
 1. **Index.** Run `nl index`. It reads only the owner's files, never mail, and is cached. Keep `view_path`
-   and `roots`. List `DIR/newsletters/batch-*.json`.
-2. **Triage.** In one message, start one `monitor:newsletter-triage` agent (sonnet, tools: Read) per
+   and `roots`.
+2. **Teasers.** Every article is read before it is scored. Run `nl teasers --run 'DIR'`. In one message, start
+   one `web-fetch` agent (sonnet) per group it prints. The prompt is the teaser read prompt in
+   `references/scoring.md`, plus the group's items (`id`, `url`) from its file. Write each answer to
+   `DIR/newsletters/teaser-<n>.answer.json`. Then run
+   `nl enrich --run 'DIR' --read 'DIR/newsletters/teaser-1.answer.json' ...`, one path per answer. List
+   `DIR/newsletters/batch-*.json`.
+3. **Triage.** In one message, start one `monitor:newsletter-triage` agent (sonnet, tools: Read) per
    batch file. Give each the `view_path` and its batch path. Write each answer to
    `DIR/newsletters/triage-<n>.json`.
-3. Run `nl shortlist --run 'DIR' --triage 'DIR/newsletters/triage-1.json' ...`, one path per file.
-4. **Read.** In one message, start one `web-fetch` agent (sonnet) per shortlisted item. The prompt is the read
+4. Run `nl shortlist --run 'DIR' --triage 'DIR/newsletters/triage-1.json' ...`, one path per file.
+5. **Read.** Skip an item whose `DIR/newsletters/read-<id>.json` exists: `enrich` wrote it. In one message,
+   start one `web-fetch` agent (sonnet) per other shortlisted item. The prompt is the read
    prompt in `references/scoring.md`, plus the item's `id` and `url`: you add the item's `id` and `url` from `shortlist.json`. Write each answer to
    `DIR/newsletters/read-<id>.json`.
-5. **Fit.** In one message, start one `monitor:newsletter-fit` agent (sonnet, tools: Read, Grep, Glob) per read
+6. **Fit.** In one message, start one `monitor:newsletter-fit` agent (sonnet, tools: Read, Grep, Glob) per read
    answer. Give it the path of the read answer, the path of `shortlist.json` with the item's id, and the allowed
    roots: the `roots` that `nl index` printed, and nothing else. Write each answer to
    `DIR/newsletters/fit-<id>.json`.
-6. Run `nl merge --run 'DIR' --read 'DIR/newsletters/read-<id>.json' ... --fit 'DIR/newsletters/fit-<id>.json' ... --out 'DIR/newsletters.json'`.
+7. Run `nl merge --run 'DIR' --read 'DIR/newsletters/read-<id>.json' ... --fit 'DIR/newsletters/fit-<id>.json' ... --out 'DIR/newsletters.json'`.
    With an empty shortlist, still run `merge` with no files.
 
 ## File

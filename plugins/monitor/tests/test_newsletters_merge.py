@@ -1,5 +1,5 @@
 import json
-from datetime import date, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -113,7 +113,7 @@ def test_shown_items_not_repeated(env, capsys, tmp_path):
     shown = tmp_path / "monitor" / "newsletters"
     shown.mkdir(parents=True)
     (shown / "shown.jsonl").write_text(
-        json.dumps({"url": "https://example.com/p0", "date": date.today().isoformat()}) + "\n")
+        json.dumps({"url": "https://example.com/p0", "date": datetime.now(timezone.utc).date().isoformat()}) + "\n")
     short = env.shortlist([sc("id00", 9, "n1"), sc("id01", 9, "n1")], capsys)
     assert [s["id"] for s in short] == ["id01"]
 
@@ -273,11 +273,11 @@ def test_delivered_appends_and_prunes(env, capsys, tmp_path):
     (env.run / "newsletters.json").write_text(json.dumps(doc))
     shown = tmp_path / "monitor" / "newsletters" / "shown.jsonl"
     shown.parent.mkdir(parents=True, exist_ok=True)
-    old = (date.today() - timedelta(days=31)).isoformat()
+    old = (datetime.now(timezone.utc).date() - timedelta(days=31)).isoformat()
     shown.write_text(json.dumps({"url": "https://example.com/old", "date": old}) + "\n")
     run_ok(["delivered", "--run", str(env.run)], capsys)
     rows = [json.loads(l) for l in shown.read_text().splitlines()]
-    assert rows == [{"url": "https://example.com/p0", "date": date.today().isoformat()}]
+    assert rows == [{"url": "https://example.com/p0", "date": datetime.now(timezone.utc).date().isoformat()}]
 
 
 def shortlist_raw(env, files, capsys):

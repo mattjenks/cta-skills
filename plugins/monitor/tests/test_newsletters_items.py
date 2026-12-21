@@ -1,0 +1,209 @@
+import base64
+import json
+from pathlib import Path
+
+import newsletters
+
+DDODS = "Daily Dose of DS <avi@dailydoseofds.com>"
+TDS = "Towards Data Science <newsletter@email.towardsdatascience.com>"
+
+
+def write_config(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text("[monitor.newsletters]\n"
+                    'senders = ["avi@dailydoseofds.com", "newsletter@email.towardsdatascience.com"]\n'
+                    'domains = ["dailydoseofds.com", "towardsdatascience.com"]\n')
+    return path
+
+
+def run(argv, capsys):
+    code = newsletters.main(argv)
+    cap = capsys.readouterr()
+    return code, cap.out, cap.err
+
+
+def kit(url):
+    return "https://fff97757.click.kit-mail3.com/AAAA/BBBB/" + base64.urlsafe_b64encode(url.encode()).decode()
+
+
+def make_meta(tmp_path, message_id, sender, thread_id=None):
+    path = tmp_path / f"{message_id}.json"
+    path.write_text(json.dumps({"message_id": message_id, "thread_id": thread_id or f"t-{message_id}",
+                                "from": sender, "subject": "Issue", "received": "2026-12-18T22:27:18Z"}))
+    return path
+
+
+def extract_items(tmp_path, capsys, message_id, sender, items):
+    path = tmp_path / f"{message_id}.items.json"
+    path.write_text(json.dumps({"items": items}))
+    return run(["extract", "--run", str(tmp_path / "run"), "--meta", str(make_meta(tmp_path, message_id, sender)),
+                "--items", str(path), "--config", str(write_config(tmp_path))], capsys)
+
+
+def read_rows(tmp_path, name):
+    path = tmp_path / "run" / "newsletters" / name
+    return [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
+
+
+def test_items_reject_unlisted_subdomain_after_decode(tmp_path, capsys):
+    code, out, err = extract_items(tmp_path, capsys, "msg-dd-0001", DDODS, [
+        {"title": "10 LLM latency metrics", "url": kit("https://blog.dailydoseofds.com/p/latency"),
+         "summary": "x", "kind": "full"}])
+    assert code == 0, err
+    assert json.loads(out)["items"] == 0
+    assert read_rows(tmp_path, "items.jsonl") == []
+    assert [m["message_id"] for m in read_rows(tmp_path, "messages.jsonl")] == ["msg-dd-0001"]
+
+
+def test_items_keep_configured_host(tmp_path, capsys):
+    summary = "Explains ten latency metrics with code. " * 50
+    code, out, err = extract_items(tmp_path, capsys, "msg-dd-0002", DDODS, [
+        {"title": "10 LLM latency metrics", "url": kit("https://www.dailydoseofds.com/p/latency/"),
+         "summary": summary, "kind": "full"}])
+    assert code == 0, err
+    assert json.loads(out) == {"message_id": "msg-dd-0002", "items": 1}
+    [row] = read_rows(tmp_path, "items.jsonl")
+    assert row["url"] == "https://www.dailydoseofds.com/p/latency"
+    assert row["kind"] == "full"
+    assert row["source"] == "Daily Dose of Data Science"
+    assert len(row["blurb"]) == newsletters.SUMMARY_CAP
+    assert [m["message_id"] for m in read_rows(tmp_path, "messages.jsonl")] == ["msg-dd-0002"]
+
+
+def test_items_keep_tds_redirect_link_as_teaser(tmp_path, capsys):
+    code, out, err = extract_items(tmp_path, capsys, "msg-tds-001", TDS, [
+        {"title": "Protecting your AI crown jewels", "url": "https://links.towardsdatascience.com/s/abc123",
+         "summary": "", "kind": "teaser"}])
+    assert code == 0, err
+    [row] = read_rows(tmp_path, "items.jsonl")
+    assert row["url"] == "https://links.towardsdatascience.com/s/abc123"
+    assert row["kind"] == "teaser"
+
+
+def test_items_redirect_host_only_for_its_sender(tmp_path, capsys):
+    code, _, _ = extract_items(tmp_path, capsys, "msg-dd-0003", DDODS, [
+        {"title": "Odd", "url": "https://links.towardsdatascience.com/s/abc123", "summary": "x", "kind": "full"}])
+    assert code == 0
+    assert read_rows(tmp_path, "items.jsonl") == []
+
+
+def test_items_drop_bad_entries(tmp_path, capsys):
+    code, out, _ = extract_items(tmp_path, capsys, "msg-dd-0004", DDODS, [
+        {"title": "Evil", "url": "https://evil.example.com/x", "summary": "x", "kind": "full"},
+        {"title": "Plain http", "url": "http://www.dailydoseofds.com/a", "summary": "x", "kind": "full"},
+        {"title": "Sponsor: try our course", "url": "https://www.dailydoseofds.com/c", "summary": "x",
+         "kind": "full"},
+        {"title": "", "url": "https://www.dailydoseofds.com/notitle", "summary": "x", "kind": "full"},
+        "not an object",
+        {"title": "Good", "url": "https://www.dailydoseofds.com/good", "summary": "x", "kind": "weird"},
+        {"title": "Good again", "url": "https://www.dailydoseofds.com/good/", "summary": "y", "kind": "full"}])
+    assert code == 0
+    rows = read_rows(tmp_path, "items.jsonl")
+    assert [r["title"] for r in rows] == ["Good"]
+    assert rows[0]["kind"] == "teaser"
+
+
+def test_items_file_must_hold_items_list(tmp_path, capsys):
+    path = tmp_path / "bad.items.json"
+    path.write_text(json.dumps({"articles": []}))
+    code, _, err = run(["extract", "--run", str(tmp_path / "run"),
+                        "--meta", str(make_meta(tmp_path, "msg-dd-0005", DDODS)),
+                        "--items", str(path), "--config", str(write_config(tmp_path))], capsys)
+    assert code == 2
+    assert "items" in json.loads(err)["error"]
+
+
+def test_file_and_items_are_exclusive(tmp_path, capsys):
+    body = tmp_path / "b.txt"
+    body.write_text("x")
+    items = tmp_path / "i.json"
+    items.write_text(json.dumps({"items": []}))
+    code, _, _ = run(["extract", "--run", str(tmp_path / "run"),
+                      "--meta", str(make_meta(tmp_path, "msg-dd-0006", DDODS)), "--file", str(body),
+                      "--items", str(items), "--config", str(write_config(tmp_path))], capsys)
+    assert code == 2
+
+
+def seed_candidates(tmp_path, capsys):
+    extract_items(tmp_path, capsys, "msg-tds-002", TDS, [
+        {"title": f"TDS article {n}", "url": f"https://links.towardsdatascience.com/s/a{n}", "summary": "",
+         "kind": "teaser"} for n in range(7)])
+    extract_items(tmp_path, capsys, "msg-dd-0007", DDODS, [
+        {"title": "KV cache", "url": "https://www.dailydoseofds.com/p/kv", "summary": "Full text summary.",
+         "kind": "full"}])
+    code, _, err = run(["dedupe", "--run", str(tmp_path / "run"), "--config", str(write_config(tmp_path))], capsys)
+    assert code == 0, err
+    return json.loads((tmp_path / "run" / "newsletters" / "candidates.json").read_text())["candidates"]
+
+
+def test_dedupe_carries_kind(tmp_path, capsys):
+    cands = seed_candidates(tmp_path, capsys)
+    assert sorted(c["kind"] for c in cands) == ["full"] + ["teaser"] * 7
+
+
+def test_teasers_groups_of_five(tmp_path, capsys):
+    seed_candidates(tmp_path, capsys)
+    code, out, err = run(["teasers", "--run", str(tmp_path / "run")], capsys)
+    assert code == 0, err
+    result = json.loads(out)
+    assert result["teasers"] == 7
+    groups = [json.loads(Path(p).read_text())["items"] for p in result["groups"]]
+    assert [len(g) for g in groups] == [5, 2]
+    assert set(groups[0][0]) == {"id", "url", "title"}
+    assert [Path(p).name for p in result["groups"]] == ["teaser-1.json", "teaser-2.json"]
+
+
+def write_reads(tmp_path, reads, name="teaser-1.answer.json"):
+    path = tmp_path / name
+    path.write_text(json.dumps({"schema": "cta.monitor.newsletters.read", "version": 1, "reads": reads}))
+    return path
+
+
+def test_enrich_fills_teasers_and_writes_read_files(tmp_path, capsys):
+    cands = seed_candidates(tmp_path, capsys)
+    teaser = next(c for c in cands if c["kind"] == "teaser")
+    reads = write_reads(tmp_path, [
+        {"id": teaser["id"], "technique": "Three defense principles for model weights.",
+         "prerequisites": "None", "repo_url": None,
+         "final_url": "https://towardsdatascience.com/protecting-ai-crown-jewels/"},
+        {"id": "not-a-candidate", "technique": "x", "prerequisites": "", "repo_url": None}])
+    code, out, err = run(["enrich", "--run", str(tmp_path / "run"), "--read", str(reads),
+                          "--config", str(write_config(tmp_path))], capsys)
+    assert code == 0, err
+    assert json.loads(out)["enriched"] == 1
+    out_dir = tmp_path / "run" / "newsletters"
+    after = {c["id"]: c for c in json.loads((out_dir / "candidates.json").read_text())["candidates"]}
+    row = after[teaser["id"]]
+    assert row["kind"] == "full"
+    assert row["blurb"] == "Three defense principles for model weights."
+    assert row["url"] == "https://towardsdatascience.com/protecting-ai-crown-jewels"
+    read = json.loads((out_dir / f"read-{teaser['id']}.json").read_text())
+    assert read["schema"] == "cta.monitor.newsletters.read" and read["id"] == teaser["id"]
+    batch = json.loads((out_dir / "batch-1.json").read_text())["candidates"]
+    assert any(c["blurb"] == "Three defense principles for model weights." for c in batch)
+
+
+def test_enrich_ignores_bad_final_url_and_empty_technique(tmp_path, capsys):
+    cands = seed_candidates(tmp_path, capsys)
+    t1, t2 = [c for c in cands if c["kind"] == "teaser"][:2]
+    reads = write_reads(tmp_path, [
+        {"id": t1["id"], "technique": "Real summary.", "prerequisites": "", "repo_url": None,
+         "final_url": "https://evil.example.com/phish"},
+        {"id": t2["id"], "technique": "", "prerequisites": "", "repo_url": None}])
+    code, _, _ = run(["enrich", "--run", str(tmp_path / "run"), "--read", str(reads),
+                          "--config", str(write_config(tmp_path))], capsys)
+    assert code == 0
+    out_dir = tmp_path / "run" / "newsletters"
+    after = {c["id"]: c for c in json.loads((out_dir / "candidates.json").read_text())["candidates"]}
+    assert after[t1["id"]]["url"] == t1["url"] and after[t1["id"]]["kind"] == "full"
+    assert after[t2["id"]]["kind"] == "teaser"
+    assert not (out_dir / f"read-{t2['id']}.json").exists()
+
+
+def test_enrich_reports_bad_reply(tmp_path, capsys):
+    seed_candidates(tmp_path, capsys)
+    bad = tmp_path / "bad.json"
+    bad.write_text("not json")
+    code, out, _ = run(["enrich", "--run", str(tmp_path / "run"), "--read", str(bad)], capsys)
+    assert code == 0
+    assert json.loads(out)["errors"] == ["read reply bad: reply is not JSON"]

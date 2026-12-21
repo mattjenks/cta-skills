@@ -34,6 +34,25 @@ One reply per shortlisted item. `repo_url` is `null` unless the page links `http
  "repo_url": "https://github.com/example/widget-cache"}
 ```
 
+## Article list (fetch agent)
+
+One file per message, `DIR/newsletters/mail/<message_id>.items.json`. `extract --items` decodes a kit tracking
+link, keeps an https link on a configured domain (or its `www.` form) or on the sender's redirect host
+(`links.towardsdatascience.com` for Towards Data Science), drops a title with a sponsor cue, caps `summary` at
+1500 characters and treats any `kind` other than `full` as `teaser`.
+
+```json
+{"items": [{"title": "KV cache explained", "url": "https://fff.click.kit-mail3.com/...", "summary": "...",
+            "kind": "full"}]}
+```
+
+## Teaser read: `cta.monitor.newsletters.read` with `reads`
+
+One reply per `teaser-<n>.json`. `enrich` takes each entry with a `technique` for a `teaser` candidate: the
+`technique` becomes its blurb, its `kind` becomes `full`, a `final_url` on a configured domain replaces its URL,
+and it writes `read-<id>.json` in the single read shape below. A teaser whose fetch failed stays a teaser and is
+still triaged on its title.
+
 ## Fit: `cta.monitor.newsletters.fit`
 
 One reply per read reply. `effort` is `small`, `medium` or `large`. `bullets` holds exactly two strings, cut to
