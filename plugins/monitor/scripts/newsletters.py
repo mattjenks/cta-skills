@@ -1133,6 +1133,14 @@ def shown_urls() -> set[str]:
     return {r.get("url") for r in read_json_lines(monitor_newsletters_dir() / "shown.jsonl")}
 
 
+def need_rank(score: float, need: dict) -> tuple:
+    """Sort key for an article's needs: highest score, then planned work over open questions, then priority."""
+    priority = need.get("priority")
+    return (-score, need.get("kind") == "question",
+            priority if isinstance(priority, (int, float)) and not isinstance(priority, bool) else 99,
+            str(need.get("id")))
+
+
 def cmd_shortlist(args) -> int:
     out = run_dir(args.run)
     needs = load_needs(index_dir(args.index))
@@ -1154,18 +1162,22 @@ def cmd_shortlist(args) -> int:
             errors.append(f"triage reply {clean(Path(path).stem, 60)}: wrong shape")
             continue
         for row in scores:
-            if not isinstance(row, dict):
+            if not isinstance(row, dict) or not isinstance(row.get("id"), str) or row["id"] not in by_id:
                 continue
-            score, id_, need_id = row.get("score"), row.get("id"), row.get("need_id")
-            if not isinstance(id_, str) or not (need_id is None or isinstance(need_id, str)):
-                continue
-            if (isinstance(score, bool) or not isinstance(score, (int, float))
-                    or not SHORTLIST_MIN_SCORE <= score <= 10):
-                continue
-            if id_ not in by_id or need_id not in needs:
-                continue
-            if id_ not in best or score > best[id_][0]:
-                best[id_] = (score, needs[need_id])
+            id_ = row["id"]
+            # Each row scores every need the article serves; a row with one top-level need_id is the old shape.
+            pairs = row.get("needs") if "needs" in row else [row]
+            for pair in pairs if isinstance(pairs, list) else []:
+                if not isinstance(pair, dict):
+                    continue
+                score, need_id = pair.get("score"), pair.get("need_id")
+                if not isinstance(need_id, str) or need_id not in needs:
+                    continue
+                if (isinstance(score, bool) or not isinstance(score, (int, float))
+                        or not SHORTLIST_MIN_SCORE <= score <= 10):
+                    continue
+                if id_ not in best or need_rank(score, needs[need_id]) < need_rank(*best[id_]):
+                    best[id_] = (score, needs[need_id])
     kept = [(id_, score, need_row) for id_, (score, need_row) in best.items()
             if canonical_url(str(by_id[id_].get("url", ""))) not in shown]
     top: dict[str, float] = {}

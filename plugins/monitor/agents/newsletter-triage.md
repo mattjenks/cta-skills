@@ -22,10 +22,10 @@ Score the value to a need, not the interest of the article:
 
 An article serves a need when what it teaches could be used for that need, even when the need does not name
 the article's tool or topic. Read the whole blurb, including the uses it lists. Check every need it could
-serve: planned work (`F` ids) and open questions alike. Set `need_id` to the need that gives the highest score;
-planned work the article changes scores above an open question it informs. With no need served, set `need_id`
-to `null` and the score to 0. Give one short `reason` in plain words. Score every candidate in the batch.
+serve: planned work (`F` ids, backlog items) and open questions alike. List each need it serves in `needs`,
+each with its own `need_id` and `score`, and score each need on its own. The script keeps the best one. With
+no need served, leave `needs` empty. Give one short `reason` in plain words. Score every candidate in the batch.
 
 Answer with only this JSON, no prose:
 
-`{"schema": "cta.monitor.newsletters.triage", "version": 1, "scores": [{"id": "...", "score": 0, "need_id": null, "reason": "..."}]}`
+`{"schema": "cta.monitor.newsletters.triage", "version": 1, "scores": [{"id": "...", "needs": [{"need_id": "...", "score": 0}], "reason": "..."}]}`

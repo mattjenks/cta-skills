@@ -114,6 +114,32 @@ def test_shortlist_groups_by_need(env, capsys):
         ("n1", "id01"), ("n1", "id03"), ("n2", "id02"), ("n2", "id04"), ("n2", "id00")]
 
 
+def sn(id_, *pairs):
+    return {"id": id_, "needs": [{"need_id": n, "score": s} for n, s in pairs], "reason": "r"}
+
+
+def test_shortlist_takes_the_best_of_every_need_scored(env, capsys):
+    short = env.shortlist([sn("id00", ("n2", 6), ("n1", 9)), sn("id01", ("n1", 5), ("n3", 7)),
+                           sn("id02")], capsys)
+    assert [(s["id"], s["need"]["id"]) for s in short] == [("id00", "n1")]
+
+
+def test_shortlist_breaks_a_tie_for_planned_work(env, capsys):
+    env.needs[0]["kind"] = "question"
+    (env.idx / "needs.json").write_text(json.dumps({"needs": env.needs}))
+    short = env.shortlist([sn("id00", ("n1", 8), ("n3", 8))], capsys)
+    assert short[0]["need"]["id"] == "n3"
+
+
+def test_shortlist_skips_bad_need_rows(env, capsys):
+    rows = [{"id": "id00", "needs": [{"need_id": "n1", "score": 11}, {"need_id": ["n1"], "score": 9},
+                                     {"need_id": "nope", "score": 9}, "x", {"need_id": "n2", "score": 8}],
+             "reason": "r"},
+            {"id": "id01", "needs": "n1", "reason": "r"}]
+    short = env.shortlist(rows, capsys)
+    assert [(s["id"], s["need"]["id"]) for s in short] == [("id00", "n2")]
+
+
 def test_shortlist_writes_read_for_article_linked_to_its_email(env, capsys):
     rows = [{"id": "id00", "url": "https://mail.google.com/mail/u/0/#all/abc", "title": "Jev", "blurb": "Explains Jev.",
              "source": "Src", "kind": "full"},

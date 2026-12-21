@@ -6,18 +6,22 @@ JSON, or has the wrong `schema` or `version`, becomes one line in the envelope `
 
 ## Triage: `cta.monitor.newsletters.triage`
 
-One reply per `batch-<n>.json`. `score` is 0 to 10. `need_id` is an `id` from `needs.json`, or `null`.
+One reply per `batch-<n>.json`. `needs` lists every need the article serves, each with its own `score` (0 to
+10) and `need_id` (an `id` from `needs.json`). An article that serves no need has an empty `needs`.
 
 ```json
 {"schema": "cta.monitor.newsletters.triage", "version": 1,
- "scores": [{"id": "a1b2c3d4e5f6", "score": 8, "need_id": "alpha:backlog:1",
+ "scores": [{"id": "a1b2c3d4e5f6",
+             "needs": [{"need_id": "alpha:backlog:1", "score": 8}, {"need_id": "alpha:question:2", "score": 6}],
              "reason": "Shows how to cache parsed widgets."}]}
 ```
 
-`shortlist` keeps an item when `score` is 8 or more and `need_id` is in `needs.json`. It drops items already in
+`shortlist` takes each article's best need: the highest score, then planned work over an open question, then
+the lower `priority`. A row with a top-level `score` and `need_id` is read as one need. `shortlist` keeps an
+item when that best `score` is 8 or more and its `need_id` is in `needs.json`. It drops items already in
 `shown.jsonl` and groups the rest by need: needs by `priority`, then by their best score, and articles by score
 within a need. It keeps every item that passes. `score` must be a number from
-0 to 10; `id` and `need_id` must be text (`need_id` may be `null`). A score that breaks these rules is skipped.
+0 to 10; `id` and `need_id` must be text. A need that breaks these rules is skipped.
 
 `shortlist` writes `DIR/newsletters/shortlist.json` as `{"shortlist": [...], "errors": [...]}`. Each `errors`
 line names a triage file by its name stem and the problem kind, such as `triage reply triage-2: reply is not
