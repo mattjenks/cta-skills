@@ -61,25 +61,73 @@ def test_mail_summary_counts_since(capsys, tmp_path, monkeypatch):
         ("alex", "2026-11-30T05:59:59", "captured", "archived"),  # before since
         ("sam", "2026-11-30T11:00:00", "captured", "kept"),
     ])
-    out = ok(capsys, "mail", "summary", "--since", SINCE)
+    out = ok(capsys, "mail", "summary", "--since", SINCE, "--informed", "alex=none")
     assert out["schema"] == "cta.logistics.scan" and out["version"] == 1
     assert out["ok"] is True and out["errors"] == [] and out["since"] == SINCE
     by = {m["label"]: m for m in out["mailboxes"]}
     assert list(by) == ["alex", "sam"]
     assert by["alex"] == {"label": "alex", "read": 4, "captured": 1, "updated": 1, "no_tracking": 1,
-                          "skipped": 1, "archived": 1, "trashed": 1, "kept": 1, "reachable": True}
+                          "skipped": 1, "archived": 1, "trashed": 1, "kept": 1, "reachable": True,
+                          "informed": "none"}
     assert by["sam"]["read"] == 1 and by["sam"]["captured"] == 1 and by["sam"]["kept"] == 1
     assert by["sam"]["archived"] == 0 and by["sam"]["reachable"] is True
 
 
 def test_mail_summary_unreachable_sets_not_ok(capsys, tmp_path, monkeypatch):
     use_config(tmp_path, monkeypatch)
-    out = ok(capsys, "mail", "summary", "--since", SINCE, "--unreachable", "sam=login\nexpired")
+    out = ok(capsys, "mail", "summary", "--since", SINCE, "--unreachable", "sam=login\nexpired",
+             "--informed", "alex=none")
     assert out["ok"] is False
     by = {m["label"]: m for m in out["mailboxes"]}
     assert by["sam"]["reachable"] is False and by["alex"]["reachable"] is True
     assert len(out["errors"]) == 1 and "sam" in out["errors"][0] and "login" in out["errors"][0]
     assert "\n" not in out["errors"][0] and len(out["errors"][0]) <= 200
+
+
+def seed_informed(mailbox, seen_at):
+    conn = logi_db.connect()
+    try:
+        logi_db.write(conn, "mail_seen", "insert", {"mailbox": mailbox, "message_id": "usps1", "seen_at": seen_at,
+                                                    "outcome": "captured", "action": "trashed", "kind": "informed"})
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_mail_summary_reports_a_synced_informed_digest(capsys, tmp_path, monkeypatch):
+    use_config(tmp_path, monkeypatch)
+    seed_informed("alex", "2026-11-30T07:00:00")
+    out = ok(capsys, "mail", "summary", "--since", SINCE)
+    by = {m["label"]: m for m in out["mailboxes"]}
+    assert out["ok"] is True and by["alex"]["informed"] == "synced" and by["sam"]["informed"] is None
+
+
+def test_mail_summary_flags_a_skipped_informed_step(capsys, tmp_path, monkeypatch):
+    use_config(tmp_path, monkeypatch)
+    seed_informed("alex", "2026-11-29T07:00:00")  # yesterday's sync does not count
+    out = ok(capsys, "mail", "summary", "--since", SINCE)
+    assert out["ok"] is False
+    assert {m["label"]: m["informed"] for m in out["mailboxes"]} == {"alex": "not_run", "sam": None}
+    assert len(out["errors"]) == 1 and "alex" in out["errors"][0] and "Informed Delivery" in out["errors"][0]
+
+
+def test_mail_summary_reports_a_failed_informed_parse(capsys, tmp_path, monkeypatch):
+    use_config(tmp_path, monkeypatch)
+    out = ok(capsys, "mail", "summary", "--since", SINCE, "--informed", "alex=failed")
+    assert out["ok"] is False and out["mailboxes"][0]["informed"] == "failed"
+    assert len(out["errors"]) == 1 and "did not parse" in out["errors"][0]
+
+
+def test_mail_summary_rejects_a_bad_informed_value(capsys, tmp_path, monkeypatch):
+    use_config(tmp_path, monkeypatch)
+    code, _, err = run(capsys, "mail", "summary", "--since", SINCE, "--informed", "alex=maybe")
+    assert code == 2 and "informed" in json.dumps(err)
+
+
+def test_mail_summary_skips_informed_for_an_unreachable_mailbox(capsys, tmp_path, monkeypatch):
+    use_config(tmp_path, monkeypatch)
+    out = ok(capsys, "mail", "summary", "--since", SINCE, "--unreachable", "alex=down")
+    assert out["mailboxes"][0]["informed"] is None and len(out["errors"]) == 1
 
 
 def add_board(capsys):
