@@ -62,10 +62,8 @@ email = "you@example.com"             # where the digest goes; falls back to [le
 watch = ["coleam00/skills", "obra/superpowers", "jkeen/tracking_number_data"]
 
 [monitor.newsletters]
-senders = ["newsletter@example.com", "editor@example.org"]
-domains = ["example.com", "example.org"]   # article hosts that may be fetched and linked
-label = "cta/newsletters/processed"        # default
-max_items = 5                              # default
+senders = ["newsletter@example.com", "editor@example.org"]   # the newsletters to process
+label = "cta/newsletters/processed"                          # default
 ```
 
 The morning digest only adds a "Worth your time" section from `[monitor.newsletters]`: it picks articles that fit what you have built and need, then files the mail after delivery. With no section or no senders, it is skipped.
@@ -134,7 +132,7 @@ to = "you@example.com"
 | `[learn] followup_reports` | `4` | Reports a follow-up on a decision appears in before it ends. |
 | `[owner] email` | unset | The owner address the CTA Digest is emailed to; `[learn.delivery] to` is the fallback. |
 | `[monitor] watch` | `[]` | `owner/repo` entries the digest reports new releases for. |
-| `[monitor.newsletters]` | unset | `senders`, `domains`, `label`, `max_items`: the newsletters the morning digest scores. Skipped when unset. |
+| `[monitor.newsletters]` | unset | `senders`, `label`: the newsletters the morning digest scores. Skipped when unset. |
 | `[learn.delivery] to` | unset | The address `monitor:weekly-report` emails the weekly report to, and the fallback owner address for `core:deliver` when `[owner] email` is unset. |
 | `[learn.delivery] channel` | `email` | Delivery channel. |
 | `[learn.delivery] format` | `html` | Delivery format. |

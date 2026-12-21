@@ -1,5 +1,5 @@
 import json
-from datetime import date, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -31,7 +31,7 @@ class Env:
         self.config = tmp_path / "config.toml"
         self.config.write_text(
             f'kb = "{self.kb}"\n[monitor.newsletters]\n'
-            'senders = ["a@b.com"]\ndomains = ["example.com"]\n')
+            'senders = ["a@b.com"]\n')
         self.needs = [
             {"id": f"n{p}", "project": "alpha", "kind": "backlog", "text": f"Need {p}",
              "path": str(self.evidence), "line": 1, "priority": p} for p in range(1, 4)]
@@ -91,7 +91,7 @@ def sc(id_, score, need):
 
 
 def test_shortlist_threshold_and_need(env, capsys):
-    short = env.shortlist([sc("id00", 9, "n1"), sc("id01", 9, None), sc("id02", 6, "n1"),
+    short = env.shortlist([sc("id00", 9, "n1"), sc("id01", 9, None), sc("id02", 7, "n1"),
                            sc("id03", 9, "nope")], capsys)
     assert [s["id"] for s in short] == ["id00"]
     s = short[0]
@@ -101,19 +101,37 @@ def test_shortlist_threshold_and_need(env, capsys):
     assert saved == {"shortlist": short, "errors": []}
 
 
-def test_shortlist_order_and_cap(env, capsys):
-    scores = [sc(f"id{i:02d}", 7 + (i % 4), f"n{1 + i % 3}") for i in range(10)]
+def test_shortlist_keeps_eight_and_up_with_no_cap(env, capsys):
+    scores = [sc(f"id{i:02d}", 8 + i % 3, "n1") for i in range(12)] + [sc("id12", 7, "n1")]
     short = env.shortlist(scores, capsys)
-    assert len(short) == 8
-    keys = [(s["need"]["priority"], -next(x["score"] for x in scores if x["id"] == s["id"])) for s in short]
-    assert keys == sorted(keys)
+    assert len(short) == 12 and "id12" not in {s["id"] for s in short}
+
+
+def test_shortlist_groups_by_need(env, capsys):
+    short = env.shortlist([sc("id00", 8, "n2"), sc("id01", 9, "n1"), sc("id02", 10, "n2"),
+                           sc("id03", 8, "n1"), sc("id04", 9, "n2")], capsys)
+    assert [(s["need"]["id"], s["id"]) for s in short] == [
+        ("n1", "id01"), ("n1", "id03"), ("n2", "id02"), ("n2", "id04"), ("n2", "id00")]
+
+
+def test_shortlist_writes_read_for_article_linked_to_its_email(env, capsys):
+    rows = [{"id": "id00", "url": "https://mail.google.com/mail/u/0/#all/abc", "title": "Jev", "blurb": "Explains Jev.",
+             "source": "Src", "kind": "full"},
+            {"id": "id01", "url": "https://example.com/p1", "title": "Web", "blurb": "b", "source": "Src",
+             "kind": "full"}]
+    (env.run / "newsletters" / "candidates.json").write_text(json.dumps({"candidates": rows}))
+    run_ok(["shortlist", "--run", str(env.run), "--index", str(env.idx),
+            "--triage", env.triage([sc("id00", 9, "n1"), sc("id01", 9, "n1")])], capsys)
+    read = json.loads((env.run / "newsletters" / "read-id00.json").read_text())
+    assert read["technique"] == "Explains Jev." and read["repo_url"] is None
+    assert not (env.run / "newsletters" / "read-id01.json").exists()
 
 
 def test_shown_items_not_repeated(env, capsys, tmp_path):
     shown = tmp_path / "monitor" / "newsletters"
     shown.mkdir(parents=True)
     (shown / "shown.jsonl").write_text(
-        json.dumps({"url": "https://example.com/p0", "date": date.today().isoformat()}) + "\n")
+        json.dumps({"url": "https://example.com/p0", "date": datetime.now(timezone.utc).date().isoformat()}) + "\n")
     short = env.shortlist([sc("id00", 9, "n1"), sc("id01", 9, "n1")], capsys)
     assert [s["id"] for s in short] == ["id01"]
 
@@ -209,11 +227,11 @@ def test_merge_oversize_reply_is_an_error(env, capsys):
     assert doc["items"] == [] and len(doc["errors"]) == 1
 
 
-def test_merge_caps_at_max_items(env, capsys):
+def test_merge_has_no_item_cap(env, capsys):
     make_short(env, capsys, 7)
     fits = [env.fit(f"id{i:02d}") for i in range(7)]
     reads = [env.read(f"id{i:02d}") for i in range(7)]
-    assert len(env.merge(capsys, reads, fits)["items"]) == 5
+    assert len(env.merge(capsys, reads, fits)["items"]) == 7
 
 
 def test_merge_empty_shortlist_still_writes(env, capsys):
@@ -273,11 +291,11 @@ def test_delivered_appends_and_prunes(env, capsys, tmp_path):
     (env.run / "newsletters.json").write_text(json.dumps(doc))
     shown = tmp_path / "monitor" / "newsletters" / "shown.jsonl"
     shown.parent.mkdir(parents=True, exist_ok=True)
-    old = (date.today() - timedelta(days=31)).isoformat()
+    old = (datetime.now(timezone.utc).date() - timedelta(days=31)).isoformat()
     shown.write_text(json.dumps({"url": "https://example.com/old", "date": old}) + "\n")
     run_ok(["delivered", "--run", str(env.run)], capsys)
     rows = [json.loads(l) for l in shown.read_text().splitlines()]
-    assert rows == [{"url": "https://example.com/p0", "date": date.today().isoformat()}]
+    assert rows == [{"url": "https://example.com/p0", "date": datetime.now(timezone.utc).date().isoformat()}]
 
 
 def shortlist_raw(env, files, capsys):

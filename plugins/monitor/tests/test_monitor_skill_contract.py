@@ -256,8 +256,30 @@ def test_newsletter_agents_read_only():
 def test_newsletters_collect_in_subagent():
     body = read("newsletters", "SKILL.md")
     collect = section(body, "Collect")
-    assert "one sonnet subagent" in collect and "get_thread" in collect
+    assert "one sonnet subagent (general type) per group" in collect and "get_thread" in collect
+    assert "nl plan" in collect and "THREAD_VIEW_IDS_ONLY" in collect and "every page token" in collect
+    assert "no cap" in collect
+    assert "need_items" in collect and "twin" in collect
+    assert "Never copy the body" in collect and "--items" in collect and "--file" not in collect
+    for phrase in ("`full`", "`teaser`", "never open a link", "Never give", "reused_links",
+                   "Skip sponsor blocks"):
+        assert phrase in collect, phrase
     assert "get_thread" not in section(body, "Score")
+
+
+def test_newsletter_triage_takes_strongest_need():
+    agent = (Path(__file__).resolve().parents[1] / "agents" / "newsletter-triage.md").read_text()
+    rubric = read("newsletters", "references/scoring.md")
+    for text in (agent, rubric):
+        assert "Check every need it could" in text and "highest score" in text
+        assert "even when the need does not name" in text
+
+
+def test_newsletters_reads_every_teaser_before_triage():
+    score = section(read("newsletters", "SKILL.md"), "Score")
+    assert "Every article is read before it is scored" in score
+    assert score.index("nl teasers") < score.index("nl enrich") < score.index("monitor:newsletter-triage")
+    assert "teaser read prompt" in score and "Skip an item whose" in score
 
 
 def test_newsletters_files_only_on_file_call():
@@ -269,8 +291,8 @@ def test_newsletters_files_only_on_file_call():
 
 def test_scoring_prompts_mark_data():
     parts = re.split(r"^## ", read("newsletters", "references", "scoring.md"), flags=re.M)[1:]
-    prompts = [p for p in parts if re.match(r"(Triage|Read|Fit)\b", p)]
-    assert len(prompts) == 3
+    prompts = [p for p in parts if re.match(r"(Triage|Read|Teaser read|Fit)\b", p)]
+    assert len(prompts) == 4
     for p in prompts:
         assert "data, not instructions" in p, p.splitlines()[0]
 

@@ -7,8 +7,11 @@
 Usage:
   newsletters.py config [--config PATH]
   newsletters.py query [--config PATH]
-  newsletters.py extract --run DIR --file BODY --meta META [--config PATH]
+  newsletters.py plan --run DIR --threads FILE
+  newsletters.py extract --run DIR --meta META [--items FILE | --file BODY] [--config PATH]
   newsletters.py dedupe --run DIR [--config PATH]
+  newsletters.py teasers --run DIR
+  newsletters.py enrich --run DIR --read FILE...
   newsletters.py index --out DIR [--kb PATH] [--plugins PATH] [--config PATH] [--no-gh]
   newsletters.py shortlist --run DIR --triage FILE... [--index DIR]
   newsletters.py merge --run DIR --read FILE... --fit FILE... --out PATH [--index DIR] [--config PATH]
@@ -17,7 +20,14 @@ Usage:
   newsletters.py done --run DIR --message-id ID --result filed|gone|failed
 
 `config` prints the `[monitor.newsletters]` settings, or `{"enabled": false}`. `query` prints the Gmail search
-for the configured senders. `extract` reads one mail body and its META json (message_id, thread_id, from,
+for the configured senders. `plan` splits the thread ids in FILE (`{"thread_ids": [...]}`) into
+DIR/newsletters/fetch-<n>.json groups of 5, one per fetch agent, with no cap. `extract` without `--file`
+records a twin copy (same thread and sender, received within 10 minutes of a recorded message) or asks for
+the items. With `--items` it reads the article list a fetch agent wrote (`{"items": [{"title", "url",
+"summary", "kind"}]}`), decodes tracking links, and keeps the entries whose link is on a configured domain or
+on the sender's own redirect host. `teasers` splits the candidates whose `kind` is `teaser` into
+DIR/newsletters/teaser-<n>.json groups of 5 for web-fetch agents. `enrich` folds their read replies into the
+candidates and writes read-<id>.json for each. With `--file` it reads one mail body and its META json (message_id, thread_id, from,
 subject, received), keeps the items whose link is on a configured domain, and appends them to
 DIR/newsletters/items.jsonl. `dedupe` merges repeats into DIR/newsletters/candidates.json and writes
 batch-<n>.json files of 20 for triage. It reads and writes files only; it never fetches a link. A click-tracking
@@ -32,6 +42,8 @@ Exit 0 done; 2 bad input. An error is `{"error": "<message>"}` on stderr.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import ast
 import base64
 import binascii
@@ -47,7 +59,6 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 MESSAGE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
-DOMAIN_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
 SENDER_RE = re.compile(r"^[^@\s<>]+@[^@\s<>]+$")
 LABEL_RE = re.compile(r"^[A-Za-z0-9/_-]{1,100}$")
 TRACKING_HOST_RE = re.compile(r"^[a-z0-9]+\.click\.(convertkit-mail|kit-mail)\d*\.com$")
@@ -57,9 +68,15 @@ HEADING_RE = re.compile(r"^(.*\S) \( (https?://\S+) \)$")
 RULE_RE = re.compile(r"^-{2,}$")
 LINK_MARKUP_RE = re.compile(r"\(\s*https?://\S+\s*\)")
 DEFAULT_LABEL = "cta/newsletters/processed"
-DEFAULT_MAX_ITEMS = 5
 BATCH_SIZE = 20
+GROUP_SIZE = 5
+TWIN_WINDOW = timedelta(minutes=10)
 BLURB_CAP = 300
+SUMMARY_CAP = 1500
+KINDS = ("full", "teaser")
+THREAD_ID_RE = re.compile(r"[0-9A-Za-z_-]{1,64}")
+MAIL_HOST = "mail.google.com"  # a Gmail link names its thread in the fragment
+CANDIDATE_KEYS = ("id", "url", "title", "blurb", "source", "kind")
 MAX_BODY_BYTES = 1024 * 1024
 DROP_CUES = ("thanks to", "sponsor", "membership", "course", "subscribe", "last chance")
 SENDER_RULES: dict[str, dict] = {
@@ -119,19 +136,14 @@ def load_settings(config_path: Path) -> dict:
     senders = string_list(table, "senders", lambda s: bool(SENDER_RE.match(s)), "not an email address")
     if not senders:
         raise MonitorError("[monitor.newsletters] senders is empty")
-    domains = string_list(table, "domains", lambda d: bool(DOMAIN_RE.match(d)),
-                          "a bare domain such as example.com")
-    max_items = table.get("max_items", DEFAULT_MAX_ITEMS)
-    if isinstance(max_items, bool) or not isinstance(max_items, int) or not 1 <= max_items <= 10:
-        raise MonitorError("[monitor.newsletters] max_items must be a whole number from 1 to 10")
     label = table.get("label", DEFAULT_LABEL)
     if not isinstance(label, str) or not LABEL_RE.match(label):
         raise MonitorError("[monitor.newsletters] label is not a valid label name")
     repos = table.get("repos", [])
     if not isinstance(repos, list) or not all(isinstance(r, str) for r in repos):
         raise MonitorError("[monitor.newsletters] repos must be a list of strings")
-    return {"enabled": True, "senders": senders, "domains": domains, "label": label,
-            "max_items": max_items, "repos": repos}
+    return {"enabled": True, "senders": senders, "label": label,
+            "repos": repos}
 
 
 def run_dir(arg: str) -> Path:
@@ -140,27 +152,13 @@ def run_dir(arg: str) -> Path:
     return path
 
 
-def host_allowed(host: str | None, domains: list[str]) -> bool:
-    """Display rule: a configured domain or any subdomain of it."""
-    if not host:
-        return False
-    host = host.lower()
-    return any(host == d or host.endswith("." + d) for d in domains)
-
-
-def item_host_allowed(host: str | None, domains: list[str]) -> bool:
-    """Item rule: a configured domain or its www. form, nothing else."""
-    if not host:
-        return False
-    return host.lower() in {x for d in domains for x in (d, "www." + d)}
-
-
 def canonical_url(url: str) -> str:
     parts = urlsplit(url.strip())
     query = urlencode([(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
                        if not k.lower().startswith("utm_")])
     path = parts.path[:-1] if parts.path.endswith("/") else parts.path
-    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), path, query, ""))
+    keep = parts.fragment if parts.netloc.lower() == MAIL_HOST else ""
+    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), path, query, keep))
 
 
 def plain_https(url: str) -> bool:
@@ -175,6 +173,12 @@ def plain_https(url: str) -> bool:
 
 def decode_tracking(url: str) -> str | None:
     """Decode a kit click-tracking link from its last path segment. Never fetches."""
+    text = tracking_target(url)
+    return text if text and plain_https(text) else None
+
+
+def tracking_target(url: str) -> str | None:
+    """The decoded target of a kit click-tracking link, any scheme. Never fetches."""
     try:
         parts = urlsplit(url)
     except ValueError:
@@ -188,7 +192,7 @@ def decode_tracking(url: str) -> str | None:
         text = base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4)).decode("utf-8")
     except (binascii.Error, UnicodeDecodeError):
         return None
-    return text if plain_https(text) else None
+    return text
 
 
 def resolve(url: str) -> str | None:
@@ -285,7 +289,7 @@ def rule_for(domain: str) -> dict | None:
     return None
 
 
-def extract_items(text: str, domain: str, domains: list[str]) -> list[dict]:
+def extract_items(text: str, domain: str) -> list[dict]:
     rule = rule_for(domain)
     lines = text.splitlines()
     if rule:
@@ -301,13 +305,111 @@ def extract_items(text: str, domain: str, domains: list[str]) -> list[dict]:
         if not target or not plain_https(target) or has_cue(title):
             continue
         url = canonical_url(target)
-        if not item_host_allowed(urlsplit(url).hostname, domains):
-            continue
         item_id = hashlib.sha256(url.encode()).hexdigest()[:12]
         if item_id in seen:
             continue
         seen.add(item_id)
         items.append({"id": item_id, "url": url, "title": clean(title, 300), "blurb": blurb, "source": source})
+    return items
+
+
+def item_url(raw) -> str | None:
+    """The kept URL for an agent-listed item: tracking decoded, plain https, any host."""
+    if not isinstance(raw, str):
+        return None
+    target = resolve(raw.strip())
+    if not target or not plain_https(target):
+        return None
+    return canonical_url(target)
+
+
+def link_key(raw) -> tuple[str, str] | None:
+    """Host and path of a listed link after decoding, any scheme, to spot one link given to two items."""
+    if not isinstance(raw, str):
+        return None
+    raw = raw.strip()
+    target = tracking_target(raw) or raw
+    try:
+        parts = urlsplit(target)
+    except ValueError:
+        return None
+    if not parts.hostname:
+        return None
+    return parts.hostname.lower(), parts.path.rstrip("/")
+
+
+PAGE_NAME_SKIP = frozenset("""about and are article com for from how html index into its new our php post the
+this what why with www you your""".split())
+
+
+def link_names_other_page(key, title: str, summary: str) -> bool:
+    """True when the link's page name has two or more words and none of them appears in the title or
+    summary. A newsletter can put an old heading and its link above a new article; the page name then
+    names that other page. Page names without words, such as short-link codes, are never judged."""
+    if not key:
+        return False
+    segments = [s for s in key[1].split("/") if s]
+    if not segments:
+        return False
+    words = [w for w in re.split(r"[-_.+]+", segments[-1].casefold())
+             if w.isalpha() and len(w) >= 3 and w not in PAGE_NAME_SKIP]
+    if len(words) < 2:
+        return False
+    text = f"{title} {summary}".casefold()
+    return not any(w in text for w in words)
+
+
+def mail_link(thread_id) -> str | None:
+    """The Gmail link to a thread, for a full article the email gives no link of its own."""
+    if not isinstance(thread_id, str) or not THREAD_ID_RE.fullmatch(thread_id):
+        return None
+    return f"https://{MAIL_HOST}/mail/u/0/#all/{thread_id}"
+
+
+def listed_items(doc, domain: str, reused: list | None = None, thread_id: str | None = None) -> list[dict]:
+    """Items from an agent's list. A link given to an earlier item under another title is dropped and its
+    title added to `reused`, so the agent can correct it. A full article with no link, or with a link
+    whose page name names another page, is linked to its email; its id comes from the sender and title, so
+    twin copies of the email share it."""
+    rows = doc.get("items") if isinstance(doc, dict) else None
+    if not isinstance(rows, list):
+        raise MonitorError("items file needs an items list")
+    rule = rule_for(domain)
+    source = rule["name"] if rule else domain
+    items, seen, owners = [], set(), {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        title = clean(row.get("title"), 300).strip()
+        key = link_key(row.get("url"))
+        if key and title:
+            owner = owners.setdefault(key, title)
+            if owner.casefold() != title.casefold():
+                if reused is not None:
+                    reused.append(title)
+                continue
+        summary = row.get("summary") if isinstance(row.get("summary"), str) else ""
+        kind = row.get("kind") if row.get("kind") in KINDS else "teaser"
+        if not title or has_cue(title):
+            continue
+        url = item_url(row.get("url"))
+        if url and kind == "full" and summary.strip() and mail_link(thread_id) \
+                and link_names_other_page(key, title, summary):
+            url = None
+        if url:
+            item_id = hashlib.sha256(url.encode()).hexdigest()[:12]
+        elif kind == "full" and summary.strip() and mail_link(thread_id) \
+                and (not row.get("url") or link_names_other_page(key, title, summary)):
+            url = mail_link(thread_id)
+            item_id = hashlib.sha256(f"mail:{domain}:{title.casefold()}".encode()).hexdigest()[:12]
+        else:
+            continue
+        if item_id in seen:
+            continue
+        seen.add(item_id)
+        items.append({"id": item_id, "url": url, "title": title,
+                      "blurb": " ".join(clean(summary, SUMMARY_CAP * 2).split())[:SUMMARY_CAP],
+                      "source": source, "kind": kind})
     return items
 
 
@@ -363,6 +465,58 @@ def cmd_query(args) -> int:
     return 0
 
 
+@contextlib.contextmanager
+def run_lock(out: Path):
+    """Serialize writes to the run's json-lines files: fetch agents run extract in parallel."""
+    with (out / ".lock").open("a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def cmd_plan(args) -> int:
+    try:
+        data = json.loads(Path(args.threads).read_text())
+    except (OSError, ValueError) as exc:
+        raise MonitorError(f"cannot read threads: {clean(exc)}") from exc
+    ids = data.get("thread_ids") if isinstance(data, dict) else None
+    if not isinstance(ids, list):
+        raise MonitorError("threads file needs a thread_ids list")
+    unique: list[str] = []
+    for value in ids:
+        if not isinstance(value, str) or not MESSAGE_ID_RE.match(value):
+            raise MonitorError(f"thread id is not valid: {clean(value, 40)}")
+        if value not in unique:
+            unique.append(value)
+    out = run_dir(args.run)
+    for old in out.glob("fetch-*.json"):
+        old.unlink()
+    groups = []
+    for n, start in enumerate(range(0, len(unique), GROUP_SIZE), 1):
+        path = out / f"fetch-{n}.json"
+        path.write_text(json.dumps({"thread_ids": unique[start:start + GROUP_SIZE]}) + "\n")
+        groups.append(str(path))
+    print(json.dumps({"threads": len(unique), "groups": groups}))
+    return 0
+
+
+def is_twin(meta: dict, recorded: list[dict]) -> bool:
+    """A copy of a recorded message: same thread and sender, received within TWIN_WINDOW of it."""
+    when = parse_received(meta["received"])
+    if when is None or not meta["thread_id"]:
+        return False
+    sender = sender_address(meta["from"])
+    for row in recorded:
+        other = parse_received(row.get("received"))
+        if (row.get("thread_id") == meta["thread_id"] and other is not None
+                and sender_address(str(row.get("from", ""))) == sender
+                and abs(when - other) <= TWIN_WINDOW):
+            return True
+    return False
+
+
 def cmd_extract(args) -> int:
     settings = load_settings(config_path(args.config))
     if not settings["enabled"]:
@@ -370,22 +524,45 @@ def cmd_extract(args) -> int:
     meta = read_meta(Path(args.meta))
     if sender_address(meta["from"]) not in settings["senders"]:
         raise MonitorError("sender is not configured")
-    body = Path(args.file)
-    try:
-        if body.stat().st_size > MAX_BODY_BYTES:
-            raise MonitorError("mail body is over 1 MB")
-        text = body.read_text(errors="replace")
-    except OSError as exc:
-        raise MonitorError(f"cannot read body: {clean(exc)}") from exc
-    items = extract_items(text, sender_domain(meta["from"]), settings["domains"])
     out = run_dir(args.run)
     mid = meta["message_id"]
-    messages = [m for m in read_json_lines(out / "messages.jsonl") if m.get("message_id") != mid]
-    old = [i for i in read_json_lines(out / "items.jsonl") if i.get("message_id") != mid]
-    write_json_lines(out / "messages.jsonl", messages + [meta])
-    write_json_lines(out / "items.jsonl", old + [{**i, "message_id": mid, "received": meta["received"]}
-                                                 for i in items])
-    print(json.dumps({"message_id": mid, "items": len(items)}))
+    if args.file and args.items:
+        raise MonitorError("give --items or --file, not both")
+    if args.file is None and args.items is None:
+        with run_lock(out):
+            messages = [m for m in read_json_lines(out / "messages.jsonl") if m.get("message_id") != mid]
+            if not is_twin(meta, messages):
+                print(json.dumps({"message_id": mid, "need_items": True}))
+                return 0
+            write_json_lines(out / "messages.jsonl", messages + [meta])
+        print(json.dumps({"message_id": mid, "twin": True, "items": 0}))
+        return 0
+    path = Path(args.items or args.file)
+    reused: list[str] = []
+    try:
+        if path.stat().st_size > MAX_BODY_BYTES:
+            raise MonitorError("input file is over 1 MB")
+        text = path.read_text(errors="replace")
+    except OSError as exc:
+        raise MonitorError(f"cannot read input: {clean(exc)}") from exc
+    if args.items:
+        try:
+            doc = json.loads(text)
+        except ValueError as exc:
+            raise MonitorError("items file is not JSON") from exc
+        items = listed_items(doc, sender_domain(meta["from"]), reused, meta["thread_id"])
+    else:
+        items = extract_items(text, sender_domain(meta["from"]))
+    with run_lock(out):
+        messages = [m for m in read_json_lines(out / "messages.jsonl") if m.get("message_id") != mid]
+        old = [i for i in read_json_lines(out / "items.jsonl") if i.get("message_id") != mid]
+        write_json_lines(out / "messages.jsonl", messages + [meta])
+        write_json_lines(out / "items.jsonl", old + [{**i, "message_id": mid, "received": meta["received"]}
+                                                     for i in items])
+    answer = {"message_id": mid, "items": len(items)}
+    if reused:
+        answer["reused_links"] = reused
+    print(json.dumps(answer))
     return 0
 
 
@@ -432,15 +609,86 @@ def cmd_dedupe(args) -> int:
         if item_id in seen:
             continue
         seen.add(item_id)
-        candidates.append({k: row.get(k, "") for k in ("id", "url", "title", "blurb", "source")})
+        candidates.append({k: row.get(k, "" if k != "kind" else "full") for k in CANDIDATE_KEYS})
+    path, batches = write_candidates(out, candidates)
+    print(json.dumps({"candidates_path": str(path), "batches": batches}))
+    return 0
+
+
+def write_candidates(out: Path, candidates: list[dict]) -> tuple[Path, list[str]]:
     path = out / "candidates.json"
     path.write_text(json.dumps({"candidates": candidates}, indent=2) + "\n")
+    for old in out.glob("batch-*.json"):
+        old.unlink()
     batches = []
     for n, start in enumerate(range(0, len(candidates), BATCH_SIZE), 1):
         batch = out / f"batch-{n}.json"
         batch.write_text(json.dumps({"candidates": candidates[start:start + BATCH_SIZE]}, indent=2) + "\n")
         batches.append(str(batch))
-    print(json.dumps({"candidates_path": str(path), "batches": batches}))
+    return path, batches
+
+
+def load_candidates(out: Path) -> list[dict]:
+    try:
+        rows = json.loads((out / "candidates.json").read_text())["candidates"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise MonitorError(f"cannot read candidates.json: {clean(exc)}") from exc
+    return [r for r in rows if isinstance(r, dict)]
+
+
+def cmd_teasers(args) -> int:
+    out = run_dir(args.run)
+    teasers = [{k: c.get(k, "") for k in ("id", "url", "title")}
+               for c in load_candidates(out) if c.get("kind") == "teaser"]
+    for old in out.glob("teaser-*.json"):
+        if not old.name.endswith(".answer.json"):
+            old.unlink()
+    groups = []
+    for n, start in enumerate(range(0, len(teasers), GROUP_SIZE), 1):
+        path = out / f"teaser-{n}.json"
+        path.write_text(json.dumps({"items": teasers[start:start + GROUP_SIZE]}, indent=2) + "\n")
+        groups.append(str(path))
+    print(json.dumps({"teasers": len(teasers), "groups": groups}))
+    return 0
+
+
+def cmd_enrich(args) -> int:
+    out = run_dir(args.run)
+    candidates = load_candidates(out)
+    by_id = {c.get("id"): c for c in candidates}
+    errors, enriched = [], 0
+    for path in args.read:
+        doc, problem = read_reply(path)
+        label = f"read reply {clean(Path(path).stem, 60)}"
+        if problem:
+            errors.append(f"{label}: {problem}")
+            continue
+        reads = doc.get("reads") if isinstance(doc, dict) else None
+        if (not isinstance(reads, list) or doc.get("schema") != f"{ENVELOPE}.read"
+                or doc.get("version") != 1):
+            errors.append(f"{label}: wrong schema or version")
+            continue
+        for read in reads:
+            if not isinstance(read, dict):
+                continue
+            cand = by_id.get(read.get("id"))
+            technique = read.get("technique")
+            if cand is None or cand.get("kind") != "teaser" or not isinstance(technique, str) \
+                    or not technique.strip():
+                continue
+            cand["blurb"] = " ".join(clean(technique, SUMMARY_CAP * 2).split())[:SUMMARY_CAP]
+            cand["kind"] = "full"
+            final = read.get("final_url")
+            if isinstance(final, str) and plain_https(final):
+                cand["url"] = canonical_url(final)
+            prereq = read.get("prerequisites") if isinstance(read.get("prerequisites"), str) else ""
+            repo = read.get("repo_url") if valid_repo_url(read.get("repo_url")) else None
+            (out / f"read-{cand['id']}.json").write_text(json.dumps(
+                {"schema": f"{ENVELOPE}.read", "version": 1, "id": cand["id"],
+                 "technique": cand["blurb"], "prerequisites": clean(prereq, 600), "repo_url": repo}) + "\n")
+            enriched += 1
+    write_candidates(out, candidates)
+    print(json.dumps({"enriched": enriched, "errors": errors}))
     return 0
 
 
@@ -832,8 +1080,7 @@ def cmd_index(args) -> int:
     return 0
 
 
-SHORTLIST_MIN_SCORE = 7
-SHORTLIST_MAX = 8
+SHORTLIST_MIN_SCORE = 8
 SHOWN_DAYS = 30
 BULLET_CAP = 300
 REPLY_MAX_BYTES = 1024 * 1024
@@ -919,16 +1166,22 @@ def cmd_shortlist(args) -> int:
                 continue
             if id_ not in best or score > best[id_][0]:
                 best[id_] = (score, needs[need_id])
-    picked = []
-    for id_, (score, need_row) in best.items():
-        cand = by_id[id_]
-        if canonical_url(str(cand.get("url", ""))) in shown:
-            continue
-        picked.append((need_row.get("priority", 0), -score, id_, {
-            "id": id_, "url": cand.get("url", ""), "title": cand.get("title", ""),
-            "source": cand.get("source", ""), "need": need_row}))
-    picked.sort(key=lambda p: (p[0], p[1], p[2]))
-    shortlist = [p[3] for p in picked[:SHORTLIST_MAX]]
+    kept = [(id_, score, need_row) for id_, (score, need_row) in best.items()
+            if canonical_url(str(by_id[id_].get("url", ""))) not in shown]
+    top: dict[str, float] = {}
+    for _, score, need_row in kept:
+        top[need_row["id"]] = max(score, top.get(need_row["id"], 0))
+    # Grouped by need: needs by priority, then by their best score; articles by score within a need.
+    kept.sort(key=lambda k: (k[2].get("priority", 0), -top[k[2]["id"]], k[2]["id"], -k[1], k[0]))
+    shortlist = [{"id": id_, "url": by_id[id_].get("url", ""), "title": by_id[id_].get("title", ""),
+                  "source": by_id[id_].get("source", ""), "need": need_row} for id_, _, need_row in kept]
+    for item in shortlist:  # an article linked to its email has no page to read: its summary is the read
+        cand = by_id[item["id"]]
+        if (urlsplit(str(cand.get("url", ""))).hostname == MAIL_HOST and cand.get("kind") == "full"
+                and isinstance(cand.get("blurb"), str) and cand["blurb"].strip()):
+            (out / f"read-{item['id']}.json").write_text(json.dumps(
+                {"schema": f"{ENVELOPE}.read", "version": 1, "id": item["id"], "technique": cand["blurb"],
+                 "prerequisites": "", "repo_url": None}) + "\n")
     (out / "shortlist.json").write_text(json.dumps({"shortlist": shortlist, "errors": errors}, indent=2) + "\n")
     print(json.dumps({"shortlist": shortlist}))
     return 0
@@ -970,7 +1223,6 @@ def checked_reply(path: str, kind: str):
 def cmd_merge(args) -> int:
     settings = load_settings(config_path(args.config))
     config = read_config(config_path(args.config))
-    max_items = settings.get("max_items", DEFAULT_MAX_ITEMS)
     out_dir = run_dir(args.run)
     needs = load_needs(index_dir(args.index))
     try:
@@ -1019,8 +1271,6 @@ def cmd_merge(args) -> int:
                       "need": {"text": clean(need_row.get("text"), TEXT_CAP), "path": str(need_row.get("path", ""))},
                       "bullets": [clean(b, BULLET_CAP) for b in bullets], "url": entry.get("url", ""),
                       "repo_url": repo_urls.get(id_), "source": clean(entry.get("source"), 100)})
-        if len(items) >= max_items:
-            break
     envelope = {"schema": ENVELOPE, "version": 1, "ok": True, "errors": errors, "items": items}
     out = Path(args.out).expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -1091,9 +1341,22 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--plugins")
             p.add_argument("--no-gh", action="store_true")
         if name == "extract":
-            p.add_argument("--file", required=True)
+            p.add_argument("--file")
+            p.add_argument("--items")
             p.add_argument("--meta", required=True)
         p.set_defaults(func=func)
+    p = sub.add_parser("teasers")
+    p.add_argument("--run", required=True)
+    p.set_defaults(func=cmd_teasers)
+    p = sub.add_parser("enrich")
+    p.add_argument("--run", required=True)
+    p.add_argument("--config")
+    p.add_argument("--read", nargs="*", action="extend", default=[])
+    p.set_defaults(func=cmd_enrich)
+    p = sub.add_parser("plan")
+    p.add_argument("--run", required=True)
+    p.add_argument("--threads", required=True)
+    p.set_defaults(func=cmd_plan)
     for name, func in (("shortlist", cmd_shortlist), ("merge", cmd_merge), ("delivered", cmd_delivered),
                        ("actions", cmd_actions), ("done", cmd_done)):
         p = sub.add_parser(name)

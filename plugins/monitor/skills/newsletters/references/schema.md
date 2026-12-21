@@ -14,8 +14,9 @@ One reply per `batch-<n>.json`. `score` is 0 to 10. `need_id` is an `id` from `n
              "reason": "Shows how to cache parsed widgets."}]}
 ```
 
-`shortlist` keeps an item when `score` is 7 or more and `need_id` is in `needs.json`. It drops items already in
-`shown.jsonl`, sorts by the need `priority` and then by score, and keeps at most 8. `score` must be a number from
+`shortlist` keeps an item when `score` is 8 or more and `need_id` is in `needs.json`. It drops items already in
+`shown.jsonl` and groups the rest by need: needs by `priority`, then by their best score, and articles by score
+within a need. It keeps every item that passes. `score` must be a number from
 0 to 10; `id` and `need_id` must be text (`need_id` may be `null`). A score that breaks these rules is skipped.
 
 `shortlist` writes `DIR/newsletters/shortlist.json` as `{"shortlist": [...], "errors": [...]}`. Each `errors`
@@ -33,6 +34,24 @@ One reply per shortlisted item. `repo_url` is `null` unless the page links `http
  "prerequisites": "A stable hash of the widget source.",
  "repo_url": "https://github.com/example/widget-cache"}
 ```
+
+## Article list (fetch agent)
+
+One file per message, `DIR/newsletters/mail/<message_id>.items.json`. `extract --items` decodes a kit tracking
+link, keeps any plain https link on any host, drops a title with a sponsor cue, caps `summary` at
+1500 characters and treats any `kind` other than `full` as `teaser`.
+
+```json
+{"items": [{"title": "KV cache explained", "url": "https://fff.click.kit-mail3.com/...", "summary": "...",
+            "kind": "full"}]}
+```
+
+## Teaser read: `cta.monitor.newsletters.read` with `reads`
+
+One reply per `teaser-<n>.json`. `enrich` takes each entry with a `technique` for a `teaser` candidate: the
+`technique` becomes its blurb, its `kind` becomes `full`, a plain https `final_url` replaces its URL,
+and it writes `read-<id>.json` in the single read shape below. A teaser whose fetch failed stays a teaser and is
+still triaged on its title.
 
 ## Fit: `cta.monitor.newsletters.fit`
 
@@ -57,7 +76,8 @@ One reply per read reply. `effort` is `small`, `medium` or `large`. `bullets` ho
 ## Collector envelope: `cta.monitor.newsletters`
 
 Written by `merge --out PATH`. The keys are exactly `schema`, `version`, `ok`, `errors` and `items`. The
-envelope holds no counts. `items` holds at most `max_items` entries (default 5).
+envelope holds no counts. `items` keeps the shortlist order, so articles for one need sit together; the digest
+shows each need once with its articles under it.
 
 ```json
 {"schema": "cta.monitor.newsletters", "version": 1, "ok": true, "errors": [],

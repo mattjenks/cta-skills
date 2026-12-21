@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.8.5](https://github.com/mattjenks/cta-skills/compare/monitor-v0.8.4...monitor-v0.8.5) (2026-12-21)
+
+
+### Bug Fixes
+
+* **monitor:** link a newsletter article to its email when its link names another page ([81b9cf9](https://github.com/mattjenks/cta-skills/commit/81b9cf9ea3a43569d3724f8ff17d363de4803c2e))
+* **monitor:** link newsletter articles to their email when the link names another page ([30de5f4](https://github.com/mattjenks/cta-skills/commit/30de5f4f3a099df115ced685297a87b3ccb376c0))
+
+## [0.8.4](https://github.com/mattjenks/cta-skills/compare/monitor-v0.8.3...monitor-v0.8.4) (2026-12-21)
+
+
+### Bug Fixes
+
+* **monitor:** catch reused newsletter links and score against the strongest need ([d436a3a](https://github.com/mattjenks/cta-skills/commit/d436a3ae12fd825ed4adcc6623571de0050a987b))
+
+## [0.8.3](https://github.com/mattjenks/cta-skills/compare/monitor-v0.8.2...monitor-v0.8.3) (2026-12-21)
+
+
+### Bug Fixes
+
+* **monitor:** read newsletter links on any site ([58fa35d](https://github.com/mattjenks/cta-skills/commit/58fa35dc003fb8ad9088c7352017527ed950a051))
+* **monitor:** read newsletter links on any site ([9266a87](https://github.com/mattjenks/cta-skills/commit/9266a8795d80966805bc32e4244afc7cfa2b5e9a))
+
+## [0.8.2](https://github.com/mattjenks/cta-skills/compare/monitor-v0.8.1...monitor-v0.8.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **monitor:** list newsletter articles instead of copying mail bodies ([780db95](https://github.com/mattjenks/cta-skills/commit/780db95aa680343c326cb08c36c2782d2dca538d))
+* **monitor:** list newsletter articles instead of copying mail bodies ([8268faa](https://github.com/mattjenks/cta-skills/commit/8268faa34bb65d505fcfcc4948a981ae66504efc))
+
+## [0.8.1](https://github.com/mattjenks/cta-skills/compare/monitor-v0.8.0...monitor-v0.8.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **monitor:** collect newsletters with one fetch agent per five threads ([2c8c934](https://github.com/mattjenks/cta-skills/commit/2c8c9342f095ff609f04aa40b82a2abff66843b0))
+* **monitor:** collect newsletters with one fetch agent per five threads ([99c6efe](https://github.com/mattjenks/cta-skills/commit/99c6efed4ce732955264ee7e95430c2970a267ca))
+
 ## [0.8.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.7.3...monitor-v0.8.0) (2026-12-20)
 
 
