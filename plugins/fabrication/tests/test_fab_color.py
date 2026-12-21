@@ -11,7 +11,7 @@ import pytest
 import color_fixtures
 import fab_blender
 from test_fab_blender_ops import (  # noqa: F401 - `design` is a fixture, used by name
-    DID, design, no_blender, ok, ws)
+    DID, design, no_blender, ok, run, ws)
 
 pytestmark = pytest.mark.skipif(no_blender(), reason="Blender is not installed")
 
@@ -325,3 +325,136 @@ def test_segment_large_mesh(capsys, design, tmp_path):
     assert 0 < out["metrics"]["sampled_faces"] <= 2000 * 10
     assert out["metrics"]["regions"] >= 4
     assert read_report(out)["sampled_faces"] == out["metrics"]["sampled_faces"]
+
+
+# ------------------------------------------------------------------ segment by shape (task 4)
+
+def truth_by_face(dump: dict, fixture: dict) -> list[str]:
+    """The fixture label of each face of the repaired mesh, matched on the nearest centroid."""
+    want = fixture["centroids"]
+    out = []
+    for c in dump["centroids"]:
+        best = min(range(len(want)), key=lambda i: sum((c[a] - want[i][a]) ** 2 for a in range(3)))
+        out.append(fixture["labels"][best])
+    return out
+
+
+def shape_agreement(regions: list[int], labels: list[str]) -> float:
+    """Share of faces whose label is the most common label of their region (by face count)."""
+    by_region: dict[int, dict[str, int]] = {}
+    for rid, name in zip(regions, labels):
+        bucket = by_region.setdefault(rid, {})
+        bucket[name] = bucket.get(name, 0) + 1
+    return sum(max(b.values()) for b in by_region.values()) / len(labels)
+
+
+def dominant_region(regions: list[int], labels: list[str], name: str) -> tuple[int, float]:
+    """The region holding most faces labelled `name`, and the share of those faces it holds."""
+    counts: dict[int, int] = {}
+    for rid, label in zip(regions, labels):
+        if label == name:
+            counts[rid] = counts.get(rid, 0) + 1
+    rid = max(counts, key=counts.get)
+    return rid, counts[rid] / sum(counts.values())
+
+
+def test_segment_shape_plates(capsys, design, tmp_path):
+    fixture = color_fixtures.plates_cylinder_stl(ws() / "plates.stl")
+    base = repair(capsys, "plates.stl")
+    # the 24 mm fixture is all end effect to a smoothed copy, so bumps are switched off here
+    out = segment(capsys, base["outputs"]["blend"], "--signal", "shape", "--bump-mm", "5")
+    assert out["metrics"]["signal"] == "shape"
+    dump = inspect(out["outputs"]["blend"], tmp_path)
+    regions = region_ids(dump)
+    labels = truth_by_face(dump, fixture)
+    assert min(regions) >= 1
+    assert shape_agreement(regions, labels) >= 0.95
+    plates = {}
+    for n in range(1, fixture["plates"] + 1):
+        rid, share = dominant_region(regions, labels, f"plate{n}")
+        assert share >= 0.95, f"plate{n} is split: its biggest region holds {share:.2f}"
+        plates[n] = rid
+    assert len(set(plates.values())) == fixture["plates"]
+    assert read_report(out)["signal"] == "shape"
+
+
+def test_segment_shape_eyes(capsys, design, tmp_path):
+    fixture = color_fixtures.eyes_sphere_stl(ws() / "eyes.stl")
+    base = repair(capsys, "eyes.stl")
+    out = segment(capsys, base["outputs"]["blend"], "--signal", "shape", "--angle", "20",
+                  "--bump-mm", "0.4")
+    dump = inspect(out["outputs"]["blend"], tmp_path)
+    regions = region_ids(dump)
+    labels = truth_by_face(dump, fixture)
+    found = []
+    for name in ("eye1", "eye2"):
+        rid, share = dominant_region(regions, labels, name)
+        assert share >= 0.9, f"{name}: its biggest region holds {share:.2f} of its faces"
+        found.append(rid)
+    assert found[0] != found[1]
+
+
+def test_segment_auto_picks_shape(capsys, design):
+    color_fixtures.plates_cylinder_stl(ws() / "plain-auto.stl")
+    base = repair(capsys, "plain-auto.stl")
+    out = segment(capsys, base["outputs"]["blend"])
+    assert out["metrics"]["signal"] == "shape"
+    assert out["metrics"]["regions"] >= 5
+
+
+def test_resplit_one_region(capsys, design, tmp_path):
+    fixture = color_fixtures.plates_cylinder_stl(ws() / "resplit.stl", ramp=True)
+    base = repair(capsys, "resplit.stl")
+    first = segment(capsys, base["outputs"]["blend"], "--signal", "shape", "--angle", "30",
+                   "--bump-mm", "5")
+    dump = inspect(first["outputs"]["blend"], tmp_path)
+    before = region_ids(dump)
+    labels = truth_by_face(dump, fixture)
+    merged, share = dominant_region(before, labels, "plate1")
+    assert merged == dominant_region(before, labels, "plate2")[0], "the 30 degree pass merges plates"
+    out = segment(capsys, first["outputs"]["blend"], "--signal", "shape", "--region", str(merged),
+                  "--angle", "7", "--bump-mm", "5")
+    after = region_ids(inspect(out["outputs"]["blend"], tmp_path))
+    top = max(before)
+    changed = [i for i, (a, b) in enumerate(zip(before, after)) if a != b]
+    assert changed and all(before[i] == merged for i in changed)
+    assert all(after[i] > top for i in changed), "new ids start above the old maximum"
+    assert merged not in after
+    assert all(a == b for a, b in zip(before, after) if a != merged)
+    ids = {dominant_region(after, labels, f"plate{n}")[0] for n in range(1, 5)}
+    assert len(ids) == 4
+    assert sorted(r["id"] for r in read_report(out)["regions"]) == sorted(set(after))
+
+
+def test_resplit_unknown_region(capsys, design):
+    color_fixtures.plates_cylinder_stl(ws() / "unknown.stl")
+    base = repair(capsys, "unknown.stl")
+    first = segment(capsys, base["outputs"]["blend"], "--signal", "shape")
+    code, _, err = run(capsys, "blender", "segment", "--design", DID, "--input",
+                       first["outputs"]["blend"], "--region", "99999")
+    assert code == 2 and "no region 99999" in err
+
+
+def test_resplit_needs_regions(capsys, design):
+    color_fixtures.plates_cylinder_stl(ws() / "noseg.stl")
+    base = repair(capsys, "noseg.stl")
+    code, _, err = run(capsys, "blender", "segment", "--design", DID, "--input",
+                       base["outputs"]["blend"], "--region", "1")
+    assert code == 2 and "fab_region" in err
+
+
+def test_color_splits_at_sharp_edge(capsys, design, tmp_path):
+    """One color over two box faces that meet at 90 degrees makes two regions."""
+    path = ws() / "cornercolor.obj"
+    lines, faces = [], []
+    for i, (x, y, z) in enumerate([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1),
+                                   (1, 1, 1), (0, 1, 1)]):
+        lines.append("v %d %d %d 1 0 0" % (x * 10, y * 10, z * 10))
+    for q in ((1, 4, 3, 2), (5, 6, 7, 8), (1, 2, 6, 5), (2, 3, 7, 6), (3, 4, 8, 7), (4, 1, 5, 8)):
+        faces.append("f %d %d %d" % q[:3])
+        faces.append("f %d %d %d" % (q[0], q[2], q[3]))
+    path.write_text("\n".join(lines + faces) + "\n")
+    base = repair(capsys, "cornercolor.obj")
+    out = segment(capsys, base["outputs"]["blend"], "--signal", "color", "--colors", "1",
+                  "--merge-share", "0")
+    assert out["metrics"]["regions"] == 6

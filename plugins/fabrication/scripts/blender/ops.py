@@ -950,6 +950,9 @@ def op_image_prep(p):
 
 SEED = 20261220
 REGION = "fab_region"
+SHARP_EDGE = 60.0  # degrees: a color region is split at a shared edge sharper than this
+SMOOTH_ROUNDS = 20
+SMOOTH_FACTOR = 0.5
 
 
 def face_table(mesh):
@@ -996,10 +999,30 @@ def face_table(mesh):
     per_edge = np.bincount(edge_of_loop, minlength=len(edges))
     first = np.nonzero((sorted_edge[1:] == sorted_edge[:-1])
                        & (per_edge[sorted_edge[:-1]] == 2))[0]
+    normal = np.empty(count * 3, dtype=np.float32)
+    mesh.polygons.foreach_get("normal", normal)
+    normal = normal.reshape(-1, 3).astype(np.float64)
+    fa, fb = sorted_face[first], sorted_face[first + 1]
+    cosine = np.clip((normal[fa] * normal[fb]).sum(axis=1), -1.0, 1.0)
     return {"count": count, "area": area.astype(np.float64),
             "centre": centre.reshape(-1, 3).astype(np.float64), "rgb": rgb, "alpha": alpha,
-            "body": body, "fa": sorted_face[first], "fb": sorted_face[first + 1],
-            "weight": length[sorted_edge[first]]}
+            "body": body, "fa": fa, "fb": fb, "weight": length[sorted_edge[first]],
+            "angle": np.degrees(np.arccos(cosine))}
+
+
+def subset_table(table, keep):
+    """The face table of the faces at indices `keep` only; shared edges with both faces kept stay."""
+    import numpy as np
+    new = np.full(table["count"], -1, dtype=np.int64)
+    new[keep] = np.arange(len(keep))
+    inside = (new[table["fa"]] >= 0) & (new[table["fb"]] >= 0)
+    out = {"count": len(keep), "fa": new[table["fa"][inside]], "fb": new[table["fb"][inside]]}
+    for key in ("weight", "angle"):
+        out[key] = table[key][inside]
+    for key in ("area", "centre", "rgb", "alpha", "body", "height"):
+        if key in table:
+            out[key] = table[key][keep]
+    return out
 
 
 def linear_to_lab(rgb):
@@ -1069,10 +1092,18 @@ def majority_pass(labels, fa, fb, groups, only_unset=False):
     return out, int(change.sum())
 
 
-def connected_regions(labels, fa, fb):
-    """Region id per face: faces joined by shared edges that carry the same label, from 0 in face order."""
+def connected_regions(labels, fa, fb, apart=None):
+    """Region id per face: faces joined by shared edges that carry the same label, from 0 in face order.
+    A shared edge flagged in `apart` never joins."""
+    same = labels[fa] == labels[fb]
+    if apart is not None:
+        same &= ~apart
+    return join_regions(len(labels), fa, fb, same)
+
+
+def join_regions(count, fa, fb, same):
+    """Region id per face: faces joined across the shared edges where `same` holds, from 0 in face order."""
     import numpy as np
-    count = len(labels)
     parent = list(range(count))
 
     def find(a):
@@ -1081,7 +1112,6 @@ def connected_regions(labels, fa, fb):
             a = parent[a]
         return a
 
-    same = labels[fa] == labels[fb]
     for a, b in zip(fa[same].tolist(), fb[same].tolist()):
         ra, rb = find(a), find(b)
         if ra != rb:
@@ -1092,14 +1122,15 @@ def connected_regions(labels, fa, fb):
     return rank[inverse.reshape(-1)]
 
 
-def merge_small(region, table, share_floor, by_color=True):
+def merge_small(region, table, share_floor, by_color=True, weight=None, total=None):
     """Merge regions made only of uncolored faces, then regions under `share_floor` of the area, each
     into the neighbour sharing the longest border (the nearest centre when it has none). Without
-    `by_color` (the body signal) no region counts as uncolored."""
+    `by_color` (the body and shape signals) no region counts as uncolored. `weight` replaces the
+    edge lengths when ranking borders; `total` replaces the surface area the floor is a share of."""
     import heapq
     import numpy as np
     area, centre = table["area"], table["centre"]
-    total = float(area.sum()) or 1.0
+    total = total or float(area.sum()) or 1.0
     count = int(region.max()) + 1
     r_area = np.bincount(region, weights=area, minlength=count)
     painted = (table["alpha"] > 0) if by_color else np.ones(len(region), dtype=bool)
@@ -1112,7 +1143,8 @@ def merge_small(region, table, share_floor, by_color=True):
     nbr = [dict() for _ in range(count)]
     if across.any():
         keys, inverse = np.unique(lo * count + hi, return_inverse=True)
-        lengths = np.bincount(inverse.reshape(-1), weights=table["weight"][across])
+        lengths = np.bincount(inverse.reshape(-1),
+                              weights=(table["weight"] if weight is None else weight)[across])
         for key, length in zip(keys.tolist(), lengths.tolist()):
             a, b = divmod(key, count)
             nbr[a][b] = length
@@ -1195,7 +1227,55 @@ def color_regions(table, colors, info):
         labels, changed = majority_pass(labels, fa, fb, groups, only_unset=True)
         if not changed:
             break  # a part with no colored face at all: merge_small joins it to a colored region
-    return connected_regions(labels, fa, fb)
+    return connected_regions(labels, fa, fb, apart=table["angle"] > SHARP_EDGE)
+
+
+def smoothed_copy(co, edges, rounds=20, factor=0.5):
+    """Laplacian smoothing of vertex positions `co` over `edges`."""
+    import numpy as np
+    count = len(co)
+    both_a = np.concatenate([edges[:, 0], edges[:, 1]])
+    both_b = np.concatenate([edges[:, 1], edges[:, 0]])
+    degree = np.maximum(np.bincount(both_a, minlength=count), 1)[:, None]
+    co = co.copy()
+    for _ in range(rounds):
+        total = np.stack([np.bincount(both_a, weights=co[both_b, a], minlength=count)
+                          for a in range(3)], axis=1)
+        co += factor * (total / degree - co)
+    return co
+
+
+def face_heights(mesh):
+    """Per-face height in mm above a Laplacian-smoothed copy of the mesh along the vertex normal: the
+    lowest of the face's vertices, so a face is high only when every corner is. The median height is
+    taken off, so the shrink every smoothing causes does not read as a bump."""
+    import numpy as np
+    count = len(mesh.vertices)
+    co = np.empty(count * 3, dtype=np.float32)
+    mesh.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3).astype(np.float64)
+    normal = np.empty(count * 3, dtype=np.float32)
+    mesh.vertex_normals.foreach_get("vector", normal)
+    normal = normal.reshape(-1, 3).astype(np.float64)
+    edges = np.empty(len(mesh.edges) * 2, dtype=np.int64)
+    mesh.edges.foreach_get("vertices", edges)
+    soft = smoothed_copy(co, edges.reshape(-1, 2), SMOOTH_ROUNDS, SMOOTH_FACTOR)
+    rise = ((co - soft) * normal).sum(axis=1)
+    rise -= np.median(rise)
+    vert_of_loop = np.empty(len(mesh.loops), dtype=np.int64)
+    mesh.loops.foreach_get("vertex_index", vert_of_loop)
+    start = np.empty(len(mesh.polygons), dtype=np.int64)
+    mesh.polygons.foreach_get("loop_start", start)
+    return np.minimum.reduceat(rise[vert_of_loop], start)
+
+
+def shape_regions(table, angle, bump_mm):
+    """Smooth patches (faces across an edge under `angle` degrees), with the faces that stand over
+    `bump_mm` above the smoothed copy kept apart as bumps, each connected bump one region."""
+    bump = table["height"] >= bump_mm
+    fa, fb = table["fa"], table["fb"]
+    join = (bump[fa] & bump[fb]) | ((table["angle"] < angle) & (bump[fa] == bump[fb]))
+    return join_regions(table["count"], fa, fb, join)
 
 
 def body_regions(table):
@@ -1204,9 +1284,12 @@ def body_regions(table):
     return regions.reshape(-1)
 
 
-def region_report(region, table, signal):
+def region_report(ids, table, signal):
+    """One entry per distinct region id in `ids` (an id per face), in id order."""
     import numpy as np
-    count = int(region.max()) + 1
+    uniq, region = np.unique(ids, return_inverse=True)
+    region = region.reshape(-1)
+    count = len(uniq)
     area, centre = table["area"], table["centre"]
     total = float(area.sum()) or 1.0
     r_area = np.bincount(region, weights=area, minlength=count)
@@ -1219,7 +1302,7 @@ def region_report(region, table, signal):
                     for a in range(3)], axis=1) / np.maximum(r_paint, 1e-12)[:, None]
     out = []
     for r in range(count):
-        out.append({"id": r + 1, "faces": int(r_faces[r]), "area_mm2": round(float(r_area[r]), 4),
+        out.append({"id": int(uniq[r]), "faces": int(r_faces[r]), "area_mm2": round(float(r_area[r]), 4),
                     "share": round(float(r_area[r]) / total, 6),
                     "centroid": [round(float(v), 4) for v in cen[r]],
                     "mean_rgb": ([round(float(v), 4) for v in rgb[r]] if r_paint[r] > 0 else None),
@@ -1233,45 +1316,66 @@ def op_segment(p):
     signal = prm.get("signal", "auto")
     share_floor = float(prm.get("merge_share", 0.002))
     colors = prm.get("colors")
-    if prm.get("region") is not None:
-        raise OpFailed("--region arrives in a later task")
+    only = prm.get("region")
     obj = get_model(p)
     mesh = obj.data
     if not len(mesh.polygons):
         raise OpFailed("the mesh has no faces")
     table = face_table(mesh)
     total = float(table["area"].sum()) or 1.0
-    bodies = np.unique(table["body"])
-    body_area = {int(b): float(table["area"][table["body"] == b].sum()) for b in bodies}
-    big_bodies = [b for b, a in body_area.items() if a / total > share_floor]
-    colored_share = float((table["alpha"] > 0).mean())
+    old = None
+    work = table
+    if only is not None:
+        attr = mesh.attributes.get(REGION)
+        if attr is None or attr.domain != "FACE" or attr.data_type != "INT":
+            raise OpFailed("the mesh has no fab_region; run segment first")
+        old = np.empty(table["count"], dtype=np.int64)
+        attr.data.foreach_get("value", old)
+        keep = np.nonzero(old == only)[0]
+        if not len(keep):
+            raise OpFailed(f"no region {only}")
+        work = subset_table(table, keep)
+    bodies = np.unique(work["body"])
+    body_area = {int(b): float(work["area"][work["body"] == b].sum()) for b in bodies}
+    work_total = float(work["area"].sum()) or 1.0
+    big_bodies = [b for b, a in body_area.items() if a / work_total > share_floor]
+    colored_share = float((work["alpha"] > 0).mean())
     if signal == "auto":
         if len(big_bodies) >= 2:
             signal = "body"
-        elif colored_share > 0.5:
+        elif colored_share > 0.5 and (colors is not None or only is None):
             signal = "color"
         else:
             signal = "shape"
     info = {"sampled_faces": 0}
+    weight = None
     if signal == "shape":
-        raise OpFailed("shape signal arrives in a later task")
-    if signal == "body":
+        heights = face_heights(mesh)
+        work["height"] = heights if only is None else heights[keep]
+        region = shape_regions(work, float(prm.get("angle", 7.0)), float(prm.get("bump_mm", 0.6)))
+        weight = work["weight"] * (work["angle"] + 1.0)  # a small region joins across the sharper crease
+    elif signal == "body":
         if len(bodies) < 2:
             raise OpFailed("the mesh has one body; try --signal color")
-        region = body_regions(table)
+        region = body_regions(work)
     else:
         if colors is None:
             raise OpFailed("--colors is required when the signal is color")
-        region = color_regions(table, int(colors), info)
-    region = merge_small(region, table, share_floor, by_color=signal != "body")
-    ids = (region + 1).astype(np.int32)
+        region = color_regions(work, int(colors), info)
+    region = merge_small(region, work, share_floor, by_color=signal == "color", weight=weight,
+                         total=total)
+    if only is None:
+        ids = (region + 1).astype(np.int32)
+    else:
+        ids = old.astype(np.int32)
+        ids[keep] = (region + int(old.max()) + 1).astype(np.int32)
     if REGION in mesh.attributes:
         mesh.attributes.remove(mesh.attributes[REGION])
     attr = mesh.attributes.new(REGION, "INT", "FACE")
     attr.data.foreach_set("value", ids)
     mesh.update()
     save_blend(p["outputs"]["blend"])
-    listing = region_report(region, table, signal)
+    listing = region_report(ids, table, signal)
     result = metrics(obj)
     result.update({"signal": signal, "regions": len(listing), "sampled_faces": info["sampled_faces"],
                    "region_list": listing})

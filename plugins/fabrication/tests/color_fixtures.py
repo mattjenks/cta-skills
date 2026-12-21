@@ -189,8 +189,11 @@ def _heightfield_cylinder(rows, height, radius_of, label_of):
     return tris, labels
 
 
-def plates_cylinder_stl(path) -> dict:
+def plates_cylinder_stl(path, ramp: bool = False) -> dict:
     """A cylinder with four raised plates separated by grooves. No color.
+
+    With `ramp`, each plate edge steps down through a half-height column (about 28 degrees) instead
+    of a 47 degree wall, so a segment pass with a wide angle joins the plates to the grooves.
 
     Plates span 60 degrees (12 columns of 5 degrees) with 30 degree grooves between them. Returns
     {"labels": [name per face], "centroids": [(x, y, z) per face], "plates": 4}; wall faces are
@@ -204,6 +207,8 @@ def plates_cylinder_stl(path) -> dict:
 
     def radius_of(k, j):
         plate = sector(k)
+        if ramp and k % 18 in (12, 17) and 1 <= j <= rows - 1:
+            return 10.5
         return 11.0 if plate is not None and 1 <= j <= rows - 1 else 10.0
 
     def label_of(k, j):
