@@ -43,8 +43,8 @@ Every message in the inbox query is collected, however old: there is no cap. Raw
    - On `need_items`, read the email and list its articles in `DIR/newsletters/mail/<message_id>.items.json`
      with the Write tool: `{"items": [{"title", "url", "summary", "kind"}]}`. Never copy the body.
      - `url` is the link the email gives to that same article, exactly as written, tracking link included.
-       For a `full` article it is the article's title link, else the email's read-online link. Never give
-       one item another item's link, and never open a link.
+       For a `full` article it is the article's title link, else the email's read-online link, else empty:
+       the script then links the email itself. Never give one item another item's link, and never open a link.
      - `kind` is `full` when the email holds the whole article, `teaser` when it holds only a title or a line
        and a link out.
      - `summary` says what a `full` article teaches and how, in up to 200 words. Leave it empty for a `teaser`.
