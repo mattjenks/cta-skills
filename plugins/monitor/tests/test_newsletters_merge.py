@@ -114,6 +114,19 @@ def test_shortlist_groups_by_need(env, capsys):
         ("n1", "id01"), ("n1", "id03"), ("n2", "id02"), ("n2", "id04"), ("n2", "id00")]
 
 
+def test_shortlist_writes_read_for_article_linked_to_its_email(env, capsys):
+    rows = [{"id": "id00", "url": "https://mail.google.com/mail/u/0/#all/abc", "title": "Jev", "blurb": "Explains Jev.",
+             "source": "Src", "kind": "full"},
+            {"id": "id01", "url": "https://example.com/p1", "title": "Web", "blurb": "b", "source": "Src",
+             "kind": "full"}]
+    (env.run / "newsletters" / "candidates.json").write_text(json.dumps({"candidates": rows}))
+    run_ok(["shortlist", "--run", str(env.run), "--index", str(env.idx),
+            "--triage", env.triage([sc("id00", 9, "n1"), sc("id01", 9, "n1")])], capsys)
+    read = json.loads((env.run / "newsletters" / "read-id00.json").read_text())
+    assert read["technique"] == "Explains Jev." and read["repo_url"] is None
+    assert not (env.run / "newsletters" / "read-id01.json").exists()
+
+
 def test_shown_items_not_repeated(env, capsys, tmp_path):
     shown = tmp_path / "monitor" / "newsletters"
     shown.mkdir(parents=True)

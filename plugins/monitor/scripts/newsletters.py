@@ -1175,6 +1175,13 @@ def cmd_shortlist(args) -> int:
     kept.sort(key=lambda k: (k[2].get("priority", 0), -top[k[2]["id"]], k[2]["id"], -k[1], k[0]))
     shortlist = [{"id": id_, "url": by_id[id_].get("url", ""), "title": by_id[id_].get("title", ""),
                   "source": by_id[id_].get("source", ""), "need": need_row} for id_, _, need_row in kept]
+    for item in shortlist:  # an article linked to its email has no page to read: its summary is the read
+        cand = by_id[item["id"]]
+        if (urlsplit(str(cand.get("url", ""))).hostname == MAIL_HOST and cand.get("kind") == "full"
+                and isinstance(cand.get("blurb"), str) and cand["blurb"].strip()):
+            (out / f"read-{item['id']}.json").write_text(json.dumps(
+                {"schema": f"{ENVELOPE}.read", "version": 1, "id": item["id"], "technique": cand["blurb"],
+                 "prerequisites": "", "repo_url": None}) + "\n")
     (out / "shortlist.json").write_text(json.dumps({"shortlist": shortlist, "errors": errors}, indent=2) + "\n")
     print(json.dumps({"shortlist": shortlist}))
     return 0
