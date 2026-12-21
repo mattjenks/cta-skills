@@ -1545,8 +1545,10 @@ def op_region_preview(p):
             spot = Vector(centre[face])
             facing = -Vector(normal[face]).dot(direction)
             offset = spot - target
+            # an edge-on label cannot be read, so it is not drawn
             if facing < LABEL_FACING:
                 continue
+            # a label off the frame is not in the picture, so it is not counted as visible
             if max(abs(offset.dot(right)), abs(offset.dot(up))) > cam_data.ortho_scale * 0.48:
                 continue
             start = spot - direction * reach

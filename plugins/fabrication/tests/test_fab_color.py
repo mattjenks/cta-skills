@@ -544,6 +544,18 @@ def test_region_preview_closeups(capsys, design, tmp_path):
     for name in ("eye1", "eye2"):
         rid, _ = dominant_region(regions, labels, name)
         assert rid in closeups.values(), f"{name} (region {rid}) has no close-up"
+    area = {r["id"]: r["area_mm2"] for r in read_report(seg)["regions"]}
+    share = {r["id"]: r["share"] for r in read_report(seg)["regions"]}
+    ranked = [area[closeups[str(n)]] for n in range(1, len(closeups) + 1)]
+    assert sorted(closeups) == [str(n) for n in range(1, len(closeups) + 1)]
+    assert ranked == sorted(ranked), f"close-ups are not smallest first: {ranked}"
+    eyes = [dominant_region(regions, labels, name)[0] for name in ("eye1", "eye2")]
+    smaller = min(eyes, key=area.get)
+    assert area[closeups["1"]] <= area[smaller]
+    assert closeups["1"] == smaller or area[closeups["1"]] < area[smaller]
+    assert all(share[rid] < 0.02 for rid in closeups.values())
+    big = [rid for rid, sh in share.items() if sh >= 0.02]
+    assert big and not set(big) & set(closeups.values())
     for rank in closeups:
         path = ws() / out["outputs"][f"closeup-{rank}"]
         assert png_size(path) == (1024, 1024)
