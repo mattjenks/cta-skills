@@ -1,7 +1,7 @@
 # monitor
 
 Watches the GitHub repos you list and reports releases that are new since the last check, and builds the CTA digest
-(packages, new releases and problems) twice a day, adds a "Worth your time" newsletter section to the morning digest only, and runs the weekly learn report every Monday. The collectors read data only and never send, notify or schedule
+(packages, new releases, unread research topics and problems) twice a day, reads newsletters in the morning run only, and runs the weekly learn report every Monday. The collectors read data only and never send, notify or schedule
 anything; `monitor:digest` and `monitor:weekly-report` send only through `core:deliver`, to the owner address.
 
 ## Install
@@ -28,6 +28,11 @@ watch = ["coleam00/skills", "obra/superpowers", "jkeen/tracking_number_data"]
 `releases.py watch add OWNER/REPO` appends an entry. It rewrites only that array; for any other shape it stops and
 asks you to edit the file by hand. An entry that is not `owner/repo` is refused before any network call.
 
+Every digest lists the unread articles from the `research` plugin in two sections. "Today's research topics" holds
+the articles first shown today. "Previous research topics" holds the older ones. Each line is the linked title.
+An article counts as shown only when the digest was emailed. Without the `research` plugin, the digest shows a
+Problems line instead.
+
 Newsletters are optional. The morning digest reads the senders you list, picks the articles that fit what you
 have built and what you need, and files the mail after the digest is delivered. It needs the `research` plugin:
 the picks are stored in its database, a stored article is not picked again, and mail is filed only after the
@@ -48,7 +53,7 @@ no Problems line.
 | Skill | What it does |
 |---|---|
 | `monitor:releases` | Reports new releases for the watch list as collector JSON, and adds repos to the list. |
-| `monitor:digest` | Collects mail scan, carrier refresh, package board and releases, then sends one email through `core:deliver`. With `--newsletters` it adds the "Worth your time" section and files the newsletters after delivery. |
+| `monitor:digest` | Collects mail scan, carrier refresh, package board and releases, then sends one email through `core:deliver`. It lists unread research topics. With `--newsletters` it first stores new picks and files the newsletters after delivery. |
 | `monitor:newsletters` | Scores newsletter articles against your open needs and what you have built, stores the picks with `research:add`, and files the mail. The digest calls it. |
 | `monitor:weekly-report` | Runs the KB audit, rules drift and the report, then emails the report through `core:deliver`. |
 | `monitor:tidy` | Called by a scheduled task after a delivery: moves older copies of the digest or the weekly report to Gmail's Trash and keeps the newest. Never a permanent delete. |

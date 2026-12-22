@@ -2,18 +2,21 @@
 # /// script
 # requires-python = ">=3.12"
 # ///
-"""Digest renderer: turns the four collector replies into one email body. Standard library only.
+"""Digest renderer: turns the collector replies into one email body. Standard library only.
 
 Usage:
-  digest.py render --scan PATH --board PATH --releases PATH [--status PATH] [--refresh PATH] [--newsletters PATH] --out DIR [--now ISO]
+  digest.py render --scan PATH --board PATH --releases PATH [--status PATH] [--refresh PATH] [--newsletters PATH]
+                   [--research PATH] --out DIR [--now ISO]
 
 Each PATH holds a collector's raw reply, which may not be JSON. A missing or empty file is no reply, and a file
 over 1 MB is not read; each becomes a Problems line. `--status` is the inventory status collector's reply; without
 it the old Packages section renders and Problems gets `status: no reply`. `--refresh` is the carrier refresh reply;
 without it nothing is added; with it Problems gets a line naming every blocked row (or saying the browser was
-missing), and each blocked package row says "not refreshed" next to its date. `--newsletters` is the newsletters collector's envelope; with it, items render under "Worth your time",
-each linked to its article on any https host. Writes DIR/digest.html and DIR/digest.md and prints
-`{"subject", "html_path", "md_path", "problems"}`. It reads and writes files only; it never sends anything.
+missing), and each blocked package row says "not refreshed" next to its date. `--newsletters` is the newsletters
+collector's envelope; it only adds Problems lines. `--research` is the research digest file; its unread articles
+render as linked titles under "Today's research topics" and "Previous research topics", each linked to any https
+host. That file has no size limit, because our own script writes it. Writes DIR/digest.html and DIR/digest.md and
+prints `{"subject", "html_path", "md_path", "problems"}`. It reads and writes files only; it never sends anything.
 
 Exit 0 done; 2 bad input. An error is `{"error": "<message>"}` on stderr.
 """
@@ -48,8 +51,8 @@ SCHEMAS = {
     "status": "cta.inventory.status",
     "refresh": "cta.logistics.refresh",
     "newsletters": "cta.monitor.newsletters",
+    "research": "cta.research.digest",
 }
-BULLET_CAP = 300
 STYLE = {
     "body": "font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:15px;color:#1f2933;max-width:760px;",
     "table": "border-collapse:collapse;width:100%;margin:8px 0 16px;",
@@ -96,13 +99,13 @@ def md_text(text: str) -> str:
     return re.sub(r"(?<![\w.])(www)\.", r"\1\\.", text, flags=re.I)
 
 
-def read_reply(path: str):
+def read_reply(path: str, limit: int | None = MAX_BYTES):
     """Returns (document, problem). One of the two is None."""
     try:
         file = Path(path).expanduser()
         if not file.is_file():
             return None, "no reply (file missing)"
-        if file.stat().st_size > MAX_BYTES:
+        if limit is not None and file.stat().st_size > limit:
             return None, "reply over 1 MB, not read"
         raw = file.read_bytes()
     except OSError:
@@ -305,29 +308,24 @@ def refresh_problem(data: dict) -> str | None:
 
 
 def read_newsletters(doc) -> dict:
-    items = []
-    for raw in as_list(doc.get("items"), "items"):
-        raw = as_dict(raw, "a newsletter item")
-        need = raw.get("need")
-        need = need if isinstance(need, dict) else {}
-        bullets = raw.get("bullets")
-        bullets = bullets if isinstance(bullets, list) else []
-        items.append({
-            "title": clean(raw.get("title")), "project": clean(raw.get("project")),
-            "need": clean(need.get("text")), "url": raw.get("url"), "repo_url": raw.get("repo_url"),
-            "bullets": [b for b in (clean(b, BULLET_CAP) for b in bullets if isinstance(b, str)) if b][:2]})
-    errors = doc.get("errors")
-    return {"items": items, "errors": [clean(e) for e in errors if isinstance(e, str)] if isinstance(errors, list) else []}
+    """The picks are shown from the research file; only the envelope's `errors` are used here."""
+    return {}
+
+
+def read_research(doc) -> dict:
+    return {name: [{"title": clean(a.get("title")), "url": a.get("url")}
+                   for a in (as_dict(raw, "a research article") for raw in as_list(doc.get(name), name))]
+            for name in ("today", "previous")}
 
 
 READERS = {"newsletters": read_newsletters, "scan": read_scan, "board": read_board, "releases": read_releases, "status": read_status,
-           "refresh": read_refresh}
+           "refresh": read_refresh, "research": read_research}
 
 
-def collect(kind: str, path: str, problems: list[str]) -> dict | None:
+def collect(kind: str, path: str, problems: list[str], limit: int | None = MAX_BYTES) -> dict | None:
     """Parse and read one collector inside its own try/except; a failure becomes a Problems line."""
     try:
-        doc, problem = read_reply(path)
+        doc, problem = read_reply(path, limit)
         if problem:
             problems.append(f"{kind}: {problem}")
             return None
@@ -423,50 +421,33 @@ def status_sections(status: dict, board) -> list[tuple]:
     ]
 
 
-def helps(item: dict, fmt) -> str:
-    """Project and need text; a focus need has no project, so it shows the need alone."""
-    return f"{fmt(item['project'])}: {fmt(item['need'])}" if item["project"] else fmt(item["need"])
+RESEARCH_SECTIONS = (("Today's research topics", "today"), ("Previous research topics", "previous"))
 
 
-def need_groups(items: list[dict]) -> list[list[dict]]:
-    """Runs of items that share a need; the shortlist already orders them need by need."""
-    groups: list[list[dict]] = []
-    for it in items:
-        if groups and (groups[-1][0]["project"], groups[-1][0]["need"]) == (it["project"], it["need"]):
-            groups[-1].append(it)
-        else:
-            groups.append([it])
-    return groups
-
-
-def newsletters_html(news) -> list[str]:
-    if not news or not news["items"]:
-        return []
-    out = ["<h2>Worth your time</h2>"]
-    for group in need_groups(news["items"]):
-        out.append(f"<h3>Helps: {helps(group[0], esc)}</h3>")
-        for it in group:
-            repo = f" ({html_link('repo', it['repo_url'])})" if link_ok(it["repo_url"]) else ""
-            bullets = "".join(f"<li>{esc(b)}</li>" for b in it["bullets"])
-            out.append(f"<p><strong>{html_link(it['title'], it['url'], any_host=True)}</strong>{repo}</p>"
-                       f"<ul>{bullets}</ul>")
+def research_html(data) -> list[str]:
+    out = []
+    for title, key in RESEARCH_SECTIONS:
+        if data and data[key]:
+            items = "".join(f"<li>{html_link(a['title'], a['url'], any_host=True)}</li>" for a in data[key])
+            out += [f"<h2>{title}</h2>", f"<ul>{items}</ul>"]
     return out
 
 
-def newsletters_md(news) -> list[str]:
-    if not news or not news["items"]:
-        return []
-    out = ["## Worth your time", ""]
-    for group in need_groups(news["items"]):
-        out += [f"### Helps: {helps(group[0], md_text)}", ""]
-        for it in group:
-            repo = f" ({md_link('repo', it['repo_url'])})" if link_ok(it["repo_url"]) else ""
-            out += [f"**{md_link(it['title'], it['url'], any_host=True)}**{repo}", ""]
-            out += [f"- {md_text(b)}" for b in it["bullets"]] + [""]
+def md_parens(url):
+    """A `(` or `)` would end a markdown link early; the encoded form names the same page."""
+    return url.replace("(", "%28").replace(")", "%29") if isinstance(url, str) else url
+
+
+def research_md(data) -> list[str]:
+    out = []
+    for title, key in RESEARCH_SECTIONS:
+        if data and data[key]:
+            bullets = [f"- {md_link(a['title'], md_parens(a['url']), any_host=True)}" for a in data[key]]
+            out += [f"## {title}", ""] + bullets + [""]
     return out
 
 
-def render_html(subject: str, scan, board, rel, problems: list[str], status=None, news=None) -> str:
+def render_html(subject: str, scan, board, rel, problems: list[str], status=None, research=None) -> str:
     out = [f"<h1>{esc(subject)}</h1>"]
     if status:
         if scan_line(scan):
@@ -490,7 +471,7 @@ def render_html(subject: str, scan, board, rel, problems: list[str], status=None
         out.append(f"<ul>{items}</ul>")
     else:
         out.append("<p>No new releases.</p>")
-    out += newsletters_html(news)
+    out += research_html(research)
     out.append("<h2>Problems</h2>")
     if problems:
         out.append("<ul>" + "".join(f"<li>{esc(p)}</li>" for p in problems) + "</ul>")
@@ -500,7 +481,7 @@ def render_html(subject: str, scan, board, rel, problems: list[str], status=None
             f'<body style="{STYLE["body"]}">' + "\n".join(out) + "</body></html>\n")
 
 
-def render_md(subject: str, scan, board, rel, problems: list[str], status=None, news=None) -> str:
+def render_md(subject: str, scan, board, rel, problems: list[str], status=None, research=None) -> str:
     out = [f"# {md_text(subject)}", ""]
     if status:
         if scan_line(scan):
@@ -521,7 +502,7 @@ def render_md(subject: str, scan, board, rel, problems: list[str], status=None, 
                 f"({md_text(r['published_at'])})" for r in rel["new"]]
     else:
         out.append("No new releases.")
-    out += [""] + newsletters_md(news)
+    out += [""] + research_md(research)
     out += ["## Problems", ""]
     out += [f"- {md_text(p)}" for p in problems] if problems else ["None."]
     return "\n".join(out) + "\n"
@@ -553,13 +534,16 @@ def cmd_render(args) -> int:
     if refresh and board:
         mark_blocked(board, refresh["blocked_uids"] if refresh["browser"] != "none"
                      else {r["uid"] for r in board["en_route"] if r["url"]})
-    news = collect("newsletters", args.newsletters, problems) if args.newsletters else None
+    if args.newsletters:
+        collect("newsletters", args.newsletters, problems)
+    # No size limit: our own script writes this file, and every unread article is listed.
+    research = collect("research", args.research, problems, limit=None) if args.research else None
     subject = f"CTA daily digest {now:%Y-%m-%d}"
     out = Path(args.out).expanduser()
     out.mkdir(parents=True, exist_ok=True)
     html_path, md_path = out / "digest.html", out / "digest.md"
-    html_path.write_text(render_html(subject, scan, board, rel, problems, status, news))
-    md_path.write_text(render_md(subject, scan, board, rel, problems, status, news))
+    html_path.write_text(render_html(subject, scan, board, rel, problems, status, research))
+    md_path.write_text(render_md(subject, scan, board, rel, problems, status, research))
     print(json.dumps({"subject": subject, "html_path": str(html_path), "md_path": str(md_path),
                       "problems": len(problems)}))
     return 0
@@ -574,6 +558,7 @@ def build_parser() -> argparse.ArgumentParser:
     render.add_argument("--status")
     render.add_argument("--refresh")
     render.add_argument("--newsletters")
+    render.add_argument("--research")
     render.add_argument("--now")
     render.set_defaults(func=cmd_render)
     return parser
