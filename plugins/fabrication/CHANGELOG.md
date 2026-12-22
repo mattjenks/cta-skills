@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.17.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.16.0...fabrication-v0.17.0) (2026-12-22)
+
+
+### Features
+
+* **fabrication:** check feature outlines before use ([189b9c1](https://github.com/mattjenks/cta-skills/commit/189b9c164009c965df11b889f0025acb8c3dbabc))
+* **fabrication:** color a sculpt by feature outlines ([bd16f89](https://github.com/mattjenks/cta-skills/commit/bd16f89f72d29244d1a6b4fe3eaf402d175d7aae))
+* **fabrication:** color features also from four high corner views ([e1a67b0](https://github.com/mattjenks/cta-skills/commit/e1a67b0c899fa22adcf96d36a238e09ef8f26bac))
+* **fabrication:** color skill draws feature outlines (color features task 6) ([b436f76](https://github.com/mattjenks/cta-skills/commit/b436f76389ce7020068b00a87e1e51330e488928))
+* **fabrication:** feature labeller and scorer (color features task 4) ([ccf7a62](https://github.com/mattjenks/cta-skills/commit/ccf7a62f4bffbb4cbe28229a6bcbeac0ab47b7c4))
+* **fabrication:** feature views with recorded cameras ([094a525](https://github.com/mattjenks/cta-skills/commit/094a525e1a766997ae96340e0a3c74e2eae13b83))
+* **fabrication:** paint features from outlines ([65ae7b8](https://github.com/mattjenks/cta-skills/commit/65ae7b88c6c2dd9af836e77cea5f5c5656f3d025))
+* **fabrication:** painted renders and single-feature corrections (color features task 5) ([338e9d2](https://github.com/mattjenks/cta-skills/commit/338e9d2ccb02e4fa6cc76034315bc6c08d766ad5))
+
+
+### Bug Fixes
+
+* **fabrication:** a redraw keeps the views it leaves out (color features task 6 fix 2) ([cb7f735](https://github.com/mattjenks/cta-skills/commit/cb7f7351510b4b235e10d634b7ec1761584df0ce))
+* **fabrication:** a redraw sees the painting and its earlier views (color features task 6 fix 2) ([8826244](https://github.com/mattjenks/cta-skills/commit/8826244da0be9be2438b89fcc046cec2989604f6))
+* **fabrication:** base problems, route judgment and change example (color features task 6 fix 1) ([5907ce5](https://github.com/mattjenks/cta-skills/commit/5907ce5c8ece46c4c358cb43ef26d73865225a0d))
+* **fabrication:** fill faces behind an outline and holes in a feature (color features task 4 fix 2) ([2f1c8d4](https://github.com/mattjenks/cta-skills/commit/2f1c8d48427a8aa61d3dfda5be608cda750fa0fd))
+* **fabrication:** measure a hole against the whole features it touches (color features task 4 fix 3) ([f2a6505](https://github.com/mattjenks/cta-skills/commit/f2a650508e4ee03050863ebf80a94b4e2ff6f217))
+* **fabrication:** say what follows a refused outline answer ([a101b11](https://github.com/mattjenks/cta-skills/commit/a101b11abf12ec5fb9f36940acba0e0012255157))
+* **fabrication:** state the outline rules and the unheld-feature rule (color features task 4 fix 1) ([99ce997](https://github.com/mattjenks/cta-skills/commit/99ce997a181ef4d139238e65d08ab3bfb3076fae))
+* **fabrication:** the outline answer is checked before the shell reads it ([01ea9e8](https://github.com/mattjenks/cta-skills/commit/01ea9e8c7e73a5c0157bcf558af3cbedf60a6e16))
+
 ## [0.16.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.15.0...fabrication-v0.16.0) (2026-12-21)
 
 

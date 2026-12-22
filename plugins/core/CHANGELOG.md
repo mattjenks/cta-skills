@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/mattjenks/cta-skills/compare/core-v0.12.1...core-v0.13.0) (2026-12-22)
+
+
+### Features
+
+* **build:** owner-approved waivers for the commit gate ([882fa55](https://github.com/mattjenks/cta-skills/commit/882fa5559c27550e819ed2d02c29fcb994b192aa))
+
 ## [0.12.1](https://github.com/mattjenks/cta-skills/compare/core-v0.12.0...core-v0.12.1) (2026-12-19)
 
 
