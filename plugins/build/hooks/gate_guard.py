@@ -120,6 +120,8 @@ _CTA_DIR = re.compile(r"\.config/+cta(?![\w.-])(?!/+[\w.-])")
 _PS_LAUNCHERS = re.compile(_LAUNCHERS.pattern, re.IGNORECASE)
 _PS_CTA_DIR = re.compile(_CTA_DIR.pattern, re.IGNORECASE)
 _NULL_REDIRECT = re.compile(r"2>&1|2?>\s*/dev/null(?![\w./-])")
+# PowerShell also discards a stream into `$null`; in Bash that names a variable, so it stays a write.
+_PS_NULL_REDIRECT = re.compile(r"2>&1|2?>\s*(?:/dev/null|\$null)(?![\w./\\:-])", re.IGNORECASE)
 _SHELL_LAUNCHERS = ("the commit gate launchers under .config/cta/hooks serve every gated repository; "
                     "they are not changed or removed from the shell.")
 _PS_GIT_CONFIG = re.compile(_GIT_CONFIG.pattern, re.IGNORECASE)
@@ -632,7 +634,7 @@ def _touches_launchers(text: str, ps: bool) -> bool:
     launchers, parent, write, remove = (
         (_PS_LAUNCHERS, _PS_CTA_DIR, _PS_WRITE, _PS_REMOVE) if ps
         else (_LAUNCHERS, _CTA_DIR, _WRITE, _REMOVE))
-    text = _NULL_REDIRECT.sub(" ", text)
+    text = (_PS_NULL_REDIRECT if ps else _NULL_REDIRECT).sub(" ", text)
     return bool((launchers.search(text) and write.search(text))
                 or (parent.search(text) and remove.search(text)))
 

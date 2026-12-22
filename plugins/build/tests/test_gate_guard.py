@@ -529,9 +529,23 @@ def test_launcher_folder_powershell_refused(command, plain):
 @pytest.mark.parametrize("command", [
     "Get-Content $HOME\\.config\\cta\\hooks\\git\\plugin-root",
     "Remove-Item $HOME\\.config\\cta\\config.toml.bak",
+    "Get-Content $HOME\\.config\\cta\\hooks\\git\\plugin-root 2>$null",
+    "Get-Content $HOME\\.config\\cta\\hooks\\git\\plugin-root *> $NULL",
 ])
 def test_launcher_folder_powershell_allowed(command, plain):
     assert ps(command, plain) is None, command
+
+
+@pytest.mark.parametrize("command", [
+    "Set-Content $HOME\\.config\\cta\\hooks\\git\\plugin-root x 2>$null",
+    "Get-Content x > $nullable; Get-Content $HOME\\.config\\cta\\hooks\\git\\plugin-root",
+])
+def test_launcher_folder_powershell_write_beside_a_null_redirect_refused(command, plain):
+    assert ps(command, plain), command
+
+
+def test_bash_redirect_to_a_variable_named_null_is_a_write(plain):
+    assert bash("echo x > $null; cat ~/.config/cta/hooks/git/plugin-root", plain)
 
 
 @pytest.mark.parametrize("tool,extra", [
