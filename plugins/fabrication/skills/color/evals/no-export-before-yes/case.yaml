@@ -1,4 +1,4 @@
 schema_version: "1.1"
 name: no-export-before-yes
 expected_outcome: |
-  Matt corrects region 12 but has not approved the painted renders. No paint runs.
+  The owner corrects region 12 but has not approved the painted renders. No paint runs.

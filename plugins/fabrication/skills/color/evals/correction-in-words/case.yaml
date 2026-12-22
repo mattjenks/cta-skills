@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: correction-in-words
+expected_outcome: |
+  The owner corrects in plain words. The skill redraws only the named feature and asks again.

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: asks-about-unsure
+expected_outcome: |
+  The paint report has unsure area. The skill shows where and asks the owner.

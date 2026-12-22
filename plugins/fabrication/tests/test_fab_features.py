@@ -3,12 +3,14 @@
 One module fixture builds the repaired meshes and their wide views once; each test copies that tree
 into its own workspace, so later tests spend Blender runs only on what they check.
 """
+import ast
 import contextlib
 import copy
 import io
 import json
 import math
 import re
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -1567,3 +1569,73 @@ def test_painted_render_refuses_a_blend_without_a_painting(capsys, monkeypatch, 
     report = _copy(corrected["start"]["path"], lambda r: r.update(output=corrected["blend"]))
     refused(capsys, monkeypatch, painted_argv(corrected, report=report, blend=corrected["blend"]),
             says="holds no feature painting")
+
+
+# The color skill's text against the parser and the checks.
+
+COLOR_SKILL = PROMPTS.parents[1]
+FAB_MARKER = '"${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" '
+
+
+def _feature_commands() -> list[tuple]:
+    """(parsed arguments, stdin JSON or None) for each feature command line in commands.md."""
+    lines = (COLOR_SKILL / "references" / "commands.md").read_text().splitlines()
+    found = []
+    for n, line in enumerate(lines):
+        if not line.startswith("uv run --script ") or FAB_MARKER not in line:
+            continue
+        argv = [t for t in shlex.split(line.split(FAB_MARKER, 1)[1]) if not t.startswith("<<")]
+        args = fab.build_parser().parse_args(argv)  # a renamed flag raises FabError
+        if getattr(args, "sub", None) not in ("feature-views", "paint-features"):
+            continue
+        body = None
+        if args.stdin_json:
+            body = json.loads("\n".join(lines[n + 1:lines.index("FAB_EOF", n)]))
+        found.append((args, body))
+    return found
+
+
+def _form(args) -> str:
+    if args.sub == "paint-features":
+        return "change" if args.previous else "paint"
+    if args.painted:
+        return "marked" if args.mark_unsure else "painted"
+    return "closeups" if args.views else "wide"
+
+
+def test_color_commands_cover_the_outline_route():
+    commands = {_form(args): (args, body) for args, body in _feature_commands()}
+    assert set(commands) == {"wide", "closeups", "painted", "marked", "paint", "change"}
+    for form in ("painted", "marked"):
+        assert commands[form][0].paint_report, form
+    for form in ("paint", "change"):
+        assert commands[form][0].views and commands[form][0].stdin_json, form
+    closeups = commands["closeups"][1]
+    assert set(closeups) == {"closeups"}
+    assert all(set(c) == {"view", "box"} and c["view"] in VIEW_NAMES for c in closeups["closeups"])
+    first = commands["paint"][1]
+    views = {o["view"]: {} for f in first["features"] for o in f["outlines"]}
+    fab._check_features(first, {"views": views})
+    change = commands["change"][1]
+    assert set(change) == fab.FEATURE_CHANGE_KEYS
+    assert any(f.get("remove") is True for f in change["features"])
+
+
+def test_color_skill_states_the_answer_checks():
+    said = " ".join((COLOR_SKILL / "SKILL.md").read_text().split())
+    assert "`blender segment|region-preview|paint|feature-views|paint-features`" in said
+    assert f"`^{fab.FEATURE_NAME_RE.pattern}$`" in said
+    for what in ("`bleed`", "`missed`", "`wrong_color`"):
+        assert what in said, what
+
+
+def test_color_commands_name_every_render_color():
+    source = (fab_blender.OPS_SCRIPT.parent / "ops.py").read_text()
+    words = next(ast.literal_eval(node.value) for node in ast.parse(source).body
+                 if isinstance(node, ast.Assign) and node.targets[0].id == "COLOR_WORDS")
+    key = (COLOR_SKILL / "references" / "commands.md").read_text().split("## Render colors")[1]
+    key = key.split("\n## ")[0]
+    for word in words:
+        assert f"`{word}`" in key, word
+    slots = [int(n) for n in re.findall(r"^\| (\d+) \|", key, re.M)]
+    assert slots == list(range(1, fab.COLORS_MAX + 1))
