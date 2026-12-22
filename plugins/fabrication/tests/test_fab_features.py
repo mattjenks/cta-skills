@@ -1619,6 +1619,11 @@ def test_color_commands_cover_the_outline_route():
     change = commands["change"][1]
     assert set(change) == fab.FEATURE_CHANGE_KEYS
     assert any(f.get("remove") is True for f in change["features"])
+    # the change example must apply to the painting of the first example
+    merged, _, known = fab._merge_features(first["features"], change["features"])
+    fab._check_features({**first, "features": merged}, {"views": views})
+    for key in ("corrected", "self_fixed"):
+        fab._joined(key, [], change[key], known)
 
 
 def test_color_skill_states_the_answer_checks():
@@ -1627,6 +1632,10 @@ def test_color_skill_states_the_answer_checks():
     assert f"`^{fab.FEATURE_NAME_RE.pattern}$`" in said
     for what in ("`bleed`", "`missed`", "`wrong_color`"):
         assert what in said, what
+    assert "A `base`, or an `on` that is not null, that names no feature in the answer." in said
+    assert "The base has no outline to redraw." in said
+    assert "redraw the feature whose edge is at that place. If there is none, tell the owner." in said
+    assert "Never list the base in `self_fixed`." in said
 
 
 def test_color_commands_name_every_render_color():
