@@ -81,7 +81,7 @@ VALUES (:article_key, :title, :url, :repo_url, :source_type, :source, :score, :n
 
 def canonical_url(url: str) -> str:
     """The same rules as `newsletters.py:canonical_url`: no `utm_` query, no trailing slash, no fragment."""
-    parts = urlsplit(url.strip())
+    parts = urlsplit(url.strip().replace(" ", "%20"))  # the digest links no URL with a space
     query = urlencode([(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
                        if not k.lower().startswith("utm_")])
     path = parts.path[:-1] if parts.path.endswith("/") else parts.path
@@ -131,7 +131,7 @@ def check_text(name: str, value: object, *, required: bool = False) -> str | Non
 
 
 def check_url(name: str, value: object) -> str:
-    url = check_text(name, value, required=True)
+    url = check_text(name, value, required=True).replace(" ", "%20")
     try:
         parts = urlsplit(url)
         ok = (url.isprintable() and parts.scheme == "https" and bool(parts.hostname)

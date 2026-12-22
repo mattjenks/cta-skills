@@ -154,7 +154,7 @@ def run_dir(arg: str) -> Path:
 
 
 def canonical_url(url: str) -> str:
-    parts = urlsplit(url.strip())
+    parts = urlsplit(url.strip().replace(" ", "%20"))  # the digest links no URL with a space
     query = urlencode([(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
                        if not k.lower().startswith("utm_")])
     path = parts.path[:-1] if parts.path.endswith("/") else parts.path

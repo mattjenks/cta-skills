@@ -573,3 +573,14 @@ def test_actions_allow_once_stored(env, capsys):
     write_stored(env, [{"title": "T"}], '{"schema": "cta.research.added", "version": 1, "ok": true, "ids": [1]}')
     code, out, _ = actions(env, capsys)
     assert code == 0 and json.loads(out)["message_ids"] == ["msg-0001"]
+
+
+def test_link_with_a_space_is_encoded():
+    spaced, encoded = " https://example.com/my page?id=2 ", "https://example.com/my%20page?id=2"
+    research = load_script("research_for_spaces", Path(__file__).resolve().parents[2] / "research" / "scripts"
+                           / "research.py")
+    assert newsletters.canonical_url(spaced) == research.canonical_url(spaced) == encoded
+    assert newsletters.item_url(spaced) == encoded
+    for url in (spaced, "https://mail.google.com/mail/u/0/#label/My Letters/abc"):
+        assert newsletters.article_key(url, "A title") == research.article_key(url, "A title")
+    assert research.check_url("url", spaced) == encoded

@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -717,3 +718,35 @@ def test_research_has_no_cap(tmp_path, capsys):
 def test_other_replies_keep_the_size_limit(tmp_path, capsys):
     _, _, md = render(tmp_path, capsys, newsletters_doc=" " * (MB + 1), research_doc=research_doc())
     assert "- newsletters: reply over 1 MB, not read" in problems_of(md)
+
+
+def load_script(name, plugin, file):
+    path = Path(__file__).resolve().parents[2] / plugin / "scripts" / file
+    sys.path.insert(0, str(path.parent))
+    try:
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(path.parent))
+    return module
+
+
+@pytest.mark.parametrize("url,stored", [
+    ("https://example.com/my page?q=a b", "https://example.com/my%20page?q=a%20b"),
+    ("https://mail.google.com/mail/u/0/#label/My Letters/abc",
+     "https://mail.google.com/mail/u/0/#label/My%20Letters/abc"),
+])
+def test_added_link_with_a_space_is_a_link(url, stored, tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("CTA_RESEARCH_DIR", str(tmp_path / "research"))
+    monkeypatch.setenv("CTA_CONFIG", str(tmp_path / "no-config.toml"))
+    research = load_script("research_for_digest", "research", "research.py")
+    articles = write(tmp_path, "articles.json", {"schema": "cta.research.articles", "version": 1, "articles": [
+        {"title": "Spaced out", "url": url, "source_type": "newsletter"}]})
+    assert research.main(["add", "--file", str(articles)]) == 0
+    listed = tmp_path / "listed.json"
+    assert research.main(["digest", "--out", str(listed), "--now", NOW]) == 0
+    capsys.readouterr()
+    _, html, md = render(tmp_path, capsys, research_doc=listed.read_text())
+    assert f'<a href="{stored}">Spaced out</a>' in html
+    assert f"- [Spaced out]({stored})" in md
