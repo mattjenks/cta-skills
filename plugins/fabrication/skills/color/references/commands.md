@@ -104,7 +104,10 @@ It prints `outputs.blend`, `outputs.report` (the paint report) and `metrics.unse
 ### Change one feature
 
 `--previous` is the newest paint report. `--input` stays the unpainted `.blend`. `--views` is the newest views
-report. Stdin holds only `features`, `corrected` and `self_fixed`. Each changed or new feature is sent whole.
+report. Stdin holds only `features`, `corrected` and `self_fixed`. A changed feature has `name`, `color`, `on`
+and `outlines`. Its new outlines replace the earlier ones of the same views only. Every other view keeps its
+outlines. So `"outlines": []` changes only the color or `on`. A new feature is taken as sent. To drop a
+view's outlines, run a full `paint-features` without them.
 To remove one, send `{"name": "<name>", "remove": true}`, and resend any feature whose `on` named it. The base
 cannot be removed. `corrected` may name a removed feature.
 
@@ -119,9 +122,10 @@ A close-up for a correction goes through `feature-views --views` first.
 ### A color outside the list
 
 `--previous` refuses a new color. When the owner names one, add it at the end of `colors` on the owner's word.
-Then run a full `paint-features` without `--previous`. Send the earlier report's `answer` with the new
-`colors` and the change. Keep its `corrected` and `self_fixed` lists, less any name that is no longer in
-`features`. Add the name of each feature the owner just changed to `corrected`.
+Then run a full `paint-features` without `--previous`. It takes the whole answer, so start from the earlier
+report's `answer`. Put the new `colors` in it and change the feature's `color` inside it. Keep each feature
+whole, with all its outlines. Add the name of each feature the owner just changed to `corrected`. In
+`corrected` and `self_fixed`, keep only names still in `features`.
 
 ## Render colors
 

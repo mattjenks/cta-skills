@@ -1075,6 +1075,24 @@ def _previous_painting(a, source: Path, root: Path) -> tuple[dict, dict, dict]:
     return answer, names, views["views"]
 
 
+def _views_of(outlines) -> set[str] | None:
+    """The views of a change's outlines; None when it is not a list of outlines naming a view."""
+    if not isinstance(outlines, list):
+        return None
+    views = [o.get("view") if isinstance(o, dict) else None for o in outlines]
+    return set(views) if all(isinstance(view, str) for view in views) else None
+
+
+def _redrawn(earlier: dict, change: dict) -> dict:
+    """`change`, keeping the outlines of `earlier` in every view it does not draw again. A change the
+    answer check will refuse is returned as sent."""
+    views = _views_of(change.get("outlines"))
+    if views is None:
+        return change
+    kept = [outline for outline in earlier["outlines"] if outline["view"] not in views]
+    return {**change, "outlines": [*change["outlines"], *kept]}
+
+
 def _merge_features(features: list, changes) -> tuple[list, list[str], set[str]]:
     """The earlier features with the changes made by name; the names removed; every old or new name."""
     if not isinstance(changes, list):
@@ -1089,7 +1107,7 @@ def _merge_features(features: list, changes) -> tuple[list, list[str], set[str]]
             raise FabError(f"features[{n}].name: a name, sent once")
         sent.add(name)
         if "remove" not in change:
-            merged[name] = change
+            merged[name] = _redrawn(merged[name], change) if name in old else change
         elif set(change) != {"name", "remove"} or change["remove"] is not True:
             raise FabError(f'features[{n}]: to remove a feature, send its name and "remove": true')
         elif name not in old:

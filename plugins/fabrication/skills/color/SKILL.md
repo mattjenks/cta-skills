@@ -90,7 +90,7 @@ pictures, the feature list with its colors and the key.
 
 For the features it names, run the Outline step once, with only those features and their faults. Run
 `paint-features --previous` with them in `features` and their names in `self_fixed`. Render again. Do not
-check a second time.
+check a second time. The views left out keep their outlines.
 
 The base has no outline to redraw. For a problem on the base, redraw the feature whose edge is at that place.
 If there is none, tell the owner. Never list the base in `self_fixed`.
@@ -105,8 +105,10 @@ which features have magenta places. Ask the owner about those places. Then ask f
 ## 7. Correct
 
 The owner corrects in words, such as "the left eyebrow has white in it". Name the feature you took it to mean.
-Redraw only that one: run the Outline step with it and the owner's words, then `paint-features --previous`
-with its name in `corrected`. Show it again as in step 6. A correction is not a yes.
+For a fault on a small area, take a close-up of it first. Redraw only that one: run the Outline step with it
+and the owner's words, then `paint-features --previous` with its name in `corrected`. Show it again as in
+step 6. A correction is not a yes. The views left out keep their outlines. A color-only correction needs no
+labeller: send the feature with its new color and `"outlines": []`.
 
 `references/commands.md` covers a close-up for a correction, a removed feature and a color outside the list.
 
