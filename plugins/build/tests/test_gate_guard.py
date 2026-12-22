@@ -547,3 +547,13 @@ def test_file_tools_refused_in_the_launcher_folder(tool, extra, plain, gated, tm
         for path in (folder / "plugin-root", folder / "pre-commit", folder / "new", link / "plugin-root"):
             assert check(tool, {"file_path": str(path), **extra}, str(repo)), path
     assert check(tool, {"file_path": str(folder.parent / "notes"), **extra}, str(plain)) is None
+
+
+def test_launcher_lookup_error_keeps_the_waiver_answer(plain, monkeypatch):
+    def boom():
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(gitgate, "launcher_dir", boom)
+    assert isinstance(waive(plain), gate_guard.Ask)
+    refused = waive(plain, mode="plan")
+    assert refused and not isinstance(refused, gate_guard.Ask)
