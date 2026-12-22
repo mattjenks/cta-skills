@@ -142,7 +142,6 @@ def test_search_rules():
 def test_update_match_rules():
     body = norm(skill_md("update"))
     for phrase in (
-        'drop filler such as "the", "one" and "article"',
         "change every id and ask nothing",
         "`words` with one group: change every id in the group and ask nothing",
         "more than one group: list the titles and ask which",
@@ -167,23 +166,21 @@ def test_update_restore_all_and_edit():
         assert phrase in body, phrase
 
 
-def test_update_matches_the_words_as_said_before_it_drops_filler():
+def test_update_makes_one_match_call_on_the_words_as_said():
     body = norm(skill_md("update"))
-    steps = [body.index(phrase) for phrase in (
-        "run `match` on the article's words as the owner said them",
-        "only when `kind` is not `title`",
-        'drop filler such as "the", "one" and "article"',
-        "run `match` again",
-    )]
-    assert steps == sorted(steps), steps
-    restore = body[body.index("**restore:**"):]
-    steps = [restore.index(phrase) for phrase in (
-        "match --deleted -- '<words>'",
-        "as the owner said them",
-        "only when `kind` is not `title`",
-        "without filler",
-    )]
-    assert steps == sorted(steps), steps
+    assert "run `match` once, on the article's words as the owner said them" in body
+    assert "run `match --deleted -- '<words>'` once, on the words as the owner said them" in body
+    lines = [ln for ln in skill_md("update").splitlines() if ln.startswith("uv run") and " match " in ln]
+    assert len(lines) == 1, lines
+    everything = norm(text("update"))
+    for phrase in ("run `match` again", "run it again", "second result", "without filler", "drop filler"):
+        assert phrase not in everything, phrase
+
+
+@pytest.mark.parametrize("skill", WITH_REFERENCES)
+def test_the_script_handles_filler(skill):
+    for part in (skill_md(skill), (SKILLS / skill / "references" / "commands.md").read_text()):
+        assert "the script handles filler" in norm(part), skill
 
 
 def test_update_mark_all_rule():

@@ -71,3 +71,44 @@ def test_conjunctions_do_not_count(stored, match):
 def test_match_without_database(match):
     assert match("Agent memory") == ("none", [])
     assert not research_db.db_path().parent.exists()
+
+
+# ---- filler words
+
+LOOPS = ("The Agent Loop", "Agent Loop Patterns for Production")
+
+
+@pytest.mark.parametrize("text", [
+    "the Agent Loop article", "The Agent Loop one", "The Agent Loop", "the Agent Loop one article."])
+def test_filler_around_a_title_still_matches_it(stored, match, text):
+    stored(*LOOPS)
+    assert match(text) == ("title", [[1]])
+
+
+def test_no_shorter_phrase_matches_so_the_other_words_search(stored, match):
+    """`that Agent Loop` and `Agent Loop` each share 2 of 3 words with `The Agent Loop`: under 80%."""
+    stored(*LOOPS)
+    assert match("that Agent Loop article") == ("words", [[2], [1]])
+
+
+@pytest.mark.parametrize("text", ["about model routing", "about the model routing article"])
+def test_leading_filler_is_removed_too(stored, match, text):
+    stored("Model routing", "Model routing costs in production")
+    assert match(text) == ("title", [[1]])
+
+
+def test_filler_is_left_out_of_the_words_search(stored, match):
+    stored("How model routing works in production", "Agent memory")
+    assert match("the routing one") == ("words", [[1]])
+
+
+@pytest.mark.parametrize("text", ["the article", "the one", "about", "the"])
+def test_only_filler_matches_nothing(stored, match, text):
+    stored(*LOOPS, "About the one article")
+    assert match(text) == ("none", [])
+
+
+@pytest.mark.parametrize("title", ["Agent Loop one", "Agent Loop article"])
+def test_a_title_ending_in_filler_matches_as_given(stored, match, title):
+    stored(title, "Agent memory")
+    assert match(title) == ("title", [[1]])
