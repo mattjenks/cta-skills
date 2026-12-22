@@ -750,3 +750,10 @@ def test_added_link_with_a_space_is_a_link(url, stored, tmp_path, capsys, monkey
     _, html, md = render(tmp_path, capsys, research_doc=listed.read_text())
     assert f'<a href="{stored}">Spaced out</a>' in html
     assert f"- [Spaced out]({stored})" in md
+
+
+def test_research_title_keeps_300_characters(tmp_path, capsys):
+    title = "a" * 299 + "Z"  # the longest title `newsletters.py merge` stores
+    _, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[article(title)], previous=[]))
+    assert f">{title}</a>" in html
+    assert f"- [{title}](" in md

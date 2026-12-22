@@ -33,6 +33,7 @@ from urllib.parse import quote, urlsplit
 
 MAX_BYTES = 1024 * 1024
 TEXT_CAP = 200
+TITLE_CAP = 300  # the longest research title `newsletters.py merge` stores
 # A copy of carriers.URLS in plugins/logistics/scripts/carriers.py (a test pins it): an item row whose package
 # is off the board still links to its carrier page.
 TRACKING_URLS = {
@@ -313,7 +314,7 @@ def read_newsletters(doc) -> dict:
 
 
 def read_research(doc) -> dict:
-    return {name: [{"title": clean(a.get("title")), "url": a.get("url")}
+    return {name: [{"title": clean(a.get("title"), TITLE_CAP), "url": a.get("url")}
                    for a in (as_dict(raw, "a research article") for raw in as_list(doc.get(name), name))]
             for name in ("today", "previous")}
 
