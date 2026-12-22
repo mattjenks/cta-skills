@@ -6,7 +6,9 @@ import subprocess
 import pytest
 
 from findings import Finding
-from waivers import WAIVERS, WaiverError, load_commit, load_index, match, parse, template, waivable
+from waivers import (
+    WAIVERS, WaiverError, ignored, load_commit, load_index, match, parse, template, waivable,
+)
 
 RULE = "example.iac.storage-default-key.storage-default-key"
 GOOD = f'[[waiver]]\nrule = "{RULE}"\npaths = ["stacks/**/reports/*.tf"]\nreason = "Provider keys are the decision."\n'
@@ -288,3 +290,54 @@ def test_loaders_read_the_root_file_from_a_subdirectory_of_a_linked_worktree(rep
     write(linked, "x\n", "sub/file.txt")
     git(linked, "add", "-A")
     assert loaders(linked / "sub") == parse(GOOD)
+
+
+# --- an ignore rule over the file ---------------------------------------------------------------
+
+def test_ignored_names_the_exclude_file_and_line(repo):
+    write(repo, "# local\n.cta/\n", ".git/info/exclude")
+    found = ignored(repo)
+    assert found["source"].endswith("info/exclude")
+    assert (found["line"], found["pattern"]) == (2, ".cta/")
+
+
+def test_ignored_names_the_gitignore_line(repo):
+    write(repo, "build/\n\n.cta/\n", ".gitignore")
+    assert ignored(repo) == {"source": ".gitignore", "line": 3, "pattern": ".cta/"}
+
+
+def test_ignored_sees_a_global_ignore_file(repo, tmp_path, monkeypatch):
+    excludes = tmp_path / "global-ignore"
+    excludes.write_text(".cta/\n", encoding="utf-8")
+    config = tmp_path / "global-config"
+    config.write_text(f'[core]\nexcludesFile = "{excludes.as_posix()}"\n', encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    found = ignored(repo)
+    assert found["source"].endswith("global-ignore")
+    assert (found["line"], found["pattern"]) == (1, ".cta/")
+
+
+@pytest.mark.parametrize("rules", ["", ".cta/active-build\n", ".cta/*\n!.cta/waivers.toml\n"])
+def test_ignored_is_none_when_the_file_is_not_ignored(repo, rules):
+    write(repo, rules, ".git/info/exclude")
+    assert ignored(repo) is None
+
+
+def test_ignored_reports_a_tracked_file_under_an_ignore_rule(repo):
+    write(repo, GOOD)
+    commit(repo)
+    write(repo, ".cta/\n", ".gitignore")
+    assert ignored(repo)["pattern"] == ".cta/"
+
+
+def test_ignored_from_a_subdirectory_of_a_linked_worktree(repo, tmp_path):
+    write(repo, ".cta/\n", ".git/info/exclude")
+    linked = tmp_path / "linked"
+    git(repo, "worktree", "add", "-q", "-b", "side", str(linked))
+    (linked / "sub").mkdir()
+    assert ignored(linked / "sub")["line"] == 1
+
+
+def test_ignored_outside_a_repository_raises(tmp_path):
+    with pytest.raises(WaiverError):
+        ignored(tmp_path)
