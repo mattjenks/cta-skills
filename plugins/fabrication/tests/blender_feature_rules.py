@@ -203,11 +203,13 @@ def small_base_piece_goes_from_under_1_mm2():
 
 @check
 def stray_takes_the_longest_border():
-    # face 0 is a stray of feature 1: 6 mm of border with feature 2 in two edges, 5 mm with the base
-    out = cleaned([1, 2, 0, 1], [1.0, 20.0, 100.0, 30.0],
-                  [(0, 1, SHARP, 3.0), (0, 1, SHARP, 3.0), (0, 2, SHARP, 5.0),
-                   (2, 3, SHARP, 1.0), (1, 2, SHARP, 1.0)])
-    assert out == [2, 2, 0, 1], out
+    # face 0 is a stray of feature 3, whose larger piece is face 4. Its borders: 6 mm with feature 1 in
+    # two edges, 5 mm with feature 2 in three edges (the longest one is 4 mm), 1 mm with the base
+    out = cleaned([3, 1, 2, 0, 3], [1.0, 20.0, 30.0, 100.0, 40.0],
+                  [(0, 1, SHARP, 3.0), (0, 1, SHARP, 3.0), (0, 2, SHARP, 4.0), (0, 2, SHARP, 0.5),
+                   (0, 2, SHARP, 0.5), (0, 3, SHARP, 1.0), (1, 3, SHARP, 1.0), (2, 3, SHARP, 1.0),
+                   (3, 4, SHARP, 1.0)], count=4)
+    assert out == [1, 1, 2, 0, 3], out
 
 
 # ------------------------------------------------------------------ border cutting
