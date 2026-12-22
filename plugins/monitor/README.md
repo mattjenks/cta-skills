@@ -31,7 +31,7 @@ asks you to edit the file by hand. An entry that is not `owner/repo` is refused 
 Newsletters are optional. The morning digest reads the senders you list, picks the articles that fit what you
 have built and what you need, and files the mail after the digest is delivered. It needs the `research` plugin:
 the picks are stored in its database, a stored article is not picked again, and mail is filed only after the
-picks are stored. An article whose link names another page links to its email. Add this to the same file:
+picks are stored. A full article whose link's page name does not name its title links to its email. A teaser keeps its link. Add this to the same file:
 
 ```toml
 [monitor.newsletters]

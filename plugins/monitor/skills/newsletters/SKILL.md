@@ -49,8 +49,9 @@ Every message in the inbox query is collected, however old: there is no cap. Raw
      with the Write tool: `{"items": [{"title", "url", "summary", "kind"}]}`. Never copy the body.
      - `url` is the link the email gives to that same article, exactly as written, tracking link included.
        For a `full` article it is the article's title link, else the email's read-online link, else empty:
-       the script then links the email itself. It does the same when the link's page name names another
-       page. Never give one item another item's link, and never open a link.
+       the script then links the email itself. A `full` article whose link's page name does not name its
+       title links to its email. A `teaser` keeps its link. Never give one item another item's link, and
+       never open a link.
      - `kind` is `full` when the email holds the whole article, `teaser` when it holds only a title or a line
        and a link out.
      - `summary` says what a `full` article teaches and how, in up to 200 words. Leave it empty for a `teaser`.
@@ -113,8 +114,9 @@ Do nothing here otherwise.
 
 ## Report
 
-When a `research` skill does not report `ok`, or `collect.json` has `ok` false, or any command exits 2, write this to `DIR/newsletters.json` with the Write
-tool, then stop. Use fixed text only, never email or answer text:
+When a `research` skill does not report `ok`, or `collect.json` has `ok` false, or any command except
+`nl actions` exits 2, write this to `DIR/newsletters.json` with the Write tool, then stop. Use fixed text only,
+never email or answer text. A `research` skill failure always uses `store`.
 `{"schema":"cta.monitor.newsletters","version":1,"ok":false,"errors":["newsletters step failed: <collect|score|store>"],"items":[]}`
 The digest then shows a `newsletters:` Problems line. Write nothing when `enabled` is `false`.
 
