@@ -24,7 +24,8 @@ CLI (prints JSON):
   kbwork.py pointer --repo PATH
   kbwork.py close --repo PATH
   kbwork.py clear --repo PATH  (drop the pointer; the gate too unless opted in or another worktree builds)
-  kbwork.py gate --repo PATH   (reinstall the commit gate when a build is active and it is missing or stale)
+  kbwork.py gate --repo PATH   (repair a gated repository's commit gate: ok, reinstalled or not gated)
+  kbwork.py gate --status --repo PATH   (report the commit gate; change nothing)
 """
 
 from __future__ import annotations
@@ -366,6 +367,7 @@ def write_pointer(repo: Path, build: Build) -> Path:
     repo = Path(repo)
     pointer = repo / POINTER
     pointer.parent.mkdir(parents=True, exist_ok=True)
+    earlier = pointer.read_bytes() if pointer.is_file() else None
     pointer.write_text(
         json.dumps(
             {
@@ -383,7 +385,14 @@ def write_pointer(repo: Path, build: Build) -> Path:
     exclude_path(repo, ".cta/active-build")
     import gitgate  # here, not at the top: gitgate imports this module
 
-    gitgate.install_gate(repo)
+    try:
+        gitgate.install_gate(repo)
+    except Exception:  # no build is active without a working gate
+        if earlier is None:
+            pointer.unlink(missing_ok=True)
+        else:
+            pointer.write_bytes(earlier)
+        raise
     return pointer
 
 
@@ -434,15 +443,26 @@ def clear_pointer(repo: Path) -> None:
             print(f"warning: commit gate not removed from {repo}: {exc}", file=sys.stderr)
 
 
-def ensure_gate(repo: Path) -> bool:
-    """With an active build, (re)install the commit gate when it is missing or its hooksPath is
-    stale (the plugin moved on an update). True when it had to be repaired."""
+def ensure_gate(repo: Path) -> str:
+    """Check the commit gate of a gated repository, from any of its worktrees, and repair it:
+    "ok", "reinstalled" (it installed or refreshed) or "not gated" (nothing written)."""
     import gitgate
 
-    if read_pointer(repo) is None or gitgate.gate_installed(repo):
-        return False
-    gitgate.install_gate(repo)
-    return True
+    found = _out(repo, "rev-parse", "--show-toplevel")
+    if not found:
+        raise KbError(f"not a git work tree: {repo}")
+    top = Path(found)
+    if not gitgate.is_gated(top):
+        return "not gated"
+    try:
+        refreshed = gitgate.refresh()
+    except OSError as exc:
+        raise gitgate.GateError(f"could not write the commit gate launchers in {gitgate.launcher_dir()}: "
+                                f"{type(exc).__name__}") from exc
+    if gitgate.gate_installed(top):
+        return "reinstalled" if refreshed else "ok"
+    gitgate.install_gate(top)
+    return "reinstalled"
 
 
 def project_info(repo: Path, config: Path | None = None, slug: str | None = None) -> dict:
@@ -506,7 +526,10 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("pointer", "close", "gate", "clear"):
         sp = sub.add_parser(name)
         sp.add_argument("--repo", required=True, type=Path)
+        if name == "gate":
+            sp.add_argument("--status", action="store_true", help="report the gate and change nothing")
     args = ap.parse_args(argv)
+    import gitgate  # here, not at the top: gitgate imports this module
 
     try:
         if args.cmd == "open":
@@ -522,8 +545,13 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "clear":
             clear_pointer(args.repo)
             print(json.dumps({"cleared": True}))
+        elif args.cmd == "gate" and args.status:
+            print(json.dumps(gitgate.status(args.repo)))
         elif args.cmd == "gate":
-            print(json.dumps({"gate": "reinstalled" if ensure_gate(args.repo) else "ok"}))
+            answer = ensure_gate(args.repo)
+            state = None if answer == "not gated" else gitgate.status(args.repo)
+            print(json.dumps({"gate": answer, "installed": bool(state) and state["installed"],
+                              "version": state and state["version"]}))
         elif args.cmd == "pointer":
             build = read_pointer(args.repo)
             print(json.dumps(_as_json(build) if build else None))
@@ -536,7 +564,7 @@ def main(argv: list[str] | None = None) -> int:
                 if result.removed:
                     clear_pointer(args.repo)
                 print(json.dumps({"closed": result.removed, "message": result.reason}))
-    except (KbError, ValueError) as exc:
+    except (KbError, ValueError, gitgate.GateError) as exc:
         print(json.dumps({"error": str(exc)}))
         return 1
     return 0

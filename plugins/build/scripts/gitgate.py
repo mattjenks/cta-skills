@@ -354,6 +354,31 @@ def opted_in(repo: Path) -> bool:
     return _git(Path(repo), "ls-files", "--error-unmatch", "--", OPT_IN).returncode == 0
 
 
+def _gate_version(folder: Path) -> str | None:
+    """The version a commit would run from the hook folder `folder`; None when it is not a gate
+    folder or its `_gate.py` is missing."""
+    if _same(str(folder), launcher_dir()):
+        saved = saved_root()
+        return saved[0] if saved and _gate_file(saved[1]).is_file() else None
+    if is_gate_dir(folder) and (folder / "_gate.py").is_file():
+        return plugin_version(folder.parent.parent)
+    return None
+
+
+def status(repo: Path) -> dict:
+    """What the repository's commit gate is now. Writes nothing."""
+    top = _toplevel(repo)
+    gated, installed, current = is_gated(top), gate_installed(top), plugin_version()
+    configured = _hooks_path(top)
+    # git resolves a relative path against the work tree
+    folder = top / os.path.expanduser(configured) if configured else None
+    version = _gate_version(folder) if folder else None
+    stale = gated and (not installed or version_key(version or "") < version_key(current))
+    return {"gated": gated, "installed": installed, "hooks_path": configured,
+            "exists": folder is not None and folder.is_dir(), "version": version, "current": current,
+            "stale": stale}
+
+
 def is_gated(top: Path) -> bool:
     """A gate record in the git common dir, `.cta/active-build`, or a tracked security.toml."""
     if (Path(top) / POINTER).exists() or state_path(top).exists():
