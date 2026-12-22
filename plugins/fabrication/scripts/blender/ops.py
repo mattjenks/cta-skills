@@ -2099,4 +2099,5 @@ def main():
     emit(nonce, result)
 
 
-main()
+if __name__ == "__main__":  # a test imports this module without running an op
+    main()

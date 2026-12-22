@@ -892,3 +892,32 @@ def test_answer_goes_in_a_private_file(capsys, monkeypatch, views, how):
     assert set(seen["data"]["views"]) == set(VIEW_NAMES) and len(seen["data"]["mesh"]) == 64
     assert "eye_left" not in seen["command"] and "points" not in seen["command"]
     assert not seen["path"].exists() and all_files() == before
+
+
+# One rule at a time, on hand-built tables: blender_feature_rules.py, run once.
+
+RULE_CHECKS = (
+    "seen_needs_facing", "upper_feature_beats_a_smaller_one_below", "weight_is_facing_squared",
+    "closeup_weight_is_capped", "unsure_when_an_upper_feature_is_close",
+    "base_face_is_unsure_by_the_largest_feature_share", "snap_relabels_near_faces",
+    "snap_leaves_far_faces", "snap_leaves_a_large_patch", "largest_piece_stays_without_votes",
+    "small_base_piece_goes_from_under_1_mm2", "stray_takes_the_longest_border",
+    "cutting_past_the_limit_is_refused")
+
+
+@pytest.fixture(scope="module")
+def rules(tmp_path_factory):
+    if no_blender():
+        pytest.skip("Blender is not installed")
+    out = tmp_path_factory.mktemp("rules") / "rules.json"
+    subprocess.run([str(fab_blender.find_blender()), "-b", "--factory-startup", "--disable-autoexec",
+                    "--python-exit-code", "1", "--python",
+                    str(Path(__file__).parent / "blender_feature_rules.py"), "--", str(out)],
+                   check=True, capture_output=True, timeout=120)
+    return json.loads(out.read_text())
+
+
+@pytest.mark.parametrize("name", RULE_CHECKS)
+def test_feature_rule(rules, name):
+    assert set(rules) == set(RULE_CHECKS)
+    assert rules[name] == "ok", rules[name]
