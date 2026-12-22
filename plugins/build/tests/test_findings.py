@@ -214,3 +214,11 @@ def test_diff_hash_ignores_injected_git_config(tmp_path, monkeypatch):
     env = findings.git_env()
     assert env["GIT_CONFIG_NOSYSTEM"] == "1" and env["GIT_CONFIG_GLOBAL"] == os.devnull
     assert not {"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"} & set(env)
+
+
+def test_waived_is_its_own_status():
+    assert getattr(findings, "WAIVED", None) == "waived"
+    assert "waived" not in ASSISTANT_STATUSES | CLOSED
+    record = new_record("main", "abc", "d" * 64, [sample()])
+    record["findings"][0]["status"] = "waived"
+    assert open_findings(record) == [] and findings.unresolved(record) == []

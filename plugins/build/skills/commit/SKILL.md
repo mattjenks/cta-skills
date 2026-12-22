@@ -25,8 +25,24 @@ reads these messages to pick versions, so the type and scope matter.
    `build`. A breaking change gets `!` after the scope and a `BREAKING CHANGE:` footer. Add a body only when
    the why is not obvious from the subject. Add any attribution line the session or project instructs.
 5. Commit with `git commit`. If a hook blocks it (the security gate, a linter), read the reason and fix the
-   cause; never bypass with `--no-verify`.
+   cause; never bypass with `--no-verify`. For a security gate finding, see "Waivers".
 6. Report the short sha and subject.
+
+## Waivers
+
+On a gate block, fix a defect. A waiver is only for a decision: the code is meant to be that way. Only a
+Semgrep rule finding can be waived, and the gate prints a ready-made entry for it. The owner approves each one.
+
+A builder or other background agent never edits the waiver file. It hands the proposed entry to the main
+session, because its permission prompt is not documented to reach the owner.
+
+1. `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/waivers.py" ignored --repo "$PWD"`. `null`: go on. A rule:
+   name its file and line, offer a narrow replacement (ignore only local files, such as `.cta/active-build`),
+   and wait for a yes. Exit 2: report the error and stop.
+2. Add the entry to `.cta/waivers.toml` with Write or Edit, with the reason filled in. The owner gets a prompt.
+3. Stage it with the code (`git add .cta/waivers.toml`) and commit. The gate reads the staged file.
+
+Never write that file from the shell. Never use `git add -f`. A refusal is the answer: do not retry.
 
 ## Rules
 

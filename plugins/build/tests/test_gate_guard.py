@@ -271,3 +271,173 @@ def test_shelltext_powershell_variants():
     out = shelltext.powershell_variants("Remove-Item .cta\\active` -build")
     assert any("active-build" in v for v in out) and len(out) == len(set(out))
     assert any(".cta/active-build" in v for v in out)
+
+
+# ---- the waiver file -------------------------------------------------------------------
+
+WAIVER = ".cta/waivers.toml"
+ENTRY_A = ('[[waiver]]\nrule = "example.iac.open-port"\npaths = ["stacks/a/main.tf"]\n'
+           'reason = "lab network only"\n')
+ENTRY_B = ('[[waiver]]\nrule = "example.iac.public-bucket"\npaths = ["stacks/b/main.tf"]\n'
+           'reason = "static site assets"\n')
+ASK_CASES = [
+    ("Write", {"content": ENTRY_A}), ("Edit", {"old_string": "a", "new_string": "b"}),
+    ("MultiEdit", {"edits": [{"old_string": "a", "new_string": "b"}]}),
+]
+
+
+def waive(repo, tool="Write", extra=None, mode="default", path=None):
+    extra = {"content": ENTRY_A} if extra is None else extra
+    return check(tool, {"file_path": path or str(repo / WAIVER), **extra}, str(repo), mode)
+
+
+def test_ask_modes():
+    assert gate_guard.ASK_MODES == ("default", "auto")
+    assert issubclass(gate_guard.Ask, str)
+
+
+@pytest.mark.parametrize("mode", ["default", "auto"])
+@pytest.mark.parametrize("tool,extra", ASK_CASES)
+def test_waiver_edit_asks(tool, extra, mode, plain, gated):
+    for repo in (plain, gated):
+        assert isinstance(waive(repo, tool, extra, mode), gate_guard.Ask)
+
+
+@pytest.mark.parametrize("mode", ["acceptEdits", "plan", "dontAsk", "bypassPermissions", None,
+                                  "new-mode"])
+@pytest.mark.parametrize("tool,extra", ASK_CASES)
+def test_waiver_edit_refused_in_other_modes(tool, extra, mode, plain, gated):
+    for repo in (plain, gated):
+        reason = waive(repo, tool, extra, mode)
+        assert reason and not isinstance(reason, gate_guard.Ask)
+        assert "switch" in reason.lower() and "by hand" in reason
+
+
+@pytest.mark.parametrize("path", [".CTA/Waivers.toml", WAIVER, "link", "dirlink/waivers.toml"])
+def test_waiver_path_spellings(path, plain):
+    (plain / ".cta").mkdir()
+    (plain / "link").symlink_to(plain / WAIVER)
+    (plain / "dirlink").symlink_to(plain / ".cta")
+    assert isinstance(waive(plain, path=path), gate_guard.Ask)
+    refused = waive(plain, path=path, mode="plan")
+    assert refused and not isinstance(refused, gate_guard.Ask)
+
+
+def test_other_waivers_toml_allowed(plain):
+    for mode in ("default", "plan"):
+        assert waive(plain, path="src/waivers.toml", mode=mode) is None
+
+
+def test_waiver_hook_process(plain):
+    def run(mode):
+        payload = {"tool_name": "Write", "cwd": str(plain), "permission_mode": mode,
+                   "tool_input": {"file_path": WAIVER, "content": ENTRY_A}}
+        return subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload),
+                              capture_output=True, text=True, env=ENV)
+
+    asked = run("default")
+    assert asked.returncode == 0, asked.stderr
+    out = json.loads(asked.stdout)["hookSpecificOutput"]
+    assert out["hookEventName"] == "PreToolUse" and out["permissionDecision"] == "ask"
+    for text in ("example.iac.open-port", "stacks/a/main.tf", "lab network only"):
+        assert text in out["permissionDecisionReason"]
+    refused = run("bypassPermissions")
+    assert refused.returncode == 2 and "gate guard" in refused.stderr and not refused.stdout
+
+
+def seed(repo, text=ENTRY_A):
+    (repo / ".cta").mkdir(exist_ok=True)
+    (repo / WAIVER).write_text(text, encoding="utf-8")
+
+
+def test_reason_names_an_appended_entry(plain):
+    seed(plain)
+    last = 'reason = "lab network only"\n'
+    reason = waive(plain, "Edit", {"old_string": last, "new_string": last + "\n" + ENTRY_B})
+    assert "example.iac.public-bucket" in reason and "static site assets" in reason
+    assert "stacks/b/main.tf" in reason
+    assert "example.iac.open-port" not in reason
+
+
+def test_reason_names_an_entry_with_changed_paths(plain):
+    seed(plain, ENTRY_A + "\n" + ENTRY_B)
+    reason = waive(plain, "Edit", {"old_string": '["stacks/a/main.tf"]',
+                                   "new_string": '["stacks/**"]'})
+    assert "example.iac.open-port" in reason and "stacks/**" in reason
+    assert "example.iac.public-bucket" not in reason
+
+
+def test_reason_names_multiedit_entries(plain):
+    seed(plain, ENTRY_A + "\n" + ENTRY_B)
+    reason = waive(plain, "MultiEdit", {"edits": [
+        {"old_string": "lab network only", "new_string": "test rig"},
+        {"old_string": "test rig", "new_string": "test rig two"}]})
+    assert "example.iac.open-port" in reason and "test rig two" in reason
+    assert "example.iac.public-bucket" not in reason
+
+
+@pytest.mark.parametrize("extra", [
+    {"content": "x = " + "[" * 5000 + "]" * 5000}, {}, {"content": 5},
+])
+def test_unreadable_edit_still_asks(extra, plain):
+    reason = waive(plain, "Write", extra)
+    assert isinstance(reason, gate_guard.Ask) and gate_guard.GENERAL in reason
+    refused = waive(plain, "Write", extra, "plan")
+    assert refused and not isinstance(refused, gate_guard.Ask)
+
+
+def test_error_after_path_match_refuses(plain, monkeypatch):
+    def boom(*_a, **_k):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(gate_guard, "Ask", boom)
+    reason = waive(plain)
+    assert reason and "by hand" in reason
+
+
+SHELL_REFUSED = [
+    "env X=1 cp a .cta/waivers.toml", "command cp a .cta/waivers.toml",
+    "echo x > .cta/waivers.toml", "echo x >> .cta/waivers.toml", "echo x >.cta/waivers.toml",
+    "cat a | tee .cta/waivers.toml", "cp a .cta/waivers.toml", "cp /tmp/waivers.toml .cta/",
+    "cp a .cta/waivers.toml 2>/dev/null", "cp a .cta/waivers.toml 2>&1",
+    "cp a .cta/waivers.toml >/dev/null", "sudo cp a .cta/waivers.toml",
+    "X=1 cp a .cta/waivers.toml", "dd if=a of=.cta/waivers.toml", "rm .cta/waivers.toml",
+    "mv a .cta/waivers.toml", "sed -i s/a/b/ .cta/waivers.toml",
+    "cd .cta && echo x > waivers.toml", "bash -c \"echo x > .cta/waivers.toml\"",
+    "cat > .cta/waivers.toml <<'EOF'\n[[waiver]]\nEOF",
+    "bash -c \"$(cat <<'EOF'\necho x > .cta/waivers.toml\nEOF\n)\"",
+    "echo \"$(cp a .cta/waivers.toml)\"", "cp -t .cta /tmp/waivers.toml",
+    "echo don't > .cta/waivers.toml",  # cannot be parsed: matched by line
+]
+
+
+@pytest.mark.parametrize("command", SHELL_REFUSED)
+def test_shell_write_of_waivers_refused(command, plain, gated):
+    for repo in (plain, gated):
+        reason = bash(command, repo)
+        assert reason and not isinstance(reason, gate_guard.Ask), command
+        assert "waivers.toml" in reason
+
+
+SHELL_ALLOWED = [
+    "cat .cta/waivers.toml", "cat .cta/waivers.toml 2>/dev/null",
+    "grep rule .cta/waivers.toml > out.txt", "cp .cta/waivers.toml /tmp/x",
+    "git add .cta/waivers.toml", "git diff -- .cta/waivers.toml",
+    "git commit -m \"add > .cta/waivers.toml\"", "grep install .cta/waivers.toml",
+    "sed -n 1p .cta/waivers.toml",
+    "cat > notes.md <<'EOF'\necho x > .cta/waivers.toml\nEOF",
+    "gh pr create --body \"$(cat <<'EOF'\nIt's in .cta/waivers.toml, by <a@b.c>\nEOF\n)\"",
+]
+
+
+@pytest.mark.parametrize("command", SHELL_ALLOWED)
+def test_shell_read_of_waivers_allowed(command, plain, gated):
+    for repo in (plain, gated):
+        assert bash(command, repo) is None, command
+
+
+def test_powershell_waivers(plain, gated):
+    for repo in (plain, gated):
+        assert ps("Set-Content .cta\\waivers.toml x", repo)
+        assert ps("Copy-Item -Destination .cta\\waivers.toml -Path a", repo)
+        assert ps("Get-Content .cta\\waivers.toml", repo) is None

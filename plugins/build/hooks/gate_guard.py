@@ -44,12 +44,19 @@ for `.git/config`, `.git/config.worktree` and files under `.git/hooks` of a gate
 Deleting `.cta/` (rm -rf .cta, git clean -fdx) does not ungate: the gate record lives in the
 git common dir.
 
+The waiver file `.cta/waivers.toml`, in any repository:
+- Write / Edit / MultiEdit ask the owner when the payload `permission_mode` is one of `ASK_MODES`,
+  and are refused in every other mode. The prompt names the new or changed entries.
+- Bash and PowerShell are refused when a redirect or a write verb in command position targets the
+  file. Reading it, `git add` and naming it in data are allowed.
+
 Not covered (documented, accepted): commands built at runtime (variables, `eval` of computed
 text, `cd` to a computed path), scripts and programs that run git or edit the git config
 themselves, git aliases from config files, and edits of the user's global git config by a
 program. The git hooks still run in all of these unless the hooks themselves are skipped.
 
-Exit 2 with the reason on stderr refuses. Malformed input exits 0. An error while deciding
+Exit 2 with the reason on stderr refuses. Exit 0 with a `permissionDecision: ask` JSON on stdout
+asks. Malformed input exits 0. An error while deciding
 whether a repository is gated, after a refusal rule matched, refuses (fail closed).
 """
 
@@ -105,6 +112,20 @@ _PS_CD = ("cd", "pushd", "-c", "set-location", "sl", "push-location")
 _PS_PATH_PARAM = ("-path", "-literalpath")
 _SEGMENT = re.compile(r"[;&|\n]+")
 _VALUE_LETTERS = set("mFCctuS")
+
+# The permission modes in which an "ask" decision reaches the owner as a prompt. See "PreToolUse
+# decision control" in https://code.claude.com/docs/en/hooks (read 2026-12-22).
+ASK_MODES = ("default", "auto")
+GENERAL = ("Check the change shown in this prompt: each [[waiver]] entry lets the commit gate pass "
+           "one Semgrep rule on the listed paths.")
+_BY_HAND = (".cta/waivers.toml is changed only with the owner's approval. Switch to default or auto "
+            "mode, or ask the owner to edit the file by hand.")
+_SHELL_WAIVER = (".cta/waivers.toml is not written from the shell. Use Write or Edit so the owner "
+                 "is asked, or ask the owner to edit the file by hand.")
+
+
+class Ask(str):
+    """A reason the owner is asked about; a plain `str` reason refuses."""
 
 
 def _commit_short_n(text: str) -> bool:
@@ -437,8 +458,167 @@ def _powershell_no_verify(texts: list[str]) -> bool:
     return any(_NO_VERIFY.search(t) for t in texts)
 
 
+# --- shell writes to the waiver file ----------------------------------------------------------
+# `$(cat <<'DELIM' ... DELIM)` with a quoted delimiter: its body is data unless it is run as code.
+_CAT_HEREDOC = re.compile(
+    r"""\$\(\s*cat\s*<<(-)?[ \t]*(['"])([^'"\n]+)\2[ \t]*\n(.*?)^(?(1)\t*)\3\n\s*\)""",
+    re.DOTALL | re.MULTILINE)
+_PLACEHOLDER = re.compile("\x00H(\\d+)\x00")
+_WAIVER_TEXT = re.compile(r"\.cta/+waivers\.toml", re.IGNORECASE)
+_PREFIX_WORDS = {"sudo", "env", "command", "{", "}", "!", "if", "then", "elif", "else", "while", "until", "do", "time"}
+_VERBS = {"rm", "mv", "cp", "tee", "chmod", "chown", "ln", "unlink", "truncate", "install",
+          "rsync", "dd", "shred"}
+_PS_ONLY_VERBS = {v.lower() for v in _PS_VERBS.split("|")}
+_COPY = {"cp", "install", "rsync", "ln"}
+_PS_COPY = _COPY | {"copy-item", "cpi", "copy"}
+_MOVE = {"mv", "move-item", "mi", "move"}
+_SHELLS = {"sh", "bash", "zsh", "dash"}
+
+
+def _is_waiver_path(path: str) -> bool:
+    """The path, or what it resolves to, is `.cta/waivers.toml` (any case)."""
+    return any(p.replace("\\", "/").lower().endswith("/.cta/waivers.toml")
+               for p in (os.path.normpath(path), os.path.realpath(path)))
+
+
+def _commands(items: list[tuple[str, str]]):
+    """(words, output redirect targets) of each simple command; redirects are taken out."""
+    words: list[str] = []
+    outputs: list[str] = []
+    redirect = None
+    for kind, value in items:
+        if kind == "word":
+            if redirect is None:
+                words.append(value)
+            elif ">" in redirect:
+                outputs.append(value)
+            redirect = None
+            continue
+        at = min((i for i in (value.find("<"), value.find(">")) if i >= 0), default=None)
+        if at is None or value[:at] not in ("", "&"):
+            yield words, outputs
+            words, outputs = [], []
+        redirect = None
+        if at is not None:
+            if words and words[-1].isdigit():
+                words.pop()
+            redirect = value
+    yield words, outputs
+
+
+def _from_command(words: list[str]) -> list[str]:
+    """The words from the command name on: assignments, `sudo` and shell keywords skipped."""
+    i, sudo = 0, False
+    while i < len(words):
+        w = words[i]
+        if w in _PREFIX_WORDS:
+            sudo = sudo or w == "sudo"
+        elif sudo and w.startswith("-"):
+            i += w in ("-u", "-g")
+        elif not re.match(r"[A-Za-z_]\w*=", w):
+            break
+        i += 1
+    return words[i:]
+
+
+def _verb_targets(verb: str, args: list[str], ps: bool) -> list[str]:
+    """The paths a write verb in command position writes or removes."""
+    if verb == "dd":
+        return [a[3:] for a in args if a.startswith("of=")]
+    if verb in ("sed", "perl", "ruby"):
+        in_place = any(re.match(r"-[A-Za-z]*i|--in-place", a) for a in args)
+        return args if in_place else []
+    if not (verb in _VERBS or (ps and verb in _PS_ONLY_VERBS)):
+        return []
+    plain: list[str] = []
+    dest = None
+    flag = ""
+    for a in args:
+        if a.startswith("--target-directory="):
+            dest = a.partition("=")[2]
+        elif ps and a.startswith("-") and ":" in a:
+            name, _, value = a.partition(":")
+            if name.lower() == "-destination":
+                dest = value
+            else:
+                plain.append(value)
+        elif a.startswith("-"):
+            flag = a.lower() if ps else a
+            continue
+        elif (flag == "-destination") if ps else (flag == "-t" and verb != "rsync"):
+            dest = a
+        else:
+            plain.append(a)
+        flag = ""
+    copies = verb in (_PS_COPY if ps else _COPY)
+    if not (copies or verb in _MOVE):
+        return plain
+    sources = plain
+    if dest is None and len(plain) > 1:
+        dest, sources = plain[-1], plain[:-1]
+    elif dest is None and verb == "ln":
+        dest = "."
+    into = [] if dest is None else [dest] + [os.path.join(dest, os.path.basename(s)) for s in sources]
+    return into if copies else plain + into
+
+
+def _writes_waivers(command: str, folders: list[Path], ps: bool, seen: set[str]) -> bool:
+    """A redirect or write verb in `command`, or in code it runs, targets the waiver file."""
+    if command in seen:
+        return False
+    seen.add(command)
+    bodies: list[str] = []
+
+    def hide(m: re.Match) -> str:
+        bodies.append(m.group(4))
+        return f"\x00H{len(bodies) - 1}\x00"
+
+    def restore(word: str) -> str:
+        return _PLACEHOLDER.sub(lambda m: bodies[int(m.group(1))], word)
+
+    text, _ = _mark_heredocs(_CAT_HEREDOC.sub(hide, shelltext.unify_newlines(command)))
+    if ps:  # backtick is PowerShell's escape, and `lex` would drop backslashes
+        text = shelltext.slash_variant(re.sub(r"`\n", " ", text).replace("`", ""))
+    try:
+        items = shelltext.lex(text)
+    except shelltext.LexError:
+        write = _PS_WRITE if ps else _WRITE
+        plain = shelltext.slash_variant(text).replace("'", "").replace('"', "")
+        return any((m := _WAIVER_TEXT.search(line)) is not None
+                   and write.search(line[:m.start()]) is not None for line in plain.split("\n"))
+    nested = shelltext.substitutions(text)
+    targets: list[str] = []
+    for words, outputs in _commands(items):
+        targets += outputs
+        words = _from_command(words)
+        if not words:
+            continue
+        verb = os.path.basename(words[0])
+        if ps:
+            verb = verb.lower().removesuffix(".exe")
+        args = words[1:]
+        targets += _verb_targets(verb, args, ps)
+        if verb == "eval":
+            nested.append(restore(" ".join(args)))
+        elif verb in _SHELLS:
+            at = next((i for i, a in enumerate(args) if re.fullmatch(r"-[A-Za-z]*c", a)), None)
+            if at is not None and at + 1 < len(args):
+                nested.append(restore(args[at + 1]))
+    if any(_is_waiver_path(os.path.join(str(folder), os.path.expanduser(t)))
+           for t in targets if "\x00" not in t for folder in folders):
+        return True
+    return any(_writes_waivers(code, folders, ps, seen) for code in nested)
+
+
 def _bash(command: str, cwd: Path, ps: bool = False) -> str | None:
     texts = shelltext.powershell_variants(command) if ps else shelltext.variants(command)
+    if any("waivers" in t.lower() for t in texts):
+        try:
+            writes = _writes_waivers(command, _candidates(texts, cwd, ps), ps, set())
+        except Exception:
+            writes = True  # the command names the file and cannot be followed
+        if writes:
+            return PREFIX + _SHELL_WAIVER
     hits = [h for t in texts for h in _rules(t, ps)]
     if _powershell_no_verify(texts) if ps else _no_verify(command):
         hits.insert(0, ("any", "--no-verify skips the commit gate."))
@@ -464,7 +644,40 @@ def _is_under(path: str, directory: Path) -> bool:
         return False
 
 
-def _file(tool_input: dict, cwd: Path) -> str | None:
+def _edited(tool_input: dict, current: str) -> str:
+    """The text of the waiver file after the Write, Edit or MultiEdit."""
+    if "content" in tool_input:
+        return tool_input["content"]
+    text = current
+    for edit in tool_input.get("edits") or [tool_input]:
+        old, new = edit["old_string"], edit["new_string"]
+        if old not in text:
+            raise ValueError("old_string is not in the file")
+        text = text.replace(old, new) if edit.get("replace_all") else text.replace(old, new, 1)
+    return text
+
+
+def _waiver_reason(tool_input: dict, path: str) -> str:
+    """What the owner is asked: the new or changed entries, else the general sentence."""
+    try:
+        import waivers
+
+        current = Path(path).read_text(encoding="utf-8") if os.path.isfile(path) else ""
+        after = waivers.parse(_edited(tool_input, current))
+        try:
+            before = waivers.parse(current)
+        except waivers.WaiverError:
+            before = []  # an invalid file waives nothing, so every entry is new
+        entries = [f"rule {w.rule}; paths {', '.join(w.paths)}; reason: {w.reason}"
+                   for w in after if w not in before]
+        if entries:
+            return "\n".join(["new or changed commit-gate waivers:", *entries])
+    except Exception:
+        pass
+    return GENERAL
+
+
+def _file(tool_input: dict, cwd: Path, permission_mode=None) -> str | None:
     raw = tool_input.get("file_path")
     if not isinstance(raw, str) or not raw:
         return None
@@ -473,6 +686,13 @@ def _file(tool_input: dict, cwd: Path) -> str | None:
     for p in (os.path.normpath(path), real):
         if p.replace("\\", "/").endswith("cta/gate.json") or _is_under(p, GIT_HOOK_DIR):
             return PREFIX + "the commit gate's own files are not edited." + TAIL
+    if _is_waiver_path(path):
+        try:
+            if permission_mode in ASK_MODES:
+                return Ask(PREFIX + _waiver_reason(tool_input, path))
+        except Exception:
+            pass  # an error here must not reach main, which allows on error
+        return PREFIX + _BY_HAND
     import gitgate
 
     norm = real.replace("\\", "/")
@@ -485,8 +705,8 @@ def _file(tool_input: dict, cwd: Path) -> str | None:
     return None
 
 
-def check(tool_name: str, tool_input, cwd=None) -> str | None:
-    """The refusal reason, or None to allow."""
+def check(tool_name: str, tool_input, cwd=None, permission_mode=None) -> str | None:
+    """An `Ask` to prompt the owner, a plain `str` to refuse, or None to allow."""
     if not isinstance(tool_input, dict):
         return None
     base = Path(cwd) if isinstance(cwd, str) and cwd else Path(os.getcwd())
@@ -497,15 +717,21 @@ def check(tool_name: str, tool_input, cwd=None) -> str | None:
         command = tool_input.get("command")
         return _bash(command, base, ps=True) if isinstance(command, str) else None
     if tool_name in ("Write", "Edit", "MultiEdit"):
-        return _file(tool_input, base)
+        return _file(tool_input, base, permission_mode)
     return None
 
 
 def main() -> int:
     try:
         data = json.load(sys.stdin.buffer)
-        reason = check(data.get("tool_name", ""), data.get("tool_input"), data.get("cwd"))
+        reason = check(data.get("tool_name", ""), data.get("tool_input"), data.get("cwd"),
+                       data.get("permission_mode"))
     except Exception:
+        return 0
+    if isinstance(reason, Ask):
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "permissionDecision": "ask",
+            "permissionDecisionReason": str(reason)}}))
         return 0
     if reason:
         print(reason, file=sys.stderr)

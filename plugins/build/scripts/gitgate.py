@@ -35,6 +35,11 @@ A hook run (`check`):
   counted in a note and left to the branch-level `full_scan`. Any judged finding of severity low or
   above blocks; up to MAX_LISTED one-line findings (rule, path, line, scanner message; never the
   matched text) plus info items go to stderr.
+- Waivers (`waivers.py`) are read from that same index, never the working tree, and only when a
+  judged finding remains. A matching Semgrep finding does not block; every waived finding prints
+  its own line with the reason, uncapped. An invalid file waives nothing and the reason is
+  printed. A block prints an entry, with a blank reason, for each listed finding that can be
+  waived, and names the ignore rule that hides the waiver file, if any.
 - Any exception (deadline exceeded included): block with `cta commit gate error: <type>`.
 Blocking is exit 1, the git-hook convention. After a pass, the hook chains to the previous
 effective `core.hooksPath` (relative to the work tree), else `<git common dir>/hooks`, when `<name>`
@@ -52,6 +57,7 @@ import sys
 from pathlib import Path
 
 import platform_env
+import waivers
 from findings import git_env
 
 HOOK_NAMES = ("pre-commit", "pre-merge-commit", "pre-applypatch")
@@ -256,7 +262,47 @@ def _one_line(f) -> str:
     return f"[{f.severity}] {f.path}:{f.line} {f.rule} - {msg}"
 
 
-def _report(found: list) -> tuple[bool, str]:
+def _waived_line(f, waiver) -> str:
+    reason = " ".join(waiver.reason.split())
+    return f"waived [{f.severity}] {f.path}:{f.line} {f.rule} - {reason}"
+
+
+def _apply_waivers(top: Path, index_file: str | None, found: list) -> tuple[list, list[str]]:
+    """(findings still to judge, lines to print: every waived finding, never capped).
+    An invalid file waives nothing, and the lines say why."""
+    try:
+        entries = waivers.load_index(top, index_file)
+    except waivers.WaiverError as exc:
+        return found, [f"cta commit gate: {waivers.WAIVERS} waives nothing: {' '.join(str(exc).split())}"]
+    remaining, lines = [], []
+    for f in found:
+        waiver = waivers.match(f, entries)
+        if waiver:
+            lines.append(_waived_line(f, waiver))
+        else:
+            remaining.append(f)
+    return remaining, lines
+
+
+def _proposal(top: Path, listed: list) -> str:
+    """A ready-made entry for each listed finding that can be waived; "" when none can."""
+    entries = dict.fromkeys(waivers.template(f) for f in listed if waivers.waivable(f))
+    if not entries:
+        return ""
+    lines = ["Fix a defect. Propose a waiver only for a decision; the owner approves it.",
+             "A subagent reports this entry to the main session and does not edit the file.",
+             f"Entry for {waivers.WAIVERS} (give the reason):", *entries]
+    try:  # advice only: a failure here must not hide the findings or change the block
+        rule = waivers.ignored(top)
+        if rule:
+            lines.append(f"{waivers.WAIVERS} is ignored by {rule['source']}:{rule['line']} "
+                         f"({rule['pattern']}); change that rule only on the owner's yes.")
+    except Exception as exc:
+        lines.append(f"could not check whether {waivers.WAIVERS} is ignored: {exc}")
+    return "\n".join(lines)
+
+
+def _report(top: Path, found: list) -> tuple[bool, str]:
     ordered = sorted(found, key=lambda f: RANK.get(f.severity, 0))
     blocking = [f for f in ordered if f.severity in BLOCKING]
     lines = [_one_line(f) for f in ordered[:MAX_LISTED]]
@@ -264,6 +310,9 @@ def _report(found: list) -> tuple[bool, str]:
         lines.append(f"... and {len(ordered) - MAX_LISTED} more")
     head = (f"cta commit gate: {len(blocking)} finding(s) in the commit; fix them and re-stage"
             if blocking else "cta commit gate: info findings only")
+    proposal = _proposal(top, [f for f in ordered[:MAX_LISTED] if f.severity in BLOCKING])
+    if proposal:
+        lines.append(proposal)
     return bool(blocking), head + "\n" + "\n".join(lines)
 
 
@@ -299,8 +348,9 @@ def check(top: Path, index_file: str | None, scan_fn=None, which_fn=None) -> tup
                     "not judged here; the branch scan (/build:secure) still reports them")
         if not kept:
             return 0, note
-        blocked, text = _report(kept)
-        return (1 if blocked else 0), text + (f"\n{note}" if note else "")
+        kept, waived = _apply_waivers(top, index_file, kept)
+        blocked, text = _report(top, kept) if kept else (False, "")
+        return (1 if blocked else 0), "\n".join(part for part in (text, *waived, note) if part)
     except Exception as exc:
         tool = getattr(exc, "tool", None)
         return 1, f"cta commit gate error: {type(exc).__name__}{f' ({tool})' if tool else ''}"

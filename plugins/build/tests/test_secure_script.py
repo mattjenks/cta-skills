@@ -283,3 +283,123 @@ def test_verify_accepts_reviewer_closure_with_reason_and_closed_by(repo, tmp_pat
 def test_verify_still_accepts_old_owner_closure(repo, tmp_path):
     out = _closed_record(repo, tmp_path, status="accepted-risk", closed_by="owner", reason="internal tool")
     assert verify(repo, out) == 0
+
+
+# --- waivers (.cta/waivers.toml, read from HEAD) ---
+
+RULE = "example.iac.storage-default-key"
+REASON = "Provider keys are the decision."
+WAIVER = f'[[waiver]]\nrule = "{RULE}"\npaths = ["a.py"]\nreason = "{REASON}"\n'
+
+
+def hit(tool="semgrep"):
+    return findings.Finding.create(tool, RULE, "a.py", 1, "medium", "m")
+
+
+def commit_waivers(repo, text):
+    path = repo / ".cta" / "waivers.toml"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(text)
+    git(repo, "add", "-f", ".cta/waivers.toml")
+    git(repo, "commit", "-q", "-m", "waivers")
+
+
+def entry(out):
+    return json.loads(out.read_text())["findings"][0]
+
+
+def edit_entry(out, **fields):
+    rec = json.loads(out.read_text())
+    rec["findings"][0].update(fields)
+    out.write_text(json.dumps(rec))
+
+
+def test_match_is_recorded_waived_and_verifies(repo, tmp_path):
+    commit_waivers(repo, WAIVER)
+    out = tmp_path / "s.json"
+    run_scan(repo, out, [hit()])
+    got = entry(out)
+    assert (got["status"], got["reason"], got["closed_by"]) == ("waived", REASON, "waivers.toml")
+    assert verify(repo, out) == 0
+
+
+@pytest.mark.parametrize("before, after", [
+    ("open", "waived"), ("fixed", "waived"), ("proposed-false-positive", "waived"),
+    ("false-positive", "false-positive"), ("accepted-risk", "accepted-risk"),
+])
+def test_rediscovered_entry_with_a_match(repo, tmp_path, before, after):
+    out = tmp_path / "s.json"
+    run_scan(repo, out, [hit()])
+    edit_entry(out, status=before, reason="why", closed_by="review")
+    commit_waivers(repo, WAIVER)
+    run_scan(repo, out, [hit()])
+    got = entry(out)
+    assert got["status"] == after
+    assert got["reason"] == (REASON if after == "waived" else "why")
+    assert got["closed_by"] == ("waivers.toml" if after == "waived" else "review")
+
+
+def test_removed_waiver_reopens(repo, tmp_path):
+    commit_waivers(repo, WAIVER)
+    out = tmp_path / "s.json"
+    run_scan(repo, out, [hit()])
+    commit_waivers(repo, "")
+    run_scan(repo, out, [hit()])
+    got = entry(out)
+    assert (got["status"], got["reason"], got["closed_by"]) == ("open", None, None)
+
+
+def test_waived_finding_no_longer_found_is_dropped(repo, tmp_path, capsys):
+    commit_waivers(repo, WAIVER)
+    out = tmp_path / "s.json"
+    run_scan(repo, out, [hit()])
+    capsys.readouterr()
+    run_scan(repo, out, [])
+    assert json.loads(out.read_text())["findings"] == []
+    assert "not rediscovered" not in capsys.readouterr().out
+    assert verify(repo, out) == 0
+
+
+def test_hand_written_waived_is_refused(repo, tmp_path, capsys):
+    out = tmp_path / "s.json"
+    run_scan(repo, out, [hit()])
+    edit_entry(out, status="waived", reason=REASON, closed_by="waivers.toml")
+    assert verify(repo, out) == 5
+    assert hit().id in capsys.readouterr().err
+
+
+def test_invalid_waiver_file_waives_nothing(repo, tmp_path, capsys):
+    commit_waivers(repo, "not = = toml\n")
+    out = tmp_path / "s.json"
+    assert run_scan(repo, out, [hit()]) == 0
+    assert entry(out)["status"] == "open"
+    assert "not valid TOML" in capsys.readouterr().err
+    edit_entry(out, status="waived", reason=REASON, closed_by="waivers.toml")
+    assert verify(repo, out) == 5
+    assert "not valid TOML" in capsys.readouterr().err
+
+
+def test_secret_is_never_waived(repo, tmp_path):
+    commit_waivers(repo, WAIVER)
+    out = tmp_path / "s.json"
+    run_scan(repo, out, [hit("gitleaks")])
+    assert entry(out)["status"] == "open"
+
+
+@pytest.mark.parametrize("field, value", [("severity", "urgent"), ("line", "one")])
+def test_malformed_waived_entry_is_refused(repo, tmp_path, capsys, field, value):
+    commit_waivers(repo, WAIVER)
+    out = tmp_path / "s.json"
+    run_scan(repo, out, [hit()])
+    edit_entry(out, **{"status": "waived", field: value})
+    assert verify(repo, out) == 5
+    assert hit().id in capsys.readouterr().err
+
+
+def test_scan_of_a_subdirectory_uses_the_root_waiver_file(repo, tmp_path):
+    commit_waivers(repo, WAIVER)
+    (repo / "sub").mkdir()
+    out = tmp_path / "s.json"
+    run_scan(repo / "sub", out, [hit()])
+    assert entry(out)["status"] == "waived"
+    assert verify(repo / "sub", out) == 0

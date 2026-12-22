@@ -50,6 +50,10 @@ closes false positives; this skill never writes `false-positive` or `accepted-ri
    `pr-notes.md`. List the gaps under `From the plan review` in their own heading, marked `not owner-approved`:
    a model added them and the owner has not seen them. Add **Proposed requirements** from `pr-notes.md`, for
    the owner to add with `/plan:prd`.
+6. Add **New waivers**. Run
+   `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/waivers.py" changed --repo "$PWD" --base BASE` and list each
+   entry's rule, paths and reason, so the owner can reject any before merge. An empty list: write `none`. On
+   exit 2, put the error text under that heading. Never drop the section.
 
 ## 3. Push
 
@@ -62,7 +66,7 @@ closes false positives; this skill never writes `false-positive` or `accepted-ri
 ## 4. Open both PRs
 
 1. Code PR: `gh pr create --base BASE --head <branch> --title "<conventional title>" --body-file <body>`. The
-   body gives the why, the changes, the validation and security result, the Open findings, closures, Known gaps and Proposed requirements
+   body gives the why, the changes, the validation and security result, the Open findings, closures, New waivers, Known gaps and Proposed requirements
    (section 2), and a link to the design.
 2. Knowledge-base PR: `gh pr create` in the worktree against the knowledge base's default branch, titled
    `docs(<slug>): <topic> build record`.
