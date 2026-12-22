@@ -134,6 +134,7 @@ def not_macos(monkeypatch):
 @pytest.fixture(autouse=True)
 def isolated_inventory(monkeypatch, tmp_path):
     """Never reach the real inventory: point it at an empty tmp folder."""
+    monkeypatch.setenv("CTA_RESEARCH_DIR", str(tmp_path / "no-local-research"))
     monkeypatch.setenv("CTA_INVENTORY_DIR", str(tmp_path / "no-local-inventory"))
     monkeypatch.setenv("CTA_FABRICATION_DIR", str(tmp_path / "no-local-fabrication"))
     monkeypatch.setenv("CTA_LOGISTICS_DIR", str(tmp_path / "no-local-logistics"))
@@ -782,6 +783,18 @@ def test_local_logistics_db_follows_rules(monkeypatch, tmp_path):
     cfg.write_text('[logistics]\ndir = "rel/../x"\n')
     with pytest.raises(backup_mod.BackupError):
         backup_mod.local_logistics_db()
+
+
+def test_research_db_backed_up(dirs, monkeypatch, tmp_path, capsys):
+    local = tmp_path / "research-local"
+    local.mkdir()
+    make_inv_db(local / "research.db", rows=2)
+    monkeypatch.setenv("CTA_RESEARCH_DIR", str(local))
+    monkeypatch.setattr(backup_mod, "configured_dest", lambda: tmp_path / "CTA" / "telemetry")
+    monkeypatch.setattr(backup_mod, "ARCHIVE", dirs[0])
+    assert backup_mod.main(["--day", "2026-03-10"], run=FakeRun()) == 0
+    assert "backed up the research database" in capsys.readouterr().out
+    assert (tmp_path / "CTA" / "research" / "research-2026-03-10.db").is_file()
 
 
 def test_grafana_db_backed_up(dirs, monkeypatch, tmp_path, capsys):
