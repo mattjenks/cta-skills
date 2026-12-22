@@ -1,0 +1,118 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# ///
+"""Commit-gate waivers: `.cta/waivers.toml`. Stdlib only.
+
+A waiver accepts one Semgrep rule, by its exact full name, on the listed paths, for a written
+reason. Secrets, dependency findings and skipped or unscanned files are never waived. An invalid
+file raises `WaiverError` and so waives nothing.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import tomllib
+from dataclasses import dataclass
+
+from findings import Finding
+
+WAIVERS = ".cta/waivers.toml"
+
+_KEYS = {"rule", "paths", "reason"}
+_UNWAIVABLE_RULES = {"semgrep.skipped-target", "unknown"}
+
+
+class WaiverError(ValueError):
+    """The waiver file cannot be trusted: nothing is waived."""
+
+
+@dataclass(frozen=True)
+class Waiver:
+    rule: str
+    paths: tuple[str, ...]
+    reason: str
+
+
+def _text(value, what: str, allowed: str = "") -> str:
+    """A non-blank string of printable characters (plus those in `allowed`)."""
+    if not isinstance(value, str) or not value.strip():
+        raise WaiverError(f"{what} must be a non-blank string")
+    if not all(c.isprintable() or c in allowed for c in value):
+        raise WaiverError(f"{what} holds a non-printable character: {value!r}")
+    return value
+
+
+def _path(value) -> str:
+    path = _text(value, "a path")
+    segments = path.split("/")
+    if ("\\" in path
+            or re.match(r"[A-Za-z]:", path)
+            or any(s in ("", ".", "..") or ("**" in s and s != "**") for s in segments)
+            or "*" in segments[0]):
+        raise WaiverError(f"invalid path: {path!r}")
+    return path
+
+
+def _waiver(entry) -> Waiver:
+    if not isinstance(entry, dict) or set(entry) != _KEYS:
+        raise WaiverError("each [[waiver]] needs exactly the keys rule, paths and reason")
+    rule = _text(entry["rule"], "rule")
+    if "*" in rule:
+        raise WaiverError(f"rule takes no wildcard: {rule!r}")
+    paths = entry["paths"]
+    if not isinstance(paths, list) or not paths:
+        raise WaiverError("paths must be a non-empty array")
+    return Waiver(rule, tuple(map(_path, paths)), _text(entry["reason"], "reason", "\t\r\n"))
+
+
+def parse(text: str) -> list[Waiver]:
+    if text.startswith("\ufeff"):
+        raise WaiverError("the file starts with a byte order mark")
+    try:
+        data = tomllib.loads(text)
+    except (ValueError, RecursionError) as exc:
+        raise WaiverError(f"not valid TOML: {type(exc).__name__}: {str(exc)[:200]}") from exc
+    entries = data.pop("waiver", [])
+    if data:
+        raise WaiverError(f"unknown top-level key: {', '.join(map(repr, data))}")
+    if not isinstance(entries, list):
+        raise WaiverError("waiver must be written as [[waiver]]")
+    return [_waiver(entry) for entry in entries]
+
+
+def waivable(f: Finding) -> bool:
+    """Only a real Semgrep rule match, on a line, can be waived."""
+    return f.tool == "semgrep" and f.rule not in _UNWAIVABLE_RULES and f.line > 0
+
+
+def _path_matches(pattern: str, path: str) -> bool:
+    """Segment by segment: `**` is zero or more whole segments, `*` stays inside one."""
+    parts = path.split("/")
+    reach = {0}  # how many segments of `path` the pattern so far can cover
+    for segment in pattern.split("/"):
+        if segment == "**":
+            reach = set(range(min(reach), len(parts) + 1))
+        else:
+            rx = ".*".join(map(re.escape, segment.split("*")))
+            reach = {i + 1 for i in reach
+                     if i < len(parts) and re.fullmatch(rx, parts[i], re.DOTALL)}
+        if not reach:
+            return False
+    return len(parts) in reach
+
+
+def match(f: Finding, waivers: list[Waiver]) -> Waiver | None:
+    if not waivable(f):
+        return None
+    return next((w for w in waivers
+                 if w.rule == f.rule and any(_path_matches(p, f.path) for p in w.paths)), None)
+
+
+def template(f: Finding) -> str:
+    """A ready-made entry for `f`. The blank reason keeps it invalid until someone fills it in."""
+    def quote(s: str) -> str:
+        return json.dumps(s, ensure_ascii=False)
+
+    return f'[[waiver]]\nrule = {quote(f.rule)}\npaths = [{quote(f.path)}]\nreason = ""\n'
