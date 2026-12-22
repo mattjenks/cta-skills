@@ -50,7 +50,8 @@ Return:
 
 ## Outline
 
-Inputs: the `base` and `features` of the Name step, the view pictures and the close-up pictures.
+Inputs: the `base` and `features` of the Name step, the view pictures and the close-up pictures. A redraw
+gets only the features to draw again, and the fault of each: the Check entries or the owner's words.
 
 Draw each feature's edge on the pictures.
 
