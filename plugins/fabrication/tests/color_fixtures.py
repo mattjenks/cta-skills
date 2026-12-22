@@ -422,3 +422,13 @@ def banded_capsule_gltf(path, cuts=(19.0, 25.0), rows=256) -> dict:
     }
     Path(path).write_text(json.dumps(doc))
     return {"cuts": cuts, "z_top": z_high}
+
+
+def offset_cubes_stl(path) -> dict:
+    """A 20 mm cube and a 6 mm cube up and to the right of it, seen from the front. No color.
+
+    The pair is lopsided, so a camera with a flipped axis puts the small cube's corners elsewhere.
+    Returns {"outer": the small cube's top right front corner, "inner": its bottom left front one}.
+    """
+    _write_stl(path, _cube_tris(0.0, 0.0, 0.0, 20.0) + _cube_tris(24.0, 0.0, 24.0, 6.0))
+    return {"outer": (30.0, 0.0, 30.0), "inner": (24.0, 0.0, 24.0)}

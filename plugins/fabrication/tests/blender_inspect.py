@@ -6,6 +6,8 @@ Run directly with Blender (argument list, never a shell):
 Dumps, for the one mesh object: per-face centroid and every face attribute; per-face mean of every
 FLOAT_COLOR / BYTE_COLOR corner attribute; UV map names; every image (name, filepath, filepath_raw,
 packed, size); the material count; and the name of every datablock in the file.
+
+Without a blend, `-- <out.json> pixels <png> <x> <y> ...` reads pixels of a rendered picture.
 """
 import json
 import sys
@@ -14,8 +16,32 @@ import bpy
 import numpy as np
 
 
+def pixels(png, numbers):
+    """The color at each (x, y), origin top left, and what differs from the background near it."""
+    image = bpy.data.images.load(png)
+    width, height = image.size
+    buf = np.empty(width * height * 4, dtype=np.float32)
+    image.pixels.foreach_get(buf)
+    grid = buf.reshape(height, width, 4)[::-1, :, :3]
+    background = grid[0, 0]
+    model = np.abs(grid - background).max(axis=2) > 0.03
+    points = []
+    for x, y in zip(numbers[::2], numbers[1::2]):
+        col, row = int(x), int(y)
+        left, top = max(col - 20, 0), max(row - 20, 0)
+        rows, cols = np.nonzero(model[top:row + 21, left:col + 21])
+        points.append({"rgb": grid[row, col].tolist(),
+                       "cols": [int(cols.min()) + left, int(cols.max()) + left] if len(cols) else None,
+                       "rows": [int(rows.min()) + top, int(rows.max()) + top] if len(rows) else None})
+    return {"size": [width, height], "background": background.tolist(), "points": points}
+
+
 def main():
     tail = sys.argv[sys.argv.index("--") + 1:]
+    if tail[1:2] == ["pixels"]:
+        with open(tail[0], "w") as handle:
+            json.dump(pixels(tail[2], [float(v) for v in tail[3:]]), handle)
+        return
     out, extra = tail[0], "extra" in tail[1:]
     meshes = [o for o in bpy.data.objects if o.type == "MESH"]
     result = {"objects": [o.name for o in meshes]}
