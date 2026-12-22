@@ -317,6 +317,23 @@ def _cut_cube(limit=None):
 
 
 @check
+def a_face_centred_off_the_frame_is_cut_where_it_shows():
+    # one face from the lower left of the frame to far outside it; its centre is off the frame
+    tri = np.array([[[-700.0, 0.0, -700.0], [5000.0, 0.0, -700.0], [-700.0, 0.0, 5000.0]]])
+    views = {"front": camera()}
+    depth = {"front": np.full((feature_paint.CELLS, feature_paint.CELLS), 1e6)}
+
+    def cut(y, at):
+        found = features(("spot", "body", {"front": square(50, *at)}))
+        normal = np.array([[0.0, y, 0.0]])
+        return feature_paint.crossed(tri, tri.mean(axis=1), normal, views, depth, found).tolist()
+
+    assert cut(-1.0, (300.0, 1000.0)) == [True], "an outline on its visible part must cut it"
+    assert cut(-1.0, (300.0, 1550.0)) == [False], "an outline beside it must not"
+    assert cut(1.0, (300.0, 1000.0)) == [False], "a face turned away must not be cut"
+
+
+@check
 def cutting_past_the_limit_is_refused():
     assert ops.CUT_ADDED_MAX == 2_000_000
     assert _cut_cube() > 5

@@ -925,7 +925,8 @@ RULE_CHECKS = (
     "face_behind_an_outline_stays_base_when_another_view_speaks",
     "hidden_face_outside_every_outline_stays", "face_behind_an_outline_keeps_a_feature_vote",
     "small_hole_in_a_feature_is_filled", "largest_base_piece_stays_though_under_1_percent",
-    "hole_is_measured_against_the_whole_features_it_touches")
+    "hole_is_measured_against_the_whole_features_it_touches",
+    "a_face_centred_off_the_frame_is_cut_where_it_shows")
 
 
 @pytest.fixture(scope="module")
