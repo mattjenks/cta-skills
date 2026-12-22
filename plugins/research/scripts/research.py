@@ -427,7 +427,7 @@ def cmd_digest(args: argparse.Namespace) -> dict:
     ranked = sorted(unread, key=lambda r: (r["score"] is None, -(r["score"] or 0), r["id"]))
     new = [row for row in ranked if row["first_shown_on"] in (None, today)]
     old = sorted((row for row in ranked if row["first_shown_on"] not in (None, today)),
-                 key=lambda r: r["added_at"], reverse=True)  # a stable sort: equal dates stay ranked
+                 key=lambda r: r["added_at"][:10], reverse=True)  # a stable sort: one day stays ranked
     lists = {name: [{"id": row["id"], "title": row["title"], "url": row["url"]} for row in found]
              for name, found in (("today", new), ("previous", old))}
     write_out(args.out, {"schema": DIGEST_SCHEMA, "version": 1, "ok": True, "errors": [], **lists})

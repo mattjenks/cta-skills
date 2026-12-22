@@ -136,3 +136,15 @@ def test_empty_database_file_is_migrated_on_read(run, tmp_path, command):  # noq
     else:
         assert code == 0, err
     assert rows() == []
+
+
+def test_previous_on_one_day_ranks_by_score(add, digest):  # noqa: F811
+    add(entry(1, score=9), entry(2, score=2), entry(3, score=10))
+    conn = research_db.connect()
+    with conn:
+        conn.execute("UPDATE article SET first_shown_on = '2026-12-20'")
+        conn.execute("UPDATE article SET added_at = '2026-12-19T06:00:00' WHERE id = 1")
+        conn.execute("UPDATE article SET added_at = '2026-12-19T12:45:00' WHERE id = 2")
+        conn.execute("UPDATE article SET added_at = '2026-12-18T23:00:00' WHERE id = 3")
+    conn.close()
+    assert ids(digest()) == ([], [1, 2, 3])
