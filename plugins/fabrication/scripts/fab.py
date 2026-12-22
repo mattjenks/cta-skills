@@ -536,6 +536,8 @@ NESTED_STDIN_MAX = 2_000_000
 DIGEST_RE = re.compile(r"[0-9a-f]{64}")
 CAMERA_KEYS = {"target", "right", "up", "look", "scale", "size"}
 VIEWS_AGAIN = "not a usable views report for this file; run feature-views again"
+PAINT_AGAIN = "not a usable paint report for this file; run paint-features again"
+NAME_LIST_MAX = 1000  # names in corrected, self_fixed or removed of a paint report
 BLEND_OPTS = ("input", "size_mm", "axis", "rotate", "cut_mm", "diameter", "depth", "x", "y", "margin",
               "cover", "min_wall", "steps", "signal", "colors", "angle", "merge_share", "bump_mm",
               "region")
@@ -544,6 +546,7 @@ PAINT_KEYS = {"colors", "labels", "proposed", "label_model", "border_passes"}
 PAINT_MODELS = ("opus", "sonnet", "fable")
 PAINT_TEXT_MAX = 1_000_000  # a mesh with thousands of regions still fits
 FEATURE_ANSWER_KEYS = {"colors", "base", "label_model", "features", "corrected", "self_fixed"}
+FEATURE_CHANGE_KEYS = {"features", "corrected", "self_fixed"}  # stdin with --previous
 EXPORT_FORMATS = ("stl", "3mf")
 COLOR_NAME_RE = re.compile(r"[A-Za-z0-9 ._-]{1,32}")
 FEATURE_NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
@@ -932,8 +935,8 @@ def _camera_ok(name: str, camera) -> bool:
             and _within(camera["size"], FRAME, FRAME))
 
 
-def _views_report(a, raw: str, source: Path, root: Path) -> dict:
-    """The views report at `raw`, checked; exit 2 unless it is the one feature-views wrote for `source`.
+def _design_report(a, raw: str, root: Path, refusal: str):
+    """The JSON of the report at `raw`; FabError(`refusal`) when it cannot be read.
 
     Only a plain file of a bounded size directly under validation-reports/<design>/ is opened, and no
     part of its path may be a symlink.
@@ -942,12 +945,17 @@ def _views_report(a, raw: str, source: Path, root: Path) -> dict:
     path = root / raw
     try:
         if "\x00" in raw or path.parent != folder or path.resolve() != path or not path.is_file():
-            raise FabError(VIEWS_AGAIN)
+            raise FabError(refusal)
         if path.stat().st_size > VIEW_REPORT_MAX:
-            raise FabError(VIEWS_AGAIN)
-        data = json.loads(path.read_bytes())
+            raise FabError(refusal)
+        return json.loads(path.read_bytes())
     except (OSError, ValueError, RecursionError, RuntimeError):
-        raise FabError(VIEWS_AGAIN) from None
+        raise FabError(refusal) from None
+
+
+def _views_report(a, raw: str, source: Path, root: Path) -> dict:
+    """The views report at `raw`, checked; exit 2 unless feature-views wrote it for `source`."""
+    data = _design_report(a, raw, root, VIEWS_AGAIN)
     if (not isinstance(data, dict) or data.get("kind") != "feature-views"
             or data.get("input") != source.relative_to(root).as_posix()
             or not DIGEST_RE.fullmatch(str(data.get("mesh")))):
@@ -957,6 +965,37 @@ def _views_report(a, raw: str, source: Path, root: Path) -> dict:
             or not all(_camera_ok(name, camera) for name, camera in views.items())):
         raise FabError(VIEWS_AGAIN)
     return data
+
+
+def _paint_report(a, raw: str, source: Path, root: Path, field: str) -> tuple[dict, dict]:
+    """The paint-features report at `raw` whose `field` is `source`, and the views report it painted
+    from. The mesh digest of that report is left alone: painting can add faces."""
+    data = _design_report(a, raw, root, PAINT_AGAIN)
+    if (not isinstance(data, dict) or data.get("kind") != "paint-features"
+            or data.get(field) != source.relative_to(root).as_posix()
+            or not isinstance(data.get("input"), str) or not isinstance(data.get("views"), str)):
+        raise FabError(PAINT_AGAIN)
+    painted_from = root / data["input"]
+    if not painted_from.is_relative_to(root):
+        raise FabError(PAINT_AGAIN)
+    try:
+        return data, _views_report(a, data["views"], painted_from, root)
+    except FabError:
+        raise FabError(PAINT_AGAIN) from None
+
+
+def _painted_input(a, source: Path, root: Path) -> dict | None:
+    """The params of a --painted render; None for any other feature-views run."""
+    if not a.painted:
+        if a.paint_report is not None or a.mark_unsure:
+            raise FabError("--paint-report and --mark-unsure need --painted")
+        return None
+    if a.paint_report is None:
+        raise FabError("--painted needs --paint-report")
+    if a.views is not None or a.stdin_json:
+        raise FabError("--painted takes no --views and no --stdin-json")
+    _, views = _paint_report(a, a.paint_report, source, root, "output")
+    return {"painted": True, "mark_unsure": bool(a.mark_unsure), "views": views["views"]}
 
 
 def _views_input(a, source: Path, root: Path) -> dict | None:
@@ -1011,13 +1050,85 @@ def _paint_input(a, source: Path, root: Path) -> dict:
             "label_model": a.label_model}
 
 
+def _stored_names(value) -> list[str]:
+    """A list of feature names read back from a paint report."""
+    if (not isinstance(value, list) or len(value) > NAME_LIST_MAX
+            or not all(isinstance(v, str) and FEATURE_NAME_RE.fullmatch(v) for v in value)):
+        raise FabError(PAINT_AGAIN)
+    return value
+
+
+def _previous_painting(a, source: Path, root: Path) -> tuple[dict, dict, dict]:
+    """The --previous report's answer without its two lists, its three name lists, and the cameras
+    it painted from. Everything read is checked as if a model had just sent it."""
+    data, views = _paint_report(a, a.previous, source, root, "input")
+    answer = data.get("answer")
+    if not isinstance(answer, dict):
+        raise FabError(PAINT_AGAIN)
+    names = {key: _stored_names(answer.get(key, [])) for key in ("corrected", "self_fixed")}
+    names["removed"] = _stored_names(data.get("removed", []))
+    answer = {key: value for key, value in answer.items() if key not in names}
+    try:
+        _check_features(answer, views)
+    except FabError:
+        raise FabError(PAINT_AGAIN) from None
+    return answer, names, views["views"]
+
+
+def _merge_features(features: list, changes) -> tuple[list, list[str], set[str]]:
+    """The earlier features with the changes made by name; the names removed; every old or new name."""
+    if not isinstance(changes, list):
+        raise FabError("features: a list of the changed or new features")
+    merged = {feature["name"]: feature for feature in features}
+    old = set(merged)
+    sent: set[str] = set()
+    removed: list[str] = []
+    for n, change in enumerate(changes):
+        name = change.get("name") if isinstance(change, dict) else None
+        if not isinstance(name, str) or name in sent:
+            raise FabError(f"features[{n}].name: a name, sent once")
+        sent.add(name)
+        if "remove" not in change:
+            merged[name] = change
+        elif set(change) != {"name", "remove"} or change["remove"] is not True:
+            raise FabError(f'features[{n}]: to remove a feature, send its name and "remove": true')
+        elif name not in old:
+            raise FabError(f"features[{n}]: cannot remove a feature the earlier painting lacks")
+        else:
+            del merged[name]
+            removed.append(name)
+    return list(merged.values()), removed, old | sent
+
+
+def _joined(key: str, earlier: list[str], new, known: set[str]) -> list[str]:
+    """`earlier` then `new`, without repeats; `new` may name only `known` features."""
+    if not isinstance(new, list) or not all(isinstance(v, str) and v in known for v in new):
+        raise FabError(f"{key}: a list of feature names")
+    joined = list(dict.fromkeys([*earlier, *new]))
+    if len(joined) > NAME_LIST_MAX:  # a longer list could not be read back
+        raise FabError(f"{key}: at most {NAME_LIST_MAX} names; paint again without --previous")
+    return joined
+
+
 def _features_input(a, source: Path, root: Path) -> dict:
-    """The checked views report and the checked labeller's answer of a paint-features run."""
+    """The checked views report and the checked labeller's answer of a paint-features run. With
+    --previous, stdin holds only the changes to that painting's answer."""
     if a.views is None or not a.stdin_json:
         raise FabError("blender paint-features needs --views and --stdin-json")
     report = _views_report(a, a.views, source, root)
-    return {"report": report,
-            "answer": _check_features(_read_nested_stdin(FEATURE_ANSWER_KEYS), report)}
+    if a.previous is None:
+        return {"report": report, "removed": [],
+                "answer": _check_features(_read_nested_stdin(FEATURE_ANSWER_KEYS), report)}
+    answer, names, cameras = _previous_painting(a, source, root)
+    if any(report["views"].get(name) != camera for name, camera in cameras.items()):
+        raise FabError("--views must hold every camera of the earlier painting, unchanged")
+    sent = _read_nested_stdin(FEATURE_CHANGE_KEYS)
+    features, removed, known = _merge_features(answer["features"], sent.get("features"))
+    answer = _check_features({**answer, "features": features}, report)
+    for key in ("corrected", "self_fixed"):  # after the check: a removed name stays counted
+        answer[key] = _joined(key, names[key], sent.get(key, []), known)
+    return {"report": report, "answer": answer,
+            "removed": _joined("removed", names["removed"], removed, known)}
 
 
 def _private_json(data: dict) -> Path:
@@ -1271,9 +1382,13 @@ def cmd_blender(conn, a) -> dict:
     if op == "paint":
         answer = _paint_input(a, source, root)
         params = answer["params"]
-    earlier = None
+    earlier = shown = None
     if op == "feature-views":
-        earlier = _views_input(a, source, root)
+        shown = _painted_input(a, source, root)
+        if shown is not None:
+            params = shown
+        else:
+            earlier = _views_input(a, source, root)
         if earlier is not None:
             report = earlier["report"]
             params = {"views": report["views"], "mesh": report["mesh"],
@@ -1299,6 +1414,9 @@ def cmd_blender(conn, a) -> dict:
                 reserve(view, "preview", f"region-preview-{view}", ".png")
             for rank in range(1, CLOSEUPS_MAX + 1):
                 reserve(f"closeup-{rank}", "preview", f"region-preview-closeup-{rank}", ".png")
+        elif shown is not None:
+            for name in shown["views"]:
+                reserve(f"painted-{name}", "preview", f"painted-{name}", ".png")
         elif op == "feature-views":
             for name in (earlier["closeups"] if earlier else REGION_VIEWS):
                 reserve(name, "preview", f"feature-views-{name}", ".png")
@@ -1352,11 +1470,12 @@ def cmd_blender(conn, a) -> dict:
             report = {"kind": "paint-features", "input": source.relative_to(root).as_posix(),
                       "output": outputs["blend"].relative_to(root).as_posix(),
                       "views": (root / a.views).relative_to(root).as_posix(),
-                      "answer": painting["answer"], "unseen_share": metrics["unseen_share"],
+                      "answer": painting["answer"], "removed": painting["removed"],
+                      "unseen_share": metrics["unseen_share"],
                       "features": metrics.pop("features")}
             reserve("report", "report", "paint-features", ".json")
             outputs["report"].write_text(json.dumps(report, indent=2) + "\n")
-        elif op == "feature-views":
+        elif op == "feature-views" and shown is None:
             views = earlier["report"]["views"] if earlier else {}
             report = {"kind": "feature-views", "input": source.relative_to(root).as_posix(),
                       "mesh": metrics.pop("mesh"), "views": {**views, **metrics.pop("views")}}
@@ -4944,8 +5063,11 @@ def build_parser() -> argparse.ArgumentParser:
             d.add_argument("--input", dest="input", action="append", default=None)
         elif op == "paint":  # free text arrives on stdin only, never on the command line
             _opts(d, "design", "input", "border_passes", flags=("stdin_json",))
-        elif op in ("feature-views", "paint-features"):
-            _opts(d, "design", "input", "views", flags=("stdin_json",))
+        elif op == "feature-views":
+            _opts(d, "design", "input", "views", "paint_report",
+                  flags=("stdin_json", "painted", "mark_unsure"))
+        elif op == "paint-features":
+            _opts(d, "design", "input", "views", "previous", flags=("stdin_json",))
         elif op == "export":
             _opts(d, "design", *BLEND_OPTS, "format")
         else:

@@ -1691,11 +1691,56 @@ def box_camera(wide, box):
     return {**wide, "target": list(target), "scale": max(x1 - x0, y1 - y0) * across * CLOSEUP_MARGIN}
 
 
+COLOR_WORDS = {  # the last word of a color name -> the color a painted render shows it in
+    "red": (0.75, 0.02, 0.02), "white": (0.9, 0.9, 0.9), "green": (0.03, 0.45, 0.06),
+    "yellow": (0.9, 0.7, 0.02), "black": (0.01, 0.01, 0.01), "blue": (0.02, 0.12, 0.7),
+    "orange": (0.9, 0.25, 0.01), "purple": (0.2, 0.03, 0.4), "pink": (0.9, 0.3, 0.45),
+    "brown": (0.15, 0.06, 0.02), "gray": (0.22, 0.22, 0.22), "grey": (0.22, 0.22, 0.22),
+    "silver": (0.55, 0.56, 0.6), "gold": (0.7, 0.45, 0.05), "beige": (0.7, 0.58, 0.36),
+    "tan": (0.45, 0.27, 0.12), "cyan": (0.02, 0.65, 0.75), "teal": (0.01, 0.22, 0.22),
+}
+UNSURE_TINT = (1.0, 0.0, 1.0)  # magenta, mixed half and half into a face the views disagree on
+
+
+def slot_rgb(name, n):
+    """The color a render shows for slot `n`, named `name`."""
+    words = name.split()
+    return COLOR_WORDS.get(words[-1].lower() if words else "", REGION_PALETTE[n - 1])
+
+
+def show_paint(mesh, mark_unsure):
+    """Give each face a flat material of its slot's color, tinted where unsure when asked."""
+    import numpy as np
+    colors = [str(c) for c in mesh.get("fab_colors", ())]
+    found = []
+    for name in (SLOT, "fab_unsure"):
+        attr = mesh.attributes.get(name)
+        if attr is None or attr.domain != "FACE" or attr.data_type != "INT":
+            raise OpFailed("the .blend holds no feature painting; run paint-features again")
+        values = np.empty(len(mesh.polygons), dtype=np.int32)
+        attr.data.foreach_get("value", values)
+        found.append(values)
+    slots, doubt = found
+    if not colors or int(slots.min()) < 1 or int(slots.max()) > len(colors):
+        raise OpFailed("a face has no color slot; run paint-features again")
+    mesh.materials.clear()
+    for n, name in enumerate(colors, 1):
+        rgb = slot_rgb(name, n)
+        mesh.materials.append(flat_material(f"fab_shown_{n}", rgb))
+        mesh.materials.append(flat_material(f"fab_unsure_{n}",
+                                            tuple((a + b) / 2 for a, b in zip(rgb, UNSURE_TINT))))
+    index = (slots - 1) * 2 + (doubt > 0 if mark_unsure else 0)
+    mesh.polygons.foreach_set("material_index", index.astype(np.int32))
+    mesh.update()
+
+
 def op_feature_views(p):
+    """Render the wide views, or close-ups of them; "painted" renders a painting from its cameras."""
     obj = get_model(p)
     mesh = obj.data
     if not len(mesh.polygons):
         raise OpFailed("the mesh has no faces")
+    painted = p["params"].get("painted")
     digest = mesh_digest(mesh)
     wanted = p["params"].get("closeups")
     if wanted and p["params"]["mesh"] != digest:
@@ -1714,7 +1759,11 @@ def op_feature_views(p):
     shading.show_cavity = True
     shading.cavity_type = "BOTH"
     colors = mesh.color_attributes.get(COLOR)
-    if colors is not None and float((face_table(mesh)["alpha"] > 0).mean()) > 0.5:
+    if painted:
+        show_paint(mesh, p["params"]["mark_unsure"])
+        shading.color_type = "MATERIAL"
+        shading.show_specular_highlight = False  # a glint would read as another color
+    elif colors is not None and float((face_table(mesh)["alpha"] > 0).mean()) > 0.5:
         mesh.color_attributes.active_color = colors
         shading.color_type = "VERTEX"
     else:
@@ -1735,7 +1784,9 @@ def op_feature_views(p):
     cam = bpy.data.objects.new("fab_camera", cam_data)
     scene.collection.objects.link(cam)
     scene.camera = cam
-    if wanted:
+    if painted:
+        cameras = p["params"]["views"]
+    elif wanted:
         given = p["params"]["views"]
         cameras = {name: {**box_camera(given[item["view"]], item["box"]), "of": item["view"]}
                    for name, item in wanted.items()}
@@ -1748,10 +1799,11 @@ def op_feature_views(p):
         cam.location = Vector(camera["target"]) - Vector(camera["look"]) * (radius * 3 + 10)
         cam_data.ortho_scale = camera["scale"]
         bpy.context.view_layer.update()
-        scene.render.filepath = p["outputs"][name]
+        scene.render.filepath = p["outputs"][f"painted-{name}" if painted else name]
         bpy.ops.render.render(write_still=True)
     result = metrics(obj)
-    result.update({"mesh": digest, "views": cameras})
+    if not painted:
+        result.update({"mesh": digest, "views": cameras})
     return {"metrics": result}
 
 
