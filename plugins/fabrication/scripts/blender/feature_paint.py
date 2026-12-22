@@ -19,6 +19,7 @@ SNAP_ANGLE = 10.0  # degrees
 SNAP_PATCH = 0.01  # of the surface
 SNAP_MAJORITY = 0.75
 BASE_MIN_MM2 = 1.0
+ISLAND = 0.01  # a base piece under this share of the feature pieces it touches is a hole in them
 GRID = 8  # pixels: the cell of the grid that finds faces near an outline
 
 
@@ -192,7 +193,11 @@ def _area(points):
 
 
 def vote(table, views, depth, features):
-    """Per face, the winning feature index (-1 when no view sees it) and its share of the votes.
+    """Per face, the winning feature index and its share of the votes.
+
+    A face is unseen (-1, share 0) when no view sees it. So is a face the vote gave the base while it
+    was inside a feature's outline, hidden in that view (framed, not seen), and no view spoke on that
+    feature for it: its neighbours decide.
 
     Also returns `support`, {(feature, outline): the faces inside that outline that voted for the
     feature}, and `near`, the faces within NEAR pixels of an outline edge in a view that sees them.
@@ -206,14 +211,19 @@ def vote(table, views, depth, features):
     speak = np.zeros((count, total), dtype=np.float32)
     support = {}
     near = np.zeros(count, dtype=bool)
+    behind = np.zeros((count, total), dtype=bool)  # inside the feature's outline, hidden in its view
     seen_any = np.zeros(count, dtype=bool)
     front = views["front"]["scale"]
     for name, camera in views.items():
-        x, y, facing, _, seen = _sight(camera, table["centre"], table["normal"], _deepest(depth[name]))
+        x, y, facing, framed, seen = _sight(camera, table["centre"], table["normal"],
+                                            _deepest(depth[name]))
+        found = _outlines(features, name)
+        hidden = np.nonzero(framed & ~seen)[0]
+        for f, _, outline in found:
+            behind[hidden[inside(outline["points"], x[hidden], y[hidden])], f] = True
         idx = np.nonzero(seen)[0]
         seen_any[idx] = True
         x, y = x[idx], y[idx]
-        found = _outlines(features, name)
         weight = facing[idx] ** 2 * min(front / camera["scale"], WEIGHT_CAP)
         weight[_within(_all_segments(found, "unsure", False), x, y, NEAR)] *= UNSURE_WEIGHT
         near[idx] |= _within(_all_segments(found, "points", True), x, y, NEAR)
@@ -266,8 +276,9 @@ def vote(table, views, depth, features):
             mine = label == f
             rival[mine] = share[np.ix_(mine, above)].max(axis=1)
     table["rival"] = rival
-    label[~seen_any] = -1
-    winning[~seen_any] = 0.0
+    unseen = ~seen_any | ((label == base) & (behind & (speak == 0)).any(axis=1))
+    label[unseen] = -1
+    winning[unseen] = 0.0
     return label, winning, support, near
 
 
@@ -344,7 +355,9 @@ def _strays(label, table, base, support):
     """Send the stray pieces of each label back to their surroundings.
 
     A piece of a feature stays when it is the feature's largest, or holds more (by area) of the faces
-    that voted for one of its outlines than any other piece does. A base piece stays from 1 mm2.
+    that voted for one of its outlines than any other piece does. A base piece stays from 1 mm2,
+    unless its area is under ISLAND times that of the feature pieces it touches; the largest base
+    piece is exempt from that.
     """
     piece = pieces(label, table)
     count = int(piece.max()) + 1
@@ -366,6 +379,13 @@ def _strays(label, table, base, support):
     source = np.concatenate([pa[border], pb[border]])
     target = np.concatenate([pb[border], pa[border]])
     length = np.concatenate([table["weight"][border]] * 2)
+    # two base pieces never touch, so every neighbour of a base piece is a feature piece
+    pairs = np.unique(np.stack([source, target], axis=1), axis=0)
+    around = np.bincount(pairs[:, 0], weights=area[pairs[:, 1]], minlength=count)
+    hole = (owner == base) & (area < ISLAND * around)
+    if (owner == base).any():
+        hole[np.where(owner == base, area, -1.0).argmax()] = False
+    keep &= ~hole
     settled, kinds = keep.copy(), int(owner.max()) + 1
     while True:
         useful = ~settled[source] & settled[target]
