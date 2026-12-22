@@ -17,6 +17,7 @@ import pytest
 import gitgate
 import kbwork
 import platform_env
+import waivers
 from findings import Finding
 
 PLUGIN = Path(__file__).resolve().parent.parent
@@ -823,6 +824,172 @@ def test_check_manifest_requires_osv_scanner(tmp_path, env):
     git(repo, env, "add", "package-lock.json")
     code, text = gitgate.check(repo, None, lambda t, i: [], lambda n: None if n == "osv-scanner" else "/x")
     assert code == 1 and "install osv-scanner" in text
+
+
+# ---- check(): waivers ----------------------------------------------------------------------
+
+IAC_RULE = "example.iac.storage-default-key.storage-default-key"
+
+
+def waiver_toml(rule=IAC_RULE, path="a.py", reason="Provider keys are the decision."):
+    return f'[[waiver]]\nrule = "{rule}"\npaths = ["{path}"]\nreason = "{reason}"\n'
+
+
+def write_waivers(repo, text):
+    (repo / ".cta").mkdir(exist_ok=True)
+    (repo / ".cta" / "waivers.toml").write_text(text, encoding="utf-8")
+
+
+def stage_waivers(repo, env, text):
+    write_waivers(repo, text)
+    git(repo, env, "add", ".cta/waivers.toml")
+
+
+def semgrep(rule=IAC_RULE, path="a.py", line=1):
+    return Finding.create("semgrep", rule, path, line, "medium", "m")
+
+
+def check_found(repo, *found):
+    return gitgate.check(repo, None, lambda t, i: list(found), ALL)
+
+
+def test_waived_finding_passes_and_is_reported(staged, env):
+    stage_waivers(staged, env, waiver_toml())
+    code, text = check_found(staged, semgrep())
+    assert code == 0
+    assert f"waived [medium] a.py:1 {IAC_RULE} - Provider keys are the decision." in text
+
+
+def test_waived_reason_is_printed_on_one_line(staged, env):
+    stage_waivers(staged, env, waiver_toml(reason="first\\nsecond\\tthird"))
+    code, text = check_found(staged, semgrep())
+    assert code == 0 and "- first second third" in text
+
+
+@pytest.mark.parametrize("waiver", [
+    waiver_toml(rule="example.iac.other-rule.other-rule"),
+    waiver_toml(rule="example.iac.storage-default-key"),  # shortened
+    waiver_toml(path="other.py"),
+], ids=["other-rule", "shortened-rule", "other-path"])
+def test_unmatched_finding_still_blocks(staged, env, waiver):
+    stage_waivers(staged, env, waiver)
+    code, text = check_found(staged, semgrep())
+    assert code == 1 and IAC_RULE in text and "waived [" not in text
+
+
+def test_waiver_only_in_working_tree_blocks(staged):
+    write_waivers(staged, waiver_toml())
+    assert check_found(staged, semgrep())[0] == 1
+
+
+def test_waived_and_unwaived_together_block(staged, env):
+    stage_waivers(staged, env, waiver_toml())
+    code, text = check_found(staged, semgrep(), semgrep(rule="example.iac.open-port"))
+    assert code == 1
+    assert f"waived [medium] a.py:1 {IAC_RULE}" in text
+    assert "[medium] a.py:1 example.iac.open-port - m" in text
+    assert "1 finding(s) in the commit" in text
+
+
+@pytest.mark.parametrize("tool,rule,line", [
+    ("gitleaks", "example-secret", 1),
+    ("osv-scanner", "EXAMPLE-0001", 1),
+    ("semgrep", "semgrep.skipped-target", 0),
+])
+def test_secret_dependency_and_skipped_never_waived(staged, env, tool, rule, line):
+    stage_waivers(staged, env, waiver_toml(rule=rule))
+    code, text = check_found(staged, Finding.create(tool, rule, "a.py", line, "high", "m"))
+    assert code == 1 and "waived [" not in text
+
+
+def test_all_waived_findings_are_listed(staged, env):
+    (staged / "a.py").write_text("".join(f"x{i} = {i}\n" for i in range(14)))
+    git(staged, env, "add", "a.py")
+    stage_waivers(staged, env, waiver_toml())
+    code, text = check_found(staged, *[semgrep(line=i) for i in range(1, 13)])
+    assert code == 0 and text.count("waived [medium]") == 12 and "more" not in text
+
+
+def test_invalid_waiver_file_blocks_and_says_why(staged, env):
+    stage_waivers(staged, env, waiver_toml(reason=""))
+    code, text = check_found(staged, semgrep())
+    assert code == 1
+    assert ".cta/waivers.toml waives nothing: reason must be a non-blank string" in text
+    assert f"[medium] a.py:1 {IAC_RULE} - m" in text
+
+
+SUBAGENT_SENTENCE = "A subagent reports this entry to the main session and does not edit the file."
+
+
+def test_block_prints_template_for_waivable_only(staged, env):
+    (staged / "a.py").write_text("x = 1\ny = 2\n")
+    git(staged, env, "add", "a.py")
+    secret = Finding.create("gitleaks", "example-secret", "a.py", 1, "high", "m")
+    code, text = check_found(staged, semgrep(), semgrep(line=2), secret)
+    assert code == 1
+    template = f'[[waiver]]\nrule = "{IAC_RULE}"\npaths = ["a.py"]\nreason = ""'
+    assert text.count("[[waiver]]") == 1 and template in text  # both lines share one entry
+    assert 'rule = "example-secret"' not in text
+    assert "Fix a defect. Propose a waiver only for a decision; the owner approves it." in text
+    assert SUBAGENT_SENTENCE in text
+    assert text.index("example-secret") < text.index("[[waiver]]")  # entries follow the findings
+    code, text = check_found(staged, secret)
+    assert code == 1 and "waiver" not in text
+
+
+def test_info_findings_get_no_template(staged):
+    info = Finding.create("semgrep", IAC_RULE, "a.py", 1, "info", "m")
+    code, text = check_found(staged, info)
+    assert code == 0 and "[[waiver]]" not in text
+
+
+def test_block_names_ignore_rule(staged):
+    exclude = staged / ".git" / "info" / "exclude"
+    kbwork.exclude_path(staged, ".cta/")
+    number = exclude.read_text(encoding="utf-8").splitlines().index(".cta/") + 1
+    code, text = check_found(staged, semgrep())
+    assert code == 1
+    assert f".cta/waivers.toml is ignored by .git/info/exclude:{number} (.cta/)" in text
+
+
+def test_ignore_check_failure_keeps_findings_and_blocks(staged, monkeypatch):
+    def boom(_top):
+        raise waivers.WaiverError("git check-ignore failed: 'x'")
+
+    monkeypatch.setattr(waivers, "ignored", boom)
+    code, text = check_found(staged, semgrep())
+    assert code == 1
+    assert f"[medium] a.py:1 {IAC_RULE} - m" in text and "[[waiver]]" in text
+    assert "git check-ignore failed" in text
+
+
+@POSIX_FAKE_SCANNERS
+def test_pathspec_commit_reads_waiver_from_temporary_index(gated, env):
+    (gated / "b.py").write_text(f"y = '{MARK}'\n")
+    write_waivers(gated, waiver_toml(rule="r.danger", path="b.py"))
+    result = git(gated, env, "commit", "-m", "x", "--", "b.py", check=False)  # waiver untracked
+    assert result.returncode != 0 and "r.danger" in result.stderr
+    git(gated, env, "add", ".cta/waivers.toml")  # in the real index, but not in this commit
+    result = git(gated, env, "commit", "-m", "x", "--", "b.py", check=False)
+    assert result.returncode != 0 and "r.danger" in result.stderr
+    assert not leaked(gated, env)
+    result = git(gated, env, "commit", "-m", "x", "--", "b.py", ".cta/waivers.toml", check=False)
+    assert result.returncode == 0, result.stderr
+    assert "waived [high] b.py:1 r.danger - Provider keys are the decision." in result.stderr
+
+
+@POSIX_FAKE_SCANNERS
+def test_waiver_and_code_in_one_commit_in_linked_worktree(gated, env, tmp_path):
+    wt = tmp_path / "linked"
+    git(gated, env, "worktree", "add", "-q", "-b", "feature", str(wt))
+    (wt / "s.py").write_text(f"s = '{MARK}'\n")
+    write_waivers(wt, waiver_toml(rule="r.danger", path="s.py"))
+    git(wt, env, "add", "s.py", ".cta/waivers.toml")
+    before = head(wt, env)
+    result = git(wt, env, "commit", "-m", "x", check=False)
+    assert result.returncode == 0, result.stderr
+    assert "waived [high] s.py:1 r.danger" in result.stderr
+    assert head(wt, env) != before
 
 
 # ---- scan.fast_scan honours an explicit index file --------------------------------------------
