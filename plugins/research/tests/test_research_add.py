@@ -311,6 +311,17 @@ def test_known_without_database(known):
     assert not research_db.db_path().parent.exists()
 
 
+def test_failed_known_removes_an_older_out_file(run, tmp_path):
+    folder = research_db.db_path().parent
+    folder.mkdir(parents=True)
+    research_db.db_path().write_text("this is not a database")
+    out_path = tmp_path / "known.json"
+    out_path.write_text('{"ok": true, "keys": []}')
+    code, _, err = run("known", "--out", out_path)
+    assert code == 1 and err["error"]
+    assert not out_path.exists()
+
+
 def test_known_with_a_bad_out_path_is_bad_input(run, tmp_path):
     code, _, err = run("known", "--out", tmp_path / "missing" / "known.json")
     assert code == 2 and err["error"]

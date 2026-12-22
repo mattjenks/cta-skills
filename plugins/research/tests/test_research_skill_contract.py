@@ -80,9 +80,11 @@ def test_shared_rules(skill):
 
 @pytest.mark.parametrize("skill,call,command", COLLECTORS)
 def test_collector_string_names_its_command(skill, call, command):
-    lines = [ln for ln in skill_md(skill).splitlines() if call in ln]
-    assert lines, f"{skill}: missing {call!r}"
-    assert f"{RUN} {command}" in skill_md(skill).splitlines()
+    body = skill_md(skill)
+    assert call in body, f"{skill}: missing {call!r}"
+    after = body.split(call, 1)[1].splitlines()
+    first = next((ln for ln in after if ln.startswith("uv run")), None)
+    assert first == f"{RUN} {command}", f"{skill}: {call!r} is followed by {first!r}"
 
 
 @pytest.mark.parametrize("skill", WITH_REFERENCES)
@@ -142,7 +144,7 @@ def test_update_match_rules():
     for phrase in (
         'drop filler such as "the", "one" and "article"',
         "change every id and ask nothing",
-        "`words` with one group",
+        "`words` with one group: change every id in the group and ask nothing",
         "more than one group: list the titles and ask which",
         "`none`: say that no article matches",
         "name each article you changed",
@@ -163,6 +165,32 @@ def test_update_restore_all_and_edit():
         "--value-file '<path>'",
     ):
         assert phrase in body, phrase
+
+
+def test_update_matches_the_words_as_said_before_it_drops_filler():
+    body = norm(skill_md("update"))
+    steps = [body.index(phrase) for phrase in (
+        "run `match` on the article's words as the owner said them",
+        "only when `kind` is not `title`",
+        'drop filler such as "the", "one" and "article"',
+        "run `match` again",
+    )]
+    assert steps == sorted(steps), steps
+    restore = body[body.index("**restore:**"):]
+    steps = [restore.index(phrase) for phrase in (
+        "match --deleted -- '<words>'",
+        "as the owner said them",
+        "only when `kind` is not `title`",
+        "without filler",
+    )]
+    assert steps == sorted(steps), steps
+
+
+def test_update_mark_all_rule():
+    body = norm(skill_md("update"))
+    assert ('**when no question is open, "mark all of them read"** takes every unread article: run '
+            "`list --status 'unread'` and pass every id to one `mark read`. no `match`.") in body
+    assert 'an answer of "all of them" to that question means every title you listed.' in body
 
 
 def test_add_runs_only_on_a_source_step_file():
