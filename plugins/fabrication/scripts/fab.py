@@ -23,6 +23,7 @@ import secrets
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -507,13 +508,14 @@ BLEND_INPUTS = {
     "size": {".blend"}, "base": {".blend"}, "recess": {".blend"}, "preview": {".blend"},
     "export": {".blend"}, "analyze": {".blend", ".stl"}, "coupon": set(), "segment": {".blend"},
     "region-preview": {".blend"},
-    "paint": {".blend"},
+    "paint": {".blend"}, "feature-views": {".blend"}, "paint-features": {".blend"},
     "image-prep": {".png", ".jpg", ".jpeg", ".webp"},
 }
 BLEND_OUTPUTS = {  # op -> (kind, extension)
     "repair": ("blend", ".blend"), "size": ("blend", ".blend"), "base": ("blend", ".blend"),
     "recess": ("blend", ".blend"), "export": ("stl", ".stl"), "coupon": ("stl", ".stl"),
     "image-prep": ("reference", ".png"), "segment": ("blend", ".blend"), "paint": ("blend", ".blend"),
+    "paint-features": ("blend", ".blend"),
 }
 IMAGE_MAX_INPUTS = 4
 IMAGE_MAX_PIXELS = 50_000_000
@@ -523,7 +525,21 @@ IMAGE_RATIO_MAX = 100
 IMAGE_CONTRAST = (0.5, 3.0)
 PREVIEW_VIEWS = ("front", "back", "right", "underside")
 REGION_VIEWS = ("front", "back", "left", "right", "top", "underside")
+FEATURE_VIEWS = (*REGION_VIEWS, "high-front-left", "high-front-right", "high-back-left",
+                 "high-back-right")
 CLOSEUPS_MAX = 8
+STRICT_OPS = ("feature-views", "paint-features")  # a failed run of these deletes every file it reserved
+FRAME = 1500  # pixels, both ways, of a feature view
+VIEW_CLOSEUPS_RUN = 12
+VIEW_CLOSEUPS_REPORT = 24
+VIEW_REPORT_MAX = 8 * 1024 * 1024
+VIEW_NUMBER_MAX = 1e7  # mm; a larger camera number is not from feature-views
+NESTED_STDIN_MAX = 2_000_000
+DIGEST_RE = re.compile(r"[0-9a-f]{64}")
+CAMERA_KEYS = {"target", "right", "up", "look", "scale", "size"}
+VIEWS_AGAIN = "not a usable views report for this file; run feature-views again"
+PAINT_AGAIN = "not a usable paint report for this file; run paint-features again"
+NAME_LIST_MAX = 1000  # names in corrected, self_fixed or removed of a paint report
 BLEND_OPTS = ("input", "size_mm", "axis", "rotate", "cut_mm", "diameter", "depth", "x", "y", "margin",
               "cover", "min_wall", "steps", "signal", "colors", "angle", "merge_share", "bump_mm",
               "region")
@@ -531,8 +547,15 @@ SEGMENT_SIGNALS = ("auto", "body", "color", "shape")
 PAINT_KEYS = {"colors", "labels", "proposed", "label_model", "border_passes"}
 PAINT_MODELS = ("opus", "sonnet", "fable")
 PAINT_TEXT_MAX = 1_000_000  # a mesh with thousands of regions still fits
+FEATURE_ANSWER_KEYS = {"colors", "base", "label_model", "features", "corrected", "self_fixed"}
+FEATURE_CHANGE_KEYS = {"features", "corrected", "self_fixed"}  # stdin with --previous
 EXPORT_FORMATS = ("stl", "3mf")
 COLOR_NAME_RE = re.compile(r"[A-Za-z0-9 ._-]{1,32}")
+FEATURE_NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
+FEATURES_MAX = 40
+OUTLINES_MAX = 200
+OUTLINE_POINTS = (3, 64)
+UNSURE_POINTS = (2, 64)
 REGION_ID_RE = re.compile(r"[1-9][0-9]{0,6}")
 COLORS_MAX = 16
 SEGMENT_REPORT_MAX = 8 * 1024 * 1024
@@ -715,6 +738,19 @@ def _segment_params(a) -> dict:
             "bump_mm": bump, "region": region}
 
 
+def _check_color_names(names: list) -> None:
+    if not 1 <= len(names) <= COLORS_MAX:
+        raise FabError(f"give 1 to {COLORS_MAX} colors")
+    seen: set[str] = set()
+    for name in names:
+        if not isinstance(name, str) or not COLOR_NAME_RE.fullmatch(name) or name != name.strip():
+            raise FabError("a color name is 1 to 32 letters, digits, spaces, '.', '_' or '-', "
+                           "with no space at either end")
+        if name.casefold() in seen:
+            raise FabError(f"color {name!r} is listed twice")
+        seen.add(name.casefold())
+
+
 def _paint_labels(colors: str, labels: str, region_ids: set[int]) -> tuple[list[str], dict[int, int]]:
     """Check the paint answer; return the colors in slot order and each region id's 1-based slot.
 
@@ -724,16 +760,7 @@ def _paint_labels(colors: str, labels: str, region_ids: set[int]) -> tuple[list[
     if not isinstance(colors, str) or not isinstance(labels, str):
         raise FabError("colors and labels must be text")
     names = colors.split(",")
-    if not 1 <= len(names) <= COLORS_MAX:
-        raise FabError(f"give 1 to {COLORS_MAX} colors")
-    seen: set[str] = set()
-    for name in names:
-        if not COLOR_NAME_RE.fullmatch(name) or name != name.strip():
-            raise FabError("a color name is 1 to 32 letters, digits, spaces, '.', '_' or '-', "
-                           "with no space at either end")
-        if name.casefold() in seen:
-            raise FabError(f"color {name!r} is listed twice")
-        seen.add(name.casefold())
+    _check_color_names(names)
     slot_of_color = {name: n for n, name in enumerate(names, 1)}
     slots: dict[int, int] = {}
     for pair in labels.split(","):
@@ -753,6 +780,94 @@ def _paint_labels(colors: str, labels: str, region_ids: set[int]) -> tuple[list[
     if missing:
         raise FabError(f"labels miss regions: {', '.join(map(str, missing[:5]))}")
     return names, slots
+
+
+def _keys(value, where: str, required: set[str], optional: frozenset = frozenset()) -> None:
+    if not isinstance(value, dict) or not required <= set(value) <= required | optional:
+        also = f", and may have {', '.join(sorted(optional))}" if optional else ""
+        raise FabError(f"{where}: an object with the keys {', '.join(sorted(required))}{also}")
+
+
+def _check_points(points, where: str, count: tuple[int, int]) -> None:
+    if not isinstance(points, list) or not count[0] <= len(points) <= count[1]:
+        raise FabError(f"{where}: {count[0]} to {count[1]} points")
+    for point in points:
+        if (not isinstance(point, list) or len(point) != 2
+                or not all(_within(v, 0, FRAME) for v in point)):
+            raise FabError(f"{where}: a point is [x, y] inside the {FRAME} pixel frame")
+
+
+def _check_outline(outline, where: str, views: dict) -> None:
+    _keys(outline, where, {"view", "points"}, frozenset({"unsure"}))
+    if not isinstance(outline["view"], str) or outline["view"] not in views["views"]:
+        raise FabError(f"{where}.view: not a view in the views report")
+    points = outline["points"]
+    _check_points(points, f"{where}.points", OUTLINE_POINTS)
+    twice_area = sum(x0 * y1 - x1 * y0
+                     for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1]))
+    if abs(twice_area) <= 1e-6:
+        raise FabError(f"{where}.points: the outline has no area")
+    if "unsure" in outline:
+        _check_points(outline["unsure"], f"{where}.unsure", UNSURE_POINTS)
+
+
+def _check_features(answer: dict, views: dict) -> dict:
+    """The labeller's answer, checked against the views report it outlined; FabError names the
+    field at fault. The answer is data from a model: every type is checked before it is used."""
+    _keys(answer, "answer", {"colors", "base", "label_model", "features"},
+          frozenset({"corrected", "self_fixed"}))
+    colors, base, features = answer["colors"], answer["base"], answer["features"]
+    if not isinstance(colors, list):
+        raise FabError("colors: a list of color names")
+    try:
+        _check_color_names(colors)
+    except FabError as error:
+        raise FabError(f"colors: {error}") from None
+    if answer["label_model"] not in PAINT_MODELS:
+        raise FabError(f"label_model must be one of {', '.join(PAINT_MODELS)}")
+    if not isinstance(features, list) or not 1 <= len(features) <= FEATURES_MAX:
+        raise FabError(f"features: a list of 1 to {FEATURES_MAX}")
+    on: dict[str, str | None] = {}
+    for n, feature in enumerate(features):
+        where = f"features[{n}]"
+        _keys(feature, where, {"name", "color", "on", "outlines"})
+        name = feature["name"]
+        if not isinstance(name, str) or not FEATURE_NAME_RE.fullmatch(name) or name in on:
+            raise FabError(f"{where}.name: a new name matching {FEATURE_NAME_RE.pattern}")
+        if feature["color"] not in colors:
+            raise FabError(f"{where}.color: not in colors")
+        if not isinstance(feature["outlines"], list):
+            raise FabError(f"{where}.outlines: a list")
+        on[name] = feature["on"]
+    if not isinstance(base, str) or base not in on:
+        raise FabError("base: the name of one feature")
+    if sum(len(feature["outlines"]) for feature in features) > OUTLINES_MAX:
+        raise FabError(f"outlines: at most {OUTLINES_MAX} in all")
+    for n, feature in enumerate(features):
+        where = f"features[{n}]"
+        below, outlines = feature["on"], feature["outlines"]
+        if feature["name"] == base:
+            if below is not None or outlines:
+                raise FabError(f"{where}: the base has a null on and no outlines")
+            continue
+        if below is not None and (not isinstance(below, str) or below not in on):
+            raise FabError(f"{where}.on: the name of a feature, or null")
+        if not outlines:
+            raise FabError(f"{where}.outlines: at least one")
+        for m, outline in enumerate(outlines):
+            _check_outline(outline, f"{where}.outlines[{m}]", views)
+    for name, below in on.items():
+        seen = {name}
+        while below is not None:
+            if below in seen:
+                raise FabError(f"on: a loop through {below}")
+            seen.add(below)
+            below = on[below]
+    for key in ("corrected", "self_fixed"):
+        listed = answer.get(key, [])
+        if not isinstance(listed, list) or not all(isinstance(v, str) and v in on for v in listed):
+            raise FabError(f"{key}: a list of feature names")
+    return answer
 
 
 def _segment_report_regions(a, source: Path, root: Path) -> set[int]:
@@ -779,6 +894,141 @@ def _segment_report_regions(a, source: Path, root: Path) -> set[int]:
     raise FabError("no segment report for this file; run segment again")
 
 
+def _read_nested_stdin(keys: set[str]) -> dict:
+    """One JSON object from stdin, nested values allowed, with no key outside `keys`."""
+    try:
+        text = sys.stdin.read(NESTED_STDIN_MAX + 1)  # bytes that are not text raise ValueError
+        if len(text) > NESTED_STDIN_MAX:
+            raise FabError(f"--stdin-json: more than {NESTED_STDIN_MAX} characters")
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        raise FabError("--stdin-json: not valid JSON") from None
+    if not isinstance(data, dict):
+        raise FabError("--stdin-json: expected one JSON object")
+    if set(data) - keys:
+        raise FabError(f"--stdin-json: the only keys are {', '.join(sorted(keys))}")
+    return data
+
+
+def _within(value, lo: float, hi: float) -> bool:
+    """A JSON number (not a boolean) from lo to hi. The range is checked first: a huge whole number
+    would overflow math.isfinite."""
+    return (isinstance(value, (int, float)) and not isinstance(value, bool) and lo <= value <= hi
+            and math.isfinite(value))
+
+
+def _camera_ok(name: str, camera) -> bool:
+    wide = name in FEATURE_VIEWS
+    if not wide:
+        number = name.removeprefix("closeup-")
+        if name != f"closeup-{number}" or number not in map(str, range(1, VIEW_CLOSEUPS_REPORT + 1)):
+            return False
+    if not isinstance(camera, dict) or set(camera) != (CAMERA_KEYS if wide else CAMERA_KEYS | {"of"}):
+        return False
+    if not wide and camera["of"] not in FEATURE_VIEWS:
+        return False
+    for key in ("target", "right", "up", "look"):
+        vector = camera[key]
+        if not isinstance(vector, list) or len(vector) != 3:
+            return False
+        if not all(_within(v, -VIEW_NUMBER_MAX, VIEW_NUMBER_MAX) for v in vector):
+            return False
+    return (_within(camera["scale"], 0, VIEW_NUMBER_MAX) and camera["scale"] > 0
+            and _within(camera["size"], FRAME, FRAME))
+
+
+def _design_report(a, raw: str, root: Path, refusal: str):
+    """The JSON of the report at `raw`; FabError(`refusal`) when it cannot be read.
+
+    Only a plain file of a bounded size directly under validation-reports/<design>/ is opened, and no
+    part of its path may be a symlink.
+    """
+    folder = root / KIND_FOLDERS["report"] / a.design
+    path = root / raw
+    try:
+        if "\x00" in raw or path.parent != folder or path.resolve() != path or not path.is_file():
+            raise FabError(refusal)
+        if path.stat().st_size > VIEW_REPORT_MAX:
+            raise FabError(refusal)
+        return json.loads(path.read_bytes())
+    except (OSError, ValueError, RecursionError, RuntimeError):
+        raise FabError(refusal) from None
+
+
+def _views_report(a, raw: str, source: Path, root: Path) -> dict:
+    """The views report at `raw`, checked; exit 2 unless feature-views wrote it for `source`."""
+    data = _design_report(a, raw, root, VIEWS_AGAIN)
+    if (not isinstance(data, dict) or data.get("kind") != "feature-views"
+            or data.get("input") != source.relative_to(root).as_posix()
+            or not DIGEST_RE.fullmatch(str(data.get("mesh")))):
+        raise FabError(VIEWS_AGAIN)
+    views = data.get("views")
+    if (not isinstance(views, dict) or not set(FEATURE_VIEWS) <= set(views)
+            or not all(_camera_ok(name, camera) for name, camera in views.items())):
+        raise FabError(VIEWS_AGAIN)
+    return data
+
+
+def _paint_report(a, raw: str, source: Path, root: Path, field: str) -> tuple[dict, dict]:
+    """The paint-features report at `raw` whose `field` is `source`, and the views report it painted
+    from. The mesh digest of that report is left alone: painting can add faces."""
+    data = _design_report(a, raw, root, PAINT_AGAIN)
+    if (not isinstance(data, dict) or data.get("kind") != "paint-features"
+            or data.get(field) != source.relative_to(root).as_posix()
+            or not isinstance(data.get("input"), str) or not isinstance(data.get("views"), str)):
+        raise FabError(PAINT_AGAIN)
+    painted_from = root / data["input"]
+    if not painted_from.is_relative_to(root):
+        raise FabError(PAINT_AGAIN)
+    try:
+        return data, _views_report(a, data["views"], painted_from, root)
+    except FabError:
+        raise FabError(PAINT_AGAIN) from None
+
+
+def _painted_input(a, source: Path, root: Path) -> dict | None:
+    """The params of a --painted render; None for any other feature-views run."""
+    if not a.painted:
+        if a.paint_report is not None or a.mark_unsure:
+            raise FabError("--paint-report and --mark-unsure need --painted")
+        return None
+    if a.paint_report is None:
+        raise FabError("--painted needs --paint-report")
+    if a.views is not None or a.stdin_json:
+        raise FabError("--painted takes no --views and no --stdin-json")
+    _, views = _paint_report(a, a.paint_report, source, root, "output")
+    return {"painted": True, "mark_unsure": bool(a.mark_unsure), "views": views["views"]}
+
+
+def _views_input(a, source: Path, root: Path) -> dict | None:
+    """The report and the close-ups of a close-up run, by new name; None for the wide views."""
+    if (a.views is None) != (not a.stdin_json):
+        raise FabError("--views and --stdin-json go together")
+    if a.views is None:
+        return None
+    report = _views_report(a, a.views, source, root)
+    wanted = _read_nested_stdin({"closeups"}).get("closeups")
+    if not isinstance(wanted, list) or not 1 <= len(wanted) <= VIEW_CLOSEUPS_RUN:
+        raise FabError(f"give 1 to {VIEW_CLOSEUPS_RUN} close-ups")
+    for item in wanted:
+        if not isinstance(item, dict) or set(item) != {"view", "box"}:
+            raise FabError("a close-up is a view and a box")
+        if not isinstance(item["view"], str) or item["view"] not in FEATURE_VIEWS:
+            raise FabError(f"a close-up's view is one of {', '.join(FEATURE_VIEWS)}")
+        box = item["box"]
+        if (not isinstance(box, list) or len(box) != 4 or not all(_within(v, 0, FRAME) for v in box)
+                or box[2] <= box[0] or box[3] <= box[1]):
+            raise FabError(f"a box is [x0, y0, x1, y1] inside the {FRAME} pixel frame, "
+                           "with x1 above x0 and y1 above y0")
+    last = max((int(name.removeprefix("closeup-")) for name in report["views"]
+                if name not in FEATURE_VIEWS), default=0)
+    if last + len(wanted) > VIEW_CLOSEUPS_REPORT:
+        raise FabError(f"a views report holds {VIEW_CLOSEUPS_REPORT} close-ups; "
+                       "run feature-views again")
+    return {"report": report,
+            "closeups": {f"closeup-{last + n}": item for n, item in enumerate(wanted, 1)}}
+
+
 def _paint_input(a, source: Path, root: Path) -> dict:
     """Read and check the paint answer from stdin; return the params for Blender and the report."""
     if not getattr(a, "stdin_json", None):
@@ -802,12 +1052,119 @@ def _paint_input(a, source: Path, root: Path) -> dict:
             "label_model": a.label_model}
 
 
+def _stored_names(value) -> list[str]:
+    """A list of feature names read back from a paint report."""
+    if (not isinstance(value, list) or len(value) > NAME_LIST_MAX
+            or not all(isinstance(v, str) and FEATURE_NAME_RE.fullmatch(v) for v in value)):
+        raise FabError(PAINT_AGAIN)
+    return value
+
+
+def _previous_painting(a, source: Path, root: Path) -> tuple[dict, dict, dict]:
+    """The --previous report's answer without its two lists, its three name lists, and the cameras
+    it painted from. Everything read is checked as if a model had just sent it."""
+    data, views = _paint_report(a, a.previous, source, root, "input")
+    answer = data.get("answer")
+    if not isinstance(answer, dict):
+        raise FabError(PAINT_AGAIN)
+    names = {key: _stored_names(answer.get(key, [])) for key in ("corrected", "self_fixed")}
+    names["removed"] = _stored_names(data.get("removed", []))
+    answer = {key: value for key, value in answer.items() if key not in names}
+    try:
+        _check_features(answer, views)
+    except FabError:
+        raise FabError(PAINT_AGAIN) from None
+    return answer, names, views["views"]
+
+
+def _views_of(outlines) -> set[str] | None:
+    """The views of a change's outlines; None when it is not a list of outlines naming a view."""
+    if not isinstance(outlines, list):
+        return None
+    views = [o.get("view") if isinstance(o, dict) else None for o in outlines]
+    return set(views) if all(isinstance(view, str) for view in views) else None
+
+
+def _redrawn(earlier: dict, change: dict) -> dict:
+    """`change`, keeping the outlines of `earlier` in every view it does not draw again. A change the
+    answer check will refuse is returned as sent."""
+    views = _views_of(change.get("outlines"))
+    if views is None:
+        return change
+    kept = [outline for outline in earlier["outlines"] if outline["view"] not in views]
+    return {**change, "outlines": [*change["outlines"], *kept]}
+
+
+def _merge_features(features: list, changes) -> tuple[list, list[str], set[str]]:
+    """The earlier features with the changes made by name; the names removed; every old or new name."""
+    if not isinstance(changes, list):
+        raise FabError("features: a list of the changed or new features")
+    merged = {feature["name"]: feature for feature in features}
+    old = set(merged)
+    sent: set[str] = set()
+    removed: list[str] = []
+    for n, change in enumerate(changes):
+        name = change.get("name") if isinstance(change, dict) else None
+        if not isinstance(name, str) or name in sent:
+            raise FabError(f"features[{n}].name: a name, sent once")
+        sent.add(name)
+        if "remove" not in change:
+            merged[name] = _redrawn(merged[name], change) if name in old else change
+        elif set(change) != {"name", "remove"} or change["remove"] is not True:
+            raise FabError(f'features[{n}]: to remove a feature, send its name and "remove": true')
+        elif name not in old:
+            raise FabError(f"features[{n}]: cannot remove a feature the earlier painting lacks")
+        else:
+            del merged[name]
+            removed.append(name)
+    return list(merged.values()), removed, old | sent
+
+
+def _joined(key: str, earlier: list[str], new, known: set[str]) -> list[str]:
+    """`earlier` then `new`, without repeats; `new` may name only `known` features."""
+    if not isinstance(new, list) or not all(isinstance(v, str) and v in known for v in new):
+        raise FabError(f"{key}: a list of feature names")
+    joined = list(dict.fromkeys([*earlier, *new]))
+    if len(joined) > NAME_LIST_MAX:  # a longer list could not be read back
+        raise FabError(f"{key}: at most {NAME_LIST_MAX} names; paint again without --previous")
+    return joined
+
+
+def _features_input(a, source: Path, root: Path) -> dict:
+    """The checked views report and the checked labeller's answer of a paint-features run. With
+    --previous, stdin holds only the changes to that painting's answer."""
+    if a.views is None or not a.stdin_json:
+        raise FabError("blender paint-features needs --views and --stdin-json")
+    report = _views_report(a, a.views, source, root)
+    if a.previous is None:
+        return {"report": report, "removed": [],
+                "answer": _check_features(_read_nested_stdin(FEATURE_ANSWER_KEYS), report)}
+    answer, names, cameras = _previous_painting(a, source, root)
+    if any(report["views"].get(name) != camera for name, camera in cameras.items()):
+        raise FabError("--views must hold every camera of the earlier painting, unchanged")
+    sent = _read_nested_stdin(FEATURE_CHANGE_KEYS)
+    features, removed, known = _merge_features(answer["features"], sent.get("features"))
+    answer = _check_features({**answer, "features": features}, report)
+    for key in ("corrected", "self_fixed"):  # after the check: a removed name stays counted
+        answer[key] = _joined(key, names[key], sent.get(key, []), known)
+    return {"report": report, "answer": answer,
+            "removed": _joined("removed", names["removed"], removed, known)}
+
+
+def _private_json(data: dict) -> Path:
+    """`data` in a new temporary file that only the owner can read; the caller removes it."""
+    handle, name = tempfile.mkstemp(prefix="fab-features-", suffix=".json")  # mode 0600
+    with os.fdopen(handle, "w") as out:
+        json.dump(data, out)
+    return Path(name)
+
+
 def _blender_params(op: str, a) -> dict:
     """Validate every number given; return the params the op uses, with defaults filled in."""
     if op == "image-prep":
         return _image_prep_params(a)
-    if op == "paint":
-        return {}  # its answer is checked after the input, in _paint_input
+    if op in ("paint", "feature-views", "paint-features"):
+        return {}  # its answer is checked after the input, in _paint_input and the like
     if op == "export":
         fmt = a.format if getattr(a, "format", None) is not None else "stl"
         if fmt not in EXPORT_FORMATS:
@@ -1045,6 +1402,19 @@ def cmd_blender(conn, a) -> dict:
     if op == "paint":
         answer = _paint_input(a, source, root)
         params = answer["params"]
+    earlier = shown = None
+    if op == "feature-views":
+        shown = _painted_input(a, source, root)
+        if shown is not None:
+            params = shown
+        else:
+            earlier = _views_input(a, source, root)
+        if earlier is not None:
+            report = earlier["report"]
+            params = {"views": report["views"], "mesh": report["mesh"],
+                      "closeups": earlier["closeups"]}
+    painting = _features_input(a, source, root) if op == "paint-features" else None
+    private = None
     reserved: list[Path] = []
     outputs: dict[str, Path] = {}
 
@@ -1064,6 +1434,12 @@ def cmd_blender(conn, a) -> dict:
                 reserve(view, "preview", f"region-preview-{view}", ".png")
             for rank in range(1, CLOSEUPS_MAX + 1):
                 reserve(f"closeup-{rank}", "preview", f"region-preview-closeup-{rank}", ".png")
+        elif shown is not None:
+            for name in shown["views"]:
+                reserve(f"painted-{name}", "preview", f"painted-{name}", ".png")
+        elif op == "feature-views":
+            for name in (earlier["closeups"] if earlier else FEATURE_VIEWS):
+                reserve(name, "preview", f"feature-views-{name}", ".png")
         elif op == "export" and params["format"] == "3mf":
             reserve("model_3mf", "model_3mf", "export", ".3mf")
         elif op in BLEND_OUTPUTS:
@@ -1075,6 +1451,10 @@ def cmd_blender(conn, a) -> dict:
             payload["inputs"] = [str(path) for path in source]
             payload["orientations"] = [_image_orientation(path) for path in source]
             del payload["input"]
+        if painting is not None:  # the outlines go in a file, never on the command line
+            private = _private_json({"answer": painting["answer"], "views": painting["report"]["views"],
+                                     "mesh": painting["report"]["mesh"]})
+            payload["params"] = {"payload": str(private)}
         result = fab_blender.run(payload)
         if not result["ok"]:
             raise FabError(result.get("reason") or f"blender {op} failed")
@@ -1106,6 +1486,21 @@ def cmd_blender(conn, a) -> dict:
             metrics["corrected"] = answer["corrected"]
             reserve("report", "report", "paint", ".json")
             outputs["report"].write_text(json.dumps(report, indent=2) + "\n")
+        elif op == "paint-features":
+            report = {"kind": "paint-features", "input": source.relative_to(root).as_posix(),
+                      "output": outputs["blend"].relative_to(root).as_posix(),
+                      "views": (root / a.views).relative_to(root).as_posix(),
+                      "answer": painting["answer"], "removed": painting["removed"],
+                      "unseen_share": metrics["unseen_share"],
+                      "features": metrics.pop("features")}
+            reserve("report", "report", "paint-features", ".json")
+            outputs["report"].write_text(json.dumps(report, indent=2) + "\n")
+        elif op == "feature-views" and shown is None:
+            views = earlier["report"]["views"] if earlier else {}
+            report = {"kind": "feature-views", "input": source.relative_to(root).as_posix(),
+                      "mesh": metrics.pop("mesh"), "views": {**views, **metrics.pop("views")}}
+            reserve("report", "report", "feature-views", ".json")
+            outputs["report"].write_text(json.dumps(report, indent=2) + "\n")
         elif op == "segment":
             listing = metrics.pop("region_list", [])
             report = {"kind": "segment", "input": outputs["blend"].relative_to(root).as_posix(),
@@ -1116,11 +1511,14 @@ def cmd_blender(conn, a) -> dict:
     except BaseException:
         for target in reserved:  # a failed run leaves no empty reserved file behind
             try:
-                if target.stat().st_size == 0:
+                if op in STRICT_OPS or target.stat().st_size == 0:
                     target.unlink()
             except OSError:
                 pass
         raise
+    finally:
+        if private is not None:
+            private.unlink(missing_ok=True)
     return {"op": op, "design_id": a.design, "ok": True,
             "outputs": {k: v.relative_to(root).as_posix() for k, v in outputs.items()},
             "metrics": metrics}
@@ -4685,6 +5083,11 @@ def build_parser() -> argparse.ArgumentParser:
             d.add_argument("--input", dest="input", action="append", default=None)
         elif op == "paint":  # free text arrives on stdin only, never on the command line
             _opts(d, "design", "input", "border_passes", flags=("stdin_json",))
+        elif op == "feature-views":
+            _opts(d, "design", "input", "views", "paint_report",
+                  flags=("stdin_json", "painted", "mark_unsure"))
+        elif op == "paint-features":
+            _opts(d, "design", "input", "views", "previous", flags=("stdin_json",))
         elif op == "export":
             _opts(d, "design", *BLEND_OPTS, "format")
         else:

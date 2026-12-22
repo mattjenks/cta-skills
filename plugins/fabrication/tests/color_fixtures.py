@@ -7,6 +7,7 @@ Author names inside the files are deliberately hostile so the scrub tests can lo
 import base64
 import json
 import math
+import random
 import struct
 import zlib
 from pathlib import Path
@@ -422,3 +423,370 @@ def banded_capsule_gltf(path, cuts=(19.0, 25.0), rows=256) -> dict:
     }
     Path(path).write_text(json.dumps(doc))
     return {"cuts": cuts, "z_top": z_high}
+
+
+def offset_cubes_stl(path) -> dict:
+    """A 20 mm cube and a 6 mm cube up and to the right of it, seen from the front. No color.
+
+    The pair is lopsided, so a camera with a flipped axis puts the small cube's corners elsewhere.
+    Returns {"outer": the small cube's top right front corner, "inner": its bottom left front one}.
+    """
+    _write_stl(path, _cube_tris(0.0, 0.0, 0.0, 20.0) + _cube_tris(24.0, 0.0, 24.0, 6.0))
+    return {"outer": (30.0, 0.0, 30.0), "inner": (24.0, 0.0, 24.0)}
+
+
+# ------------------------------------------------------------------ feature painting (task 3)
+#
+# Each writer returns its truth as a function of a point, `classify(p) -> feature name`, and the
+# features to ask for. An outline is (view, [3D points on the surface]); the test projects the points
+# with the camera that feature-views recorded, so truth and outline come from one formula.
+
+def _feature(name, color, on, outlines=()):
+    return {"name": name, "color": color, "on": on, "outlines": list(outlines)}
+
+
+def _icosphere(level):
+    """(unit vertices, outward triangles) of an icosahedron split `level` times."""
+    t = (1 + math.sqrt(5)) / 2
+    verts = [unit(v) for v in ((-1, t, 0), (1, t, 0), (-1, -t, 0), (1, -t, 0), (0, -1, t), (0, 1, t),
+                               (0, -1, -t), (0, 1, -t), (t, 0, -1), (t, 0, 1), (-t, 0, -1), (-t, 0, 1))]
+    faces = [(0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11), (1, 5, 9), (5, 11, 4),
+             (11, 10, 2), (10, 7, 6), (7, 1, 8), (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8),
+             (3, 8, 9), (4, 9, 5), (2, 4, 11), (6, 2, 10), (8, 6, 7), (9, 8, 1)]
+    for _ in range(level):
+        cache, split = {}, []
+
+        def mid(a, b):
+            key = (a, b) if a < b else (b, a)
+            if key not in cache:
+                cache[key] = len(verts)
+                verts.append(unit(tuple((p + q) / 2 for p, q in zip(verts[a], verts[b]))))
+            return cache[key]
+
+        for a, b, c in faces:
+            ab, bc, ca = mid(a, b), mid(b, c), mid(c, a)
+            split += [(a, ab, ca), (b, bc, ab), (c, ca, bc), (ab, bc, ca)]
+        faces = split
+    return verts, faces
+
+
+def _shell(level, centre, radius_of):
+    """Triangles of a star-shaped closed surface: radius_of(unit direction) mm from `centre`."""
+    verts, faces = _icosphere(level)
+    points = [tuple(c + u[i] * radius_of(u) for i, c in enumerate(centre)) for u in verts]
+    return [(points[a], points[b], points[c]) for a, b, c in faces]
+
+
+def _front_point(x, z, radius, raised):
+    """The point `raised` mm above a sphere's front that the front view shows at (x, z)."""
+    r = radius + raised
+    return (x, -math.sqrt(max(r * r - x * x - z * z, 0.0)), z)
+
+
+def _ring(cx, cz, r, count=48, power=2):
+    """`count` (x, z) points round |x - cx|^power + |z - cz|^power = r^power."""
+    out = []
+    for n in range(count):
+        a = 2 * math.pi * n / count
+        c, s = math.cos(a), math.sin(a)
+        out.append((cx + r * math.copysign(abs(c) ** (2 / power), c),
+                    cz + r * math.copysign(abs(s) ** (2 / power), s)))
+    return out
+
+
+# Truth is a formula on the point itself: heights for the bands, and (x, z) as the front view shows
+# them for what is on the front. The outlines are drawn from the same numbers.
+
+_HEAD = 30.0
+_MID = 0.6  # mm: the bumps are placed where a surface this far out shows them
+_CUFF = (8.0, 17.0)  # the cuff's band, in z
+_BROWS = {"brow_left": -7.0, "brow_right": 7.0}  # ellipses at z 5, half axes 3.5 x 1.5
+_EYES = {"left": -7.0, "right": 7.0}  # centres at z -3
+_EYE_R, _PUPIL_R = 4.5, 1.9
+
+
+def _head_name(p):
+    x, y, z = p
+    if _CUFF[0] <= z <= _CUFF[1]:
+        return "cuff"
+    if z > _CUFF[1]:
+        return "hat"
+    if y < 0:
+        for name, cx in _BROWS.items():
+            if ((x - cx) / 3.5) ** 2 + ((z - 5) / 1.5) ** 2 <= 1:
+                return name
+        for side, cx in _EYES.items():
+            d = math.hypot(x - cx, z + 3)
+            if d <= _EYE_R:
+                return f"{'pupil' if d <= _PUPIL_R else 'eye'}_{side}"
+    return "body"
+
+
+def _head_raise(u):
+    p = tuple(v * (_HEAD + _MID) for v in u)
+    name = _head_name(p)
+    if name == "cuff":
+        return 1.0
+    if name == "hat":
+        return 0.4
+    if name.startswith("brow"):
+        return 0.9
+    if name == "body":
+        return 0.0
+    d = math.hypot(p[0] - _EYES[name.split("_")[1]], p[2] + 3)
+    height = 1.1 if d <= _PUPIL_R else 0.8
+    return height - (0.4 if abs(d - _PUPIL_R) <= 0.35 else 0.0)  # the groove round the pupil
+
+
+def _cuff_band(view, z0, z1, radius=_HEAD + 0.8):
+    """The outline of a horizontal band seen level: the silhouette between two heights."""
+    zs = [z0 + (z1 - z0) * n / 8 for n in range(9)]
+    half = [math.sqrt(max(radius * radius - z * z, 0.0)) + 1.0 for z in zs]
+    side = [(w, z) for w, z in zip(half, zs)] + [(-w, z) for w, z in zip(half[::-1], zs[::-1])]
+    if view in ("front", "back"):
+        return view, [(w, 0.0, z) for w, z in side]
+    return view, [(0.0, w, z) for w, z in side]
+
+
+def head_stl(path, seed=7) -> dict:
+    """A bumpy head (icosphere, 0.15 mm noise): a hat, a raised cuff on it, two brows just under
+    the cuff, two eyes each with a raised pupil in a groove. The front looks along +y."""
+    noise = random.Random(seed)
+    _write_stl(path, _shell(6, (0.0, 0.0, 0.0),
+                            lambda u: _HEAD + _head_raise(u) + noise.uniform(-0.15, 0.15)))
+    sides = ("front", "back", "left", "right")
+    low, high = _CUFF
+    rim = math.sqrt((_HEAD + 1.0) ** 2 - high ** 2)  # the cuff stands this far out
+    features = [_feature("body", "green", None)]
+    for side, cx in _EYES.items():  # the pupils come first: the order in the list must not matter
+        features.append(_feature(f"pupil_{side}", "black", f"eye_{side}", [
+            ("front", [_front_point(x, z, _HEAD, _MID) for x, z in _ring(cx, -3, _PUPIL_R)])]))
+    features.append(_feature("cuff", "white", "hat", [_cuff_band(v, low, high) for v in sides]))
+    features.append(_feature("hat", "red", "body", [
+        *[_cuff_band(v, high, _HEAD + 4) for v in sides],
+        ("top", [(x, y, high) for x, y in _ring(0, 0, rim, 64)])]))
+    for side, cx in _EYES.items():
+        features.append(_feature(f"eye_{side}", "yellow", "body", [
+            ("front", [_front_point(x, z, _HEAD, _MID) for x, z in _ring(cx, -3, _EYE_R)])]))
+    for name, cx in _BROWS.items():
+        features.append(_feature(name, "black", "body", [
+            ("front", [_front_point(cx + x * 3.5, 5 + z * 1.5, _HEAD, _MID)
+                       for x, z in _ring(0, 0, 1.0)])]))
+    return {"classify": _head_name, "features": features,
+            "colors": ["green", "red", "white", "black", "yellow"],
+            "brow_top": _front_point(_BROWS["brow_right"], 6.5, _HEAD, _MID),
+            "brow_span": (5.0, 9.0)}
+
+
+_PLATES = ((-7.0, 7.0), (7.0, 7.0), (-7.0, -7.0), (7.0, -7.0))
+_PLATE_R = 5.0
+_PLATE_EDGE = 0.8  # mm: the width of a plate's sloped edge, and its height is 0.8 mm too
+
+
+def _from_plate(p):
+    """How far (x, z) is from the nearest plate's centre, in the plates' rounded square measure."""
+    x, y, z = p
+    if y >= 0:
+        return math.inf
+    return min(((x - cx) ** 4 + (z - cz) ** 4) ** 0.25 for cx, cz in _PLATES)
+
+
+def _plate_name(p):
+    return "plates" if _from_plate(p) <= _PLATE_R else "body"
+
+
+def _plate_raise(u):
+    p = tuple(v * (_HEAD + _MID) for v in u)
+    away = _from_plate(p)
+    if away <= _PLATE_R + 1.0:  # a sloped edge, so the front view sees all of it
+        return 0.8 * min(max(0.5 + (_PLATE_R - away) / _PLATE_EDGE, 0.0), 1.0)
+    d = math.hypot(p[0] - 3 * round(p[0] / 3), p[2] - 3 * round(p[2] / 3))  # scales on a 3 mm grid
+    return 0.5 * max(0.0, 1 - (d / 1.2) ** 2)
+
+
+def plated_body_stl(path, seed=11) -> dict:
+    """A bumpy body with four raised plates on the front and pebble scales round them."""
+    noise = random.Random(seed)
+    _write_stl(path, _shell(6, (0.0, 0.0, 0.0),
+                            lambda u: _HEAD + _plate_raise(u) + noise.uniform(-0.15, 0.15)))
+    outlines = [("front", [_front_point(x, z, _HEAD, _MID)
+                           for x, z in _ring(cx, cz, _PLATE_R, 48, power=4)]) for cx, cz in _PLATES]
+    return {"classify": _plate_name,
+            "features": [_feature("body", "green", None), _feature("plates", "red", "body", outlines)],
+            "colors": ["green", "red"]}
+
+
+_BALLS = {"a": ((-14.0, 0.0, 0.0), 7.0), "c": ((-2.0, 0.0, 6.0), 2.5),
+          "b1": ((10.0, 0.0, 8.0), 4.0), "b2": ((12.0, 0.0, -8.0), 4.0)}
+
+
+def _disc(centre, r, count=48):
+    """The silhouette, seen from the front, of a ball of radius r."""
+    return [(x, centre[1], z) for x, z in _ring(centre[0], centre[2], r, count)]
+
+
+def _pleated_wall():
+    """A closed wall 60 x 40 mm from y = 8, its front folded at 70 degrees: what a ball hides of it
+    has more surface than the ball shows, so only the depth test keeps the ball's color off it."""
+    front = [(-30.0 + i, 8.0 + (i % 2) * math.tan(math.radians(70))) for i in range(61)]
+    back = [(x, 13.0) for x, _ in front]
+    heights = (-20.0, -10.0, 0.0, 10.0, 20.0)
+    tris = []
+    ring = front + back[::-1]
+    for n, (ax, ay) in enumerate(ring):
+        bx, by = ring[(n + 1) % len(ring)]
+        for low, high in zip(heights, heights[1:]):
+            a, b, c, d = (ax, ay, low), (bx, by, low), (bx, by, high), (ax, ay, high)
+            tris += [(a, b, c), (a, c, d)]
+    for n in range(len(front) - 1):
+        for z, flip in ((heights[0], True), (heights[-1], False)):
+            a, b = (*front[n], z), (*front[n + 1], z)
+            c, d = (*back[n + 1], z), (*back[n], z)
+            for tri in ((a, b, c), (a, c, d)):
+                tris.append(tri[::-1] if flip else tri)
+    return tris
+
+
+def balls_and_wall_stl(path) -> dict:
+    """Four separate balls in front of a pleated wall.
+
+    "knob" outlines ball a, and one lobe of the same outline runs over half of ball c. "studs"
+    outlines balls b1 and b2. classify names the shell a point is on: a, b1, b2, c or wall.
+    """
+    tris = []
+    for centre, r in _BALLS.values():
+        tris += _shell(3, centre, lambda u, r=r: r)
+    tris += _pleated_wall()
+    _write_stl(path, tris)
+
+    def classify(p):
+        for name, (centre, r) in _BALLS.items():
+            if math.dist(p, centre) <= r + 0.1:
+                return name
+        return "wall"
+
+    (ax, _, az), ar = _BALLS["a"]
+    cx, _, cz = _BALLS["c"][0]
+    # round ball a from angle 40 degrees counterclockwise back to 20, then out over c and back
+    knob = [(ax + 7.05 * math.cos(math.radians(a)), 0.0, az + 7.05 * math.sin(math.radians(a)))
+            for a in range(50, 371, 8)]
+    knob += [(cx, 0.0, cz - 2.6), (cx + 0.3, 0.0, cz + 0.5)]
+    studs = [("front", _disc(*_BALLS[name])) for name in ("b1", "b2")]
+    return {"classify": classify, "colors": ["green", "red", "black"],
+            "features": [_feature("wall", "green", None),
+                         _feature("knob", "red", None, [("front", knob)]),
+                         _feature("studs", "black", "wall", studs)]}
+
+
+_BODY_R, _EYEBALL = 40.0, ((0.0, -43.0, 0.0), 3.0)
+_SPOTS = {"wide": (-15.0, 10.0), "narrow": (15.0, 10.0), "core": (0.0, -18.0)}
+
+
+def _spot(name, r):
+    cx, cz = _SPOTS[name]
+    return [_front_point(x, z, _BODY_R, 0.0) for x, z in _ring(cx, cz, r)]
+
+
+def eyeball_scene_stl(path) -> dict:
+    """A smooth body with a smooth eyeball (under 1 % of the surface) in front of it.
+
+    The pupil is 10 % of the eyeball and has no groove. The two spots are drawn wrongly in the wide
+    view (radius 4 and 6) and rightly in a close-up (6 and 4): "closeups" lists what to shoot, and
+    the outlines name the close-ups.
+    """
+    centre, r = _EYEBALL
+    _write_stl(path, _shell(4, (0.0, 0.0, 0.0), lambda u: _BODY_R) + _shell(4, centre, lambda u: r))
+
+    def classify(p):
+        if math.dist(p, centre) <= r + 0.1:
+            return "pupil" if (centre[1] - p[1]) / math.dist(p, centre) >= 0.8 else "eye"
+        return "body"
+
+    pupil = _disc(centre, r * 0.6)
+    closeups = {"closeup-1": _disc(centre, 4.0), "closeup-2": _spot("wide", 11.0),
+                "closeup-3": _spot("narrow", 11.0), "closeup-4": _spot("core", 4.0)}
+    eye = [("front", _disc(centre, r + 0.05))]  # and from the sides, so all of the eyeball is eye
+    for view, (across, up) in (("left", (1, 2)), ("right", (1, 2)), ("top", (0, 1)),
+                               ("underside", (0, 1))):
+        rim = []
+        for u, v in _ring(centre[across], centre[up], r + 0.05):
+            point = list(centre)
+            point[across], point[up] = u, v
+            rim.append(tuple(point))
+        eye.append((view, rim))
+    features = [
+        _feature("body", "green", None),
+        _feature("eye", "white", "body", eye),
+        _feature("pupil", "black", "eye", [("front", pupil), ("closeup-1", pupil)]),
+        _feature("spot_wide", "red", "body",
+                 [("front", _spot("wide", 4.0)), ("closeup-2", _spot("wide", 6.0))]),
+        _feature("spot_narrow", "red", "body",
+                 [("front", _spot("narrow", 6.0)), ("closeup-3", _spot("narrow", 4.0))]),
+        _feature("ring", "white", "body", [("front", _spot("core", 5.0))]),
+        # the close-up outlines the core alone, and smaller than the wide view did
+        _feature("core", "black", "ring",
+                 [("front", _spot("core", 3.0)), ("closeup-4", _spot("core", 1.5))])]
+    return {"classify": classify, "features": features, "closeups": closeups, "spots": _SPOTS,
+            "eyeball": _EYEBALL, "colors": ["green", "white", "black", "red"]}
+
+
+def voxel_pocket_stl(path) -> dict:
+    """A 24 mm block of 2 mm voxels with a shaft open at the top, an arm running sideways from the
+    shaft's foot (no view can see into it) and a closed little cube inside the solid.
+
+    "pad" outlines the shaft's opening in the top view. classify names a point: floor (the shaft's),
+    arm (the arm's floor), arm_near (its first 2 mm), shell (the inner cube) or block.
+    """
+    size, edge = 12, 2.0
+
+    def hollow(i, j, k):
+        shaft = 3 <= i < 5 and 4 <= j < 8 and 6 <= k < size
+        arm = 5 <= i < 10 and 4 <= j < 8 and 6 <= k < 8
+        return shaft or arm
+
+    def solid(i, j, k):
+        return all(0 <= v < size for v in (i, j, k)) and not hollow(i, j, k)
+
+    unit_faces = _cube_tris(0.0, 0.0, 0.0, 1.0)
+    sides = ((2, -1), (2, 1), (1, -1), (0, 1), (1, 1), (0, -1))  # the order of _cube_tris' quads
+    tris = []
+    for i in range(size):
+        for j in range(size):
+            for k in range(size):
+                if not solid(i, j, k):
+                    continue
+                for n, (axis, step) in enumerate(sides):
+                    beside = [i, j, k]
+                    beside[axis] += step
+                    if solid(*beside):
+                        continue
+                    for tri in unit_faces[2 * n:2 * n + 2]:
+                        tris.append(tuple(tuple((c + p[d]) * edge for d, c in enumerate((i, j, k)))
+                                          for p in tri))
+    tris += _cube_tris(16.0, 18.0, 4.0, 4.0)
+    _write_stl(path, tris)
+
+    def classify(p):
+        x, y, z = p
+        if 15.9 <= x <= 20.1 and 17.9 <= y <= 22.1 and 3.9 <= z <= 8.1:
+            return "shell"
+        if abs(z - 12) < 0.01 and 8 < y < 16 and 6 < x < 20:
+            return "floor" if x < 10 else ("arm_near" if x < 12 else "arm")
+        return "block"
+
+    opening = [(6.0, 8.0, 24.0), (10.0, 8.0, 24.0), (10.0, 16.0, 24.0), (6.0, 16.0, 24.0)]
+    return {"classify": classify, "colors": ["green", "red"],
+            "features": [_feature("block", "green", None),
+                         _feature("pad", "red", "block", [("top", opening)])]}
+
+
+def circles_cube_stl(path) -> dict:
+    """A 12-face 20 mm cube with two circles on its front: "disc" holds both face centres of the
+    front, "dot" holds none."""
+    _write_stl(path, _cube_tris(0.0, 0.0, 0.0, 20.0))
+    circles = {"disc": ((11.0, 10.0), 6.0), "dot": ((3.5, 3.5), 2.0)}
+    features = [_feature("body", "green", None)]
+    features += [_feature(name, color, "body",
+                          [("front", [(x, 0.0, z) for x, z in _ring(cx, cz, r, 64)])])
+                 for (name, ((cx, cz), r)), color in zip(circles.items(), ("red", "black"))]
+    return {"circles": circles, "features": features, "colors": ["green", "red", "black"]}

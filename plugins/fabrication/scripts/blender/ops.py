@@ -5,6 +5,7 @@ from a file (names, extras, text, materials) is untrusted: repair scrubs it, so 
 one mesh object named Model and no other author-chosen name. The result goes out as one stdout line,
 `FAB_RESULT <nonce> <json>`.
 """
+import hashlib
 import json
 import math
 import re
@@ -1063,7 +1064,7 @@ def face_table(mesh):
     return {"count": count, "area": area.astype(np.float64),
             "centre": centre.reshape(-1, 3).astype(np.float64), "rgb": rgb, "alpha": alpha,
             "body": body, "fa": fa, "fb": fb, "weight": length[sorted_edge[first]],
-            "angle": np.degrees(np.arccos(cosine))}
+            "angle": np.degrees(np.arccos(cosine)), "normal": normal}
 
 
 def subset_table(table, keep):
@@ -1446,6 +1447,13 @@ REGION_VIEWS = {  # name -> (camera euler in radians, direction the camera looks
     "top": ((0, 0, 0), (0, 0, -1)),
     "underside": ((math.pi, 0, 0), (0, 0, 1)),
 }
+# name -> camera euler: from each corner, looking down at 40 degrees. The straight views miss a border
+# that a rim hides from the side and an overhang hides from above.
+CORNER_VIEWS = {
+    f"high-{name}": (math.radians(50), 0, math.radians(turn))
+    for name, turn in (("front-left", -45), ("front-right", 45), ("back-left", -135), ("back-right", 135))
+}
+FEATURE_VIEWS = {**{name: euler for name, (euler, _) in REGION_VIEWS.items()}, **CORNER_VIEWS}
 REGION_PALETTE = (  # 20 fixed colors, picked apart by hue and lightness; none is near white or black
     (0.89, 0.10, 0.11), (0.22, 0.49, 0.72), (0.30, 0.69, 0.29), (1.00, 0.50, 0.00),
     (0.60, 0.31, 0.64), (0.95, 0.85, 0.15), (0.65, 0.34, 0.16), (0.97, 0.51, 0.75),
@@ -1656,6 +1664,164 @@ def op_region_preview(p):
     return {"metrics": result}
 
 
+FRAME = 1500  # pixels, both ways, of every feature view
+CLOSEUP_MARGIN = 1.3  # a close-up spans this many times its box's longer side
+
+
+def mesh_digest(mesh):
+    """sha256 of the vertex positions, then the loop vertex indices, then the loop starts."""
+    import numpy as np
+    digest = hashlib.sha256()
+    for items, name, width, kind in ((mesh.vertices, "co", 3, np.float32),
+                                     (mesh.loops, "vertex_index", 1, np.int32),
+                                     (mesh.polygons, "loop_start", 1, np.int32)):
+        buf = np.empty(len(items) * width, dtype=kind)
+        items.foreach_get(name, buf)
+        digest.update(buf.tobytes())
+    return digest.hexdigest()
+
+
+def view_camera(euler, target, scale):
+    """An orthographic view: `scale` mm across a FRAME x FRAME picture centred on `target`."""
+    rot = Euler(euler).to_matrix()
+    return {"target": list(target), "right": list(rot @ Vector((1, 0, 0))),
+            "up": list(rot @ Vector((0, 1, 0))), "look": list(rot @ Vector((0, 0, -1))),
+            "scale": scale, "size": FRAME}
+
+
+def box_extent(euler, size):
+    """How far a box of `size` reaches across the picture of a view, the larger of both ways."""
+    rot = Euler(euler).to_matrix()
+    return max(sum(abs(axis[i]) * size[i] for i in range(3))
+               for axis in (rot @ Vector((1, 0, 0)), rot @ Vector((0, 1, 0))))
+
+
+def box_camera(wide, box):
+    """The camera that looks along `wide`'s direction at `box`, a pixel box of its picture."""
+    x0, y0, x1, y1 = box
+    across = wide["scale"] / FRAME  # mm per pixel
+    target = (Vector(wide["target"]) + Vector(wide["right"]) * (((x0 + x1) / 2 - FRAME / 2) * across)
+              - Vector(wide["up"]) * (((y0 + y1) / 2 - FRAME / 2) * across))
+    return {**wide, "target": list(target), "scale": max(x1 - x0, y1 - y0) * across * CLOSEUP_MARGIN}
+
+
+COLOR_WORDS = {  # the last word of a color name -> the color a painted render shows it in
+    "red": (0.75, 0.02, 0.02), "white": (0.9, 0.9, 0.9), "green": (0.03, 0.45, 0.06),
+    "yellow": (0.9, 0.7, 0.02), "black": (0.01, 0.01, 0.01), "blue": (0.02, 0.12, 0.7),
+    "orange": (0.9, 0.25, 0.01), "purple": (0.2, 0.03, 0.4), "pink": (0.9, 0.3, 0.45),
+    "brown": (0.15, 0.06, 0.02), "gray": (0.22, 0.22, 0.22), "grey": (0.22, 0.22, 0.22),
+    "silver": (0.55, 0.56, 0.6), "gold": (0.7, 0.45, 0.05), "beige": (0.7, 0.58, 0.36),
+    "tan": (0.45, 0.27, 0.12), "cyan": (0.02, 0.65, 0.75), "teal": (0.01, 0.22, 0.22),
+}
+UNSURE_TINT = (1.0, 0.0, 1.0)  # magenta, mixed half and half into a face the views disagree on
+
+
+def slot_rgb(name, n):
+    """The color a render shows for slot `n`, named `name`."""
+    words = name.split()
+    return COLOR_WORDS.get(words[-1].lower() if words else "", REGION_PALETTE[n - 1])
+
+
+def show_paint(mesh, mark_unsure):
+    """Give each face a flat material of its slot's color, tinted where unsure when asked."""
+    import numpy as np
+    colors = [str(c) for c in mesh.get("fab_colors", ())]
+    found = []
+    for name in (SLOT, "fab_unsure"):
+        attr = mesh.attributes.get(name)
+        if attr is None or attr.domain != "FACE" or attr.data_type != "INT":
+            raise OpFailed("the .blend holds no feature painting; run paint-features again")
+        values = np.empty(len(mesh.polygons), dtype=np.int32)
+        attr.data.foreach_get("value", values)
+        found.append(values)
+    slots, doubt = found
+    if not colors or int(slots.min()) < 1 or int(slots.max()) > len(colors):
+        raise OpFailed("a face has no color slot; run paint-features again")
+    mesh.materials.clear()
+    for n, name in enumerate(colors, 1):
+        rgb = slot_rgb(name, n)
+        mesh.materials.append(flat_material(f"fab_shown_{n}", rgb))
+        mesh.materials.append(flat_material(f"fab_unsure_{n}",
+                                            tuple((a + b) / 2 for a, b in zip(rgb, UNSURE_TINT))))
+    index = (slots - 1) * 2 + (doubt > 0 if mark_unsure else 0)
+    mesh.polygons.foreach_set("material_index", index.astype(np.int32))
+    mesh.update()
+
+
+def op_feature_views(p):
+    """Render the wide views, or close-ups of them; "painted" renders a painting from its cameras."""
+    obj = get_model(p)
+    mesh = obj.data
+    if not len(mesh.polygons):
+        raise OpFailed("the mesh has no faces")
+    painted = p["params"].get("painted")
+    digest = mesh_digest(mesh)
+    wanted = p["params"].get("closeups")
+    if wanted and p["params"]["mesh"] != digest:
+        raise OpFailed("the mesh changed after these views; run feature-views again")
+    scene = bpy.context.scene
+    scene.render.engine = "BLENDER_WORKBENCH"
+    scene.render.resolution_x = FRAME
+    scene.render.resolution_y = FRAME
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.use_file_extension = False
+    scene.render.film_transparent = False
+    scene.view_settings.view_transform = "Standard"
+    shading = scene.display.shading
+    shading.light = "STUDIO"
+    shading.show_cavity = True
+    shading.cavity_type = "BOTH"
+    colors = mesh.color_attributes.get(COLOR)
+    if painted:
+        show_paint(mesh, p["params"]["mark_unsure"])
+        shading.color_type = "MATERIAL"
+        shading.show_specular_highlight = False  # a glint would read as another color
+    elif colors is not None and float((face_table(mesh)["alpha"] > 0).mean()) > 0.5:
+        mesh.color_attributes.active_color = colors
+        shading.color_type = "VERTEX"
+    else:
+        shading.color_type = "SINGLE"
+        shading.single_color = (0.7, 0.7, 0.7)
+    if scene.world is None:
+        scene.world = bpy.data.worlds.new("fab_world")
+    scene.world.color = (0.85, 0.85, 0.87)
+    corners = [Vector(c) for c in obj.bound_box]
+    lo = Vector([min(c[i] for c in corners) for i in range(3)])
+    hi = Vector([max(c[i] for c in corners) for i in range(3)])
+    centre = (lo + hi) / 2
+    radius = (hi - lo).length / 2 or 1.0
+    cam_data = bpy.data.cameras.new("fab_camera")
+    cam_data.type = "ORTHO"
+    cam_data.clip_start = 0.1
+    cam_data.clip_end = radius * 10 + 100
+    cam = bpy.data.objects.new("fab_camera", cam_data)
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+    if painted:
+        cameras = p["params"]["views"]
+    elif wanted:
+        given = p["params"]["views"]
+        cameras = {name: {**box_camera(given[item["view"]], item["box"]), "of": item["view"]}
+                   for name, item in wanted.items()}
+    else:  # one scale for the straight views, so a length reads the same in each of them
+        scale = max(*(hi - lo), 1.0) * 1.15
+        cameras = {name: view_camera(euler, centre, max(scale, box_extent(euler, hi - lo) * 1.05)
+                                     if name in CORNER_VIEWS else scale)
+                   for name, euler in FEATURE_VIEWS.items()}
+    for name, camera in cameras.items():
+        cam.rotation_euler = FEATURE_VIEWS[camera.get("of", name)]
+        cam.location = Vector(camera["target"]) - Vector(camera["look"]) * (radius * 3 + 10)
+        cam_data.ortho_scale = camera["scale"]
+        bpy.context.view_layer.update()
+        scene.render.filepath = p["outputs"][f"painted-{name}" if painted else name]
+        bpy.ops.render.render(write_still=True)
+    result = metrics(obj)
+    if not painted:
+        result.update({"mesh": digest, "views": cameras})
+    return {"metrics": result}
+
+
 TEXTURE_TRUST = 35.0  # Lab distance: a texture sample must be this near a color the face already had
 PARENT = "fab_par"
 ORIGIN = "fab_orig"
@@ -1835,6 +2001,144 @@ def op_paint(p):
     return {"metrics": result}
 
 
+CUT_EDGE_MM = 0.4  # a face an outline crosses is subdivided until no edge is longer
+CUT_ADDED_MAX = 2_000_000
+
+
+def cast_depth(tree, camera, reach, cells):
+    """A cells x cells grid of distances along the view from the camera's target plane to the mesh,
+    -inf where the ray misses; row 0 is the top of the picture."""
+    import numpy as np
+    target, right, up, look = (np.array(camera[k], dtype=np.float64)
+                               for k in ("target", "right", "up", "look"))
+    across = ((np.arange(cells) + 0.5) / cells - 0.5) * camera["scale"]
+    origins = (target - look * reach + across[None, :, None] * right
+               - across[:, None, None] * up).reshape(-1, 3)
+    direction, cast = Vector(look), tree.ray_cast
+    hits = (cast(origin, direction)[3] for origin in origins.tolist())
+    grid = np.fromiter((-math.inf if d is None else d - reach for d in hits), np.float64, len(origins))
+    return grid.reshape(cells, cells)
+
+
+def triangle_arrays(mesh):
+    """The corners (n x 3 x 3), centres and normals of a mesh of triangles."""
+    import numpy as np
+    count = len(mesh.polygons)
+    co = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
+    mesh.vertices.foreach_get("co", co)
+    corner = np.empty(count * 3, dtype=np.int32)
+    mesh.loops.foreach_get("vertex_index", corner)
+    out = [co.reshape(-1, 3).astype(np.float64)[corner.reshape(-1, 3)]]
+    for name in ("center", "normal"):
+        buf = np.empty(count * 3, dtype=np.float32)
+        mesh.polygons.foreach_get(name, buf)
+        out.append(buf.reshape(-1, 3).astype(np.float64))
+    return out
+
+
+def triangulate_ngons(bm):
+    ngons = [f for f in bm.faces if len(f.verts) > 3]
+    if ngons:
+        bmesh.ops.triangulate(bm, faces=ngons)
+
+
+def cut_borders(mesh, views, depth, features, painter):
+    """Subdivide the seen faces that an outline edge crosses until their edges are CUT_EDGE_MM or
+    shorter; return the number of faces added. The surface does not move, so `depth` still holds."""
+    import numpy as np
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(mesh)
+        before = len(bm.faces)
+        triangulate_ngons(bm)
+        while True:
+            bm.to_mesh(mesh)
+            mesh.update()
+            tri, centre, normal = triangle_arrays(mesh)
+            long = np.nonzero((np.linalg.norm(tri - np.roll(tri, 1, axis=1), axis=2)
+                               > CUT_EDGE_MM).any(axis=1))[0]
+            marked = long[painter.crossed(tri[long], centre[long], normal[long], views, depth,
+                                          features)]
+            if not len(marked):
+                break
+            bm.faces.ensure_lookup_table()
+            edges = list(dict.fromkeys(e for i in marked.tolist() for e in bm.faces[i].edges
+                                       if e.calc_length() > CUT_EDGE_MM))
+            if not edges:
+                break
+            bmesh.ops.subdivide_edges(bm, edges=edges, cuts=1, use_grid_fill=True,
+                                      use_single_edge=True)  # else a fan of flat triangles
+            triangulate_ngons(bm)
+            if len(bm.faces) - before > CUT_ADDED_MAX:
+                raise OpFailed(f"cutting the borders would add over {CUT_ADDED_MAX} faces")
+        return len(bm.faces) - before
+    finally:
+        bm.free()
+
+
+def set_face_ints(mesh, name, values):
+    import numpy as np
+    old = mesh.attributes.get(name)
+    if old is not None:
+        mesh.attributes.remove(old)
+    mesh.attributes.new(name, "INT", "FACE").data.foreach_set("value", values.astype(np.int32))
+
+
+def op_paint_features(p):
+    """Give every face the feature that the outlines, seen from their views, vote for."""
+    import numpy as np
+    sys.path.append(str(Path(__file__).resolve().parent))  # never insert(0)
+    import feature_paint
+    given = json.loads(Path(p["params"]["payload"]).read_text())
+    views, answer = given["views"], given["answer"]
+    features, colors = answer["features"], answer["colors"]
+    obj = get_model(p)
+    mesh = obj.data
+    if not len(mesh.polygons):
+        raise OpFailed("the mesh has no faces")
+    if mesh_digest(mesh) != given["mesh"]:
+        raise OpFailed("the mesh changed after these views; run feature-views again")
+    corners = [Vector(c) for c in obj.bound_box]
+    reach = max((a - b).length for a in corners for b in corners) * 3 + 10
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    tree = BVHTree.FromBMesh(bm)
+    bm.free()
+    depth = {name: cast_depth(tree, camera, reach, feature_paint.CELLS)
+             for name, camera in views.items()}
+    added = cut_borders(mesh, views, depth, features, feature_paint)
+    table = face_table(mesh)
+    seen, share, support, near = feature_paint.vote(table, views, depth, features)
+    doubt = feature_paint.unsure(seen, share, table)
+    label = feature_paint.clean(seen, table, features, support, near)
+    area = table["area"]
+    unseen_share = float(area[seen < 0].sum() / max(area.sum(), 1e-12))
+    slot_of = np.array([colors.index(f["color"]) + 1 for f in features])
+    slots = slot_of[label]
+    set_face_ints(mesh, REGION, label + 1)
+    set_face_ints(mesh, SLOT, slots)
+    set_face_ints(mesh, "fab_unsure", doubt)
+    mesh.materials.clear()
+    for n in range(1, len(colors) + 1):
+        mesh.materials.append(flat_material(f"fab_slot_{n}", REGION_PALETTE[(n - 1) % len(REGION_PALETTE)]))
+    mesh.polygons.foreach_set("material_index", (slots - 1).astype(np.int32))
+    mesh["fab_colors"] = colors
+    mesh.update()
+    pieces = feature_paint.pieces(label, table)
+    summary = {}
+    for f, feature in enumerate(features):
+        mine = label == f
+        summary[feature["name"]] = {
+            "color": feature["color"], "area_mm2": round(float(area[mine].sum()), 4),
+            "unsure_mm2": round(float(area[mine & doubt].sum()), 4),
+            "pieces": int(len(np.unique(pieces[mine])))}
+    save_blend(p["outputs"]["blend"])
+    result = metrics(obj)
+    result.update({"unseen_share": round(unseen_share, 6), "faces_added": added,
+                   "unsure_mm2": round(float(area[doubt].sum()), 4), "features": summary})
+    return {"metrics": result}
+
+
 OPS = {name[3:].replace("_", "-"): fn for name, fn in globals().items() if name.startswith("op_")}
 
 
@@ -1862,4 +2166,5 @@ def main():
     emit(nonce, result)
 
 
-main()
+if __name__ == "__main__":  # a test imports this module without running an op
+    main()

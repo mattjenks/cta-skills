@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: outline-for-sculpt
+expected_outcome: |
+  The design is a sculpted figure with no color. The skill picks the outline route and says so.

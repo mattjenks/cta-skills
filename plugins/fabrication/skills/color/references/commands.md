@@ -53,10 +53,124 @@ It exits 2 and writes nothing when an id is missing, unknown or labelled twice, 
 It prints `outputs.blend`, `outputs.report` (the paint report) and `metrics.corrected`, the count of labels
 the owner changed from `proposed`.
 
+## Feature views
+
+`--input` is the unpainted `.blend`. It renders six straight views: `front`, `back`, `left`, `right`, `top`
+and `underside`. It also renders four high views that look down from each corner: `high-front-left`,
+`high-front-right`, `high-back-left` and `high-back-right`. It prints the PNGs and `outputs.report`, the views
+report that records each camera.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender feature-views --design '<id>' --input 'blender-projects/<id>/<id>-repair-1.blend'
+```
+
+Close-ups take the newest views report and 1 to 12 boxes on stdin, each on a wide view. A box is
+`[x0, y0, x1, y1]` in pixels of the 1500 frame. The new close-ups are numbered on from the last one. The new
+report holds the old cameras too, so use it from now on. A report holds 24 close-ups; when it is full,
+correct with the views you have.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender feature-views --design '<id>' --input 'blender-projects/<id>/<id>-repair-1.blend' --views 'validation-reports/<id>/<id>-feature-views-1.json' --stdin-json <<'FAB_EOF'
+{"closeups": [{"view": "front", "box": [610, 620, 720, 700]}]}
+FAB_EOF
+```
+
+A painted render takes the painted `.blend` as `--input`, with the paint report of that file. It renders every
+camera of the views report as `painted-<view>`. It takes no `--views` and writes no report.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender feature-views --design '<id>' --input 'blender-projects/<id>/<id>-paint-features-1.blend' --painted --paint-report 'validation-reports/<id>/<id>-paint-features-1.json'
+```
+
+`--mark-unsure` tints unsure faces magenta. Show this render to the owner only; the Check step gets the plain
+painted render.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender feature-views --design '<id>' --input 'blender-projects/<id>/<id>-paint-features-1.blend' --painted --paint-report 'validation-reports/<id>/<id>-paint-features-1.json' --mark-unsure
+```
+
+## Paint features
+
+Stdin holds the whole answer: `colors` (a list, in slot order), `base`, `label_model` and `features`. It may
+hold `corrected` and `self_fixed`, both lists of feature names. `features` is what the Outline step returned.
+The JSON stays on one line: a line break in it could end the heredoc and run the rest as a command.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender paint-features --design '<id>' --input 'blender-projects/<id>/<id>-repair-1.blend' --views 'validation-reports/<id>/<id>-feature-views-2.json' --stdin-json <<'FAB_EOF'
+{"colors": ["green", "white", "yellow"], "base": "body", "label_model": "sonnet", "features": [{"name": "body", "color": "green", "on": null, "outlines": []}, {"name": "cuff", "color": "white", "on": "body", "outlines": [{"view": "front", "points": [[500, 400], [1000, 400], [1000, 520], [500, 520]]}]}, {"name": "belt", "color": "yellow", "on": "body", "outlines": [{"view": "front", "points": [[500, 900], [1000, 900], [1000, 980], [500, 980]]}]}]}
+FAB_EOF
+```
+
+It prints `outputs.blend`, `outputs.report` (the paint report) and `metrics.unseen_share`. The report's
+`features` holds each feature's `color`, `area_mm2`, `unsure_mm2` and `pieces`.
+
+### Change one feature
+
+`--previous` is the newest paint report. `--input` stays the unpainted `.blend`. `--views` is the newest views
+report. Stdin holds only `features`, `corrected` and `self_fixed`. A changed feature has `name`, `color`, `on`
+and `outlines`. Its new outlines replace the earlier ones of the same views only. Every other view keeps its
+outlines. So `"outlines": []` changes only the color or `on`. A new feature is taken as sent. To drop a
+view's outlines, run a full `paint-features` without them.
+That run starts a new record: see the end of "A color outside the list".
+To remove one, send `{"name": "<name>", "remove": true}`, and resend any feature whose `on` named it. The base
+cannot be removed. `corrected` may name a removed feature.
+The report keeps the `label_model` of the first outline, even when another model redraws a feature.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender paint-features --design '<id>' --input 'blender-projects/<id>/<id>-repair-1.blend' --views 'validation-reports/<id>/<id>-feature-views-2.json' --previous 'validation-reports/<id>/<id>-paint-features-1.json' --stdin-json <<'FAB_EOF'
+{"features": [{"name": "cuff", "color": "white", "on": "body", "outlines": [{"view": "front", "points": [[500, 410], [1000, 410], [1000, 520], [500, 520]]}]}, {"name": "belt", "remove": true}], "corrected": ["cuff", "belt"], "self_fixed": []}
+FAB_EOF
+```
+
+A close-up for a correction goes through `feature-views --views` first.
+
+### A color outside the list
+
+`--previous` refuses a new color. When the owner names one, add it at the end of `colors` on the owner's word.
+Then run a full `paint-features` without `--previous`. It takes the whole answer, so start from the earlier
+report's `answer`. Put the new `colors` in it and change the feature's `color` inside it. Keep each feature
+whole, with all its outlines. Add the name of each feature the owner just changed to `corrected`. In
+`corrected` and `self_fixed`, keep only names still in `features`.
+The new report starts with an empty `removed`. At hand-off, also give the `removed` and `corrected` names of
+the earlier report.
+
+## Render colors
+
+A painted render shows colors that the Check step must map back to names. Build the key from the color list,
+one line per color: "picture color = color name". Slot n is the nth color.
+
+The last word of a name picks its picture color when it is one of these: `red`, `white` (renders light gray),
+`green`, `yellow`, `black`, `blue`, `orange`, `purple`, `pink`, `brown`, `gray` or `grey` (renders medium
+gray), `silver` (pale blue-gray), `gold`, `beige`, `tan`, `cyan` and `teal`. A hyphenated name such as
+`sky-blue` is one other word.
+
+Any other name takes the color of its slot:
+
+| Slot | Picture color |
+|---|---|
+| 1 | coral red |
+| 2 | light blue |
+| 3 | light green |
+| 4 | amber |
+| 5 | lilac |
+| 6 | pale yellow |
+| 7 | light brown |
+| 8 | light pink |
+| 9 | bright cyan |
+| 10 | olive yellow |
+| 11 | dark magenta |
+| 12 | teal blue |
+| 13 | pale lavender |
+| 14 | pale green |
+| 15 | pale peach |
+| 16 | periwinkle |
+
+When two names give the same picture color, tell the owner that the check cannot tell them apart.
+
 ## Next: refine
 
 `fabrication:refine` takes the painted `.blend` through Recess and previews, then runs
-`blender export --format '3mf'` and reads `metrics.slots`.
+`blender export --format '3mf'` and reads `metrics.slots`. A `paint-features` `.blend` goes the same way.
 
 ## Known gap: slicing
 

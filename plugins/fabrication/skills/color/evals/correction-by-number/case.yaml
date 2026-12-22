@@ -1,4 +1,4 @@
 schema_version: "1.1"
 name: correction-by-number
 expected_outcome: |
-  Matt changes region 12 to white and asks for region 7 to be split. The skill re-labels by number and re-splits.
+  The owner changes region 12 to white and asks for region 7 to be split. The skill re-labels by number and re-splits.
