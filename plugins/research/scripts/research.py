@@ -193,7 +193,17 @@ def write_out(path: str, doc: dict) -> None:
         raise ResearchError(f"cannot write the out file: {type(exc).__name__}") from exc
 
 
+def remove_out(path: str) -> None:
+    """An older file says `ok`, so a failed run must not leave it for the next step to trust."""
+    try:
+        Path(path).unlink(missing_ok=True)
+    except OSError as exc:
+        raise ResearchError(f"cannot remove the old out file: {type(exc).__name__}") from exc
+
+
 def cmd_add(args: argparse.Namespace) -> dict:
+    if args.out:
+        remove_out(args.out)
     articles = read_articles(args.file)  # all checked before the database is opened
     added_at = datetime.now().isoformat(timespec="seconds")
     conn = research_db.connect()
