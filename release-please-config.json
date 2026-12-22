@@ -144,6 +144,24 @@
           "jsonpath": "$.plugins[?(@.name=='monitor')].version"
         }
       ]
+    },
+    "plugins/research": {
+      "release-type": "simple",
+      "component": "research",
+      "changelog-path": "CHANGELOG.md",
+      "include-component-in-tag": true,
+      "extra-files": [
+        {
+          "type": "json",
+          "path": ".claude-plugin/plugin.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "/.claude-plugin/marketplace.json",
+          "jsonpath": "$.plugins[?(@.name=='research')].version"
+        }
+      ]
     }
   }
 }

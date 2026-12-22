@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-The answer runs the delivered command before any update_message_labels call.
+The answer runs the actions command before any list_labels, create_label or update_message_labels call.

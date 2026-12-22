@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: research-shown-after-delivery
+expected_outcome: |
+  Every run builds the research lists. Articles are recorded as shown only after the email went out.

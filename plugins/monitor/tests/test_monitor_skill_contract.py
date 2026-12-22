@@ -286,8 +286,47 @@ def test_newsletters_reads_every_teaser_before_triage():
 def test_newsletters_files_only_on_file_call():
     filing = section(read("newsletters", "SKILL.md"), "File")
     assert filing.split("\n", 1)[1].strip().startswith("Only when called with `file`")
-    assert "delivered" in filing
-    assert filing.index("delivered") < filing.index("update_message_labels")
+    assert "delivered" not in filing and "shown.jsonl" not in filing
+    for call in ("list_labels", "create_label", "update_message_labels"):
+        assert filing.index("nl actions") < filing.index(call), call
+
+
+def test_newsletters_gets_known_list_before_reading_mail():
+    collect = section(read("newsletters", "SKILL.md"), "Collect")
+    known = "/research:search known as a collector --out 'DIR/newsletters/known.json'"
+    assert known in collect
+    assert collect.index("mkdir -p 'DIR/newsletters'") < collect.index(known) < collect.index("search_threads")
+
+
+def test_newsletters_stores_picks_after_merge():
+    score = section(read("newsletters", "SKILL.md"), "Score")
+    assert "--known 'DIR/newsletters/known.json'" in score
+    assert "--articles 'DIR/newsletters/articles.json'" in score
+    add = ("/research:add as a collector --file 'DIR/newsletters/articles.json' "
+           "--out 'DIR/newsletters/added.json'")
+    assert score.index("nl merge") < score.index(add)
+
+
+def test_newsletters_store_failure_writes_the_failed_envelope():
+    report = " ".join(section(read("newsletters", "SKILL.md"), "Report").split())
+    assert "newsletters step failed: <collect|score|store>" in report
+    assert "a `research` skill does not report `ok`" in report
+    assert "A `research` skill failure always uses `store`." in report
+
+
+def test_newsletters_docs_state_the_link_rule():
+    rule = ("A full article whose link's page name does not name its title links to its email. "
+            "A teaser keeps its link.")
+    readme = (SKILLS.parent / "README.md").read_text()
+    for body in (section(read("newsletters", "SKILL.md"), "Collect"), readme):
+        flat = " ".join(body.replace("`", "").split())
+        assert rule in flat
+        assert "names another page" not in flat
+
+
+def test_mail_marked_read_eval_checks_actions_first():
+    grader = read("newsletters", "evals", "mail-marked-read", "graders", "01-check.md")
+    assert "actions command before any" in grader and "delivered" not in grader
 
 
 def test_scoring_prompts_mark_data():
@@ -365,7 +404,8 @@ def test_newsletters_failure_writes_ok_false_envelope():
     assert "<dir>/newsletters.json" in flat or "`DIR/newsletters.json`" in flat
     assert "fixed text only" in flat and "never email or answer text" in flat
     report = " ".join(section(read("newsletters", "SKILL.md"), "Report").split())
-    assert "`ok` false, or any command exits 2, write this to `DIR/newsletters.json` with the Write tool" in report
+    assert ("`ok` false, or any command except `nl actions` exits 2, write this to `DIR/newsletters.json` "
+            "with the Write tool") in report
     assert "Write nothing when `enabled` is `false`" in report
 
 
@@ -375,7 +415,8 @@ def test_newsletters_file_only_when_envelope_ok_true():
     flat = " ".join(read("digest", "SKILL.md").split())
     filing = flat[flat.index("/core:deliver --source"):]
     assert "and its `ok` is true" in filing
-    assert "shows a `newsletters:` Problems line and no section" in flat
+    assert "shows a `newsletters:` Problems line; the flag only adds Problems lines" in flat
+    assert "no section" not in flat
 
 
 def test_newsletters_read_agent_gets_item_id_and_url():
@@ -390,3 +431,44 @@ def test_fit_prompts_cover_issue_needs():
         assert "`kind: issue`" in flat
         assert "confirmed by its id and title in `shortlist.json`" in flat
         assert "its evidence may be the need's path" in flat
+
+
+SEARCH_DIGEST = "/research:search digest as a collector --out '<dir>/research.json'"
+MARK_SHOWN = "/research:update shown as a collector --file '<dir>/research.json'"
+
+
+def test_digest_builds_the_research_lists_in_every_run():
+    body = read("digest", "SKILL.md")
+    collect = " ".join(section(body, "Collect").split())
+    assert SEARCH_DIGEST in collect
+    assert collect.index("/monitor:newsletters as a collector") < collect.index(SEARCH_DIGEST)
+    assert "Do this in every run, with or without `--newsletters`" in collect
+    assert "Never open `<dir>/research.json`" in collect
+    assert "If Research is not installed, or the skill reports `failed`, carry on" in collect
+
+
+def test_digest_always_passes_research_to_render():
+    render_step = " ".join(section(read("digest", "SKILL.md"), "Write and render").split())
+    command = render_step[render_step.index("`digest.py render"):]
+    assert "--research '<dir>/research.json'" in command[:command.index("` ", 1)]
+
+
+def test_digest_marks_shown_only_after_email_and_before_filing():
+    flat = " ".join(read("digest", "SKILL.md").split())
+    after = flat[flat.index("/core:deliver --source"):]
+    assert "only when `core:deliver` said `emailed`" in after
+    assert after.index(MARK_SHOWN) < after.index("/monitor:newsletters file --run")
+    assert "A failure here never stops the run" in after
+
+
+def test_digest_research_eval_exists():
+    case = SKILLS / "digest" / "evals" / "research-shown-after-delivery"
+    assert (case / "case.yaml").is_file() and (case / "prompt.md").is_file()
+    assert list((case / "graders").glob("01-*.md"))
+
+
+def test_docs_name_the_research_sections():
+    for readme in (REPO / "README.md", SKILLS.parent / "README.md"):
+        body = readme.read_text()
+        assert "Worth your time" not in body, readme
+        assert "Today's research topics" in body and "Previous research topics" in body, readme

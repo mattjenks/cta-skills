@@ -47,7 +47,7 @@ def read_rows(tmp_path, name):
 
 def test_items_keep_any_subdomain_after_decode(tmp_path, capsys):
     code, out, err = extract_items(tmp_path, capsys, "msg-dd-0001", DDODS, [
-        {"title": "10 LLM latency metrics", "url": kit("https://blog.dailydoseofds.com/p/latency"),
+        {"title": "LLM latency", "url": kit("https://blog.dailydoseofds.com/p/latency"),
          "summary": "x", "kind": "full"}])
     assert code == 0, err
     assert [r["url"] for r in read_rows(tmp_path, "items.jsonl")] == ["https://blog.dailydoseofds.com/p/latency"]
@@ -57,7 +57,7 @@ def test_items_keep_any_subdomain_after_decode(tmp_path, capsys):
 def test_items_keep_configured_host(tmp_path, capsys):
     summary = "Explains ten latency metrics with code. " * 50
     code, out, err = extract_items(tmp_path, capsys, "msg-dd-0002", DDODS, [
-        {"title": "10 LLM latency metrics", "url": kit("https://www.dailydoseofds.com/p/latency/"),
+        {"title": "LLM latency", "url": kit("https://www.dailydoseofds.com/p/latency/"),
          "summary": summary, "kind": "full"}])
     assert code == 0, err
     assert json.loads(out) == {"message_id": "msg-dd-0002", "items": 1}
@@ -82,16 +82,16 @@ def test_items_keep_tds_redirect_link_as_teaser(tmp_path, capsys):
 def test_items_keep_links_on_any_host(tmp_path, capsys):
     code, _, _ = extract_items(tmp_path, capsys, "msg-dd-0003", DDODS, [
         {"title": "A repo", "url": "https://github.com/owner/repo", "summary": "", "kind": "teaser"},
-        {"title": "Elsewhere", "url": kit("https://thenewstack.io/a/"), "summary": "x", "kind": "full"}])
+        {"title": "Elsewhere", "url": kit("https://thenewstack.io/elsewhere/"), "summary": "x", "kind": "full"}])
     assert code == 0
     assert [r["url"] for r in read_rows(tmp_path, "items.jsonl")] == [
-        "https://github.com/owner/repo", "https://thenewstack.io/a"]
+        "https://github.com/owner/repo", "https://thenewstack.io/elsewhere"]
 
 
 def test_items_drop_bad_entries(tmp_path, capsys):
     code, out, _ = extract_items(tmp_path, capsys, "msg-dd-0004", DDODS, [
-        {"title": "Userinfo", "url": "https://user@www.dailydoseofds.com/x", "summary": "x", "kind": "full"},
-        {"title": "Plain http", "url": "http://www.dailydoseofds.com/a", "summary": "x", "kind": "full"},
+        {"title": "Userinfo", "url": "https://user@www.dailydoseofds.com/x", "summary": "x", "kind": "teaser"},
+        {"title": "Plain http", "url": "http://www.dailydoseofds.com/a", "summary": "x", "kind": "teaser"},
         {"title": "Sponsor: try our course", "url": "https://www.dailydoseofds.com/c", "summary": "x",
          "kind": "full"},
         {"title": "", "url": "https://www.dailydoseofds.com/notitle", "summary": "x", "kind": "full"},
@@ -292,10 +292,46 @@ def test_items_link_full_article_to_its_email_when_its_link_names_another_page(t
     assert rows["LLMOps crash notes"] == "https://www.dailydoseofds.com/llmops-crash-course-part-1"
 
 
-def test_link_names_other_page_only_judges_worded_page_names():
-    other = newsletters.link_names_other_page
-    assert other(("example.com", "/building-llama-4-from-scratch"), "Jev judge", "Scores agent runs.")
-    assert not other(("example.com", "/p/jev-judge-guide"), "Build a Jev judge", "")
-    assert not other(("fandf.co", "/4rt2zfx"), "A course", "About agents.")
-    assert not other(("example.com", "/p/agents"), "Memory", "Shared memory.")
-    assert not other(None, "Memory", "Shared memory.")
+def test_page_names_title_wants_half_the_title_words():
+    named = newsletters.page_names_title
+    assert named(("example.com", "/p/jev-judge-guide"), "Build a Jev judge")
+    assert named(("example.com", "/p/agent"), "Agent memory")
+    assert not named(("example.com", "/building-llama-4-from-scratch"), "Jev judge")
+    assert not named(("example.com", "/p/agents"), "Agent memory")  # whole words only
+    assert not named(("example.com", "/p/agent"), "Agent memory schemas")  # 1 of 3 words is under half
+    assert not named(("example.com", ""), "Agent memory")
+    assert not named(None, "Agent memory")
+    assert named(("fandf.co", "/4rt2zfx"), "How about this new")  # no words left to look for
+
+
+def one_item(tmp_path, capsys, title, url, kind="full"):
+    code, _, err = extract_items(tmp_path, capsys, "msg-dd-0200", DDODS, [
+        {"title": title, "url": url, "summary": "Explains it.", "kind": kind}])
+    assert code == 0, err
+    [row] = read_rows(tmp_path, "items.jsonl")
+    return row
+
+
+MAIL_0200 = "https://mail.google.com/mail/u/0/#all/t-msg-dd-0200"
+COURSE = "https://www.dailydoseofds.com/ai-agents-with-langgraph-course-part-1-with-implementation"
+
+
+def test_course_link_becomes_mail_link(tmp_path, capsys):
+    row = one_item(tmp_path, capsys, "Agent Framework vs. Agent Harness, clearly explained!", COURSE)
+    assert row["url"] == MAIL_0200
+
+
+def test_matching_page_keeps_its_link(tmp_path, capsys):
+    url = "https://www.dailydoseofds.com/p/hands-on-agent-memory-is-only-as-good-as-its-schema"
+    assert one_item(tmp_path, capsys, "Schema-guided agent memory", url)["url"] == url
+
+
+def test_teaser_keeps_its_link(tmp_path, capsys):
+    row = one_item(tmp_path, capsys, "Agent Framework vs. Agent Harness, clearly explained!", COURSE, "teaser")
+    assert row["url"] == COURSE
+
+
+def test_full_article_with_a_one_word_repo_link_gets_the_mail_link(tmp_path, capsys):
+    row = one_item(tmp_path, capsys, "How LLM routing actually works in production",
+                   "https://github.com/katanemo/plano")
+    assert (row["url"], row["repo_url"]) == (MAIL_0200, "https://github.com/katanemo/plano")

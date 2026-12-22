@@ -18,19 +18,25 @@ One reply per `batch-<n>.json`. `needs` lists every need the article serves, eac
 
 `shortlist` takes each article's best need: the highest score, then planned work over an open question, then
 the lower `priority`. A row with a top-level `score` and `need_id` is read as one need. `shortlist` keeps an
-item when that best `score` is 7 or more and its `need_id` is in `needs.json`. It drops items already in
-`shown.jsonl` and groups the rest by need: needs by `priority`, then by their best score, and articles by score
+item when that best `score` is 7 or more and its `need_id` is in `needs.json`. It drops items whose key is in
+the `--known` file and groups the rest by need: needs by `priority`, then by their best score, and articles by score
 within a need. It keeps every item that passes. `score` must be a number from
 0 to 10; `id` and `need_id` must be text. A need that breaks these rules is skipped.
 
-`shortlist` writes `DIR/newsletters/shortlist.json` as `{"shortlist": [...], "errors": [...]}`. Each `errors`
+`--known PATH` is the file `/research:search known` wrote: `{"schema": "cta.research.known", "version": 1,
+"ok": true, "keys": [...]}`. A key is the canonical link; for a Gmail link it also holds the title. A missing or
+wrong file exits 2.
+
+`shortlist` writes `DIR/newsletters/shortlist.json` as `{"shortlist": [...], "errors": [...]}`. Each entry holds
+`id`, `url`, `title`, `source`, `need`, the best `score` and the triage `reason`. Each `errors`
 line names a triage file by its name stem and the problem kind, such as `triage reply triage-2: reply is not
 JSON`. Stdout holds only `{"shortlist": [...]}`. `merge` puts these lines first in the envelope `errors`.
 
 ## Read: `cta.monitor.newsletters.read`
 
 One reply per shortlisted item. `repo_url` is `null` unless the page links `https://github.com/<owner>/<repo>`.
-`merge` keeps `repo_url` only in that exact form.
+`merge` keeps `repo_url` only in that exact form. For an
+article linked to its email, `shortlist` writes this file itself, with the repo link the email gave.
 
 ```json
 {"schema": "cta.monitor.newsletters.read", "version": 1, "id": "a1b2c3d4e5f6",
@@ -44,6 +50,10 @@ One reply per shortlisted item. `repo_url` is `null` unless the page links `http
 One file per message, `DIR/newsletters/mail/<message_id>.items.json`. `extract --items` decodes a kit tracking
 link, keeps any plain https link on any host, drops a title with a sponsor cue, caps `summary` at
 1500 characters and treats any `kind` other than `full` as `teaser`.
+
+A `full` article with a summary gets the Gmail link to its email when it has no link, or when the last part of
+its link's path holds less than half of the title's words. A dropped `https://github.com/<owner>/<repo>` link is
+kept as `repo_url`. A `teaser` keeps its link.
 
 ```json
 {"items": [{"title": "KV cache explained", "url": "https://fff.click.kit-mail3.com/...", "summary": "...",
@@ -80,8 +90,7 @@ One reply per read reply. `effort` is `small`, `medium` or `large`. `bullets` ho
 ## Collector envelope: `cta.monitor.newsletters`
 
 Written by `merge --out PATH`. The keys are exactly `schema`, `version`, `ok`, `errors` and `items`. The
-envelope holds no counts. `items` keeps the shortlist order, so articles for one need sit together; the digest
-shows each need once with its articles under it.
+envelope holds no counts.
 
 ```json
 {"schema": "cta.monitor.newsletters", "version": 1, "ok": true, "errors": [],
@@ -93,11 +102,26 @@ shows each need once with its articles under it.
             "source": "Towards Data Science"}]}
 ```
 
+## Articles file: `cta.research.articles`
+
+Written by `merge --articles PATH`, with an empty list when nothing was kept. `merge` first removes any old
+`DIR/newsletters/added.json`. `/research:add` stores this file. An article whose link is not printable is left
+out, with one line in the envelope `errors`.
+
+```json
+{"schema": "cta.research.articles", "version": 1,
+ "articles": [{"title": "Cache parsed widgets", "url": "https://example.com/cache-widgets",
+               "repo_url": null, "source_type": "newsletter", "source": "Towards Data Science", "score": 8,
+               "need_id": "alpha:backlog:1", "need_text": "Speed up widget parsing", "project": "alpha",
+               "reason": "Shows how to cache parsed widgets.",
+               "suggestions": ["Serves the widget-parsing backlog item.", "The parser has no cache today."]}]}
+```
+
 ## Filing records
 
-- `delivered --run DIR` reads `DIR/newsletters.json` and appends each item's canonical URL and today's date to
-  `<CTA_MONITOR_DIR>/newsletters/shown.jsonl`. It drops entries older than 30 days.
-- `actions --run DIR` prints `{"label", "message_ids"}`: each id in `messages.jsonl` not yet filed.
+- `actions --run DIR` prints `{"label", "message_ids"}`: each id in `messages.jsonl` not yet filed. It exits 2
+  with `articles are not stored yet` when `DIR/newsletters/articles.json` is missing or unreadable, or when it
+  holds articles and `added.json` does not say `ok`.
 - `done --run DIR --message-id ID --result filed|gone|failed` appends to `DIR/newsletters/filed.jsonl`. An id
   that does not match the message id pattern, or is not in `messages.jsonl`, exits 2. A `failed` record does not
   hide the id from `actions`.

@@ -25,6 +25,7 @@ Skills are invoked as `/core:<skill>`.
 | `fabrication` | `/plugin install fabrication@cta` | `/fabrication:start`, `capture`, `recall`, `ideas`, `closeout`, `concept`, `prep`, `remix`, `slice-review`, `troubleshoot`, `calibrate`, `fit`, `refine`, `validate`. Config and Photos permission in [`plugins/fabrication/README.md`](plugins/fabrication/README.md) |
 | `logistics` | `/plugin install logistics@cta` | `/logistics:track`, `/logistics:scan`, `/logistics:monitor`, `/logistics:refresh`, `/logistics:receive`, `/logistics:ship`, `/logistics:return`, `/logistics:reconcile`, `/logistics:quote` |
 | `monitor` | `/plugin install monitor@cta` | `/monitor:releases`, `/monitor:digest`, `/monitor:newsletters`, `/monitor:weekly-report`, `/monitor:schedule` |
+| `research` | `/plugin install research@cta` | `/research:search`, `/research:update`, `/research:add` |
 
 ## Learn
 
@@ -48,8 +49,8 @@ never deleted, and a delegated mailbox is read-only. Setup and config are in
 ## Monitor
 
 The `monitor` plugin builds the CTA Digest: one email to the owner address, twice a day (about 06:00 and 12:45), with
-your packages, new releases from the upstream repos you watch, and any problems the collectors hit. Collectors only
-read; `core:deliver` sends, and only to the owner address. Setup and config are in
+your packages, new releases from the upstream repos you watch, your unread research topics, and any problems
+the collectors hit. Collectors only read; `core:deliver` sends, and only to the owner address. Setup and config are in
 [`plugins/monitor/README.md`](plugins/monitor/README.md).
 
 The digest goes to `[owner] email`, or `[learn.delivery] to` when that is unset. The watch list is `[monitor] watch`.
@@ -66,7 +67,7 @@ senders = ["newsletter@example.com", "editor@example.org"]   # the newsletters t
 label = "cta/newsletters/processed"                          # default
 ```
 
-The morning digest only adds a "Worth your time" section from `[monitor.newsletters]`: it picks articles that fit what you have built and need, then files the mail after delivery. With no section or no senders, it is skipped.
+Every digest lists unread articles under "Today's research topics" and "Previous research topics". The morning digest also reads `[monitor.newsletters]`: it picks articles that fit what you have built and need, stores them with the `research` plugin, then files the mail after delivery. With no `[monitor.newsletters]` section or no senders, that step is skipped.
 
 - `/monitor:schedule` sets up the three desktop scheduled tasks (`cta-digest-am`, `cta-digest-pm`, `cta-weekly-report`); safe to run again. After updating, run it once: the weekly report moved from `learn`, and the morning digest now passes `--newsletters`.
 - `/monitor:digest` builds and delivers one digest now.

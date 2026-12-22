@@ -1,6 +1,6 @@
 ---
 name: digest
-description: Builds the CTA digest (packages en route and arrived, new releases on the watch list, problems) and emails it to the owner. Use when asked to "run the digest", "send me the digest", "morning digest", "evening digest", "what's new today", or when the cta-digest-am or cta-digest-pm task fires.
+description: Builds the CTA digest (packages en route and arrived, new releases on the watch list, unread research topics, problems) and emails it to the owner. Use when asked to "run the digest", "send me the digest", "morning digest", "evening digest", "what's new today", or when the cta-digest-am or cta-digest-pm task fires.
 ---
 
 # Digest
@@ -54,14 +54,22 @@ With `--newsletters` in the arguments, after the inventory subagents, load
 `/monitor:newsletters as a collector --run '<dir>'` yourself (not a subagent: it starts its own subagents).
 It writes `<dir>/newsletters.json`. Without the flag, skip this step.
 
+Then load `/research:search digest as a collector --out '<dir>/research.json'` yourself (no subagent). Do this
+in every run, with or without `--newsletters`, and after the newsletters step when there is one. It writes the
+unread articles and reports `ok` or `failed:` and the error. Never open `<dir>/research.json`. If Research is not
+installed, or the skill reports `failed`, carry on; `render` reports the missing file as a Problems line.
+
 ## 3. Write and render
 
 Write the scan reply to `<dir>/scan.json`, the refresh reply to `<dir>/refresh.json`, the monitor reply to
 `<dir>/board.json` and the inventory status reply to `<dir>/status.json`, verbatim, with the Write tool. Then run:
 
-`digest.py render --scan '<dir>/scan.json' --refresh '<dir>/refresh.json' --board '<dir>/board.json' --releases '<dir>/releases.json' --status '<dir>/status.json' --out '<dir>'`
+`digest.py render --scan '<dir>/scan.json' --refresh '<dir>/refresh.json' --board '<dir>/board.json' --releases '<dir>/releases.json' --status '<dir>/status.json' --research '<dir>/research.json' --out '<dir>'`
 
-Add `--newsletters '<dir>/newsletters.json'` to this command only when `<dir>/newsletters.json` exists (the step was skipped otherwise). A failed step writes it with `ok` false; `render` then shows a `newsletters:` Problems line and no section.
+Add `--newsletters '<dir>/newsletters.json'` to this command only when `<dir>/newsletters.json` exists (the step was skipped otherwise). A failed step writes it with `ok` false; `render` then shows a `newsletters:` Problems line; the flag only adds Problems lines.
+
+Always pass `--research`. `render` lists the unread articles under "Today's research topics" and "Previous
+research topics".
 
 It prints `subject`, `html_path`, `md_path` and `problems`. Exit 2: report the message and stop.
 
@@ -70,7 +78,13 @@ It prints `subject`, `html_path`, `md_path` and `problems`. Exit 2: report the m
 Run `/core:deliver --source 'CTA Digest' --subject '<subject>' --html '<html_path>' --md '<md_path>'`, using the
 `subject` exactly as printed.
 
-## 4a. File newsletters
+## 4a. Record what was shown
+
+Run this step only when `core:deliver` said `emailed`. Load it yourself, before you file newsletters:
+`/research:update shown as a collector --file '<dir>/research.json'`. A failure here never stops the run; the
+articles stay under "Today's research topics".
+
+## 4b. File newsletters
 
 Run the filing step only when `<dir>/newsletters.json` exists and its `ok` is true, and `core:deliver` said `emailed` or `skipped`:
 `/monitor:newsletters file --run '<dir>'`. A notification fallback or a failure files nothing, so the mail stays

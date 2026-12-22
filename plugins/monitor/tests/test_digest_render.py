@@ -1,6 +1,6 @@
 import importlib.util
 import json
-import re
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -66,7 +66,7 @@ def refresh_doc(browser="builtin", states=()):
 
 
 def render(tmp_path, capsys, scan_doc=DEFAULT, board_doc=DEFAULT, releases_doc=DEFAULT, status_doc=None,
-           refresh_doc=None, newsletters_doc=None):
+           refresh_doc=None, newsletters_doc=None, research_doc=None):
     scan_doc = scan() if scan_doc is DEFAULT else scan_doc
     board_doc = board() if board_doc is DEFAULT else board_doc
     releases_doc = releases() if releases_doc is DEFAULT else releases_doc
@@ -80,7 +80,10 @@ def render(tmp_path, capsys, scan_doc=DEFAULT, board_doc=DEFAULT, releases_doc=D
                                                   None if refresh_doc is MISSING else refresh_doc))]
                           if refresh_doc is not None else [])
                        + (["--newsletters", str(write(tmp_path, "newsletters.json", newsletters_doc))]
-                          if newsletters_doc is not None else []))
+                          if newsletters_doc is not None else [])
+                       + (["--research", str(write(tmp_path, "research.json",
+                                                   None if research_doc is MISSING else research_doc))]
+                          if research_doc is not None else []))
     result = json.loads(capsys.readouterr().out)
     assert code == 0
     return result, Path(result["html_path"]).read_text(), Path(result["md_path"]).read_text()
@@ -567,72 +570,40 @@ def test_render_without_refresh_flag_adds_no_problem(tmp_path, capsys):
     assert result["problems"] == 1 and "Carrier refresh" not in md
 
 
-# --- Worth your time (newsletters) ---------------------------------------------------------------------------
+# --- newsletters: the reply now only feeds Problems lines -----------------------------------------------------
 
 def nl_item(**extra):
     base = {"title": "Cache parsed widgets", "project": "alpha",
             "need": {"text": "Speed up widget parsing", "path": "/home/me/kb/projects/alpha/README.md"},
             "bullets": ["Serves the widget parsing backlog item.", "The parser has no cache today."],
             "url": "https://example.com/cache-widgets",
-            "repo_url": "https://github.com/example/widget-cache", "source": "Towards Data Science"}
+            "repo_url": "https://github.com/example/widget-cache", "source": "Example Weekly"}
     return {**base, **extra}
 
 
 def nl_doc(items=None, **extra):
-    items = [nl_item(), nl_item(title="Fast parsers", project="beta", url="https://example.com/fast",
-                                repo_url=None)] if items is None else items
+    items = [nl_item()] if items is None else items
     return {"schema": "cta.monitor.newsletters", "version": 1, "ok": True, "errors": [], "items": items, **extra}
 
 
-def test_no_newsletters_flag_no_section(tmp_path, capsys):
-    _, html, md = render(tmp_path, capsys)
-    for text in (html, md):
-        assert "Worth your time" not in text
-        assert "newsletters:" not in text
-
-
-def test_newsletters_section_renders(tmp_path, capsys):
+def test_worth_your_time_is_gone(tmp_path, capsys):
     _, html, md = render(tmp_path, capsys, newsletters_doc=nl_doc())
     for text in (html, md):
-        order = [text.index(h) for h in ("Reference skills", "Worth your time", "Problems")]
-        assert order == sorted(order)
-        assert "Helps: alpha: Speed up widget parsing" in text
-        assert "Helps: beta: Speed up widget parsing" in text
-        assert "Serves the widget parsing backlog item" in text
-        assert "The parser has no cache today" in text
-    assert '<a href="https://example.com/cache-widgets">Cache parsed widgets</a>' in html
-    assert '<a href="https://github.com/example/widget-cache">' in html
-    assert "[Cache parsed widgets](https://example.com/cache-widgets)" in md
-    assert "https://github.com/example/widget-cache" in md
+        for gone in ("Worth your time", "Helps:", "Cache parsed widgets", "widget parsing", "widget-cache"):
+            assert gone not in text
 
 
-def test_newsletters_empty_items_no_section(tmp_path, capsys):
-    _, html, md = render(tmp_path, capsys, newsletters_doc=nl_doc(items=[]))
-    assert "Worth your time" not in html and "Worth your time" not in md
+def test_newsletters_error_still_a_problem_line(tmp_path, capsys):
+    doc = nl_doc(items=[], ok=False, errors=["newsletters step failed: collect"])
+    _, html, md = render(tmp_path, capsys, newsletters_doc=doc)
+    assert "- newsletters: newsletters step failed: collect" in problems_of(md)
+    assert "newsletters: newsletters step failed: collect" in html
 
 
 def test_newsletters_bad_reply_problem_line(tmp_path, capsys):
     _, _, md = render(tmp_path, capsys, newsletters_doc="not json")
     lines = [ln for ln in problems_of(md).splitlines() if ln.startswith("- newsletters:")]
     assert len(lines) == 1
-    assert "Worth your time" not in md
-
-
-def test_newsletters_errors_become_problems(tmp_path, capsys):
-    _, html, md = render(tmp_path, capsys, newsletters_doc=nl_doc(errors=["fit reply abc: not JSON"]))
-    assert "- newsletters: fit reply abc: not JSON" in problems_of(md)
-    assert "newsletters: fit reply abc: not JSON" in html
-
-
-def test_article_links_any_https_host_only(tmp_path, capsys):
-    good = "https://thenewstack.io/a"
-    bad = ["http://thenewstack.io/a", "https://user@thenewstack.io/a", "https://thenewstack.io:8443/a"]
-    doc = nl_doc(items=[nl_item(title="Good", url=good, repo_url=None)]
-                 + [nl_item(title=f"Bad{i}", url=u, repo_url=None) for i, u in enumerate(bad)])
-    _, html, md = render(tmp_path, capsys, newsletters_doc=doc)
-    assert f'<a href="{good}">' in html and f"]({good})" in md
-    for url in bad:
-        assert f'href="{url}"' not in html and f"]({url})" not in md
 
 
 def test_other_links_keep_fixed_hosts(tmp_path, capsys):
@@ -641,59 +612,148 @@ def test_other_links_keep_fixed_hosts(tmp_path, capsys):
     assert digest.link_ok("https://example.com/a", any_host=True)
 
 
-def test_newsletters_no_counts(tmp_path, capsys):
-    _, html, md = render(tmp_path, capsys, newsletters_doc=nl_doc())
-    section_md = md.split("## Worth your time", 1)[1].split("## Problems", 1)[0]
-    section_html = html.split("Worth your time", 1)[1].split("<h2>Problems", 1)[0]
-    for section in (section_md, section_html):
-        text = re.sub(r"https?://\S+", "", section)
-        text = re.sub(r"<[^>]*>", "", text)
-        for title in ("Cache parsed widgets", "Fast parsers"):
-            text = text.replace(title, "")
-        assert not re.search(r"\d", text)
+# --- research topics -----------------------------------------------------------------------------------------
+
+TODAY = "Today's research topics"
+PREVIOUS = "Previous research topics"
 
 
-def test_newsletters_item_text_escaped(tmp_path, capsys):
-    doc = nl_doc(items=[nl_item(title="<script>alert(1)</script>", project="<b>p</b>",
-                                need={"text": "<i>n</i>", "path": "/x"}, bullets=["<img src=x>", "ok"])])
-    _, html, md = render(tmp_path, capsys, newsletters_doc=doc)
-    assert "<script" not in html and "<img" not in html and "<b>" not in html and "<i>" not in html
-    assert "&lt;script&gt;" in html
-    assert "<script" not in md and "<img" not in md
-    assert "&lt;script&gt;" in md
+def article(title="Cache parsed widgets", url="https://example.com/cache-widgets", n=1):
+    return {"id": n, "title": title, "url": url}
 
 
-def test_newsletters_renders_every_item(tmp_path, capsys):
-    doc = nl_doc(items=[nl_item(title=f"Item-{i}-x") for i in range(12)])
-    _, html, _ = render(tmp_path, capsys, newsletters_doc=doc)
-    assert "Item-0-x" in html and "Item-11-x" in html
+def research_doc(today=None, previous=None, **extra):
+    today = [article()] if today is None else today
+    previous = [article("Fast parsers", "https://example.org/fast", 2)] if previous is None else previous
+    return {"schema": "cta.research.digest", "version": 1, "ok": True, "errors": [], "today": today,
+            "previous": previous, **extra}
 
 
-def test_newsletters_group_items_under_one_need(tmp_path, capsys):
-    doc = nl_doc(items=[nl_item(title="First-x"), nl_item(title="Second-x"),
-                        nl_item(title="Third-x", project="beta")])
-    _, html, md = render(tmp_path, capsys, newsletters_doc=doc)
+def test_two_sections_in_order(tmp_path, capsys):
+    result, html, md = render(tmp_path, capsys, research_doc=research_doc())
+    assert result["problems"] == 1  # status: no reply
     for text in (html, md):
-        assert text.count("Helps: alpha: Speed up widget parsing") == 1
-        assert text.count("Helps: beta: Speed up widget parsing") == 1
-        assert text.index("First-x") < text.index("Second-x") < text.index("Helps: beta") < text.index("Third-x")
+        order = [text.index(h) for h in ("Reference skills", TODAY, "Cache parsed widgets", PREVIOUS,
+                                         "Fast parsers", "Problems")]
+        assert order == sorted(order)
+    assert f"<h2>{TODAY}</h2>" in html and f"<h2>{PREVIOUS}</h2>" in html
+    assert f"## {TODAY}" in md and f"## {PREVIOUS}" in md
 
 
-def test_newsletters_bullets_capped(tmp_path, capsys):
-    _, html, _ = render(tmp_path, capsys, newsletters_doc=nl_doc(items=[nl_item(bullets=["x" * 400, "y"])]))
-    assert "x" * 300 in html and "x" * 301 not in html
+def section_of(text, heading, html_text):
+    """The body of one research section, up to the next second-level heading."""
+    start, end = (f"<h2>{heading}</h2>", "<h2>") if html_text else (f"## {heading}\n", "\n## ")
+    return text.split(start, 1)[1].split(end, 1)[0].strip()
 
 
-def test_newsletters_ok_false_envelope_is_a_problem_and_no_section(tmp_path, capsys):
-    doc = nl_doc(items=[], ok=False, errors=["newsletters step failed: collect"])
-    _, html, md = render(tmp_path, capsys, newsletters_doc=doc)
-    assert "- newsletters: newsletters step failed: collect" in problems_of(md)
-    assert "newsletters: newsletters step failed: collect" in html
-    assert "Worth your time" not in html and "Worth your time" not in md
+def test_bullet_is_only_the_linked_title(tmp_path, capsys):
+    extra = {**article(), "score": 9.5, "need": "Speed up widget parsing", "source": "Example Weekly", "count": 3}
+    _, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[extra]))
+    assert section_of(html, TODAY, True) == '<ul><li><a href="https://example.com/cache-widgets">Cache parsed widgets</a></li></ul>'
+    assert section_of(md, TODAY, False) == "- [Cache parsed widgets](https://example.com/cache-widgets)"
 
 
-def test_newsletters_focus_need_has_no_empty_project(tmp_path, capsys):
-    doc = nl_doc(items=[nl_item(project="")])
-    _, html, md = render(tmp_path, capsys, newsletters_doc=doc)
-    assert "Helps: Speed up widget parsing" in html and "Helps: Speed up widget parsing" in md
-    assert "Helps: :" not in html and "Helps: :" not in md
+@pytest.mark.parametrize("empty,shown,hidden", [("today", PREVIOUS, TODAY), ("previous", TODAY, PREVIOUS)])
+def test_empty_section_left_out(empty, shown, hidden, tmp_path, capsys):
+    _, html, md = render(tmp_path, capsys, research_doc=research_doc(**{empty: []}))
+    for text in (html, md):
+        assert shown in text and hidden not in text
+
+
+def test_both_empty_no_headings(tmp_path, capsys):
+    result, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[], previous=[]))
+    assert result["problems"] == 1  # status: no reply
+    for text in (html, md):
+        assert TODAY not in text and PREVIOUS not in text
+
+
+def test_missing_research_file_is_a_problem_and_digest_renders(tmp_path, capsys):
+    result, html, md = render(tmp_path, capsys, research_doc=MISSING)
+    assert "- research: no reply \\(file missing\\)" in problems_of(md)
+    assert "research: no reply (file missing)" in html
+    assert result["problems"] == 2  # status, research
+    for text in (html, md):
+        assert TODAY not in text and "Reference skills" in text
+
+
+def test_title_is_escaped(tmp_path, capsys):
+    title = "<script>alert(1)</script> [x](https://evil.example/a)"
+    _, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[article(title)], previous=[]))
+    assert "<script" not in html and "&lt;script&gt;" in html
+    assert "<script" not in md and "&lt;script&gt;" in md
+    assert "\\[x\\]\\(https\\://evil.example/a\\)" in md and "](https://evil.example/a)" not in md
+
+
+def test_http_link_renders_as_text(tmp_path, capsys):
+    url = "http://example.com/plain"
+    _, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[article("Plain one", url)], previous=[]))
+    assert section_of(html, TODAY, True) == "<ul><li>Plain one</li></ul>"
+    assert section_of(md, TODAY, False) == "- Plain one"
+
+
+def test_gmail_link_is_kept_whole(tmp_path, capsys):
+    url = "https://mail.google.com/mail/u/0/#inbox/FMfcgzQbfxmLkWqNzKxHhTqVbGdPsLrC"
+    _, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[article("Mail one", url)], previous=[]))
+    assert f'<a href="{url}">Mail one</a>' in html
+    assert f"- [Mail one]({url})" in md
+
+
+def test_parentheses_in_url_are_encoded(tmp_path, capsys):
+    url = "https://example.com/wiki/Agent_(software)"
+    _, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[article("Agent page", url)], previous=[]))
+    assert "- [Agent page](https://example.com/wiki/Agent_%28software%29)" in md
+    assert "Agent page</a>" in html
+
+
+def test_research_has_no_cap(tmp_path, capsys):
+    titles = [f"Item-{i:05d}-x" for i in range(8000)]
+    items = [article(t, f"https://example.com/{i}/{'p' * 100}", i) for i, t in enumerate(titles)]
+    doc = research_doc(today=items, previous=[])
+    assert len(json.dumps(doc)) > MB
+    result, html, md = render(tmp_path, capsys, research_doc=doc)
+    assert result["problems"] == 1  # status: no reply
+    assert all(t in html and t in md for t in titles)
+
+
+def test_other_replies_keep_the_size_limit(tmp_path, capsys):
+    _, _, md = render(tmp_path, capsys, newsletters_doc=" " * (MB + 1), research_doc=research_doc())
+    assert "- newsletters: reply over 1 MB, not read" in problems_of(md)
+
+
+def load_script(name, plugin, file):
+    path = Path(__file__).resolve().parents[2] / plugin / "scripts" / file
+    sys.path.insert(0, str(path.parent))
+    try:
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(path.parent))
+    return module
+
+
+@pytest.mark.parametrize("url,stored", [
+    ("https://example.com/my page?q=a b", "https://example.com/my%20page?q=a%20b"),
+    ("https://mail.google.com/mail/u/0/#label/My Letters/abc",
+     "https://mail.google.com/mail/u/0/#label/My%20Letters/abc"),
+])
+def test_added_link_with_a_space_is_a_link(url, stored, tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("CTA_RESEARCH_DIR", str(tmp_path / "research"))
+    monkeypatch.setenv("CTA_CONFIG", str(tmp_path / "no-config.toml"))
+    research = load_script("research_for_digest", "research", "research.py")
+    articles = write(tmp_path, "articles.json", {"schema": "cta.research.articles", "version": 1, "articles": [
+        {"title": "Spaced out", "url": url, "source_type": "newsletter"}]})
+    assert research.main(["add", "--file", str(articles)]) == 0
+    listed = tmp_path / "listed.json"
+    assert research.main(["digest", "--out", str(listed), "--now", NOW]) == 0
+    capsys.readouterr()
+    _, html, md = render(tmp_path, capsys, research_doc=listed.read_text())
+    assert f'<a href="{stored}">Spaced out</a>' in html
+    assert f"- [Spaced out]({stored})" in md
+
+
+def test_research_title_keeps_300_characters(tmp_path, capsys):
+    title = "a" * 299 + "Z"  # the longest title `newsletters.py merge` stores
+    _, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[article(title)], previous=[]))
+    assert f">{title}</a>" in html
+    assert f"- [{title}](" in md
