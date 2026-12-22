@@ -164,7 +164,7 @@ def test_hook_files_exist_executable_identical():
 def _launcher_env(tmp_path, path):
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
-    return {"PATH": path, "HOME": str(home)}
+    return {"PATH": path, "HOME": str(home), "CTA_GATE_DIR": os.environ["CTA_GATE_DIR"]}
 
 
 def test_launcher_ignores_cwd_uv(tmp_path):
@@ -183,7 +183,7 @@ def test_launcher_reports_missing_uv(tmp_path):
     done = subprocess.run(["sh", str(HOOK_DIR / "pre-commit")], capture_output=True, text=True,
                           env=_launcher_env(tmp_path, "/usr/bin:/bin"), stdin=subprocess.DEVNULL)
     assert done.returncode == 1
-    assert done.stderr.strip() == "cta commit gate: uv not found (run /build:doctor)"
+    assert done.stderr.strip() == "cta commit gate (build unknown): uv not found (run /build:doctor)"
 
 
 def test_launcher_runs_from_dir_with_space(tmp_path, env):
@@ -251,14 +251,34 @@ def hooks_path(repo, env):
     return out.stdout.strip() or None
 
 
-def test_install_sets_hooks_path_and_records_state(tmp_path, env):
+def record(repo) -> dict:
+    return json.loads((repo / ".git" / "cta" / "gate.json").read_text(encoding="utf-8"))
+
+
+def copy_plugin(dest: Path, version: str | None = None) -> Path:
+    """A second copy of this plugin: its hooks, scripts and manifest."""
+    for part in ("hooks", "scripts", ".claude-plugin"):
+        shutil.copytree(PLUGIN / part, dest / part, ignore=shutil.ignore_patterns("__pycache__"))
+    if version:
+        manifest = dest / ".claude-plugin" / "plugin.json"
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        manifest.write_text(json.dumps({**data, "version": version}), encoding="utf-8")
+    return dest
+
+
+def test_install_points_at_launchers(tmp_path, env):
     repo = make_repo(tmp_path / "repo", env)
     assert not gitgate.gate_installed(repo)
     gitgate.install_gate(repo)
-    assert hooks_path(repo, env) == str(HOOK_DIR.resolve())
+    folder = gitgate.launcher_dir()
+    assert hooks_path(repo, env) == str(folder)
+    for name in HOOK_NAMES:
+        assert (folder / name).read_bytes() == (HOOK_DIR / name).read_bytes()
+        assert os.access(folder / name, os.X_OK)
+    assert gitgate.saved_root() == (gitgate.plugin_version(), gitgate.plugin_root())
     assert gitgate.gate_installed(repo)
-    state = json.loads((repo / ".git" / "cta" / "gate.json").read_text())
-    assert state["hooks_path"] == str(HOOK_DIR.resolve())
+    state = record(repo)
+    assert state["hooks_path"] == str(folder)
     assert state["previous"] is None and state["chain"] is None
     assert not (repo / ".cta" / "gate.json").exists()  # nothing in the work tree
     assert git(repo, env, "status", "--porcelain").stdout == ""
@@ -285,7 +305,7 @@ def test_uninstall_without_previous_unsets(tmp_path, env):
     gitgate.uninstall_gate(repo)  # idempotent
 
 
-def test_install_over_stale_plugin_dir_keeps_previous(tmp_path, env):
+def test_install_moves_a_pinned_repo(tmp_path, env):
     repo = make_repo(tmp_path / "repo", env)
     (repo / ".git" / "cta").mkdir()
     old = str(tmp_path / "old-plugin" / "hooks" / "git")
@@ -294,8 +314,54 @@ def test_install_over_stale_plugin_dir_keeps_previous(tmp_path, env):
     git(repo, env, "config", "core.hooksPath", old)
     assert not gitgate.gate_installed(repo)  # the recorded directory is gone
     gitgate.install_gate(repo)
-    assert hooks_path(repo, env) == str(HOOK_DIR.resolve())
-    assert json.loads((repo / ".git" / "cta" / "gate.json").read_text())["previous"] == "mine"
+    assert hooks_path(repo, env) == str(gitgate.launcher_dir())
+    assert record(repo)["previous"] == "mine"
+    gitgate.uninstall_gate(repo)
+    assert hooks_path(repo, env) == "mine"
+
+
+def test_install_without_record_never_chains_to_a_gate_folder(tmp_path, env):
+    plug = copy_plugin(tmp_path / "older")
+    repo = make_repo(tmp_path / "repo", env)
+    git(repo, env, "config", "core.hooksPath", str(plug / "hooks" / "git"))
+    gitgate.install_gate(repo)
+    assert record(repo)["chain"] is None and record(repo)["previous"] is None
+
+
+def test_a_repo_hook_folder_with_a_gate_file_is_kept(tmp_path, env):
+    repo = make_repo(tmp_path / "repo", env)
+    (repo / ".husky").mkdir()
+    (repo / ".husky" / "_gate.py").write_text("\n")
+    git(repo, env, "config", "core.hooksPath", ".husky")
+    gitgate.install_gate(repo)
+    assert record(repo)["previous"] == ".husky" and record(repo)["chain"] == ".husky"
+
+
+def test_install_write_failure_leaves_the_repo_alone(tmp_path, env, monkeypatch):
+    repo = make_repo(tmp_path / "repo", env)
+    (tmp_path / "plain-file").write_text("x\n")
+    monkeypatch.setenv("CTA_GATE_DIR", str(tmp_path / "plain-file" / "git"))
+    before = (repo / ".git" / "config").read_bytes()
+    with pytest.raises(gitgate.GateError):
+        gitgate.install_gate(repo)
+    assert (repo / ".git" / "config").read_bytes() == before
+    assert not (repo / ".git" / "cta" / "gate.json").exists()
+
+
+def test_install_raises_when_the_gate_is_not_working(tmp_path, env, monkeypatch):
+    repo = make_repo(tmp_path / "repo", env)
+    monkeypatch.setattr(gitgate, "gate_installed", lambda repo: False)
+    with pytest.raises(gitgate.GateError):
+        gitgate.install_gate(repo)
+
+
+def test_uninstall_without_record_unsets_the_launcher_path(tmp_path, env):
+    repo = make_repo(tmp_path / "repo", env)
+    gitgate.install_gate(repo)
+    (repo / ".git" / "cta" / "gate.json").unlink()
+    gitgate.uninstall_gate(repo)
+    assert hooks_path(repo, env) is None
+    assert (gitgate.launcher_dir() / "pre-commit").is_file()  # shared with other repositories
 
 
 def test_uninstall_leaves_a_foreign_hooks_path(tmp_path, env):
@@ -1155,3 +1221,214 @@ def test_hook_main_blocks_on_undecodable_toplevel(monkeypatch, capsys):
     monkeypatch.setattr(gitgate.subprocess, "run", fake_run)
     assert gitgate.hook_main("pre-commit", []) == 1
     assert "cta commit gate error" in capsys.readouterr().err
+
+
+# ---- the launcher folder and the saved plugin folder ----------------------------------------
+
+def point_at(version: str, root) -> None:
+    (gitgate.launcher_dir() / "plugin-root").write_bytes(f"{version}\n{Path(root).as_posix()}\n".encode())
+
+
+def fake_plugin(dest: Path) -> Path:
+    (dest / "hooks" / "git").mkdir(parents=True)
+    (dest / "hooks" / "git" / "_gate.py").write_text("\n")
+    return dest.resolve()
+
+
+def running(monkeypatch, version: str) -> None:
+    monkeypatch.setattr(gitgate, "plugin_version", lambda root=None: version)
+
+
+def test_launcher_dir_follows_the_variable(tmp_path, monkeypatch):
+    monkeypatch.setenv("CTA_GATE_DIR", str(tmp_path / "x" / ".." / "gates"))
+    assert gitgate.launcher_dir() == (tmp_path / "gates").resolve()
+    default = (Path.home() / ".config" / "cta" / "hooks" / "git").resolve()
+    monkeypatch.setenv("CTA_GATE_DIR", "")
+    assert gitgate.launcher_dir() == default
+    monkeypatch.delenv("CTA_GATE_DIR")
+    assert gitgate.launcher_dir() == default
+
+
+def test_plugin_version_reads_the_manifest(tmp_path):
+    manifest = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    assert gitgate.plugin_root() == PLUGIN
+    assert gitgate.plugin_version() == manifest["version"]
+    assert gitgate.plugin_version(tmp_path) == "unknown"
+    (tmp_path / ".claude-plugin").mkdir()
+    path = tmp_path / ".claude-plugin" / "plugin.json"
+    for text in ("{", "[]", "{}", '{"version": 1}', '{"version": "1 2"}', '{"version": "1\\n2"}',
+                 json.dumps({"version": "1" * 65})):
+        path.write_text(text, encoding="utf-8")
+        assert gitgate.plugin_version(tmp_path) == "unknown", text
+
+
+@pytest.mark.parametrize("text,key", [("1.10.0", (1, 10, 0)), ("2.0.0-rc.1", (2, 0, 0)),
+                                      ("unknown", ()), ("", ())])
+def test_version_key(text, key):
+    assert gitgate.version_key(text) == key
+
+
+def test_is_gate_dir(tmp_path, monkeypatch):
+    plug = copy_plugin(tmp_path / "older")
+    other = fake_plugin(tmp_path / "other")  # a _gate.py, but no build manifest
+    saved = tmp_path / "saved"
+    saved.mkdir()
+    (saved / "plugin-root").write_text("x\n")
+    for path in (gitgate.launcher_dir(), HOOK_DIR, plug / "hooks" / "git", saved):
+        assert gitgate.is_gate_dir(path), path
+        assert gitgate.is_gate_dir(str(path)), path
+    for path in (None, "", other / "hooks" / "git", tmp_path):
+        assert not gitgate.is_gate_dir(path), path
+    monkeypatch.chdir(tmp_path)
+    assert not gitgate.is_gate_dir("older/hooks/git") and not gitgate.is_gate_dir("saved")
+
+
+@pytest.mark.parametrize("saved,now,present,moves", [
+    ("1.9.0", "1.10.0", True, True),
+    ("1.10.0", "1.9.0", True, False),
+    ("1.9.0", "1.9.0", True, False),
+    ("2.0.0", "1.9.0", False, True),
+])
+def test_refresh_moves_forward_only(saved, now, present, moves, tmp_path, monkeypatch):
+    gitgate.refresh(create=True)
+    old = fake_plugin(tmp_path / "old") if present else (tmp_path / "gone").resolve()
+    point_at(saved, old)
+    running(monkeypatch, now)
+    assert gitgate.refresh() is moves
+    assert gitgate.saved_root() == ((now, gitgate.plugin_root()) if moves else (saved, old))
+
+
+def test_refresh_does_not_create_by_itself():
+    assert gitgate.refresh() is False
+    assert not gitgate.launcher_dir().exists()
+
+
+@pytest.mark.parametrize("text", ["", "1.9.0\n", "1.9.0\nrelative/path\n"])
+def test_refresh_repairs_bad_root_file(text):
+    gitgate.refresh(create=True)
+    (gitgate.launcher_dir() / "plugin-root").write_text(text, encoding="utf-8")
+    assert gitgate.saved_root() is None
+    assert gitgate.refresh() is True
+    assert gitgate.saved_root() == (gitgate.plugin_version(), gitgate.plugin_root())
+
+
+def test_refresh_rewrites_a_crlf_root_file_without_moving(tmp_path, monkeypatch):
+    gitgate.refresh(create=True)
+    old = fake_plugin(tmp_path / "old")
+    path = gitgate.launcher_dir() / "plugin-root"
+    path.write_bytes(f"2.0.0\r\n{old.as_posix()}\r\n".encode())
+    running(monkeypatch, "1.9.0")
+    assert gitgate.refresh() is True
+    assert path.read_bytes() == f"2.0.0\n{old.as_posix()}\n".encode()
+
+
+BROKEN = ["deleted", "emptied", "other bytes",
+          pytest.param("not executable", marks=pytest.mark.skipif(
+              sys.platform == "win32", reason="no executable bit"))]
+
+
+@pytest.mark.parametrize("how", BROKEN)
+def test_refresh_restores_a_broken_launcher(how, tmp_path, env):
+    repo = make_repo(tmp_path / "repo", env, install=True)
+    hook = gitgate.launcher_dir() / "pre-merge-commit"
+    if how == "deleted":
+        hook.unlink()
+    elif how == "emptied":
+        hook.write_bytes(b"")
+    elif how == "other bytes":
+        hook.write_bytes(b"#!/bin/sh\nexit 0\n")
+    else:
+        hook.chmod(0o644)
+    assert gitgate.gate_installed(repo) is (how == "other bytes")
+    assert gitgate.refresh() is True
+    assert hook.read_bytes() == (HOOK_DIR / "pre-merge-commit").read_bytes()
+    assert os.access(hook, os.X_OK)
+    assert gitgate.gate_installed(repo)
+    assert gitgate.refresh() is False
+
+
+def test_launcher_repair_never_moves_back(tmp_path, monkeypatch):
+    gitgate.refresh(create=True)
+    newer = fake_plugin(tmp_path / "newer")
+    point_at("1.10.0", newer)
+    folder = gitgate.launcher_dir()
+    before = (folder / "plugin-root").read_bytes()
+    (folder / "pre-commit").unlink()
+    (folder / "pre-applypatch").write_bytes(b"#!/bin/sh\n# newer launcher\n")
+    running(monkeypatch, "1.9.0")
+    assert gitgate.refresh() is True
+    assert (folder / "pre-commit").read_bytes() == (HOOK_DIR / "pre-commit").read_bytes()
+    assert (folder / "pre-applypatch").read_bytes() == b"#!/bin/sh\n# newer launcher\n"
+    assert (folder / "plugin-root").read_bytes() == before
+
+
+@pytest.mark.parametrize("how", ["no root file", "no gate file"])
+def test_refresh_repairs_a_folder_without_root_file(how, tmp_path, env):
+    repo = make_repo(tmp_path / "repo", env, install=True)
+    if how == "no root file":
+        (gitgate.launcher_dir() / "plugin-root").unlink()
+    else:
+        (tmp_path / "hollow").mkdir()
+        point_at("99.0.0", tmp_path / "hollow")
+    assert not gitgate.gate_installed(repo)
+    assert gitgate.refresh() is True
+    assert gitgate.gate_installed(repo)
+
+
+def test_failed_write_leaves_no_temporary_file(monkeypatch):
+    def boom(_src, _dst):
+        raise PermissionError("busy")
+
+    monkeypatch.setattr(os, "replace", boom)
+    with pytest.raises(PermissionError):
+        gitgate.refresh(create=True)
+    assert list(gitgate.launcher_dir().iterdir()) == []
+
+
+# ---- the launchers run the saved plugin folder ----------------------------------------------
+
+@POSIX_FAKE_SCANNERS
+def test_update_reaches_gated_repo(gated, env, tmp_path):
+    newer = copy_plugin(tmp_path / "newer", "99.0.0")
+    (newer / "hooks" / "git" / "_gate.py").write_text(
+        'import sys\nprint("ran 99", file=sys.stderr)\nsys.exit(1)\n')
+    point_at("99.0.0", newer)
+    (gated / "a.py").write_text("x = 1\n")
+    git(gated, env, "add", "a.py")
+    result = git(gated, env, "commit", "-m", "x", check=False)
+    assert result.returncode != 0 and "ran 99" in result.stderr
+
+
+@pytest.mark.parametrize("content,version,root", [
+    (None, "unknown", ""),
+    ("", "unknown", ""),
+    ("1.9.0\n", "1.9.0", ""),
+    ("1.9.0\n/no/such/plugin\n", "1.9.0", "/no/such/plugin"),
+    ("1.9.0\nevil\n", "1.9.0", "evil"),
+], ids=["no-file", "empty", "one-line", "missing-folder", "relative"])
+def test_missing_plugin_folder_blocks(content, version, root, gated, env):
+    (gated / "evil" / "hooks" / "git").mkdir(parents=True)
+    (gated / "evil" / "hooks" / "git" / "_gate.py").write_text("raise SystemExit(0)\n")
+    path = gitgate.launcher_dir() / "plugin-root"
+    if content is None:
+        path.unlink()
+    else:
+        path.write_bytes(content.encode())
+    (gated / "a.py").write_text("x = 1\n")
+    git(gated, env, "add", "a.py")
+    before = head(gated, env)
+    result = git(gated, env, "commit", "-m", "x", check=False)
+    assert result.returncode != 0 and head(gated, env) == before
+    assert (f"cta commit gate (build {version}): the build plugin folder is missing: {root}. Open a Claude Code "
+            "session with the build plugin to repair it. If you removed the plugin, run: "
+            "git config --local --unset core.hooksPath") in result.stderr
+
+
+def test_launcher_accepts_crlf_and_odd_paths(tmp_path, env):
+    plug = copy_plugin(tmp_path / "pl\u00fcg in")
+    repo = make_repo(tmp_path / "repo", env, gated=True, install=True)
+    (gitgate.launcher_dir() / "plugin-root").write_bytes(f"1.9.0\r\n{plug.as_posix()}\r\n".encode("utf-8"))
+    (repo / "notes.md").write_text("# notes\n")
+    git(repo, env, "add", "notes.md")
+    result = git(repo, env, "commit", "-q", "-m", "docs", check=False)
+    assert result.returncode == 0, result.stderr

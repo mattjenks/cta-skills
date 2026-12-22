@@ -220,6 +220,7 @@ def test_build_hook_matchers_and_timeouts():
 def test_wired_gate_guard_refuses_hook_bypass_in_gated_repo(tmp_path):
     command = _build_command("gate_guard.py")
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["CTA_GATE_DIR"] = str(tmp_path / "gate-dir")  # never the real ~/.config/cta
 
     def run(cmd, cwd):
         return subprocess.run(

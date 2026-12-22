@@ -367,7 +367,7 @@ def test_pointer_installs_and_clears_the_commit_gate(tmp_path, kb):
     b = kbwork.open_build(kb, "projects", "app", "login", TODAY, tmp_path / "wt")
     kbwork.write_pointer(repo, b)
     assert gitgate.gate_installed(repo)
-    assert _hooks_path(repo) == str(gitgate.hooks_dir())
+    assert _hooks_path(repo) == str(gitgate.launcher_dir())
     assert git(repo, "status", "--porcelain") == ""
     kbwork.clear_pointer(repo)
     assert not gitgate.gate_installed(repo)
