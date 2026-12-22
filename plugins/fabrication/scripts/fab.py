@@ -36,6 +36,7 @@ import fab_mesh
 import fab_meshy
 import fab_photos
 import fab_printer
+import fab_project
 import fab_slice
 from fab_db import FabDbError, FabError
 
@@ -3830,6 +3831,14 @@ def _slice_input(a, data: dict) -> Path:
     return path
 
 
+def cmd_project_show(conn, a) -> dict:
+    """The plates, parts and filaments of a multi-plate project. Writes nothing."""
+    path = _slice_input(a, read_slice_stdin(a, allowed=frozenset({"input"})))
+    if path.suffix.lower() != ".3mf":
+        raise FabError("project show needs a .3mf file")
+    return fab_project.show(path)
+
+
 def _relative(path: Path) -> str:
     return path.relative_to(fab_db.workspace().resolve()).as_posix()
 
@@ -5044,6 +5053,11 @@ def build_parser() -> argparse.ArgumentParser:
     d = pr.add_parser("profile")
     d.add_argument("target")
     d.set_defaults(fn=cmd_printer_profile)
+
+    project = top.add_parser("project").add_subparsers(dest="sub", required=True)
+    d = project.add_parser("show")
+    _opts(d, "input", flags=("stdin_json",))
+    d.set_defaults(fn=cmd_project_show)
 
     sl = top.add_parser("slice").add_subparsers(dest="sub", required=True)
     d = sl.add_parser("run")
