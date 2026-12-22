@@ -903,7 +903,11 @@ RULE_CHECKS = (
     "base_face_is_unsure_by_the_largest_feature_share", "snap_relabels_near_faces",
     "snap_leaves_far_faces", "snap_leaves_a_large_patch", "largest_piece_stays_without_votes",
     "small_base_piece_goes_from_under_1_mm2", "stray_takes_the_longest_border",
-    "cutting_past_the_limit_is_refused")
+    "cutting_past_the_limit_is_refused", "face_behind_an_outline_is_unseen",
+    "face_behind_an_outline_stays_base_when_another_view_speaks",
+    "hidden_face_outside_every_outline_stays", "face_behind_an_outline_keeps_a_feature_vote",
+    "small_hole_in_a_feature_is_filled", "largest_base_piece_stays_though_under_1_percent",
+    "hole_is_measured_against_the_pieces_it_touches")
 
 
 @pytest.fixture(scope="module")

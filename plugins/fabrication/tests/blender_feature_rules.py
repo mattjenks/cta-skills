@@ -63,12 +63,13 @@ def features(*specs):
     return out
 
 
-def poll(views, found, facings=(1.0,)):
+def poll(views, found, facings=(1.0,), hidden=()):
     """vote on faces at the origin, one per facing toward the front view; returns (label, share,
-    unsure)."""
+    unsure). In a `hidden` view something stands in front of the faces."""
     normal = np.array([[math.sqrt(1 - c * c), -c, 0.0] for c in facings])
     table = {"count": len(facings), "centre": np.zeros((len(facings), 3)), "normal": normal}
-    depth = {name: np.full((feature_paint.CELLS, feature_paint.CELLS), 1e6) for name in views}
+    depth = {name: np.full((feature_paint.CELLS, feature_paint.CELLS),
+                           -1e3 if name in hidden else 1e6) for name in views}
     label, share, _, _ = feature_paint.vote(table, views, depth, found)
     return label, share, feature_paint.unsure(label, share, table)
 
@@ -139,6 +140,47 @@ def base_face_is_unsure_by_the_largest_feature_share():
     assert not _base_face(0.35), "a base face with a feature at 0.35 must not"
 
 
+def _behind(front, other=None, hidden=("front",), facing=1.0):
+    """A face "front" cannot see, inside or outside spot's outline there; "other" sees it. Returns
+    (label, share)."""
+    views = {"front": camera(), "other": camera()}
+    outlines = {"front": front, **({"other": other} if other else {})}
+    label, share, _ = poll(views, features(("spot", "body", outlines)), facings=(facing,),
+                           hidden=hidden)
+    return label.tolist(), share.tolist()
+
+
+@check
+def face_behind_an_outline_is_unseen():
+    # -1 is what ops counts in unseen_share, and what clean fills from the neighbours
+    assert _behind(INSIDE) == ([-1], [0.0]), _behind(INSIDE)
+    turned = _behind(INSIDE, hidden=(), facing=0.04)  # not turned enough to the camera to be seen
+    assert turned == ([-1], [0.0]), turned
+    label, _ = _behind(INSIDE)
+    out = cleaned(label + [1], [1.0, 100.0], [(0, 1, SHARP, 1.0)], count=2)
+    assert out == [1, 1], out
+
+
+@check
+def face_behind_an_outline_stays_base_when_another_view_speaks():
+    out = _behind(INSIDE, other=AWAY)
+    assert out == ([0], [1.0]), out
+
+
+@check
+def hidden_face_outside_every_outline_stays():
+    out = _behind(AWAY)
+    assert out == ([0], [1.0]), out
+
+
+@check
+def face_behind_an_outline_keeps_a_feature_vote():
+    views = {"front": camera(), "other": camera()}
+    found = features(("spot", "body", {"front": INSIDE}), ("dot", "body", {"other": INSIDE}))
+    label, share, _ = poll(views, found, hidden=("front",))
+    assert label.tolist() == [2] and share.tolist() == [1.0], (label.tolist(), share.tolist())
+
+
 # ------------------------------------------------------------------ cleaning
 
 SPOT = [[0, 0], [1, 0], [1, 1]]
@@ -199,6 +241,35 @@ def small_base_piece_goes_from_under_1_mm2():
     out = cleaned([0, 1, 0, 0], [100.0, 20.0, 0.5, 1.5],
                   [(0, 1, SHARP, 1.0), (1, 2, SHARP, 1.0), (1, 3, SHARP, 1.0)])
     assert out == [0, 1, 1, 0], out
+
+
+def _holes(areas, support=None):
+    """Face 0 is feature 1; every other face is a base piece on it."""
+    edges = [(0, n, SHARP, 1.0) for n in range(1, len(areas))]
+    return cleaned([1] + [0] * (len(areas) - 1), areas, edges, support=support, count=2)
+
+
+@check
+def small_hole_in_a_feature_is_filled():
+    out = _holes([1000.0, 100.0, 9.0, 11.0])  # under 1 % of the feature is under 10 mm2
+    assert out == [1, 0, 1, 0], out
+
+
+@check
+def largest_base_piece_stays_though_under_1_percent():
+    out = _holes([1000.0, 5.0, 2.0])
+    assert out == [1, 0, 1], out
+
+
+@check
+def hole_is_measured_against_the_pieces_it_touches():
+    # face 2 (11 mm2) touches features 1 and 2, 600 mm2 each: under 1 % of the two summed. Face 4
+    # (8 mm2) borders one 600 mm2 piece by two edges, which counts once, and feature 1 has a far
+    # piece of 5000 mm2 (face 5) that it does not touch: both leave it over 1 %
+    out = cleaned([1, 2, 0, 0, 0, 1], [600.0, 600.0, 11.0, 900.0, 8.0, 5000.0],
+                  [(0, 2, SHARP, 2.0), (1, 2, SHARP, 1.0), (0, 4, SHARP, 1.0), (0, 4, SHARP, 1.0),
+                   (3, 5, SHARP, 1.0)], support={(1, 0): [0]})
+    assert out == [1, 2, 1, 0, 0, 1], out
 
 
 @check
