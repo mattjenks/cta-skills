@@ -543,6 +543,11 @@ PAINT_MODELS = ("opus", "sonnet", "fable")
 PAINT_TEXT_MAX = 1_000_000  # a mesh with thousands of regions still fits
 EXPORT_FORMATS = ("stl", "3mf")
 COLOR_NAME_RE = re.compile(r"[A-Za-z0-9 ._-]{1,32}")
+FEATURE_NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
+FEATURES_MAX = 40
+OUTLINES_MAX = 200
+OUTLINE_POINTS = (3, 64)
+UNSURE_POINTS = (2, 64)
 REGION_ID_RE = re.compile(r"[1-9][0-9]{0,6}")
 COLORS_MAX = 16
 SEGMENT_REPORT_MAX = 8 * 1024 * 1024
@@ -725,6 +730,19 @@ def _segment_params(a) -> dict:
             "bump_mm": bump, "region": region}
 
 
+def _check_color_names(names: list) -> None:
+    if not 1 <= len(names) <= COLORS_MAX:
+        raise FabError(f"give 1 to {COLORS_MAX} colors")
+    seen: set[str] = set()
+    for name in names:
+        if not isinstance(name, str) or not COLOR_NAME_RE.fullmatch(name) or name != name.strip():
+            raise FabError("a color name is 1 to 32 letters, digits, spaces, '.', '_' or '-', "
+                           "with no space at either end")
+        if name.casefold() in seen:
+            raise FabError(f"color {name!r} is listed twice")
+        seen.add(name.casefold())
+
+
 def _paint_labels(colors: str, labels: str, region_ids: set[int]) -> tuple[list[str], dict[int, int]]:
     """Check the paint answer; return the colors in slot order and each region id's 1-based slot.
 
@@ -734,16 +752,7 @@ def _paint_labels(colors: str, labels: str, region_ids: set[int]) -> tuple[list[
     if not isinstance(colors, str) or not isinstance(labels, str):
         raise FabError("colors and labels must be text")
     names = colors.split(",")
-    if not 1 <= len(names) <= COLORS_MAX:
-        raise FabError(f"give 1 to {COLORS_MAX} colors")
-    seen: set[str] = set()
-    for name in names:
-        if not COLOR_NAME_RE.fullmatch(name) or name != name.strip():
-            raise FabError("a color name is 1 to 32 letters, digits, spaces, '.', '_' or '-', "
-                           "with no space at either end")
-        if name.casefold() in seen:
-            raise FabError(f"color {name!r} is listed twice")
-        seen.add(name.casefold())
+    _check_color_names(names)
     slot_of_color = {name: n for n, name in enumerate(names, 1)}
     slots: dict[int, int] = {}
     for pair in labels.split(","):
@@ -763,6 +772,94 @@ def _paint_labels(colors: str, labels: str, region_ids: set[int]) -> tuple[list[
     if missing:
         raise FabError(f"labels miss regions: {', '.join(map(str, missing[:5]))}")
     return names, slots
+
+
+def _keys(value, where: str, required: set[str], optional: frozenset = frozenset()) -> None:
+    if not isinstance(value, dict) or not required <= set(value) <= required | optional:
+        also = f", and may have {', '.join(sorted(optional))}" if optional else ""
+        raise FabError(f"{where}: an object with the keys {', '.join(sorted(required))}{also}")
+
+
+def _check_points(points, where: str, count: tuple[int, int]) -> None:
+    if not isinstance(points, list) or not count[0] <= len(points) <= count[1]:
+        raise FabError(f"{where}: {count[0]} to {count[1]} points")
+    for point in points:
+        if (not isinstance(point, list) or len(point) != 2
+                or not all(_within(v, 0, FRAME) for v in point)):
+            raise FabError(f"{where}: a point is [x, y] inside the {FRAME} pixel frame")
+
+
+def _check_outline(outline, where: str, views: dict) -> None:
+    _keys(outline, where, {"view", "points"}, frozenset({"unsure"}))
+    if not isinstance(outline["view"], str) or outline["view"] not in views["views"]:
+        raise FabError(f"{where}.view: not a view in the views report")
+    points = outline["points"]
+    _check_points(points, f"{where}.points", OUTLINE_POINTS)
+    twice_area = sum(x0 * y1 - x1 * y0
+                     for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1]))
+    if abs(twice_area) <= 1e-6:
+        raise FabError(f"{where}.points: the outline has no area")
+    if "unsure" in outline:
+        _check_points(outline["unsure"], f"{where}.unsure", UNSURE_POINTS)
+
+
+def _check_features(answer: dict, views: dict) -> dict:
+    """The labeller's answer, checked against the views report it outlined; FabError names the
+    field at fault. The answer is data from a model: every type is checked before it is used."""
+    _keys(answer, "answer", {"colors", "base", "label_model", "features"},
+          frozenset({"corrected", "self_fixed"}))
+    colors, base, features = answer["colors"], answer["base"], answer["features"]
+    if not isinstance(colors, list):
+        raise FabError("colors: a list of color names")
+    try:
+        _check_color_names(colors)
+    except FabError as error:
+        raise FabError(f"colors: {error}") from None
+    if answer["label_model"] not in PAINT_MODELS:
+        raise FabError(f"label_model must be one of {', '.join(PAINT_MODELS)}")
+    if not isinstance(features, list) or not 1 <= len(features) <= FEATURES_MAX:
+        raise FabError(f"features: a list of 1 to {FEATURES_MAX}")
+    on: dict[str, str | None] = {}
+    for n, feature in enumerate(features):
+        where = f"features[{n}]"
+        _keys(feature, where, {"name", "color", "on", "outlines"})
+        name = feature["name"]
+        if not isinstance(name, str) or not FEATURE_NAME_RE.fullmatch(name) or name in on:
+            raise FabError(f"{where}.name: a new name matching {FEATURE_NAME_RE.pattern}")
+        if feature["color"] not in colors:
+            raise FabError(f"{where}.color: not in colors")
+        if not isinstance(feature["outlines"], list):
+            raise FabError(f"{where}.outlines: a list")
+        on[name] = feature["on"]
+    if not isinstance(base, str) or base not in on:
+        raise FabError("base: the name of one feature")
+    if sum(len(feature["outlines"]) for feature in features) > OUTLINES_MAX:
+        raise FabError(f"outlines: at most {OUTLINES_MAX} in all")
+    for n, feature in enumerate(features):
+        where = f"features[{n}]"
+        below, outlines = feature["on"], feature["outlines"]
+        if feature["name"] == base:
+            if below is not None or outlines:
+                raise FabError(f"{where}: the base has a null on and no outlines")
+            continue
+        if below is not None and (not isinstance(below, str) or below not in on):
+            raise FabError(f"{where}.on: the name of a feature, or null")
+        if not outlines:
+            raise FabError(f"{where}.outlines: at least one")
+        for m, outline in enumerate(outlines):
+            _check_outline(outline, f"{where}.outlines[{m}]", views)
+    for name, below in on.items():
+        seen = {name}
+        while below is not None:
+            if below in seen:
+                raise FabError(f"on: a loop through {below}")
+            seen.add(below)
+            below = on[below]
+    for key in ("corrected", "self_fixed"):
+        listed = answer.get(key, [])
+        if not isinstance(listed, list) or not all(isinstance(v, str) and v in on for v in listed):
+            raise FabError(f"{key}: a list of feature names")
+    return answer
 
 
 def _segment_report_regions(a, source: Path, root: Path) -> set[int]:
