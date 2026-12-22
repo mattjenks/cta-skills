@@ -113,6 +113,7 @@ Compare each painted picture with its plain picture. Report each place where the
 - `what` is `wrong_color`: the whole feature has a color other than its listed color.
 - `feature` is a name from the feature list. `view` is a view name you were given.
 - Give one entry for each feature, view and `what`. Write no free text.
+- Never name the base. When a feature runs over the base, or is missing at its edge, name that feature.
 - When nothing is wrong, return an empty list.
 
 Return:

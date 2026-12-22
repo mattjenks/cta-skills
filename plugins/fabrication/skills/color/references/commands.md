@@ -94,7 +94,7 @@ hold `corrected` and `self_fixed`, both lists of feature names. `features` is wh
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender paint-features --design '<id>' --input 'blender-projects/<id>/<id>-repair-1.blend' --views 'validation-reports/<id>/<id>-feature-views-2.json' --stdin-json <<'FAB_EOF'
-{"colors": ["green", "white", "yellow"], "base": "body", "label_model": "sonnet", "features": [{"name": "body", "color": "green", "on": null, "outlines": []}, {"name": "cuff", "color": "white", "on": "body", "outlines": [{"view": "front", "points": [[500, 400], [1000, 400], [1000, 520], [500, 520]]}]}]}
+{"colors": ["green", "white", "yellow"], "base": "body", "label_model": "sonnet", "features": [{"name": "body", "color": "green", "on": null, "outlines": []}, {"name": "cuff", "color": "white", "on": "body", "outlines": [{"view": "front", "points": [[500, 400], [1000, 400], [1000, 520], [500, 520]]}]}, {"name": "belt", "color": "yellow", "on": "body", "outlines": [{"view": "front", "points": [[500, 900], [1000, 900], [1000, 980], [500, 980]]}]}]}
 FAB_EOF
 ```
 
@@ -120,7 +120,7 @@ A close-up for a correction goes through `feature-views --views` first.
 
 `--previous` refuses a new color. When the owner names one, add it at the end of `colors` on the owner's word.
 Then run a full `paint-features` without `--previous`. Send the earlier report's `answer` with the new
-`colors` and the change. Keep its `corrected` and `self_fixed` lists, less any name that is no longer in
+`colors` and the change. Add the name of each feature the owner just changed to `corrected`. Keep its `corrected` and `self_fixed` lists, less any name that is no longer in
 `features`.
 
 ## Render colors

@@ -49,6 +49,8 @@ Say which route you use and why.
 - CAD bodies or clean texture color, or the owner wants numbered regions: follow **Numbered regions** below.
 - Any other sculpt: follow steps 3 to 7 (outlines).
 
+Judge the route from the source file and the owner's words. Ask when you cannot tell.
+
 ## 3. Name the features
 
 Run `blender feature-views` on the `.blend` the owner gave or the last refine step printed. This unpainted
@@ -74,6 +76,7 @@ it has any of these:
 - A view name you did not give, or a color that is not on the list.
 - A feature name that does not match `^[a-z][a-z0-9_]{0,31}$`, or a Check `feature` not in the feature list.
 - A key the step's prompt does not document.
+- A `base`, or an `on` that is not null, that names no feature in the answer.
 - A Check `what` other than `bleed`, `missed` or `wrong_color`.
 
 Name what is at fault and run the labeller again once. After a second refusal, report it and stop. Never act
@@ -89,12 +92,15 @@ For the features it names, run the Outline step once, with only those features a
 `paint-features --previous` with them in `features` and their names in `self_fixed`. Render again. Do not
 check a second time.
 
+The base has no outline to redraw. For a problem on the base, redraw the feature whose edge is at that place.
+If there is none, tell the owner. Never list the base in `self_fixed`.
+
 ## 6. Show
 
 Show the painted renders and a table of feature, color and area from the paint report. Give `unseen_share` in
 one line: the share of surface that no view settles, which takes a neighbour's color. 0.15 to 0.30 is
 normal on a sculpt. When any feature has `unsure_mm2` above 0, also render `--mark-unsure`, show it and say
-which features have magenta places.
+which features have magenta places. Ask the owner about those places. Then ask for a yes or corrections.
 
 ## 7. Correct
 
