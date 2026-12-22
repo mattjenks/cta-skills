@@ -396,6 +396,7 @@ def test_error_after_path_match_refuses(plain, monkeypatch):
 
 
 SHELL_REFUSED = [
+    "env X=1 cp a .cta/waivers.toml", "command cp a .cta/waivers.toml",
     "echo x > .cta/waivers.toml", "echo x >> .cta/waivers.toml", "echo x >.cta/waivers.toml",
     "cat a | tee .cta/waivers.toml", "cp a .cta/waivers.toml", "cp /tmp/waivers.toml .cta/",
     "cp a .cta/waivers.toml 2>/dev/null", "cp a .cta/waivers.toml 2>&1",

@@ -67,6 +67,27 @@ def test_only_semgrep_rule_findings_are_waivable():
     assert not waivable(f(line=0))
 
 
+@pytest.mark.parametrize("rule", [
+    "generic.secrets.security.detected-private-key.detected-private-key",
+    "python.boto3.security.hardcoded-token.hardcoded-token",
+    "java.java-jwt.security.jwt-hardcode.java-jwt-hardcoded-secret",
+    "python.flask.security.audit.hardcoded-config.avoid_hardcoded_config_SECRET_KEY",
+    "terraform.aws.security.aws-provider-static-credentials.aws-provider-static-credentials",
+    "terraform.lang.security.rds-insecure-password-storage-in-source-code.rds-insecure-password-storage-in-source-code",
+])
+def test_semgrep_secret_rules_are_never_waivable(rule):
+    assert not waivable(f(rule=rule))
+
+
+@pytest.mark.parametrize("rule", [
+    "terraform.aws.security.aws-secretsmanager-secret-unencrypted.aws-secretsmanager-secret-unencrypted",
+    "yaml.github-actions.security.secrets-inherit.secrets-inherit",
+    "python.flask.security.audit.hardcoded-config.avoid_hardcoded_config_DEBUG",
+])
+def test_rules_that_only_mention_secrets_stay_waivable(rule):
+    assert waivable(f(rule=rule))
+
+
 @pytest.mark.parametrize("finding", [
     f(tool="gitleaks"), f(rule="semgrep.skipped-target"), f(rule="unknown"), f(line=0),
 ])

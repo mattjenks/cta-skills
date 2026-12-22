@@ -27,6 +27,10 @@ WAIVERS = ".cta/waivers.toml"
 
 _KEYS = {"rule", "paths", "reason"}
 _UNWAIVABLE_RULES = {"semgrep.skipped-target", "unknown"}
+# Semgrep rules that report a secret in the code, by name: a leaked secret always blocks
+_SECRET_RULE = re.compile(
+    r"(?:^|\.)secrets\.|hard-?code|static-credentials|password-storage-in-source-code")
+_NOT_SECRET_RULE = re.compile(r"avoid_hardcoded_config_(?:TESTING|ENV|DEBUG)$")
 _FILE_MODES = ("100644", "100755")  # a symlink (120000) or folder is never read
 
 
@@ -154,8 +158,9 @@ def load_commit(top: Path, ref: str) -> list[Waiver]:
 
 
 def waivable(f: Finding) -> bool:
-    """Only a real Semgrep rule match, on a line, can be waived."""
-    return f.tool == "semgrep" and f.rule not in _UNWAIVABLE_RULES and f.line > 0
+    """Only a real Semgrep rule match, on a line, that does not report a secret can be waived."""
+    secret = _SECRET_RULE.search(f.rule) and not _NOT_SECRET_RULE.search(f.rule)
+    return f.tool == "semgrep" and f.rule not in _UNWAIVABLE_RULES and f.line > 0 and not secret
 
 
 def _path_matches(pattern: str, path: str) -> bool:

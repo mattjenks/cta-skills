@@ -465,7 +465,7 @@ _CAT_HEREDOC = re.compile(
     re.DOTALL | re.MULTILINE)
 _PLACEHOLDER = re.compile("\x00H(\\d+)\x00")
 _WAIVER_TEXT = re.compile(r"\.cta/+waivers\.toml", re.IGNORECASE)
-_PREFIX_WORDS = {"sudo", "{", "}", "!", "if", "then", "elif", "else", "while", "until", "do", "time"}
+_PREFIX_WORDS = {"sudo", "env", "command", "{", "}", "!", "if", "then", "elif", "else", "while", "until", "do", "time"}
 _VERBS = {"rm", "mv", "cp", "tee", "chmod", "chown", "ln", "unlink", "truncate", "install",
           "rsync", "dd", "shred"}
 _PS_ONLY_VERBS = {v.lower() for v in _PS_VERBS.split("|")}
