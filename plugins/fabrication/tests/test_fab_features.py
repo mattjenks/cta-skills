@@ -1295,6 +1295,42 @@ def test_previous_merges_by_name(chain):
     assert chain["second"]["report"]["input"] == chain["blend"]
 
 
+def _earlier() -> list:
+    return [_part("body", "green", None),
+            _part("cuff", "white", "body", _rect(1, 1, 9, 9), _rect(2, 2, 8, 8),
+                  _rect(1, 1, 9, 9, "top"), _rect(1, 1, 9, 9, "closeup-1"))]
+
+
+def _merged(*changes) -> dict:
+    earlier = _earlier()
+    merged, _, _ = fab._merge_features(earlier, list(changes))
+    assert earlier == _earlier()  # the earlier answer is left alone
+    return {feature["name"]: feature for feature in merged}
+
+
+def test_redraw_of_one_view_keeps_the_others():
+    old = _earlier()[1]["outlines"]
+    new = _rect(3, 3, 7, 7)
+    cuff = _merged(_part("cuff", "black", None, new))["cuff"]
+    # both front outlines go; the new ones come first, then every other view's
+    assert cuff == _part("cuff", "black", None, new, *old[2:])
+
+
+def test_color_only_change_keeps_every_outline():
+    merged = _merged(_part("cuff", "black", "body"), _part("body", "white", None),
+                     _part("nose", "yellow", "body"))
+    assert merged["cuff"] == {**_earlier()[1], "color": "black"}
+    assert merged["body"] == _part("body", "white", None)
+    assert merged["nose"] == _part("nose", "yellow", "body")  # a new feature is taken as sent
+
+
+def test_previous_keeps_other_views(chain):
+    # the last step redrew the cuff's front only; the close-up outline of the second step stays
+    cuff = next(f for f in chain["after"]["report"]["answer"]["features"] if f["name"] == "cuff")
+    assert cuff["outlines"] == [*CUBE_PARTS["cuff 2"]["outlines"],
+                                CUBE_PARTS["cuff 3"]["outlines"][1]]
+
+
 def test_remove_feature(chain):
     for step in ("removal", "after"):
         report = chain[step]["report"]
@@ -1349,6 +1385,20 @@ BAD_CHANGES = {  # case -> (stdin, what the error says)
     "an unknown view": ({"features": [{**CUBE_PARTS["nose"],
                                        "outlines": [_rect(1, 1, 9, 9, "closeup-9")]}]}, "view"),
 }
+
+
+def _cuff_with(outlines) -> dict:
+    return {"features": [{**CUBE_PARTS["cuff 2"], "outlines": outlines}]}
+
+
+BAD_CHANGES.update({  # the merge reads the views of unchecked outlines
+    "outlines is text": (_cuff_with("front"), "outlines"),
+    "outlines is null": (_cuff_with(None), "outlines"),
+    "outlines holds numbers": (_cuff_with([1, 2, 3]), "outlines"),
+    "an outline without a view": (_cuff_with([{"points": [[1, 1], [9, 1], [9, 9]]}]), "outlines"),
+    "a view is a list": (_cuff_with([{**_rect(1, 1, 9, 9), "view": ["front"]}]), "view"),
+    "a view is a number": (_cuff_with([{**_rect(1, 1, 9, 9), "view": 3}]), "view"),
+})
 
 
 @pytest.mark.parametrize("case", BAD_CHANGES)
@@ -1454,6 +1504,14 @@ def test_previous_lists_stop_at_1000(capsys, monkeypatch, corrected):
     _edit(corrected["start"]["path"], _in_answer(corrected=[f"n{n}" for n in range(1000)]))
     refused(capsys, monkeypatch, previous_argv(corrected),
             {"features": [], "corrected": ["cuff"]}, says="1000")
+
+
+def test_previous_limits_the_merged_outlines(capsys, monkeypatch, corrected):
+    # 198 front outlines on the cuff, 200 in all: one more view on the cuff makes 201
+    _edit(corrected["start"]["path"],
+          lambda r: r["answer"]["features"][1].update(outlines=[_rect(1, 1, 9, 9)] * 198))
+    refused(capsys, monkeypatch, previous_argv(corrected),
+            _cuff_with([_rect(1, 1, 9, 9, "closeup-1")]), says="at most 200")
 
 
 def test_previous_refuses_another_input(capsys, monkeypatch, corrected):
@@ -1636,6 +1694,22 @@ def test_color_skill_states_the_answer_checks():
     assert "The base has no outline to redraw." in said
     assert "redraw the feature whose edge is at that place. If there is none, tell the owner." in said
     assert "Never list the base in `self_fixed`." in said
+
+
+def test_color_skill_states_the_redraw_rule():
+    def said(*parts):
+        return " ".join(COLOR_SKILL.joinpath(*parts).read_text().split())
+
+    commands = said("references", "commands.md")
+    assert "sent whole" not in commands
+    assert "replace the earlier ones of the same views only" in commands
+    assert '`"outlines": []` changes only the color or `on`' in commands
+    assert "names still in `features`" in commands
+    assert "Leave out the views that are right" in said("references", "feature-prompts.md")
+    skill = said("SKILL.md")
+    assert skill.count("The views left out keep their outlines.") == 2
+    assert "A color-only correction needs no labeller" in skill
+    assert "take a close-up of it first" in skill
 
 
 def test_color_commands_name_every_render_color():
