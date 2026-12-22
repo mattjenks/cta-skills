@@ -12,6 +12,7 @@ file raises `WaiverError` and so waives nothing.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import tomllib
@@ -184,3 +185,26 @@ def template(f: Finding) -> str:
         return json.dumps(s, ensure_ascii=False)
 
     return f'[[waiver]]\nrule = {quote(f.rule)}\npaths = [{quote(f.path)}]\nreason = ""\n'
+
+
+def ignored(top: Path) -> dict | None:
+    """The ignore rule that keeps git from adding the waiver file: its source, line and pattern."""
+    # the user's own git config on purpose: git_env() would hide a global ignore file
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")}
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(_top(top)), "check-ignore", "-v", "--no-index", "-z", "--stdin"],
+            input=WAIVERS.encode() + b"\0", capture_output=True, env=env)
+    except OSError as exc:
+        raise WaiverError(f"git check-ignore did not run: {exc}") from exc
+    if done.returncode == 1:  # no rule matches
+        return None
+    if done.returncode != 0:
+        err = done.stderr.decode("utf-8", "replace").strip()[-300:]
+        raise WaiverError(f"git check-ignore failed: {err!r}")
+    source, line, pattern = (part.decode("utf-8", "replace")
+                             for part in done.stdout.split(b"\0")[:3])
+    if pattern.startswith("!"):
+        return None
+    return {"source": source, "line": int(line), "pattern": pattern}
