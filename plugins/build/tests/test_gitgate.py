@@ -232,7 +232,7 @@ def test_chain_reports_unrunnable_hook(gated, env, tmp_path, monkeypatch, capsys
 
     monkeypatch.setattr(platform_env, "run_hook", boom)
     assert gitgate.hook_main("pre-commit", []) == 1
-    assert "cta commit gate: could not run pre-commit: FileNotFoundError" in capsys.readouterr().err
+    assert f"{gitgate.label()}: could not run pre-commit: FileNotFoundError" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("target", ["older plugin", "launchers"])
@@ -441,7 +441,7 @@ def test_tracked_security_toml_gates(tmp_path, bins):
     git(repo, env, "add", "a.py")
     result = git(repo, env, "commit", "-q", "-m", "x", check=False)
     assert result.returncode != 0
-    assert "cta commit gate: install semgrep, gitleaks (" in result.stderr
+    assert f"{gitgate.label()}: install semgrep, gitleaks (" in result.stderr
 
 
 # ---- gated: blocking ---------------------------------------------------------------------
@@ -455,7 +455,7 @@ def test_missing_scanner_blocks(tmp_path, bins):
     before = head(repo, env)
     result = git(repo, env, "commit", "-m", "x", check=False)
     assert result.returncode != 0
-    assert "cta commit gate: install semgrep, gitleaks (" in result.stderr
+    assert f"{gitgate.label()}: install semgrep, gitleaks (" in result.stderr
     assert head(repo, env) == before
 
 
@@ -821,7 +821,7 @@ def test_check_missing_scanners_exact_text(staged, monkeypatch):
     monkeypatch.setattr(platform_env, "package_managers", lambda which=None: ["brew"])
     code, text = gitgate.check(staged, None, which_fn=lambda n: None)
     assert code == 1
-    assert text == "cta commit gate: install semgrep, gitleaks (brew install semgrep gitleaks)"
+    assert text == f"{gitgate.label()}: install semgrep, gitleaks (brew install semgrep gitleaks)"
 
 
 def test_check_missing_scanners_hint_follows_system(staged, monkeypatch):
@@ -829,7 +829,7 @@ def test_check_missing_scanners_hint_follows_system(staged, monkeypatch):
     monkeypatch.setattr(platform_env, "package_managers", lambda which=None: ["winget"])
     code, text = gitgate.check(staged, None, which_fn=lambda n: None)
     assert code == 1
-    assert text == ("cta commit gate: install semgrep, gitleaks "
+    assert text == (f"{gitgate.label()}: install semgrep, gitleaks "
                     "(uv tool install semgrep; winget install --id Gitleaks.Gitleaks -e)")
 
 
@@ -838,7 +838,7 @@ def test_check_internal_error_fails_closed(staged):
         raise RuntimeError("secret detail")
 
     code, text = gitgate.check(staged, None, boom, ALL)
-    assert code == 1 and "commit gate error: RuntimeError" in text
+    assert code == 1 and text == f"{gitgate.label()} error: RuntimeError"
     assert "secret detail" not in text
 
 
@@ -1230,7 +1230,7 @@ def test_hook_main_blocks_on_undecodable_toplevel(monkeypatch, capsys):
 
     monkeypatch.setattr(gitgate.subprocess, "run", fake_run)
     assert gitgate.hook_main("pre-commit", []) == 1
-    assert "cta commit gate error" in capsys.readouterr().err
+    assert f"{gitgate.label()} error" in capsys.readouterr().err
 
 
 # ---- the launcher folder and the saved plugin folder ----------------------------------------
@@ -1442,3 +1442,76 @@ def test_launcher_accepts_crlf_and_odd_paths(tmp_path, env):
     git(repo, env, "add", "notes.md")
     result = git(repo, env, "commit", "-q", "-m", "docs", check=False)
     assert result.returncode == 0, result.stderr
+
+
+# ---- the version in every gate message ------------------------------------------------------
+
+def test_label_names_the_version(monkeypatch):
+    running(monkeypatch, "9.9.9")
+    assert gitgate.label() == "cta commit gate (build 9.9.9)"
+
+
+def _boom(_top, _index):
+    raise RuntimeError("x")
+
+
+@pytest.mark.parametrize("case", ["block", "info", "missing", "invalid-waivers", "unchanged", "exception",
+                                  "waived"])
+def test_every_gate_message_names_the_version(case, staged, env):
+    label = gitgate.label()
+    if case == "missing":
+        code, text = gitgate.check(staged, None, which_fn=lambda n: None)
+    elif case == "exception":
+        code, text = gitgate.check(staged, None, _boom, ALL)
+    elif case == "info":
+        code, text = check_found(staged, Finding.create("semgrep", IAC_RULE, "a.py", 1, "info", "m"))
+    elif case == "unchanged":
+        code, text = check_found(staged, semgrep(line=99))
+    else:
+        if case != "block":
+            stage_waivers(staged, env, waiver_toml(reason="" if case == "invalid-waivers" else "A decision."))
+        code, text = check_found(staged, semgrep())
+    assert text.startswith(label)
+    assert not any(line.startswith("cta commit gate:") for line in text.splitlines())
+    if case == "invalid-waivers":
+        assert f"{label}: .cta/waivers.toml waives nothing: " in text
+
+
+def test_waived_only_commit_has_a_head_line(staged, env):
+    stage_waivers(staged, env, waiver_toml())
+    code, text = check_found(staged, semgrep())
+    assert code == 0
+    assert text.splitlines() == [f"{gitgate.label()}: 1 waived finding(s)",
+                                 f"waived [medium] a.py:1 {IAC_RULE} - Provider keys are the decision."]
+
+
+def test_block_with_a_waived_finding_keeps_its_own_head_line(staged, env):
+    stage_waivers(staged, env, waiver_toml())
+    _, text = check_found(staged, semgrep(), semgrep(rule="example.iac.open-port"))
+    assert "waived finding(s)" not in text
+
+
+def _run_gate_body(plug: Path, env, *args):
+    body = plug / "hooks" / "git" / "_gate.py"
+    return subprocess.run([sys.executable, str(body), *args], capture_output=True, text=True, env=env,
+                          cwd=str(plug), stdin=subprocess.DEVNULL)
+
+
+@pytest.mark.parametrize("manifest,version", [(None, "99.0.0"), ("not json", "unknown"),
+                                              ('{"name": "build", "version": "bad version"}', "unknown")],
+                         ids=["readable", "unreadable", "odd"])
+def test_gate_body_import_error_names_the_version(manifest, version, tmp_path, env):
+    plug = copy_plugin(tmp_path / "broken", "99.0.0")
+    if manifest:
+        (plug / ".claude-plugin" / "plugin.json").write_text(manifest, encoding="utf-8")
+    (plug / "scripts" / "gitgate.py").write_text("raise RuntimeError('x')\n", encoding="utf-8")
+    done = _run_gate_body(plug, env, "pre-commit")
+    assert done.returncode == 1
+    assert done.stderr.startswith(f"cta commit gate (build {version}) error: RuntimeError")
+
+
+def test_gate_body_without_a_hook_name_names_the_version(tmp_path, env):
+    plug = copy_plugin(tmp_path / "copy", "99.0.0")
+    done = _run_gate_body(plug, env)
+    assert done.returncode == 1
+    assert done.stderr.startswith("cta commit gate (build 99.0.0) error: no hook name")
