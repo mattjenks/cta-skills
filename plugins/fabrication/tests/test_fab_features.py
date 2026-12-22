@@ -507,24 +507,25 @@ def _answer(mesh: dict, cameras: dict, shift: float = 0.0, order: int = 1, edit=
     return answer
 
 
-def _paint(patch, blend: str, views_report: str, answer: dict) -> dict:
+def _paint(patch, blend: str, views_report: str, answer: dict, *extra: str) -> dict:
     """Run paint-features; return its output, report and one record per face of the painted mesh."""
     patch.setattr("sys.stdin", io.StringIO(json.dumps(answer)))
     out = _quiet("blender", "paint-features", "--design", DID, "--input", blend,
-                 "--views", views_report, "--stdin-json")
+                 "--views", views_report, "--stdin-json", *extra)
     dump = ws() / "inspect.json"
     subprocess.run([str(fab_blender.find_blender()), "-b", "--factory-startup", "--disable-autoexec",
                     str(ws() / out["outputs"]["blend"]), "--python", str(INSPECT), "--", str(dump),
                     "extra"], check=True, capture_output=True, timeout=120)
     data = json.loads(dump.read_text())
     attrs = data["attributes"]
-    names = [f["name"] for f in answer["features"]]
+    report = read_report(out)
+    names = [f["name"] for f in report["answer"]["features"]]  # with --previous, more than were sent
     faces = [{"at": at, "area": area, "name": names[int(region) - 1], "slot": int(slot),
               "unsure": int(unsure)}
              for at, area, region, slot, unsure in zip(
                  data["centroids"], data["areas"], attrs["fab_region"]["values"],
                  attrs["fab_slot"]["values"], attrs["fab_unsure"]["values"])]
-    return {"out": out, "report": read_report(out), "faces": faces, "answer": answer, "data": data}
+    return {"out": out, "report": report, "faces": faces, "answer": answer, "data": data}
 
 
 def _build(base: Path, writer, variants: dict, closeups: bool = False) -> dict:
@@ -1082,3 +1083,487 @@ def test_feature_prompts():
     assert "Follow the crease or groove where the two surfaces meet." in said
     assert ("unless it is hidden inside that feature's outline in another view. "
             "Then its neighbours decide.") in said
+
+
+# Painted renders.
+
+def _rgb(base: Path, tmp_path: Path, png: str, camera: dict, *points) -> list[list[float]]:
+    """The color of a render in `base`'s workspace where `camera` shows each 3D point."""
+    with _environment(base):
+        seen = pixels(png, [project(camera, p) for p in points], tmp_path)
+    return [point["rgb"] for point in seen["points"]]
+
+
+def _render(built: dict, *extra: str) -> dict:
+    painting = built["exact"]["out"]["outputs"]
+    with _environment(built["base"]):
+        return _quiet("blender", "feature-views", "--design", DID, "--input", painting["blend"],
+                      "--painted", "--paint-report", painting["report"], *extra)
+
+
+@pytest.fixture(scope="module")
+def renders(painted):
+    """Painted renders, each made once: "head", and the close-up "scene" plain and marked."""
+    built = {}
+
+    def get(key: str) -> dict:
+        if key not in built:
+            marked = ["--mark-unsure"] if key.endswith("marked") else []
+            built[key] = _render(painted(key.split()[0]), *marked)
+        return built[key]
+
+    return get
+
+
+def test_painted_render_uses_slot_colors(painted, renders, tmp_path):
+    head = painted("head")
+    out = renders("head")
+    assert set(out["outputs"]) == {f"painted-{name}" for name in VIEW_NAMES}  # and no views report
+    png = out["outputs"]["painted-front"]
+    assert png_size(head["base"] / "workspace" / png) == (1500, 1500)
+    cuff, body = _rgb(head["base"], tmp_path, png, head["cameras"]["front"],
+                      (0.0, -29.0, 12.0), (0.0, -22.0, -20.0))
+    assert min(cuff) > 0.4 and max(cuff) - min(cuff) < 0.1, cuff  # white
+    r, g, b = body
+    assert g > 0.3 and g - max(r, b) > 0.25, body  # green
+
+
+def test_painted_render_shoots_the_closeups(painted, renders, tmp_path):
+    scene = painted("scene")
+    out = renders("scene")
+    names = set(scene["cameras"])
+    assert {"closeup-1", "closeup-4"} <= names
+    assert set(out["outputs"]) == {f"painted-{name}" for name in names}
+    # the pupil, black, in the middle of the eye's close-up
+    camera = scene["cameras"]["closeup-1"]
+    (middle,) = _rgb(scene["base"], tmp_path, out["outputs"]["painted-closeup-1"], camera,
+                     camera["target"])
+    assert max(middle) < 0.3, middle
+
+
+def test_mark_unsure_tints(painted, renders, tmp_path):
+    scene = painted("scene")
+    cz = scene["mesh"]["spots"]["narrow"][1]
+    near = _spot_faces(scene, "narrow", 4.15, 4.3, lambda a: abs(a) < 20)
+    doubtful = min((f for f in near if f["unsure"]), key=lambda f: abs(f["at"][2] - cz))
+    sure = _spot_faces(scene, "narrow", 4.1, 4.35, lambda a: abs(a) > 135)[0]
+    camera = scene["cameras"]["front"]
+    points = (doubtful["at"], sure["at"])
+    plain = _rgb(scene["base"], tmp_path, renders("scene")["outputs"]["painted-front"], camera,
+                 *points)
+    marked = _rgb(scene["base"], tmp_path, renders("scene marked")["outputs"]["painted-front"],
+                  camera, *points)
+    r, g, b = plain[0]
+    assert b - g < 0.1, plain[0]  # red without the flag
+    r, g, b = marked[0]
+    assert b - g > 0.3 and r > 0.3, marked[0]  # red mixed with magenta
+    assert marked[1] == pytest.approx(plain[1], abs=0.02)  # a sure face keeps its color
+
+
+SLOT_NAMES = (("White", 1), ("hunter GREEN", 2), ("sky blue", 3), ("grey", 1), ("green apple", 2),
+              ("color 7", 7), ("vermilion", 16))
+
+SLOT_CASE = """
+import json, sys
+sys.path.append(sys.argv[-2])
+import ops
+spec = json.load(open(sys.argv[-1]))
+with open(sys.argv[-1], "w") as out:
+    json.dump({"words": ops.COLOR_WORDS, "palette": ops.REGION_PALETTE,
+               "rgb": [ops.slot_rgb(name, n) for name, n in spec]}, out)
+"""
+
+
+def test_slot_rgb(tmp_path):
+    if no_blender():
+        pytest.skip("Blender is not installed")
+    (tmp_path / "case.py").write_text(SLOT_CASE)
+    (tmp_path / "spec.json").write_text(json.dumps(SLOT_NAMES))
+    _blender("--python-exit-code", "1", "-P", str(tmp_path / "case.py"), "--",
+             str(fab_blender.OPS_SCRIPT.parent), str(tmp_path / "spec.json"))
+    got = json.loads((tmp_path / "spec.json").read_text())
+    words, palette = got["words"], got["palette"]
+    assert set(words) == {"red", "white", "green", "yellow", "black", "blue", "orange", "purple",
+                          "pink", "brown", "gray", "grey", "silver", "gold", "beige", "tan",
+                          "cyan", "teal"}
+    assert got["rgb"] == [words["white"], words["green"], words["blue"], words["gray"],
+                          palette[1], palette[6], palette[15]]
+    assert words["grey"] == words["gray"]
+
+
+# One correction at a time, with --previous.
+
+def _rect(x0, y0, x1, y1, view="front") -> dict:
+    return {"view": view, "points": [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]}
+
+
+def _part(name, color, on, *outlines) -> dict:
+    return {"name": name, "color": color, "on": on, "outlines": list(outlines)}
+
+
+CUBE_PARTS = {
+    "cuff": _part("cuff", "white", "body", _rect(500, 700, 900, 900)),
+    "brow": _part("brow_left", "black", "body", _rect(500, 500, 700, 600)),
+    "stud": _part("stud", "yellow", "cuff", _rect(600, 750, 700, 850)),
+    "cuff 2": _part("cuff", "white", "body", _rect(500, 700, 900, 880)),
+    "cuff 3": _part("cuff", "white", "body", _rect(500, 700, 900, 860),
+                    _rect(100, 100, 900, 900, "closeup-2")),
+    "brow 2": _part("brow_left", "black", "body", _rect(500, 500, 720, 600)),
+    "nose": _part("nose", "yellow", "body", _rect(800, 500, 900, 600)),
+}
+GONE = {"name": "brow_left", "remove": True}
+# (step, its views report, features by CUBE_PARTS key, the rest of stdin)
+CHAIN = (
+    ("first", "one close-up", ["cuff 2"], {"corrected": ["cuff"], "self_fixed": ["stud"]}),
+    ("second", "two close-ups", ["cuff 3"], {"corrected": ["cuff", "cuff"]}),
+    ("third", "two close-ups", ["brow 2", "nose"],
+     {"corrected": ["brow_left"], "self_fixed": ["nose", "stud"]}),
+    ("removal", "two close-ups", [GONE], {}),
+    ("after", "two close-ups", ["cuff 2"], {}),
+)
+
+
+@pytest.fixture(scope="module")
+def chain(golden, tmp_path_factory):
+    """The golden cubes painted once, then corrected five times, each run on the report before."""
+    base = tmp_path_factory.mktemp("chain")
+    for name in ("workspace", "fabrication"):
+        shutil.copytree(golden["base"] / name, base / name)
+    blend = golden["plain"]["blend"]
+    with _environment(base) as patch:
+        def feed_it(data):
+            patch.setattr("sys.stdin", io.StringIO(json.dumps(data)))
+
+        def shoot(views_report):
+            feed_it(one_box())
+            return _quiet("blender", "feature-views", "--design", DID, "--input", blend, "--views",
+                          views_report, "--stdin-json")["outputs"]["report"]
+
+        def paint(views_report, data, *extra):
+            feed_it(data)
+            out = _quiet("blender", "paint-features", "--design", DID, "--input", blend, "--views",
+                         views_report, "--stdin-json", *extra)
+            return {"path": out["outputs"]["report"], "report": read_report(out)}
+
+        wide = golden["plain"]["views"]["outputs"]["report"]
+        reports = {"one close-up": shoot(wide)}
+        reports["two close-ups"] = shoot(reports["one close-up"])
+        features = [_part("body", "green", None),
+                    *(CUBE_PARTS[k] for k in ("cuff", "brow", "stud"))]
+        last = paint(reports["one close-up"], {"colors": ["green", "white", "yellow", "black"],
+                                               "base": "body", "label_model": "sonnet",
+                                               "features": features})
+        built = {"base": base, "blend": blend, "wide": wide, "views": reports, "start": last}
+        for step, views_report, parts, rest in CHAIN:
+            sent = [CUBE_PARTS[p] if isinstance(p, str) else p for p in parts]
+            last = built[step] = paint(reports[views_report], {"features": sent, **rest},
+                                       "--previous", last["path"])
+    return built
+
+
+@pytest.fixture
+def corrected(chain, tmp_path):
+    """The chain's tree copied into this test's own workspace and database."""
+    for name in ("workspace", "fabrication"):
+        shutil.copytree(chain["base"] / name, tmp_path / name, dirs_exist_ok=True)
+    return chain
+
+
+def test_previous_counts_corrections(chain):
+    assert chain["first"]["report"]["answer"]["corrected"] == ["cuff"]
+    assert chain["second"]["report"]["answer"]["corrected"] == ["cuff"]
+    third = chain["third"]["report"]["answer"]
+    assert third["corrected"] == ["cuff", "brow_left"]
+    assert third["self_fixed"] == ["stud", "nose"]
+    assert chain["third"]["report"]["removed"] == []
+    assert chain["start"]["report"]["removed"] == []
+
+
+def test_previous_merges_by_name(chain):
+    start, third = chain["start"]["report"]["answer"], chain["third"]["report"]["answer"]
+    by_name = {f["name"]: f for f in third["features"]}
+    assert list(by_name) == ["body", "cuff", "brow_left", "stud", "nose"]
+    assert by_name["cuff"] == CUBE_PARTS["cuff 3"]
+    assert by_name["stud"] == CUBE_PARTS["stud"]
+    for key in ("colors", "base", "label_model"):
+        assert third[key] == start[key]
+    assert list(chain["third"]["report"]["features"]) == list(by_name)
+    # each run records the views report it was given, with its added close-up
+    assert chain["second"]["report"]["views"] == chain["views"]["two close-ups"]
+    assert chain["second"]["report"]["input"] == chain["blend"]
+
+
+def test_remove_feature(chain):
+    for step in ("removal", "after"):
+        report = chain[step]["report"]
+        names = ["body", "cuff", "stud", "nose"]
+        assert [f["name"] for f in report["answer"]["features"]] == names
+        assert list(report["features"]) == names
+        assert report["answer"]["corrected"] == ["cuff", "brow_left"]
+        assert report["answer"]["self_fixed"] == ["stud", "nose"]
+        assert report["removed"] == ["brow_left"]
+
+
+def previous_argv(chain, previous=None, views=None) -> list:
+    return ["blender", "paint-features", "--design", DID, "--input", chain["blend"],
+            "--views", views or chain["views"]["one close-up"], "--stdin-json",
+            "--previous", previous or chain["start"]["path"]]
+
+
+def refused(capsys, monkeypatch, argv, data=None, says="") -> None:
+    before = all_files()
+    feed(monkeypatch, {"features": [CUBE_PARTS["cuff 2"]]} if data is None else data)
+    code, _, err = run(capsys, *argv)
+    assert code == 2 and re.search(says, err), err
+    assert all_files() == before
+
+
+def _gone(name, **more) -> dict:
+    return {"name": name, "remove": True, **more}
+
+
+BAD_CHANGES = {  # case -> (stdin, what the error says)
+    "removes the base": ({"features": [_gone("body")]}, "base"),
+    "removes what another sits on": ({"features": [_gone("cuff")]}, r"\.on: "),
+    "removes an unknown name": ({"features": [_gone("tail")]}, "cannot remove"),
+    "remove is false": ({"features": [{"name": "stud", "remove": False}]}, "remove"),
+    "remove is 1": ({"features": [{"name": "stud", "remove": 1}]}, "remove"),
+    "remove with another key": ({"features": [_gone("stud", color="white")]}, "remove"),
+    "remove without a name": ({"features": [{"remove": True}]}, "name"),
+    "remove name is a list": ({"features": [_gone(["stud"])]}, "name"),
+    "a name twice": ({"features": [CUBE_PARTS["brow 2"], _gone("brow_left")]}, "sent once"),
+    "a feature without a name": ({"features": [{"color": "white"}]}, "name"),
+    "a feature is text": ({"features": ["cuff"]}, "name"),
+    "features is not a list": ({"features": {}}, "features"),
+    "no features": ({"corrected": ["cuff"]}, "features"),
+    "colors sent": ({"features": [], "colors": ["green"]}, "only keys"),
+    "base sent": ({"features": [], "base": "body"}, "only keys"),
+    "removed sent": ({"features": [], "removed": ["stud"]}, "only keys"),
+    "a color off the list": ({"features": [{**CUBE_PARTS["nose"], "color": "red"}]}, "color"),
+    "corrected unknown": ({"features": [], "corrected": ["tail"]}, "corrected"),
+    "corrected is text": ({"features": [], "corrected": "cuff"}, "corrected"),
+    "corrected holds a list": ({"features": [], "corrected": [["cuff"]]}, "corrected"),
+    "self_fixed unknown": ({"features": [], "self_fixed": ["tail"]}, "self_fixed"),
+    "an unknown view": ({"features": [{**CUBE_PARTS["nose"],
+                                       "outlines": [_rect(1, 1, 9, 9, "closeup-9")]}]}, "view"),
+}
+
+
+@pytest.mark.parametrize("case", BAD_CHANGES)
+def test_previous_change_refused(capsys, monkeypatch, corrected, case):
+    data, says = BAD_CHANGES[case]
+    refused(capsys, monkeypatch, previous_argv(corrected), data, says)
+
+
+def _edit(path: str, change) -> None:
+    data = json.loads((ws() / path).read_text())
+    change(data)
+    (ws() / path).write_text(json.dumps(data))
+
+
+def _copy(path: str, change) -> str:
+    """A changed copy of the report at `path`, beside it; returns its workspace path."""
+    copied = path.replace(".json", "-copy.json")
+    shutil.copy(ws() / path, ws() / copied)
+    _edit(copied, change)
+    return copied
+
+
+def _bad_file(path: str, case: str) -> str:
+    """A report like the one at `path` that must not be read, in the way `case` names."""
+    if case in BAD_PAINT_REPORTS:
+        return _copy(path, BAD_PAINT_REPORTS[case])
+    real = ws() / path
+    given = real.parent / "given.json"
+    if case == "a symlink":
+        given.symlink_to(real)
+    elif case == "a symlinked folder":
+        (real.parent / "link").symlink_to(real.parent, target_is_directory=True)
+        given = real.parent / "link" / real.name
+    elif case == "another design":
+        given = real.parent.parent / "other-design" / real.name
+        given.parent.mkdir()
+        shutil.copy(real, given)
+    elif case == "outside the folder":
+        given = real.parent.parent / "given.json"
+        shutil.copy(real, given)
+    elif case == "not json":
+        given.write_text("{")
+    elif case == "deeply nested":
+        given.write_text("[" * 100_000 + "]" * 100_000)
+    elif case == "not an object":
+        given.write_text("[]")
+    return given.relative_to(ws()).as_posix()  # "missing": nothing was written
+
+
+BAD_PAINT_REPORTS = {  # changes to a good paint report, refused by --previous and --paint-report
+    "another kind": lambda r: r.update(kind="feature-views"),
+    "over 8 MiB": lambda r: r.update(pad="x" * (8 * 1024 * 1024)),
+    "input is a number": lambda r: r.update(input=3),
+    "input is absolute": lambda r: r.update(input="/nowhere.blend"),
+    "views is a number": lambda r: r.update(views=3),
+    "views is missing": lambda r: r.pop("views"),
+    "views holds a null": lambda r: r.update(views="a\x00b"),
+    "views is another file": lambda r: r.update(views=r["output"]),
+}
+FILE_CASES = ("missing", "a symlink", "a symlinked folder", "another design", "outside the folder",
+              "not json", "deeply nested", "not an object")
+
+
+@pytest.mark.parametrize("case", [*FILE_CASES, *BAD_PAINT_REPORTS])
+def test_previous_refused(capsys, monkeypatch, corrected, case):
+    given = _bad_file(corrected["start"]["path"], case)
+    refused(capsys, monkeypatch, previous_argv(corrected, previous=given),
+            says="not a usable paint report")
+
+
+def _in_answer(**changes):
+    return lambda report: report["answer"].update(changes)
+
+
+def _first_points(points):
+    return lambda report: report["answer"]["features"][1]["outlines"][0].update(points=points)
+
+
+BAD_STORED = {  # what --previous reads back from the report
+    "answer is a list": lambda r: r.update(answer=[]),
+    "no answer": lambda r: r.pop("answer"),
+    "features is a number": _in_answer(features=3),
+    "a feature is text": _in_answer(features=["body"]),
+    "a point outside the frame": _first_points([[0, 0], [1501, 0], [5, 5]]),
+    "a huge point": _first_points([[0, 0], [10 ** 400, 0], [5, 5]]),
+    "an unknown key": _in_answer(extra=1),
+    "corrected is text": _in_answer(corrected="cuff"),
+    "corrected holds a number": _in_answer(corrected=[3]),
+    "a bad name in self_fixed": _in_answer(self_fixed=["Not A Name"]),
+    "1001 corrected": _in_answer(corrected=[f"n{n}" for n in range(1001)]),
+    "removed is an object": lambda r: r.update(removed={}),
+    "1001 removed": lambda r: r.update(removed=["cuff"] * 1001),
+}
+
+
+@pytest.mark.parametrize("case", BAD_STORED)
+def test_previous_stored_answer_refused(capsys, monkeypatch, corrected, case):
+    _edit(corrected["start"]["path"], BAD_STORED[case])
+    refused(capsys, monkeypatch, previous_argv(corrected), says="not a usable paint report")
+
+
+def test_previous_lists_stop_at_1000(capsys, monkeypatch, corrected):
+    _edit(corrected["start"]["path"], _in_answer(corrected=[f"n{n}" for n in range(1000)]))
+    refused(capsys, monkeypatch, previous_argv(corrected),
+            {"features": [], "corrected": ["cuff"]}, says="1000")
+
+
+def test_previous_refuses_another_input(capsys, monkeypatch, corrected):
+    other = Path(corrected["blend"]).with_name("other.blend").as_posix()
+    shutil.copy(ws() / corrected["blend"], ws() / other)
+    argv = previous_argv(corrected)
+    argv[argv.index("--input") + 1] = other
+    # a views report of that file, so the earlier report's input is what differs
+    argv[argv.index("--views") + 1] = _copy(corrected["views"]["one close-up"],
+                                            lambda r: r.update(input=other))
+    refused(capsys, monkeypatch, argv, says="not a usable paint report")
+
+
+@pytest.mark.parametrize("case", ["no close-up", "another close-up", "another wide view"])
+def test_previous_refuses_other_cameras(capsys, monkeypatch, corrected, case):
+    earlier = corrected["views"]["one close-up"]
+    changes = {"another close-up": lambda r: r["views"]["closeup-1"].update(scale=2),
+               "another wide view": lambda r: r["views"]["front"].update(target=[0, 0, 0.5])}
+    given = corrected["wide"] if case == "no close-up" else _copy(earlier, changes[case])
+    refused(capsys, monkeypatch, previous_argv(corrected, views=given), says="camera")
+
+
+def painted_argv(chain, report=None, blend=None) -> list:
+    return ["blender", "feature-views", "--design", DID, "--input",
+            blend or chain["start"]["report"]["output"], "--painted", "--paint-report",
+            report or chain["start"]["path"]]
+
+
+@pytest.mark.parametrize("case", [*FILE_CASES, *BAD_PAINT_REPORTS, "output is a number"])
+def test_paint_report_refused(capsys, monkeypatch, corrected, case):
+    path = corrected["start"]["path"]
+    if case == "output is a number":
+        given = _copy(path, lambda r: r.update(output=3))
+    else:
+        given = _bad_file(path, case)
+    refused(capsys, monkeypatch, painted_argv(corrected, report=given),
+            says="not a usable (paint|views) report")
+
+
+def test_paint_report_of_another_blend_refused(capsys, monkeypatch, corrected):
+    for blend in (corrected["blend"], corrected["first"]["report"]["output"]):
+        refused(capsys, monkeypatch, painted_argv(corrected, blend=blend),
+                says="not a usable paint report")
+
+
+BAD_FLAGS = {
+    "--painted alone": lambda c: painted_argv(c)[:-2],
+    "--paint-report alone": lambda c: [v for v in painted_argv(c) if v != "--painted"],
+    "--mark-unsure alone": lambda c: [*painted_argv(c)[:-3], "--mark-unsure"],
+    "--painted with --views": lambda c: [*painted_argv(c), "--views", c["wide"]],
+    "--painted with --stdin-json": lambda c: [*painted_argv(c), "--stdin-json"],
+}
+
+
+@pytest.mark.parametrize("case", BAD_FLAGS)
+def test_painted_flags_refused(capsys, monkeypatch, corrected, case):
+    refused(capsys, monkeypatch, BAD_FLAGS[case](corrected), one_box(), says="--paint")
+
+
+@pytest.mark.parametrize("how", ["refused", "crashed"])
+def test_failed_painted_render_leaves_no_file(capsys, monkeypatch, corrected, how):
+    def fail_after_two(payload, timeout=None):
+        for path in list(payload["outputs"].values())[:2]:
+            Path(path).write_bytes(b"\x89PNG half a run")
+        if how == "crashed":
+            raise FabDbError("Blender exit 1")
+        return {"ok": False, "reason": "no", "metrics": {}}
+
+    before = all_files()
+    monkeypatch.setattr(fab_blender, "run", fail_after_two)
+    code, _, _ = run(capsys, *painted_argv(corrected))
+    assert code == (1 if how == "crashed" else 2)
+    assert all_files() == before
+
+
+# A redrawn cuff on the head.
+
+LIFT = -12  # pixels: the new cuff is drawn this far from where the fixture puts it
+
+
+@pytest.fixture(scope="module")
+def recuffed(painted):
+    head = painted("head")
+    fresh = _answer(head["mesh"], head["cameras"], shift=LIFT)
+    cuff = next(f for f in fresh["features"] if f["name"] == "cuff")
+    with _environment(head["base"]) as patch:
+        return _paint(patch, head["blend"], head["views"], {"features": [cuff]},
+                      "--previous", head["exact"]["out"]["outputs"]["report"])
+
+
+def test_previous_changes_only_named_feature(painted, recuffed):
+    old, new = painted("head")["exact"], recuffed
+    before = {f["name"]: f for f in old["report"]["answer"]["features"]}
+    after = {f["name"]: f for f in new["report"]["answer"]["features"]}
+    assert list(after) == list(before)
+    assert after.pop("cuff") != before.pop("cuff")
+    assert after == before
+
+    def at(face):
+        return tuple(round(v, 4) for v in face["at"])
+
+    was = {at(face): face for face in old["faces"]}
+    both = [(was[at(face)], face) for face in new["faces"] if at(face) in was]
+    assert len(both) > 0.9 * len(old["faces"])  # only faces near a moved outline are cut anew
+    assert [a for a, b in both if (a["name"] == "cuff") != (b["name"] == "cuff")]  # it moved
+    changed = [(a, b) for a, b in both
+               if "cuff" not in (a["name"], b["name"]) and a["slot"] != b["slot"]]
+    assert changed == []
+
+
+def test_painted_render_refuses_a_blend_without_a_painting(capsys, monkeypatch, corrected):
+    # a report edited to name the unpainted file as its output
+    report = _copy(corrected["start"]["path"], lambda r: r.update(output=corrected["blend"]))
+    refused(capsys, monkeypatch, painted_argv(corrected, report=report, blend=corrected["blend"]),
+            says="holds no feature painting")
