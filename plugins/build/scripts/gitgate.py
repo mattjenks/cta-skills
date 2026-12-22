@@ -15,6 +15,8 @@ Launchers: `launcher_dir()` (`~/.config/cta/hooks/git`, or CTA_GATE_DIR) holds c
 `sh` launchers and `plugin-root`, which names the plugin version and folder to run. `refresh`
 repairs that folder and moves `plugin-root` forward, so a plugin update reaches every gated
 repository. A launcher whose saved folder has no gate blocks the commit.
+The gate guard (`hooks/gate_guard.py`) and the SessionStart hook (`hooks/gate_session.py`) call
+`refresh`; the latter also calls `migrate` for the session's repository.
 
 Install: `install_gate(repo)` writes the launcher folder, then points the repo-local
 `core.hooksPath` at it. It writes the gate record
@@ -298,6 +300,22 @@ def install_gate(repo: Path) -> None:
         _set_hooks_path(top, target)
     if not gate_installed(top):
         raise GateError(f"the commit gate is not working after install; check {launcher_dir()}")
+
+
+def migrate(repo: Path) -> bool:
+    """Move a repository that an earlier build left pointing at its own folder to the launchers;
+    True when it moved. It acts only when a gate record exists, the local hooks path is still the
+    recorded one and the gate is not working, so a clone or a path someone else set is left alone."""
+    try:
+        top = _toplevel(repo)
+    except GateError:
+        return False
+    recorded = (read_state(top) or {}).get("hooks_path")
+    current = _hooks_path(top)
+    if current is None or current != recorded or gate_installed(top):
+        return False
+    install_gate(top)
+    return True
 
 
 def uninstall_gate(repo: Path) -> None:
