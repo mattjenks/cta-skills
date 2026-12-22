@@ -991,3 +991,98 @@ def test_pr_lists_new_waivers():
     assert re.search(r"exit 2[^.]*error text under that heading", body, re.I)
     assert re.search(r"never drop the section", body, re.I)
 
+
+
+# --- named test runs ---
+
+
+def _implement_part(start: str, end: str) -> str:
+    """The one-line text of implement/SKILL.md from `start` up to `end`."""
+    body = one_line("implement")
+    return body[body.index(start) : body.index(end)]
+
+
+def test_builder_prompt_runs_named_tests_and_leaves_the_full_suite():
+    body = one_line("implement", "references/implementer-prompt.md")
+    assert not re.search(r"run the full test suite", body, re.I)
+    assert not re.search(r"when the suite is green", body, re.I)
+    assert re.search(r"brief \(or the findings file\) names", body, re.I)
+    assert re.search(r"tests for the files you changed", body, re.I)
+    assert re.search(r"leave the full suite to the controller", body, re.I)
+    assert re.search(r"when those tests are green", body, re.I)
+
+
+def test_implement_brief_and_builder_use_named_tests():
+    brief = _implement_part("**Brief.**", "**Build.**")
+    assert re.search(r"names the task's tests", brief)
+    assert re.search(r"Small change[^.]*names none", brief)
+    assert re.search(r"beside the changed files", brief)
+    assert re.search(r"repo-wide test the change can break", brief)
+    build = _implement_part("**Build.**", "**Review.**")
+    assert "runs the named tests" in build
+    assert "runs the suite" not in build
+
+
+def test_implement_validates_the_task_tests_and_finishes_with_the_full_run():
+    step = _implement_part("**Validate.**", "**Dependency check.**")
+    assert re.search(r"/build:validate` with the task's test paths", step)
+    assert re.search(r"FAIL[^.]*fix round", step)
+    finish = _implement_part("## 3. Finish", "## Resources")
+    assert re.search(r"one full run", finish)
+    assert re.search(r"FAIL[^.]*builder[^.]*fix[^.]*full run again", finish)
+    assert re.search(r"only on a `?PASS", finish)
+
+
+def test_validate_takes_test_paths():
+    assert re.search(r"^argument-hint:.*test paths", _frontmatter("validate"), re.M)
+    body = one_line("validate")
+    assert re.search(r"Test paths narrow the test kind to those files", body)
+    assert re.search(r"type check and lint (still )?run in full", body, re.I)
+    assert re.search(r"named-test run", body)
+
+
+def test_validate_records_the_full_run_in_the_ledger():
+    body = one_line("validate")
+    assert "Full run: PASS <sha>" in body
+    assert re.search(r"git rev-parse HEAD", body)
+    assert re.search(r'kbwork\.py" pointer --repo', body)
+    assert re.search(r"<folder>/progress\.md", body)
+    assert re.search(r"full `?PASS`?[^.]*no argument[^.]*clean tree", body)
+    assert re.search(r"replac\w+[^.]*older", body)
+
+
+def test_validate_reuses_the_full_run_only_on_the_same_clean_commit():
+    body = one_line("validate")
+    assert "PASS (reused: full run on <sha>)" in body
+    assert re.search(r"git status --porcelain` prints nothing", body)
+    assert re.search(r"run nothing", body)
+    for case in (r"different commit", r"dirty tree", r"missing line", r"owner asks"):
+        assert re.search(case, body, re.I), case
+    assert re.search(r"no active build[^.]*never (reuse|write)", body, re.I)
+
+
+def test_validate_counts_only_the_ledger_line_as_earlier_evidence():
+    body = one_line("validate")
+    assert "never memory of an earlier run or a builder's report" not in body
+    assert re.search(r"Only the ledger's `Full run:` line counts", body)
+    assert re.search(r"[Mm]emory[^.]*builder's report[^.]*(never|not) count", body)
+    assert re.search(r"recorded full run", _frontmatter("validate"))
+
+
+def test_plan_task_shape_names_also_run():
+    body = (SKILLS / "plan/references/plan-format.md").read_text(encoding="utf-8")
+    assert re.search(r"^- Test: .*\n- Also run: .*$", body, re.M)
+    flat = " ".join(body.split())
+    assert re.search(r"repo-wide test[^.]*can break", flat)
+    assert re.search(r"Validation commands:\*\*[^.]*full run at the end of implement", flat)
+
+
+@pytest.mark.parametrize("case", [
+    "implement/evals/named-tests-then-one-full-run",
+    "validate/evals/reuses-full-run-on-same-commit",
+])
+def test_named_test_run_evals_exist(case):
+    root = SKILLS / case
+    assert (root / "case.yaml").is_file()
+    assert (root / "prompt.md").is_file()
+    assert list((root / "graders").glob("*.md"))
