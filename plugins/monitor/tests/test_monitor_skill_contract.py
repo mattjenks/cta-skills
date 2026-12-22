@@ -311,6 +311,17 @@ def test_newsletters_store_failure_writes_the_failed_envelope():
     report = " ".join(section(read("newsletters", "SKILL.md"), "Report").split())
     assert "newsletters step failed: <collect|score|store>" in report
     assert "a `research` skill does not report `ok`" in report
+    assert "A `research` skill failure always uses `store`." in report
+
+
+def test_newsletters_docs_state_the_link_rule():
+    rule = ("A full article whose link's page name does not name its title links to its email. "
+            "A teaser keeps its link.")
+    readme = (SKILLS.parent / "README.md").read_text()
+    for body in (section(read("newsletters", "SKILL.md"), "Collect"), readme):
+        flat = " ".join(body.replace("`", "").split())
+        assert rule in flat
+        assert "names another page" not in flat
 
 
 def test_mail_marked_read_eval_checks_actions_first():
@@ -393,7 +404,8 @@ def test_newsletters_failure_writes_ok_false_envelope():
     assert "<dir>/newsletters.json" in flat or "`DIR/newsletters.json`" in flat
     assert "fixed text only" in flat and "never email or answer text" in flat
     report = " ".join(section(read("newsletters", "SKILL.md"), "Report").split())
-    assert "`ok` false, or any command exits 2, write this to `DIR/newsletters.json` with the Write tool" in report
+    assert ("`ok` false, or any command except `nl actions` exits 2, write this to `DIR/newsletters.json` "
+            "with the Write tool") in report
     assert "Write nothing when `enabled` is `false`" in report
 
 
