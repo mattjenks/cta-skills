@@ -69,8 +69,8 @@ Then run `blender feature-views --views` for a close-up of each box whose longer
 Give a `feature-labeller` the Outline step with its inputs. **Check the answer before any use:** it must be one
 JSON object with nothing before or after it. Rewrite it as JSON on one line, so no line of it can end the
 heredoc. Do this for every Outline answer, a redraw too. Send its features to `blender paint-features` with
-`colors`, `base` and `label_model`. When `fab.py` refuses the answer, give the message back to the labeller
-once. After a second refusal, report it and stop.
+`colors`, `base` and `label_model`. When this check or `fab.py` refuses the answer, tell the labeller
+why once. After a second refusal, report it and stop.
 
 **Check each Name and Check answer yourself**, because `fab.py` checks the content of the Outline answer only.
 Refuse it when it has any of these:

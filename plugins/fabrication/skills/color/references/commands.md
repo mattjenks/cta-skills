@@ -111,6 +111,7 @@ report. Stdin holds only `features`, `corrected` and `self_fixed`. A changed fea
 and `outlines`. Its new outlines replace the earlier ones of the same views only. Every other view keeps its
 outlines. So `"outlines": []` changes only the color or `on`. A new feature is taken as sent. To drop a
 view's outlines, run a full `paint-features` without them.
+That run starts a new record: see the end of "A color outside the list".
 To remove one, send `{"name": "<name>", "remove": true}`, and resend any feature whose `on` named it. The base
 cannot be removed. `corrected` may name a removed feature.
 The report keeps the `label_model` of the first outline, even when another model redraws a feature.
