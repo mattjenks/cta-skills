@@ -152,3 +152,99 @@ def test_a_failure_exits_zero_and_prints_nothing(pinned, tmp_path, monkeypatch):
     blocker.write_text("", encoding="utf-8")
     monkeypatch.setenv("CTA_GATE_DIR", str(blocker / "git"))
     quiet(run(pinned))
+
+
+# ---- an install that stops between the record and the hooks path --------------------------
+
+def keep(repo: Path, value: str) -> None:
+    """Give a pinned record the previous hook folder `value`, as an install over it would."""
+    record = gitgate.read_state(repo)
+    record["previous"] = record["chain"] = value
+    gitgate.state_path(repo).write_text(json.dumps(record), encoding="utf-8")
+
+
+def recorded(repo: Path) -> tuple:
+    record = gitgate.read_state(repo)
+    return record["previous"], record["chain"]
+
+
+def test_a_locked_config_keeps_the_record_and_the_next_session_moves(pinned):
+    keep(pinned, "mine")
+    lock = pinned / ".git" / "config.lock"
+    lock.write_text("", encoding="utf-8")
+    before = snapshot(pinned)
+    quiet(run(pinned))
+    assert snapshot(pinned) == before
+    lock.unlink()
+    assert run(pinned).returncode == 0
+    assert gitgate.gate_installed(pinned)
+    assert recorded(pinned) == ("mine", "mine")
+
+
+def test_a_locked_config_on_a_first_install_leaves_no_record(tmp_path):
+    repo = make_repo(tmp_path / "demo")
+    git(repo, "config", "--local", "core.hooksPath", "myhooks")
+    (repo / ".git" / "config.lock").write_text("", encoding="utf-8")
+    with pytest.raises(gitgate.GateError):
+        gitgate.install_gate(repo)
+    assert not gitgate.state_path(repo).exists()
+    assert hooks_path(repo) == "myhooks"
+
+
+def stop_before_the_hooks_path(repo: Path, monkeypatch) -> None:
+    """Run an install that is killed after it wrote the record."""
+    def killed(top, value):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(gitgate, "_set_hooks_path", killed)
+        with pytest.raises(KeyboardInterrupt):
+            gitgate.install_gate(repo)
+
+
+@pytest.fixture(params=["pinned", "first", "unset"])
+def interrupted(request, tmp_path, monkeypatch):
+    """(repo, its hooks path before, the previous value the record must keep)."""
+    repo = make_repo(tmp_path / "demo")
+    if request.param == "pinned":
+        old = tmp_path / "gone" / "hooks" / "git"
+        pin(repo, old)
+        keep(repo, "mine")
+        before, previous = str(old), "mine"
+    elif request.param == "first":
+        git(repo, "config", "--local", "core.hooksPath", "myhooks")
+        before = previous = "myhooks"
+    else:
+        before = previous = None
+    stop_before_the_hooks_path(repo, monkeypatch)
+    assert gitgate.read_state(repo)["moved_from"] == before
+    return repo, before, previous
+
+
+@pytest.mark.parametrize("finish", ["migrate", "install_gate"])
+def test_an_interrupted_install_is_finished(finish, interrupted):
+    repo, _, previous = interrupted
+    getattr(gitgate, finish)(repo)
+    assert gitgate.gate_installed(repo)
+    assert recorded(repo) == (previous, previous)
+    assert "moved_from" not in gitgate.read_state(repo)
+
+
+def test_uninstall_after_an_interrupted_install_restores_the_previous_value(interrupted):
+    repo, _, previous = interrupted
+    gitgate.uninstall_gate(repo)
+    value = subprocess.run(["git", "-C", str(repo), "config", "--local", "--get", "core.hooksPath"],
+                           capture_output=True, text=True).stdout.rstrip("\n")
+    assert value == (previous or "")
+    assert not gitgate.state_path(repo).exists()
+
+
+def test_a_completed_install_is_left_alone_when_the_old_value_returns(tmp_path):
+    repo = make_repo(tmp_path / "demo")
+    git(repo, "config", "--local", "core.hooksPath", "myhooks")
+    gitgate.install_gate(repo)
+    assert "moved_from" not in gitgate.read_state(repo)
+    git(repo, "config", "--local", "core.hooksPath", "myhooks")
+    before = snapshot(repo)
+    assert gitgate.migrate(repo) is False
+    assert snapshot(repo) == before

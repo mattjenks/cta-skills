@@ -24,7 +24,9 @@ Install: `install_gate(repo)` writes the launcher folder, then points the repo-l
 restored exactly on uninstall, empty string included) and the previous EFFECTIVE value (`chain`,
 read with the user's normal git config, so a global `core.hooksPath` is chained too). The record
 lives in the git common dir, out of reach of `rm -rf .cta` and `git clean -fdx`, and is shared by
-every linked worktree, which also shares `core.hooksPath`. The record is also the gate marker:
+every linked worktree, which also shares `core.hooksPath`. While an install changes that value the
+record also holds `moved_from`, the value being replaced, so an install that was killed part way is
+finished later; an install whose config write fails puts the earlier record back. The record is also the gate marker:
 while it exists the repository is gated. `kbwork.write_pointer` installs the gate for a `loop`
 run and `kbwork.clear_pointer` removes it, unless the repo opted in permanently with a tracked
 `.cta/security.toml`.
@@ -277,6 +279,19 @@ def _same(a: str | None, b: str | Path | None) -> bool:
 
 # ------------------------------------------------------------------ install
 
+def _recorded(state: dict, current: str | None) -> bool:
+    """`current` is the value the gate record put there, or the one an unfinished install was
+    replacing (`moved_from`)."""
+    if "moved_from" in state and current == state["moved_from"]:
+        return True
+    return current is not None and current == state.get("hooks_path")
+
+
+def _write_record(path: Path, record: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _write(path, (json.dumps(record, indent=2) + "\n").encode("utf-8"), 0o644)
+
+
 def install_gate(repo: Path) -> None:
     """Point core.hooksPath at the launcher folder, remembering the previous value.
     Idempotent; a gate left pointing at a plugin folder is moved to the launchers.
@@ -290,7 +305,7 @@ def install_gate(repo: Path) -> None:
     target = str(launcher_dir())
     current = _hooks_path(top)
     state = read_state(top) or {}
-    if current is not None and (current == state.get("hooks_path") or is_gate_dir(current)):
+    if current is not None and (_recorded(state, current) or is_gate_dir(current)):
         previous, chain = state.get("previous"), state.get("chain")
     else:
         previous = current
@@ -300,10 +315,21 @@ def install_gate(repo: Path) -> None:
     record = {"hooks_path": target, "previous": previous, "chain": chain,
               "build": (top / POINTER).exists(), "opted_in": opted_in(top)}
     path = state_path(top)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    _write(path, (json.dumps(record, indent=2) + "\n").encode("utf-8"), 0o644)
-    if current != target:
-        _set_hooks_path(top, target)
+    if current == target:
+        _write_record(path, record)
+    else:
+        earlier = path.read_bytes() if path.is_file() else None
+        # `moved_from` stays only when the process dies here, so a later call can finish the move
+        _write_record(path, {**record, "moved_from": current})
+        try:
+            _set_hooks_path(top, target)
+        except Exception:
+            if earlier is None:
+                path.unlink(missing_ok=True)
+            else:
+                _write(path, earlier, 0o644)
+            raise
+        _write_record(path, record)
     if not gate_installed(top):
         raise GateError(f"the commit gate is not working after install; check {launcher_dir()}")
 
@@ -311,14 +337,13 @@ def install_gate(repo: Path) -> None:
 def migrate(repo: Path) -> bool:
     """Move a repository that an earlier build left pointing at its own folder to the launchers;
     True when it moved. It acts only when a gate record exists, the local hooks path is still the
-    recorded one and the gate is not working, so a clone or a path someone else set is left alone."""
+    recorded one (or the one an unfinished install was replacing) and the gate is not working, so a
+    clone or a path someone else set is left alone."""
     try:
         top = _toplevel(repo)
     except GateError:
         return False
-    recorded = (read_state(top) or {}).get("hooks_path")
-    current = _hooks_path(top)
-    if current is None or current != recorded or gate_installed(top):
+    if not _recorded(read_state(top) or {}, _hooks_path(top)) or gate_installed(top):
         return False
     install_gate(top)
     return True
@@ -331,7 +356,7 @@ def uninstall_gate(repo: Path) -> None:
     top = _toplevel(repo)
     state = read_state(top) or {}
     current = _hooks_path(top)
-    if current is not None and (current == state.get("hooks_path") or is_gate_dir(current)):
+    if current is not None and (_recorded(state, current) or is_gate_dir(current)):
         previous = state.get("previous")
         _set_hooks_path(top, previous if isinstance(previous, str) else None)
     state_path(top).unlink(missing_ok=True)
