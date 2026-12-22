@@ -1,9 +1,12 @@
 """Commit-gate waivers: parsing, matching, loading from git, and the CLI."""
 
+import os
+import subprocess
+
 import pytest
 
 from findings import Finding
-from waivers import WaiverError, match, parse, template, waivable
+from waivers import WAIVERS, WaiverError, load_commit, load_index, match, parse, template, waivable
 
 RULE = "example.iac.storage-default-key.storage-default-key"
 GOOD = f'[[waiver]]\nrule = "{RULE}"\npaths = ["stacks/**/reports/*.tf"]\nreason = "Provider keys are the decision."\n'
@@ -132,3 +135,156 @@ def test_template_names_rule_and_path_and_is_invalid_until_filled():
         parse(text)
     filled = parse(text.replace('reason = ""', 'reason = "Decided."'))
     assert match(f(), filled) == filled[0]
+
+
+# --- loading from git ---------------------------------------------------------------------------
+
+OTHER = entry(rule='"example.iac.other"')
+
+
+@pytest.fixture(autouse=True)
+def _no_user_git_config(tmp_path, monkeypatch):
+    for key in [k for k in os.environ if k.startswith("GIT_")]:
+        monkeypatch.delenv(key)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))  # holds the default ignore file
+
+
+def git(cwd, *args, data: bytes | None = None, env=None) -> str:
+    cmd = ["git", "-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", "-C", str(cwd)]
+    done = subprocess.run([*cmd, *args], check=True, capture_output=True, input=data,
+                          env={**os.environ, **(env or {})})
+    return done.stdout.decode("utf-8").strip()
+
+
+@pytest.fixture
+def repo(tmp_path):
+    path = tmp_path / "repo"
+    path.mkdir()
+    git(path, "init", "-q", "-b", "main")
+    (path / "README.md").write_text("hello\n", encoding="utf-8")
+    commit(path)
+    return path
+
+
+def write(repo, text: str | bytes, name: str = WAIVERS):
+    path = repo / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode("utf-8") if isinstance(text, str) else text)
+
+
+def commit(repo, message="c"):
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", message)
+
+
+def loaders(repo):
+    """Both loaders over the same content: the staged index, then a commit of it."""
+    staged = load_index(repo, None)
+    git(repo, "commit", "-q", "--allow-empty", "-m", "c")
+    assert load_commit(repo, "HEAD") == staged
+    return staged
+
+
+def test_loaders_give_nothing_when_absent(repo):
+    write(repo, GOOD)  # untracked: only the working tree has it
+    assert load_index(repo, None) == []
+    assert load_commit(repo, "HEAD") == []
+
+
+def test_load_index_reads_the_staged_text(repo):
+    write(repo, GOOD)
+    git(repo, "add", WAIVERS)
+    write(repo, OTHER)
+    assert load_index(repo, None) == parse(GOOD)
+
+
+def test_load_index_reads_an_explicit_index_file(repo, tmp_path):
+    index = str(tmp_path / "other-index")
+    write(repo, GOOD)
+    git(repo, "add", WAIVERS, env={"GIT_INDEX_FILE": index})
+    assert load_index(repo, index) == parse(GOOD)
+    assert load_index(repo, None) == []
+
+
+def test_load_commit_reads_the_named_commit(repo):
+    write(repo, GOOD)
+    commit(repo)
+    first = git(repo, "rev-parse", "HEAD")
+    write(repo, OTHER)
+    commit(repo)
+    assert load_commit(repo, first) == parse(GOOD)
+    assert load_commit(repo, "HEAD") == parse(OTHER)
+
+
+def test_loaders_read_an_executable_file(repo):
+    write(repo, GOOD)
+    git(repo, "add", WAIVERS)
+    git(repo, "update-index", "--chmod=+x", WAIVERS)
+    assert loaders(repo) == parse(GOOD)
+
+
+def assert_both_raise(repo):
+    with pytest.raises(WaiverError):
+        load_index(repo, None)
+    git(repo, "commit", "-q", "-m", "c")
+    with pytest.raises(WaiverError):
+        load_commit(repo, "HEAD")
+
+
+def test_loaders_refuse_a_symlink(repo):
+    # written straight into the index, so no symlink support is needed on disk
+    oid = git(repo, "hash-object", "-w", "--stdin", data=b"elsewhere.toml")
+    git(repo, "update-index", "--add", "--cacheinfo", f"120000,{oid},{WAIVERS}")
+    assert_both_raise(repo)
+
+
+def test_loaders_refuse_a_directory(repo):
+    write(repo, GOOD, WAIVERS + "/x")
+    git(repo, "add", "-A")
+    assert_both_raise(repo)
+
+
+def test_load_index_refuses_an_unmerged_file(repo):
+    oid = git(repo, "hash-object", "-w", "--stdin", data=GOOD.encode())
+    stages = "".join(f"100644 {oid} {n}\t{WAIVERS}\n" for n in (2, 3))
+    git(repo, "update-index", "--index-info", data=stages.encode())
+    with pytest.raises(WaiverError):
+        load_index(repo, None)
+
+
+@pytest.mark.parametrize("content", [b"\xff\xfe", b"[[waiver]\n"])
+def test_loaders_refuse_an_invalid_file(repo, content):
+    write(repo, content)
+    git(repo, "add", "-A")
+    assert_both_raise(repo)
+
+
+@pytest.mark.parametrize("ref", ["no-such-ref", "--output=x", ""])
+def test_load_commit_bad_ref_is_not_read_as_absent(repo, ref):
+    with pytest.raises(WaiverError):
+        load_commit(repo, ref)
+
+
+def test_loaders_outside_a_repository_raise(tmp_path):
+    with pytest.raises(WaiverError):
+        load_index(tmp_path, None)
+    with pytest.raises(WaiverError):
+        load_commit(tmp_path, "HEAD")
+
+
+def test_load_index_broken_index_is_not_read_as_absent(repo, tmp_path):
+    index = tmp_path / "broken-index"
+    index.write_bytes(b"not an index")
+    with pytest.raises(WaiverError):
+        load_index(repo, str(index))
+
+
+def test_loaders_read_the_root_file_from_a_subdirectory_of_a_linked_worktree(repo, tmp_path):
+    linked = tmp_path / "linked"
+    git(repo, "worktree", "add", "-q", "-b", "side", str(linked))
+    write(linked, GOOD)
+    write(linked, "x\n", "sub/file.txt")
+    git(linked, "add", "-A")
+    assert loaders(linked / "sub") == parse(GOOD)
