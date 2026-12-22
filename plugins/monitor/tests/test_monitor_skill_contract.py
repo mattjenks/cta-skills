@@ -415,7 +415,8 @@ def test_newsletters_file_only_when_envelope_ok_true():
     flat = " ".join(read("digest", "SKILL.md").split())
     filing = flat[flat.index("/core:deliver --source"):]
     assert "and its `ok` is true" in filing
-    assert "shows a `newsletters:` Problems line and no section" in flat
+    assert "shows a `newsletters:` Problems line; the flag only adds Problems lines" in flat
+    assert "no section" not in flat
 
 
 def test_newsletters_read_agent_gets_item_id_and_url():
@@ -443,6 +444,7 @@ def test_digest_builds_the_research_lists_in_every_run():
     assert collect.index("/monitor:newsletters as a collector") < collect.index(SEARCH_DIGEST)
     assert "Do this in every run, with or without `--newsletters`" in collect
     assert "Never open `<dir>/research.json`" in collect
+    assert "If Research is not installed, or the skill reports `failed`, carry on" in collect
 
 
 def test_digest_always_passes_research_to_render():
