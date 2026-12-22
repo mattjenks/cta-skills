@@ -90,8 +90,7 @@ One reply per read reply. `effort` is `small`, `medium` or `large`. `bullets` ho
 ## Collector envelope: `cta.monitor.newsletters`
 
 Written by `merge --out PATH`. The keys are exactly `schema`, `version`, `ok`, `errors` and `items`. The
-envelope holds no counts. `items` keeps the shortlist order, so articles for one need sit together; the digest
-shows each need once with its articles under it.
+envelope holds no counts.
 
 ```json
 {"schema": "cta.monitor.newsletters", "version": 1, "ok": true, "errors": [],
