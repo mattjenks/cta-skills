@@ -8,6 +8,8 @@ Stdlib only. The builder writes only ASSISTANT_STATUSES. The independent reviewe
 build:review closes a proposal as `false-positive` (REVIEWER_STATUSES), with `closed_by`
 `review` and a reason. `accepted-risk` was the owner's and survives only in old records.
 No hook enforces any of this; `secure.py verify` checks that a closure has a reason and a closer.
+Only the scan writes `waived` (WAIVED), for a match in `.cta/waivers.toml` at HEAD; `verify`
+matches it again.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from pathlib import Path
 ASSISTANT_STATUSES = {"open", "fixed", "proposed-false-positive"}
 CLOSED = {"false-positive", "accepted-risk"}
 REVIEWER_STATUSES = {"false-positive"}
+WAIVED = "waived"
 SEVERITIES = ("critical", "high", "medium", "low", "info")
 
 ENTRY_KEYS = (
