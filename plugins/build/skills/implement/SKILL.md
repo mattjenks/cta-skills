@@ -69,6 +69,7 @@ Repeat for each task in order, never in parallel.
    fail, implements, runs the suite, commits its task work locally (a conventional message, never pushed),
    and reports `DONE`, `DONE_WITH_CONCERNS`,
    `NEEDS_CONTEXT` or `BLOCKED`. Right after its commit, record the ledger `head` (that commit's sha). Answer `NEEDS_CONTEXT` from the design; escalate `BLOCKED` to the owner.
+   A `BLOCKED` with a proposed waiver entry is yours: handle it through the `/build:commit` waiver flow.
 5. **Review.** Small change: no per-task review; go to validate. The one code review happens in
    `/build:review`. Normal change: once the builder has committed,
    `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.py" package PLAN BASE HEAD` writes the review package

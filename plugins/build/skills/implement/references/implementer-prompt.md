@@ -27,6 +27,8 @@ Rules:
   conventional message naming the task. Do not push and never rewrite history; a fix round adds
   new commits.
 - No personal data, no real names in tests; use neutral names.
+- Never edit `.cta/waivers.toml`. If the security gate blocks a finding that is a decision, not a defect,
+  report BLOCKED with the proposed entry that the gate printed, plus your reason. Fix a defect yourself.
 - If the brief is unclear, or the code contradicts it, stop and report NEEDS_CONTEXT with the question.
 
 Run the full test suite before you report.

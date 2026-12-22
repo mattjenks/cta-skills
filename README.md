@@ -74,6 +74,23 @@ Every digest lists unread articles under "Today's research topics" and "Previous
 - `/monitor:weekly-report` builds the weekly learn report and emails it now.
 - `/monitor:releases` reports new releases for the watch list and adds repos to it.
 
+## Waivers
+
+The `build` plugin's commit gate blocks every Semgrep finding. A finding that is a decision can be waived in
+`.cta/waivers.toml`, at the repo root:
+
+```toml
+[[waiver]]
+rule = "example.iac.storage-default-key.storage-default-key"
+paths = ["stacks/**/reports/*.tf"]
+reason = "Provider-managed keys are the decision for report storage; see the design's accepted gaps."
+```
+
+- `rule` is the exact full name. `paths` may use `*` and `**`, after a literal first folder.
+- The assistant proposes the entry, and you approve the edit. Commit it with the code.
+- Secrets, dependency findings and skipped files always block.
+- An invalid file waives nothing. The PR lists new waivers.
+
 ## Requirements
 
 - **macOS.** Desktop notifications (`osascript`), the scheduled jobs (launchd) and the telemetry

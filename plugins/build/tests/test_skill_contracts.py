@@ -949,3 +949,45 @@ def test_loop_runs_doctor_quiet_first():
     first = body.index("/build:doctor --quiet")
     assert first < body.index("The code repo is a git work tree", start)
     assert re.search(r"silent.{0,120}missing required tools, stop", body, re.I)
+
+
+# --- commit-gate waivers ---
+
+
+def one_line(skill: str, name: str = "SKILL.md") -> str:
+    return " ".join((SKILLS / skill / name).read_text(encoding="utf-8").split())
+
+
+def test_commit_waiver_flow():
+    has("commit", r"\.cta/waivers\.toml", r'waivers\.py" ignored')
+    body = one_line("commit")
+    for pattern in (
+        r"fix a defect",
+        r"wait for (a|the owner's) yes",
+        r"Write or Edit",
+        r"never write (the|that) file from the shell",
+        r"never[^.]*`git add -f`",
+        r"refusal is the answer",
+        r"background agent never edits[^.]*\. It hands[^.]*main session",
+    ):
+        assert re.search(pattern, body, re.I), f"commit: missing /{pattern}/"
+
+
+def test_implement_builder_never_edits_the_waiver_file():
+    prompt = one_line("implement", "references/implementer-prompt.md")
+    assert re.search(r"never edit `?\.cta/waivers\.toml", prompt, re.I)
+    assert re.search(r"BLOCKED with the proposed entry", prompt)
+    assert re.search(r"proposed waiver entry.{0,80}/build:commit", one_line("implement"))
+
+
+def test_secure_waived_is_written_only_by_the_scan():
+    assert re.search(r"only the scan writes `waived`", one_line("secure"), re.I)
+
+
+def test_pr_lists_new_waivers():
+    has("pr", r'waivers\.py" changed', r"New waivers")
+    body = one_line("pr")
+    assert re.search(r"rule, paths and reason", body)
+    assert re.search(r"exit 2[^.]*error text under that heading", body, re.I)
+    assert re.search(r"never drop the section", body, re.I)
+

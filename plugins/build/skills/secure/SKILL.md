@@ -67,7 +67,9 @@ until the review closes it: it cannot be fixed by a test.
 
 ## 4. Statuses
 
-The builder writes `open`, `fixed` and `proposed-false-positive` only. Never write `false-positive` or
+The builder writes `open`, `fixed` and `proposed-false-positive` only. Only the scan writes `waived`, from
+`.cta/waivers.toml` at the head, with the waiver's reason. For a Semgrep finding that is a decision, not a
+defect, follow "Waivers" in `../commit/SKILL.md`, commit, then rescan. Never write `false-positive` or
 `accepted-risk`. For a likely false positive set `proposed-false-positive` with the reason in `reason`;
 the independent review in `/build:review` closes it (or reopens it), so the builder never closes its own
 finding. Accepted risk: a real finding that cannot be fixed stays `open` and goes to the PR for the owner.
@@ -77,7 +79,8 @@ finding. Accepted risk: a real finding that cannot be fixed stays `open` and goe
 After the last fix, re-run the scan on the final head: `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/secure.py" scan --repo "$PWD" --base BASE --out <folder>/security.json`.
 It is the only thing that writes `head` and `diff_hash`, so they always describe a tree the scanners saw.
 The rescan keeps every entry's status with three rules: a finding found again that was `fixed` reopens as
-`open` (a regression: back to section 3); `false-positive`, `accepted-risk` and `proposed-false-positive`
+`open` (a regression: back to section 3); a finding that matches a committed waiver becomes `waived`, and
+returns to `open` when the waiver goes; `false-positive`, `accepted-risk` and `proposed-false-positive`
 are never changed; entries the scan did not rediscover are left as they are and printed as "not
 rediscovered" (fixed ones are expected). A `security.json` that is not valid JSON stops the script (exit 2):
 tell the owner, do not overwrite it.
