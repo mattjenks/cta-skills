@@ -50,7 +50,7 @@ Return:
 
 ## Outline
 
-Inputs: the feature list from the Name step, the view pictures and the close-up pictures.
+Inputs: the `base` and `features` of the Name step, the view pictures and the close-up pictures.
 
 Draw each feature's edge on the pictures.
 
@@ -69,6 +69,7 @@ Draw each feature's edge on the pictures.
 **How to draw one outline**
 
 - An outline is one closed polygon of 3 to 64 points. It has no holes.
+- An outline must enclose an area. Do not put all its points on one line.
 - Coordinates are pixels of that picture, from 0 to 1500.
 - Follow the crease or groove where the two surfaces meet. Do not follow the shading.
 - Use more points where the edge curves.
@@ -81,6 +82,7 @@ Draw each feature's edge on the pictures.
 **What to return**
 
 - Return every feature of the list, with its `name`, `color` and `on` unchanged.
+- Each feature holds only `name`, `color`, `on` and `outlines`. Never give it `boxes`.
 - The base has `"outlines": []` and `"on": null`.
 - Every other feature needs at least one outline.
 - Give at most 200 outlines in all.

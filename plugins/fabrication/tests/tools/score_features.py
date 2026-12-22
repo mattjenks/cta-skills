@@ -11,7 +11,8 @@ one are not scored. Prints one line, `FAB_SCORE <json>`:
   iou      per feature the key holds: overlap with the key, by painted face area (null: no scored area)
   missing  key names that no feature has
   extra    features the key does not hold
-  stray    connected pieces of one feature, over 1 mm2, more than half outside that feature in the key
+  stray    connected pieces of one feature, over 1 mm2, more than half outside that feature in the key.
+           A feature the key does not hold is never a stray: the key says nothing about it
   unscored_mm2  painted area on unknown key faces
 """
 import json
