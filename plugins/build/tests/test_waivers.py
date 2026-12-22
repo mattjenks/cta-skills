@@ -1,14 +1,20 @@
 """Commit-gate waivers: parsing, matching, loading from git, and the CLI."""
 
+import json
 import os
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
 from findings import Finding
 from waivers import (
-    WAIVERS, WaiverError, ignored, load_commit, load_index, match, parse, template, waivable,
+    WAIVERS, Waiver, WaiverError, changed, ignored, load_commit, load_index, match, parse,
+    template, waivable,
 )
+
+SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "waivers.py"
 
 RULE = "example.iac.storage-default-key.storage-default-key"
 GOOD = f'[[waiver]]\nrule = "{RULE}"\npaths = ["stacks/**/reports/*.tf"]\nreason = "Provider keys are the decision."\n'
@@ -341,3 +347,87 @@ def test_ignored_from_a_subdirectory_of_a_linked_worktree(repo, tmp_path):
 def test_ignored_outside_a_repository_raises(tmp_path):
     with pytest.raises(WaiverError):
         ignored(tmp_path)
+
+
+# --- what the branch changed, and the command line ----------------------------------------------
+
+def block(name: str, reason: str = "A decision.") -> str:
+    return entry(rule=f'"example.iac.{name}"', reason=f'"{reason}"')
+
+
+def waiver(name: str, reason: str = "A decision.") -> Waiver:
+    return Waiver(f"example.iac.{name}", ("stacks/a.tf",), reason)
+
+
+def branch(repo, base_text: str | None, head_text: str | None):
+    """`main` holds `base_text`; the checked-out branch `side` holds `head_text`."""
+    if base_text is not None:
+        write(repo, base_text)
+        commit(repo)
+    git(repo, "checkout", "-q", "-b", "side")
+    if head_text is None:
+        (repo / WAIVERS).unlink(missing_ok=True)
+    else:
+        write(repo, head_text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "side")
+
+
+def test_changed_returns_added_and_edited_entries_only(repo):
+    branch(repo, block("kept") + block("edited") + block("removed"),
+           block("kept") + block("edited", "A new decision.") + block("added"))
+    assert changed(repo, "main") == [waiver("edited", "A new decision."), waiver("added")]
+
+
+def test_changed_compares_with_the_merge_base(repo):
+    branch(repo, block("kept"), block("kept") + block("added"))
+    git(repo, "checkout", "-q", "main")
+    write(repo, block("kept") + block("added"))  # main gained the same entry later
+    commit(repo)
+    git(repo, "checkout", "-q", "side")
+    assert changed(repo, "main") == [waiver("added")]
+
+
+def test_changed_lists_everything_when_the_base_had_no_file(repo):
+    branch(repo, None, block("added"))
+    assert changed(repo, "main") == [waiver("added")]
+
+
+def test_changed_lists_everything_when_the_base_file_is_invalid(repo):
+    branch(repo, "[[waiver]\n", block("one") + block("two"))
+    assert changed(repo, "main") == [waiver("one"), waiver("two")]
+
+
+@pytest.mark.parametrize("base", ["no-such-ref", "--all", ""])
+def test_changed_bad_base_raises(repo, base):
+    branch(repo, None, block("added"))
+    with pytest.raises(WaiverError):
+        changed(repo, base)
+
+
+def cli(*args):
+    return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True)
+
+
+def test_cli_ignored_prints_json(repo):
+    clear = cli("ignored", "--repo", str(repo))
+    assert (clear.returncode, json.loads(clear.stdout)) == (0, None)
+    write(repo, ".cta/\n", ".gitignore")
+    hit = cli("ignored", "--repo", str(repo))
+    assert (hit.returncode, json.loads(hit.stdout)) == (
+        0, {"source": ".gitignore", "line": 1, "pattern": ".cta/"})
+
+
+def test_cli_changed_prints_json(repo):
+    branch(repo, None, block("added"))
+    done = cli("changed", "--repo", str(repo), "--base", "main")
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == [
+        {"rule": "example.iac.added", "paths": ["stacks/a.tf"], "reason": "A decision."}]
+
+
+def test_cli_invalid_head_file_exits_2(repo):
+    branch(repo, None, "[[waiver]\n")
+    done = cli("changed", "--repo", str(repo), "--base", "main")
+    assert (done.returncode, done.stdout) == (2, b"")
+    assert b"not valid TOML" in done.stderr
