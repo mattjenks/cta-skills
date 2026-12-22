@@ -120,8 +120,8 @@ A close-up for a correction goes through `feature-views --views` first.
 
 `--previous` refuses a new color. When the owner names one, add it at the end of `colors` on the owner's word.
 Then run a full `paint-features` without `--previous`. Send the earlier report's `answer` with the new
-`colors` and the change. Add the name of each feature the owner just changed to `corrected`. Keep its `corrected` and `self_fixed` lists, less any name that is no longer in
-`features`.
+`colors` and the change. Keep its `corrected` and `self_fixed` lists, less any name that is no longer in
+`features`. Add the name of each feature the owner just changed to `corrected`.
 
 ## Render colors
 
