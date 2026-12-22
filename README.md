@@ -25,6 +25,7 @@ Skills are invoked as `/core:<skill>`.
 | `fabrication` | `/plugin install fabrication@cta` | `/fabrication:start`, `capture`, `recall`, `ideas`, `closeout`, `concept`, `prep`, `remix`, `slice-review`, `troubleshoot`, `calibrate`, `fit`, `refine`, `validate`. Config and Photos permission in [`plugins/fabrication/README.md`](plugins/fabrication/README.md) |
 | `logistics` | `/plugin install logistics@cta` | `/logistics:track`, `/logistics:scan`, `/logistics:monitor`, `/logistics:refresh`, `/logistics:receive`, `/logistics:ship`, `/logistics:return`, `/logistics:reconcile`, `/logistics:quote` |
 | `monitor` | `/plugin install monitor@cta` | `/monitor:releases`, `/monitor:digest`, `/monitor:newsletters`, `/monitor:weekly-report`, `/monitor:schedule` |
+| `research` | `/plugin install research@cta` | `/research:search`, `/research:update`, `/research:add` |
 
 ## Learn
 

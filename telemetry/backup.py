@@ -16,7 +16,8 @@ Last, it copies the inventory database (`<[inventory] dir>/inventory.db`) with S
 backup to `<backup_dir>/../inventory/inventory-<day>.db`, checks the copy with
 `PRAGMA integrity_check`, and keeps the newest 30 dated copies. A missing database is skipped;
 a corrupt one fails the run and prunes nothing.
-Then the fabrication (`<[fabrication] dir>/fab.db`), logistics (`<[logistics] dir>/logistics.db`) and
+Then the fabrication (`<[fabrication] dir>/fab.db`), logistics (`<[logistics] dir>/logistics.db`),
+research (`<[research] dir>/research.db`) and
 Grafana (`<telemetry data>/grafana/grafana.db`) databases are copied the same way to
 `<backup_dir>/../<folder>/<stem>-<day>.db`, keeping the newest 30 dated copies of each. Every database
 the plugins open is listed in DATABASES; a test fails when one is missing.
@@ -309,6 +310,10 @@ def local_logistics_db() -> Path:
     return _plugin_db("logistics", "CTA_LOGISTICS_DIR", "logistics.db")
 
 
+def local_research_db() -> Path:
+    return _plugin_db("research", "CTA_RESEARCH_DIR", "research.db")
+
+
 def local_grafana_db() -> Path:
     """Grafana's own database, in the telemetry data folder the compose file mounts."""
     return ARCHIVE.parent / "grafana" / "grafana.db"
@@ -320,6 +325,7 @@ DATABASES = (
     ("inventory", "inventory", "inventory", lambda: local_inventory_db()),
     ("fabrication", "fab", "fabrication", lambda: local_fabrication_db()),
     ("logistics", "logistics", "logistics", lambda: local_logistics_db()),
+    ("research", "research", "research", lambda: local_research_db()),
     ("grafana", "grafana", "grafana", lambda: local_grafana_db()),
 )
 

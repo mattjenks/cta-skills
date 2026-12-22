@@ -154,7 +154,7 @@ deleted, and a failure notifies without stopping the other copies.
 **Databases:** the same run copies every SQLite database with SQLite's online backup, checks each
 copy with `PRAGMA integrity_check`, and keeps the newest 30 dated copies of each beside
 `backup_dir`: `inventory/inventory-<day>.db`, `fabrication/fab-<day>.db`,
-`logistics/logistics-<day>.db` and `grafana/grafana-<day>.db`. Each plugin database is found with the
+`logistics/logistics-<day>.db`, `research/research-<day>.db` and `grafana/grafana-<day>.db`. Each plugin database is found with the
 plugin's own `[<plugin>] dir` rule. A missing database is skipped; a corrupt one notifies and exits 1
 without stopping the others. `DATABASES` in `backup.py` lists them, and a test fails when a plugin
 opens a database the list lacks. The fabrication plugin also backs up `fab.db` after each write.
