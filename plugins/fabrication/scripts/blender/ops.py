@@ -1447,6 +1447,13 @@ REGION_VIEWS = {  # name -> (camera euler in radians, direction the camera looks
     "top": ((0, 0, 0), (0, 0, -1)),
     "underside": ((math.pi, 0, 0), (0, 0, 1)),
 }
+# name -> camera euler: from each corner, looking down at 40 degrees. The straight views miss a border
+# that a rim hides from the side and an overhang hides from above.
+CORNER_VIEWS = {
+    f"high-{name}": (math.radians(50), 0, math.radians(turn))
+    for name, turn in (("front-left", -45), ("front-right", 45), ("back-left", -135), ("back-right", 135))
+}
+FEATURE_VIEWS = {**{name: euler for name, (euler, _) in REGION_VIEWS.items()}, **CORNER_VIEWS}
 REGION_PALETTE = (  # 20 fixed colors, picked apart by hue and lightness; none is near white or black
     (0.89, 0.10, 0.11), (0.22, 0.49, 0.72), (0.30, 0.69, 0.29), (1.00, 0.50, 0.00),
     (0.60, 0.31, 0.64), (0.95, 0.85, 0.15), (0.65, 0.34, 0.16), (0.97, 0.51, 0.75),
@@ -1682,6 +1689,13 @@ def view_camera(euler, target, scale):
             "scale": scale, "size": FRAME}
 
 
+def box_extent(euler, size):
+    """How far a box of `size` reaches across the picture of a view, the larger of both ways."""
+    rot = Euler(euler).to_matrix()
+    return max(sum(abs(axis[i]) * size[i] for i in range(3))
+               for axis in (rot @ Vector((1, 0, 0)), rot @ Vector((0, 1, 0))))
+
+
 def box_camera(wide, box):
     """The camera that looks along `wide`'s direction at `box`, a pixel box of its picture."""
     x0, y0, x1, y1 = box
@@ -1790,12 +1804,13 @@ def op_feature_views(p):
         given = p["params"]["views"]
         cameras = {name: {**box_camera(given[item["view"]], item["box"]), "of": item["view"]}
                    for name, item in wanted.items()}
-    else:  # one scale for all six, so a length reads the same in every picture
+    else:  # one scale for the straight views, so a length reads the same in each of them
         scale = max(*(hi - lo), 1.0) * 1.15
-        cameras = {name: view_camera(euler, centre, scale)
-                   for name, (euler, _) in REGION_VIEWS.items()}
+        cameras = {name: view_camera(euler, centre, max(scale, box_extent(euler, hi - lo) * 1.05)
+                                     if name in CORNER_VIEWS else scale)
+                   for name, euler in FEATURE_VIEWS.items()}
     for name, camera in cameras.items():
-        cam.rotation_euler = REGION_VIEWS[camera.get("of", name)][0]
+        cam.rotation_euler = FEATURE_VIEWS[camera.get("of", name)]
         cam.location = Vector(camera["target"]) - Vector(camera["look"]) * (radius * 3 + 10)
         cam_data.ortho_scale = camera["scale"]
         bpy.context.view_layer.update()

@@ -525,6 +525,8 @@ IMAGE_RATIO_MAX = 100
 IMAGE_CONTRAST = (0.5, 3.0)
 PREVIEW_VIEWS = ("front", "back", "right", "underside")
 REGION_VIEWS = ("front", "back", "left", "right", "top", "underside")
+FEATURE_VIEWS = (*REGION_VIEWS, "high-front-left", "high-front-right", "high-back-left",
+                 "high-back-right")
 CLOSEUPS_MAX = 8
 STRICT_OPS = ("feature-views", "paint-features")  # a failed run of these deletes every file it reserved
 FRAME = 1500  # pixels, both ways, of a feature view
@@ -916,14 +918,14 @@ def _within(value, lo: float, hi: float) -> bool:
 
 
 def _camera_ok(name: str, camera) -> bool:
-    wide = name in REGION_VIEWS
+    wide = name in FEATURE_VIEWS
     if not wide:
         number = name.removeprefix("closeup-")
         if name != f"closeup-{number}" or number not in map(str, range(1, VIEW_CLOSEUPS_REPORT + 1)):
             return False
     if not isinstance(camera, dict) or set(camera) != (CAMERA_KEYS if wide else CAMERA_KEYS | {"of"}):
         return False
-    if not wide and camera["of"] not in REGION_VIEWS:
+    if not wide and camera["of"] not in FEATURE_VIEWS:
         return False
     for key in ("target", "right", "up", "look"):
         vector = camera[key]
@@ -961,7 +963,7 @@ def _views_report(a, raw: str, source: Path, root: Path) -> dict:
             or not DIGEST_RE.fullmatch(str(data.get("mesh")))):
         raise FabError(VIEWS_AGAIN)
     views = data.get("views")
-    if (not isinstance(views, dict) or not set(REGION_VIEWS) <= set(views)
+    if (not isinstance(views, dict) or not set(FEATURE_VIEWS) <= set(views)
             or not all(_camera_ok(name, camera) for name, camera in views.items())):
         raise FabError(VIEWS_AGAIN)
     return data
@@ -999,7 +1001,7 @@ def _painted_input(a, source: Path, root: Path) -> dict | None:
 
 
 def _views_input(a, source: Path, root: Path) -> dict | None:
-    """The report and the close-ups of a close-up run, by new name; None for the six wide views."""
+    """The report and the close-ups of a close-up run, by new name; None for the wide views."""
     if (a.views is None) != (not a.stdin_json):
         raise FabError("--views and --stdin-json go together")
     if a.views is None:
@@ -1011,15 +1013,15 @@ def _views_input(a, source: Path, root: Path) -> dict | None:
     for item in wanted:
         if not isinstance(item, dict) or set(item) != {"view", "box"}:
             raise FabError("a close-up is a view and a box")
-        if not isinstance(item["view"], str) or item["view"] not in REGION_VIEWS:
-            raise FabError(f"a close-up's view is one of {', '.join(REGION_VIEWS)}")
+        if not isinstance(item["view"], str) or item["view"] not in FEATURE_VIEWS:
+            raise FabError(f"a close-up's view is one of {', '.join(FEATURE_VIEWS)}")
         box = item["box"]
         if (not isinstance(box, list) or len(box) != 4 or not all(_within(v, 0, FRAME) for v in box)
                 or box[2] <= box[0] or box[3] <= box[1]):
             raise FabError(f"a box is [x0, y0, x1, y1] inside the {FRAME} pixel frame, "
                            "with x1 above x0 and y1 above y0")
     last = max((int(name.removeprefix("closeup-")) for name in report["views"]
-                if name not in REGION_VIEWS), default=0)
+                if name not in FEATURE_VIEWS), default=0)
     if last + len(wanted) > VIEW_CLOSEUPS_REPORT:
         raise FabError(f"a views report holds {VIEW_CLOSEUPS_REPORT} close-ups; "
                        "run feature-views again")
@@ -1436,7 +1438,7 @@ def cmd_blender(conn, a) -> dict:
             for name in shown["views"]:
                 reserve(f"painted-{name}", "preview", f"painted-{name}", ".png")
         elif op == "feature-views":
-            for name in (earlier["closeups"] if earlier else REGION_VIEWS):
+            for name in (earlier["closeups"] if earlier else FEATURE_VIEWS):
                 reserve(name, "preview", f"feature-views-{name}", ".png")
         elif op == "export" and params["format"] == "3mf":
             reserve("model_3mf", "model_3mf", "export", ".3mf")

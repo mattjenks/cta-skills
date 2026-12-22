@@ -55,8 +55,10 @@ the owner changed from `proposed`.
 
 ## Feature views
 
-`--input` is the unpainted `.blend`. It renders six views: `front`, `back`, `left`, `right`, `top` and
-`underside`. It prints the PNGs and `outputs.report`, the views report that records each camera.
+`--input` is the unpainted `.blend`. It renders six straight views: `front`, `back`, `left`, `right`, `top`
+and `underside`. It also renders four high views that look down from each corner: `high-front-left`,
+`high-front-right`, `high-back-left` and `high-back-right`. It prints the PNGs and `outputs.report`, the views
+report that records each camera.
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender feature-views --design '<id>' --input 'blender-projects/<id>/<id>-repair-1.blend'

@@ -26,7 +26,8 @@ from test_fab_blender_ops import (  # noqa: F401 - `design` is a fixture, used b
 from test_fab_color import png_size
 
 INSPECT = Path(__file__).parent / "blender_inspect.py"
-VIEW_NAMES = ("front", "back", "left", "right", "top", "underside")
+VIEW_NAMES = ("front", "back", "left", "right", "top", "underside", "high-front-left",
+              "high-front-right", "high-back-left", "high-back-right")
 
 
 @contextlib.contextmanager
@@ -137,7 +138,8 @@ def test_feature_views_records_cameras(views, tmp_path):
     assert report["input"] == views["plain"]["blend"]
     assert len(report["mesh"]) == 64 and int(report["mesh"], 16) >= 0
     assert set(report["views"]) == set(VIEW_NAMES)
-    assert len({camera["scale"] for camera in report["views"].values()}) == 1
+    straight = {report["views"][name]["scale"] for name in VIEW_NAMES if not name.startswith("high-")}
+    assert len(straight) == 1
     assert all(camera["size"] == 1500 for camera in report["views"].values())
     front = report["views"]["front"]
     outer = project(front, views["corners"]["outer"])
@@ -149,6 +151,19 @@ def test_feature_views_records_cameras(views, tmp_path):
     # its bottom left corner: the model starts there
     assert abs(seen[1]["cols"][0] - inner[0]) <= 2
     assert abs(seen[1]["rows"][1] + 1 - inner[1]) <= 2
+
+
+def test_high_views_look_down_from_their_corner(views):
+    """The straight views cannot see a border behind a rim and under an overhang; these can."""
+    report = read_report(views["plain"]["views"])
+    for name in (n for n in VIEW_NAMES if n.startswith("high-")):
+        camera = report["views"][name]
+        x, y, z = camera["look"]
+        assert -0.65 < z < -0.63, name  # 40 degrees down
+        assert (y > 0) == ("front" in name) and (x > 0) == ("left" in name), name
+        # the whole model is in the frame
+        for corner in views["corners"].values():
+            assert all(0 < v < 1500 for v in project(camera, corner)), name
 
 
 def test_feature_views_uses_own_color(views, tmp_path):
