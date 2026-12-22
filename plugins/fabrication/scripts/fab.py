@@ -23,6 +23,7 @@ import secrets
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -507,13 +508,14 @@ BLEND_INPUTS = {
     "size": {".blend"}, "base": {".blend"}, "recess": {".blend"}, "preview": {".blend"},
     "export": {".blend"}, "analyze": {".blend", ".stl"}, "coupon": set(), "segment": {".blend"},
     "region-preview": {".blend"},
-    "paint": {".blend"}, "feature-views": {".blend"},
+    "paint": {".blend"}, "feature-views": {".blend"}, "paint-features": {".blend"},
     "image-prep": {".png", ".jpg", ".jpeg", ".webp"},
 }
 BLEND_OUTPUTS = {  # op -> (kind, extension)
     "repair": ("blend", ".blend"), "size": ("blend", ".blend"), "base": ("blend", ".blend"),
     "recess": ("blend", ".blend"), "export": ("stl", ".stl"), "coupon": ("stl", ".stl"),
     "image-prep": ("reference", ".png"), "segment": ("blend", ".blend"), "paint": ("blend", ".blend"),
+    "paint-features": ("blend", ".blend"),
 }
 IMAGE_MAX_INPUTS = 4
 IMAGE_MAX_PIXELS = 50_000_000
@@ -524,7 +526,7 @@ IMAGE_CONTRAST = (0.5, 3.0)
 PREVIEW_VIEWS = ("front", "back", "right", "underside")
 REGION_VIEWS = ("front", "back", "left", "right", "top", "underside")
 CLOSEUPS_MAX = 8
-STRICT_OPS = ("feature-views",)  # a failed run of these deletes every file it reserved
+STRICT_OPS = ("feature-views", "paint-features")  # a failed run of these deletes every file it reserved
 FRAME = 1500  # pixels, both ways, of a feature view
 VIEW_CLOSEUPS_RUN = 12
 VIEW_CLOSEUPS_REPORT = 24
@@ -541,6 +543,7 @@ SEGMENT_SIGNALS = ("auto", "body", "color", "shape")
 PAINT_KEYS = {"colors", "labels", "proposed", "label_model", "border_passes"}
 PAINT_MODELS = ("opus", "sonnet", "fable")
 PAINT_TEXT_MAX = 1_000_000  # a mesh with thousands of regions still fits
+FEATURE_ANSWER_KEYS = {"colors", "base", "label_model", "features", "corrected", "self_fixed"}
 EXPORT_FORMATS = ("stl", "3mf")
 COLOR_NAME_RE = re.compile(r"[A-Za-z0-9 ._-]{1,32}")
 FEATURE_NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
@@ -1008,12 +1011,29 @@ def _paint_input(a, source: Path, root: Path) -> dict:
             "label_model": a.label_model}
 
 
+def _features_input(a, source: Path, root: Path) -> dict:
+    """The checked views report and the checked labeller's answer of a paint-features run."""
+    if a.views is None or not a.stdin_json:
+        raise FabError("blender paint-features needs --views and --stdin-json")
+    report = _views_report(a, a.views, source, root)
+    return {"report": report,
+            "answer": _check_features(_read_nested_stdin(FEATURE_ANSWER_KEYS), report)}
+
+
+def _private_json(data: dict) -> Path:
+    """`data` in a new temporary file that only the owner can read; the caller removes it."""
+    handle, name = tempfile.mkstemp(prefix="fab-features-", suffix=".json")  # mode 0600
+    with os.fdopen(handle, "w") as out:
+        json.dump(data, out)
+    return Path(name)
+
+
 def _blender_params(op: str, a) -> dict:
     """Validate every number given; return the params the op uses, with defaults filled in."""
     if op == "image-prep":
         return _image_prep_params(a)
-    if op in ("paint", "feature-views"):
-        return {}  # its answer is checked after the input, in _paint_input or _views_input
+    if op in ("paint", "feature-views", "paint-features"):
+        return {}  # its answer is checked after the input, in _paint_input and the like
     if op == "export":
         fmt = a.format if getattr(a, "format", None) is not None else "stl"
         if fmt not in EXPORT_FORMATS:
@@ -1258,6 +1278,8 @@ def cmd_blender(conn, a) -> dict:
             report = earlier["report"]
             params = {"views": report["views"], "mesh": report["mesh"],
                       "closeups": earlier["closeups"]}
+    painting = _features_input(a, source, root) if op == "paint-features" else None
+    private = None
     reserved: list[Path] = []
     outputs: dict[str, Path] = {}
 
@@ -1291,6 +1313,10 @@ def cmd_blender(conn, a) -> dict:
             payload["inputs"] = [str(path) for path in source]
             payload["orientations"] = [_image_orientation(path) for path in source]
             del payload["input"]
+        if painting is not None:  # the outlines go in a file, never on the command line
+            private = _private_json({"answer": painting["answer"], "views": painting["report"]["views"],
+                                     "mesh": painting["report"]["mesh"]})
+            payload["params"] = {"payload": str(private)}
         result = fab_blender.run(payload)
         if not result["ok"]:
             raise FabError(result.get("reason") or f"blender {op} failed")
@@ -1322,6 +1348,14 @@ def cmd_blender(conn, a) -> dict:
             metrics["corrected"] = answer["corrected"]
             reserve("report", "report", "paint", ".json")
             outputs["report"].write_text(json.dumps(report, indent=2) + "\n")
+        elif op == "paint-features":
+            report = {"kind": "paint-features", "input": source.relative_to(root).as_posix(),
+                      "output": outputs["blend"].relative_to(root).as_posix(),
+                      "views": (root / a.views).relative_to(root).as_posix(),
+                      "answer": painting["answer"], "unseen_share": metrics["unseen_share"],
+                      "features": metrics.pop("features")}
+            reserve("report", "report", "paint-features", ".json")
+            outputs["report"].write_text(json.dumps(report, indent=2) + "\n")
         elif op == "feature-views":
             views = earlier["report"]["views"] if earlier else {}
             report = {"kind": "feature-views", "input": source.relative_to(root).as_posix(),
@@ -1343,6 +1377,9 @@ def cmd_blender(conn, a) -> dict:
             except OSError:
                 pass
         raise
+    finally:
+        if private is not None:
+            private.unlink(missing_ok=True)
     return {"op": op, "design_id": a.design, "ok": True,
             "outputs": {k: v.relative_to(root).as_posix() for k, v in outputs.items()},
             "metrics": metrics}
@@ -4907,7 +4944,7 @@ def build_parser() -> argparse.ArgumentParser:
             d.add_argument("--input", dest="input", action="append", default=None)
         elif op == "paint":  # free text arrives on stdin only, never on the command line
             _opts(d, "design", "input", "border_passes", flags=("stdin_json",))
-        elif op == "feature-views":
+        elif op in ("feature-views", "paint-features"):
             _opts(d, "design", "input", "views", flags=("stdin_json",))
         elif op == "export":
             _opts(d, "design", *BLEND_OPTS, "format")

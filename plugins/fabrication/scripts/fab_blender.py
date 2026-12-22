@@ -17,7 +17,8 @@ import fab_db
 from fab_db import FabDbError, FabError
 
 OPS = ("repair", "size", "base", "recess", "analyze", "preview", "export", "coupon", "image-prep", "segment",
-       "region-preview", "paint", "feature-views")
+       "region-preview", "paint", "feature-views",
+       "paint-features")
 OPS_SCRIPT = Path(__file__).parent / "blender" / "ops.py"
 MIN_VERSION = (4, 2)
 TIMEOUT_S = 600
