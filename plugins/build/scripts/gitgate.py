@@ -11,9 +11,14 @@ already passed a gate, and the branch-level `full_scan` (secure step, `pr` check
 
 Threat model: the assistant's mistakes and casual bypasses, not a determined attacker.
 
-Install: `install_gate(repo)` points the repo-local `core.hooksPath` at the hook directory of
-this plugin (resolved at install time from this file's location). It writes the gate record
-`<git common dir>/cta/gate.json`: the plugin hook directory, the previous LOCAL value (`previous`,
+Launchers: `launcher_dir()` (`~/.config/cta/hooks/git`, or CTA_GATE_DIR) holds copies of the three
+`sh` launchers and `plugin-root`, which names the plugin version and folder to run. `refresh`
+repairs that folder and moves `plugin-root` forward, so a plugin update reaches every gated
+repository. A launcher whose saved folder has no gate blocks the commit.
+
+Install: `install_gate(repo)` writes the launcher folder, then points the repo-local
+`core.hooksPath` at it. It writes the gate record
+`<git common dir>/cta/gate.json`: the launcher folder, the previous LOCAL value (`previous`,
 restored exactly on uninstall, empty string included) and the previous EFFECTIVE value (`chain`,
 read with the user's normal git config, so a global `core.hooksPath` is chained too). The record
 lives in the git common dir, out of reach of `rm -rf .cta` and `git clean -fdx`, and is shared by
@@ -54,6 +59,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import platform_env
@@ -68,15 +74,131 @@ GATE_DEADLINE = 100  # seconds for the scanners together
 MAX_LISTED = 10
 BLOCKING = ("critical", "high", "medium", "low")
 RANK = {s: i for i, s in enumerate(("critical", "high", "medium", "low", "info"))}
+ROOT_FILE = "plugin-root"  # in the launcher folder: the version, then the plugin folder to run
+_VERSION = re.compile(r"[0-9A-Za-z.+-]{1,64}")
 
 
 class GateError(Exception):
     """git could not answer a question the gate needs."""
 
 
+def plugin_root() -> Path:
+    """This plugin's folder, resolved."""
+    return Path(__file__).resolve().parent.parent
+
+
 def hooks_dir() -> Path:
-    """This plugin's git-hook directory (`plugins/build/hooks/git`), resolved."""
-    return (Path(__file__).resolve().parent.parent / "hooks" / "git").resolve()
+    """This plugin's git-hook directory (`plugins/build/hooks/git`), the source of the launchers."""
+    return (plugin_root() / "hooks" / "git").resolve()
+
+
+def launcher_dir() -> Path:
+    """The fixed launcher folder every gated repository points at; CTA_GATE_DIR replaces it."""
+    override = os.environ.get("CTA_GATE_DIR")
+    return Path(override or Path.home() / ".config" / "cta" / "hooks" / "git").resolve()
+
+
+def plugin_version(root: Path | None = None) -> str:
+    """`version` from the plugin manifest, else "unknown" (it is printed, so its characters are limited)."""
+    manifest = Path(root or plugin_root()) / ".claude-plugin" / "plugin.json"
+    try:
+        version = json.loads(manifest.read_text(encoding="utf-8"))["version"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return "unknown"
+    return version if isinstance(version, str) and _VERSION.fullmatch(version) else "unknown"
+
+
+def version_key(version: str) -> tuple[int, ...]:
+    """The leading dotted numbers, so 1.10.0 is newer than 1.9.0; () when there are none."""
+    match = re.match(r"[0-9]+(?:\.[0-9]+)*", version)
+    return tuple(int(part) for part in match[0].split(".")) if match else ()
+
+
+def saved_root() -> tuple[str, Path] | None:
+    """(version, plugin folder) from `plugin-root`; None when it is missing or malformed."""
+    try:
+        lines = (launcher_dir() / ROOT_FILE).read_text(encoding="utf-8").split("\n")
+    except (OSError, ValueError):
+        return None
+    if len(lines) < 2 or not _VERSION.fullmatch(lines[0]) or not Path(lines[1]).is_absolute():
+        return None
+    return lines[0], Path(lines[1])
+
+
+def _write(path: Path, data: bytes, mode: int) -> None:
+    """Replace `path` atomically: a reader sees the old file or the new one, never a part."""
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write(data)
+        os.chmod(temporary, mode)
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def _read(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
+
+
+def _gate_file(root: Path) -> Path:
+    return root / "hooks" / "git" / "_gate.py"
+
+
+def refresh(create: bool = False) -> bool:
+    """Repair the launcher folder and move `plugin-root` forward to this plugin; True when it wrote.
+
+    The saved path moves only when this version is newer, the saved folder has no gate, or the
+    file is missing or malformed. A launcher with other bytes is rewritten only when this version
+    is the saved one, so an older session repairs a broken launcher and changes nothing else.
+    Without `create`, a missing launcher folder is left missing."""
+    folder = launcher_dir()
+    if not folder.is_dir():
+        if not create:
+            return False
+        folder.mkdir(parents=True, exist_ok=True)
+    saved = saved_root()
+    running = plugin_version(), plugin_root()
+    move = (saved is None or not _gate_file(saved[1]).is_file()
+            or version_key(running[0]) > version_key(saved[0]))
+    version, root = running if move else saved
+    wrote = False
+    for name in HOOK_NAMES:
+        path = folder / name
+        current = _read(path)
+        data = (hooks_dir() / name).read_bytes() if not current or version == running[0] else current
+        if data != current or not os.access(path, os.X_OK):
+            _write(path, data, 0o755)
+            wrote = True
+    pointer = f"{version}\n{root.as_posix()}\n".encode("utf-8")
+    if _read(folder / ROOT_FILE) != pointer:  # last: the launchers it serves are in place
+        _write(folder / ROOT_FILE, pointer, 0o644)
+        wrote = True
+    return wrote
+
+
+def _manifest_name(root: Path) -> str | None:
+    try:
+        return json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["name"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def is_gate_dir(path: str | Path | None) -> bool:
+    """The launcher folder, or a hook folder of this gate (any build version). A relative path
+    is never one, so a repository's own hook folder is not mistaken for it."""
+    if not path:
+        return False
+    folder = Path(os.path.expanduser(str(path)))
+    if not folder.is_absolute():
+        return False
+    if _same(str(folder), launcher_dir()) or _same(str(folder), hooks_dir()) or (folder / ROOT_FILE).is_file():
+        return True
+    return (folder.parts[-2:] == ("hooks", "git") and (folder / "_gate.py").is_file()
+            and _manifest_name(folder.parent.parent) == "build")
 
 
 def _git(repo: Path, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
@@ -148,50 +270,65 @@ def _same(a: str | None, b: str | Path | None) -> bool:
 # ------------------------------------------------------------------ install
 
 def install_gate(repo: Path) -> None:
-    """Point core.hooksPath at this plugin's git hooks, remembering the previous value.
-    Idempotent; a gate left pointing at an older plugin location is moved here."""
+    """Point core.hooksPath at the launcher folder, remembering the previous value.
+    Idempotent; a gate left pointing at a plugin folder is moved to the launchers.
+    Raises GateError when the gate would not run."""
     top = _toplevel(repo)
-    target = str(hooks_dir())
+    try:
+        refresh(create=True)  # first: a failure here leaves the repository alone
+    except OSError as exc:
+        raise GateError(f"could not write the commit gate launchers in {launcher_dir()}: "
+                        f"{type(exc).__name__}") from exc
+    target = str(launcher_dir())
     current = _hooks_path(top)
     state = read_state(top) or {}
-    ours = _same(current, target) or (current is not None and current == state.get("hooks_path"))
-    if ours:
+    if current is not None and (current == state.get("hooks_path") or is_gate_dir(current)):
         previous, chain = state.get("previous"), state.get("chain")
     else:
         previous = current
         chain = _effective_hooks_path(top)
-        if _same(chain, target):
+        if is_gate_dir(chain):
             chain = None
     record = {"hooks_path": target, "previous": previous, "chain": chain,
               "build": (top / POINTER).exists(), "opted_in": opted_in(top)}
     path = state_path(top)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    _write(path, (json.dumps(record, indent=2) + "\n").encode("utf-8"), 0o644)
     if current != target:
         _set_hooks_path(top, target)
+    if not gate_installed(top):
+        raise GateError(f"the commit gate is not working after install; check {launcher_dir()}")
 
 
 def uninstall_gate(repo: Path) -> None:
     """Restore the previous local core.hooksPath exactly (or unset it) and drop the gate record.
-    A hooksPath someone else has set since install is left alone."""
+    A hooksPath someone else has set since install is left alone. The launcher folder is shared
+    by every gated repository and stays."""
     top = _toplevel(repo)
     state = read_state(top) or {}
     current = _hooks_path(top)
-    if _same(current, hooks_dir()) or (current is not None and current == state.get("hooks_path")):
+    if current is not None and (current == state.get("hooks_path") or is_gate_dir(current)):
         previous = state.get("previous")
         _set_hooks_path(top, previous if isinstance(previous, str) else None)
     state_path(top).unlink(missing_ok=True)
 
 
 def gate_installed(repo: Path) -> bool:
-    """core.hooksPath is this plugin's hook directory and every hook there is executable."""
+    """core.hooksPath is the launcher folder, every launcher there is non-empty and executable,
+    and the saved plugin folder holds the gate."""
     try:
         top = _toplevel(repo)
     except GateError:
         return False
-    if not _same(_hooks_path(top), hooks_dir()):
+    folder = launcher_dir()
+    if not _same(_hooks_path(top), folder):
         return False
-    return all(os.access(hooks_dir() / n, os.X_OK) for n in HOOK_NAMES)
+    for name in HOOK_NAMES:
+        hook = folder / name
+        if not (hook.is_file() and hook.stat().st_size and os.access(hook, os.X_OK)):
+            return False
+    saved = saved_root()
+    return saved is not None and _gate_file(saved[1]).is_file()
 
 
 def opted_in(repo: Path) -> bool:
@@ -373,7 +510,7 @@ def _previous_hook(top: Path, name: str) -> Path | None:
             raise GateError("git rev-parse --git-common-dir failed")
         common = Path(proc.stdout.rstrip("\n"))
         directory = (common if common.is_absolute() else top / common) / "hooks"
-    if _same(str(directory), hooks_dir()):
+    if is_gate_dir(directory):
         return None  # never chain to ourselves
     hook = directory / name
     return hook if hook.is_file() and os.access(hook, os.X_OK) else None
