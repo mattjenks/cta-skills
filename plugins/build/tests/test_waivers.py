@@ -105,6 +105,7 @@ INVALID = {
     "escape in rule": entry(rule='"example.\\u001b"'),
     "escape in paths": entry(paths='["stacks/\\u001b.tf"]'),
     "escape in reason": entry(reason='"A \\u001b decision."'),
+    "carriage return in reason": entry(reason='"A\\rB"'),
     "deep nesting": "a = " + "[" * 5000,
     "huge number": "a = " + "9" * 5000,
     "one bad beside a good one": GOOD + entry(reason='""'),

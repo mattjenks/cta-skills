@@ -70,7 +70,7 @@ def _waiver(entry) -> Waiver:
     paths = entry["paths"]
     if not isinstance(paths, list) or not paths:
         raise WaiverError("paths must be a non-empty array")
-    return Waiver(rule, tuple(map(_path, paths)), _text(entry["reason"], "reason", "\t\r\n"))
+    return Waiver(rule, tuple(map(_path, paths)), _text(entry["reason"], "reason", "\t\n"))
 
 
 def parse(text: str) -> list[Waiver]:
