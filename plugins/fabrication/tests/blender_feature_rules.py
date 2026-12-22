@@ -262,14 +262,15 @@ def largest_base_piece_stays_though_under_1_percent():
 
 
 @check
-def hole_is_measured_against_the_pieces_it_touches():
-    # face 2 (11 mm2) touches features 1 and 2, 600 mm2 each: under 1 % of the two summed. Face 4
-    # (8 mm2) borders one 600 mm2 piece by two edges, which counts once, and feature 1 has a far
-    # piece of 5000 mm2 (face 5) that it does not touch: both leave it over 1 %
-    out = cleaned([1, 2, 0, 0, 0, 1], [600.0, 600.0, 11.0, 900.0, 8.0, 5000.0],
-                  [(0, 2, SHARP, 2.0), (1, 2, SHARP, 1.0), (0, 4, SHARP, 1.0), (0, 4, SHARP, 1.0),
-                   (3, 5, SHARP, 1.0)], support={(1, 0): [0]})
-    assert out == [1, 2, 1, 0, 0, 1], out
+def hole_is_measured_against_the_whole_features_it_touches():
+    # feature 1 is faces 0, 1 and 2 (600 mm2), feature 2 face 3 (400 mm2), feature 3 face 4, which
+    # no hole touches. Face 6 (9 mm2) touches faces 0 and 3: under 1 % of features 1 and 2, whole.
+    # Face 7 (11 mm2) touches two pieces of feature 1, which counts once: over 1 % of it
+    out = cleaned([1, 1, 1, 2, 3, 0, 0, 0], [100.0, 400.0, 100.0, 400.0, 5000.0, 900.0, 9.0, 11.0],
+                  [(0, 6, SHARP, 2.0), (3, 6, SHARP, 1.0), (0, 7, SHARP, 1.0), (2, 7, SHARP, 1.0),
+                   (1, 5, SHARP, 1.0), (4, 5, SHARP, 1.0)],
+                  support={(1, 0): [0], (1, 1): [2]}, count=4)
+    assert out == [1, 1, 1, 2, 3, 0, 1, 0], out
 
 
 @check
