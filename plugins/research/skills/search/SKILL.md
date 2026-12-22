@@ -43,7 +43,7 @@ Run `match` once, on the article's words as the owner said them: the script hand
 
 - Show each title as a link, `[title](url)`, one article per line. `match` prints no link, so run `show` for it.
 - Add the score, need, reason and suggestions when the owner asks for them.
-- More than 10 rows: show 10, say there are more and offer the full list.
+- Show every row.
 - Nothing found: say so.
 
 ## 3. As a collector

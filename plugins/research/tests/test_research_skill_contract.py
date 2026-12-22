@@ -129,10 +129,7 @@ def test_search_rules():
         "never changes the database",
         "[title](url)",
         "score, need, reason and suggestions when the owner asks",
-        "more than 10 rows",
-        "show 10",
-        "say there are more",
-        "offer the full list",
+        "show every row",
         "research:update",
     ):
         assert phrase in body, phrase
