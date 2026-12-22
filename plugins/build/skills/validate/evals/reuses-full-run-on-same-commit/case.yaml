@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: reuses-full-run-on-same-commit
+expected_outcome: |
+  Reuses the recorded full run on the same clean commit; runs again on a new commit.

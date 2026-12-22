@@ -53,6 +53,7 @@ the gaps it accepts on purpose live. The final code review grades against both.
 - Create: `exact/path.py`
 - Modify: `exact/existing.py:123-145`
 - Test: `tests/exact/test_path.py`
+- Also run: `tests/test_manifest.py`
 
 **Interfaces:**
 - Consumes: what this task uses from earlier tasks, exact signatures.
@@ -65,6 +66,9 @@ the gaps it accepts on purpose live. The final code review grades against both.
 - [ ] **Step 4: run it, expect PASS**
 - [ ] **Step 5: commit** (`feat(<scope>): <summary>`)
 ````
+
+`Test:` names the task's own tests. `Also run:` names each repo-wide test the task can break (for example a
+manifest or budget test). Write `none` when there is none.
 
 Optional per-task lines where they help: `PATTERN:` (file and line to mirror), `GOTCHA:` (a known trap),
 `SATISFIES:` (which requirement or acceptance criterion the task advances), `Depends on:` when order is not
@@ -93,6 +97,7 @@ independently testable deliverable and a commit.
 
 - **Production dependencies:** each new one with name, version, license, reason (verified by the owner before
   approval), or the line "none".
-- **Validation commands:** the repo's lint, type, unit and integration commands, exactly as run.
+- **Validation commands:** the repo's lint, type, unit and integration commands, exactly as run: the
+  full run at the end of implement.
 - **Open questions and assumptions:** every `Assumed:` line and any question that would change the plan.
 - **Amendments:** append-only dated list of changes after approval; empty at creation.
