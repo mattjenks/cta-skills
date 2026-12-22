@@ -293,6 +293,7 @@ def cmd_add(args: argparse.Namespace) -> dict:
 
 
 def cmd_known(args: argparse.Namespace) -> dict:
+    remove_out(args.out)
     keys: set[str] = set()
     if research_db.db_path().exists():
         conn = research_db.connect(readonly=True)
