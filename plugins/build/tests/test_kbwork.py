@@ -593,6 +593,15 @@ def test_gate_status_reads_the_saved_version_and_marks_an_older_one_stale(tmp_pa
     assert (out["installed"], out["version"], out["stale"]) == (True, "0.0.1", True)
 
 
+def test_gate_status_marks_a_current_but_broken_gate_stale(tmp_path, kb, capsys):
+    import gitgate
+
+    repo = _gated_repo(tmp_path, kb)
+    (gitgate.launcher_dir() / "pre-commit").unlink()
+    _, out = _gate_cli(capsys, repo, "--status")
+    assert (out["installed"], out["version"], out["stale"]) == (False, out["current"], True)
+
+
 def test_gate_status_has_no_version_when_the_saved_gate_is_missing(tmp_path, kb, capsys):
     repo = _gated_repo(tmp_path, kb)
     _save_root("9.0.0", tmp_path / "gone")
