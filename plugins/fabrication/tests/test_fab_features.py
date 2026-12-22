@@ -4,6 +4,7 @@ One module fixture builds the repaired meshes and their wide views once; each te
 into its own workspace, so later tests spend Blender runs only on what they check.
 """
 import contextlib
+import copy
 import io
 import json
 import shutil
@@ -328,3 +329,137 @@ def test_failed_views_leave_no_file(capsys, monkeypatch, views, how):
                      views["plain"]["blend"])
     assert code == (1 if how == "crashed" else 2)
     assert all_files() == before
+
+
+# The labeller's answer, checked without Blender.
+
+FRONT_VIEWS = {"views": {"front": {}}}
+
+
+def answer() -> dict:
+    return {"colors": ["green", "white", "yellow", "black"], "base": "body", "label_model": "sonnet",
+            "features": [
+                {"name": "body", "color": "green", "on": None, "outlines": []},
+                {"name": "eye_left", "color": "yellow", "on": "body", "outlines": [
+                    {"view": "front", "points": [[610, 640], [700, 632], [705, 700]],
+                     "unsure": [[610, 640], [700, 632]]}]}]}
+
+
+def _eye(data: dict) -> dict:
+    return data["features"][1]
+
+
+def _outline(data: dict) -> dict:
+    return _eye(data)["outlines"][0]
+
+
+def _ring(count: int) -> list:
+    return [[n, n * n % 97] for n in range(count)]
+
+
+def _features(data: dict, total: int) -> None:
+    data["features"] += [{**copy.deepcopy(_eye(data)), "name": f"spot_{n}"}
+                         for n in range(total - len(data["features"]))]
+
+
+def test_check_features_accepts_good():
+    assert fab._check_features(answer(), FRONT_VIEWS) == answer()
+
+
+AT_THE_LIMIT = {
+    "40 features": lambda d: _features(d, 40),
+    "200 outlines": lambda d: _eye(d).update(outlines=[copy.deepcopy(_outline(d))] * 200),
+    "3 points": lambda d: _outline(d).update(points=[[0, 0], [1500, 0], [1500, 1500]]),
+    "64 points": lambda d: _outline(d).update(points=_ring(64)),
+    "64 unsure points": lambda d: _outline(d).update(unsure=_ring(64)),
+    "no unsure": lambda d: _outline(d).pop("unsure"),
+    "fractions": lambda d: _outline(d).update(points=[[0.5, 0.5], [2.5, 0.5], [2.5, 1.5]]),
+    "16 colors": lambda d: d["colors"].extend(f"color {n}" for n in range(12)),
+    "on nothing": lambda d: _eye(d).update(on=None),
+    "corrected and self_fixed": lambda d: d.update(corrected=["eye_left"], self_fixed=["body"]),
+}
+
+
+@pytest.mark.parametrize("case", AT_THE_LIMIT)
+def test_check_features_accepts_at_the_limit(case):
+    data = answer()
+    AT_THE_LIMIT[case](data)
+    expected = copy.deepcopy(data)
+    assert fab._check_features(data, FRONT_VIEWS) == expected
+
+
+# case -> (change to the good answer, the field the error must name)
+BAD_ANSWERS = {
+    "color off the list": (lambda d: _eye(d).update(color="red"), "color"),
+    "color is a list": (lambda d: _eye(d).update(color=["yellow"]), "color"),
+    "duplicate color": (lambda d: d["colors"].append("Green"), "colors"),
+    "bad color name": (lambda d: d["colors"].append("red "), "colors"),
+    "color name is a number": (lambda d: d["colors"].append(3), "colors"),
+    "no colors": (lambda d: d.update(colors=[]), "colors"),
+    "17 colors": (lambda d: d["colors"].extend(f"color {n}" for n in range(13)), "colors"),
+    "colors is text": (lambda d: d.update(colors="green"), "colors"),
+    "no colors key": (lambda d: d.pop("colors"), "colors"),
+    "duplicate name": (lambda d: _eye(d).update(name="body"), "name"),
+    "bad name": (lambda d: _eye(d).update(name="Eye Left"), "name"),
+    "33-character name": (lambda d: _eye(d).update(name="a" * 33), "name"),
+    "name is a list": (lambda d: _eye(d).update(name=["eye"]), "name"),
+    "no base key": (lambda d: d.pop("base"), "base"),
+    "base is not a feature": (lambda d: d.update(base="torso"), "base"),
+    "base is a list": (lambda d: d.update(base=["body"]), "base"),
+    "base with an on": (lambda d: d["features"][0].update(on="eye_left"), "base"),
+    "base with outlines": (lambda d: d["features"][0].update(outlines=[_outline(d)]), "base"),
+    "unknown on": (lambda d: _eye(d).update(on="head"), "on"),
+    "on is a list": (lambda d: _eye(d).update(on=["body"]), "on"),
+    "on itself": (lambda d: _eye(d).update(on="eye_left"), "loop"),
+    "loop of on": (lambda d: (_features(d, 3), _eye(d).update(on="spot_0"),
+                              d["features"][2].update(on="eye_left")), "loop"),
+    "no outline": (lambda d: _eye(d).update(outlines=[]), "outlines"),
+    "outlines is not a list": (lambda d: _eye(d).update(outlines={}), "outlines"),
+    "unknown view": (lambda d: _outline(d).update(view="closeup-1"), "view"),
+    "view is a list": (lambda d: _outline(d).update(view=["front"]), "view"),
+    "2 points": (lambda d: _outline(d).update(points=_ring(3)[:2]), "points"),
+    "65 points": (lambda d: _outline(d).update(points=_ring(65)), "points"),
+    "points is not a list": (lambda d: _outline(d).update(points="1,2"), "points"),
+    "three coordinates": (lambda d: _outline(d)["points"].append([1, 2, 3]), "points"),
+    "coordinate 1501": (lambda d: _outline(d)["points"].append([1501, 0]), "points"),
+    "coordinate -1": (lambda d: _outline(d)["points"].append([0, -1]), "points"),
+    "coordinate true": (lambda d: _outline(d)["points"].append([True, 0]), "points"),
+    "coordinate NaN": (lambda d: _outline(d)["points"].append([float("nan"), 0]), "points"),
+    "coordinate is huge": (lambda d: _outline(d)["points"].append([10 ** 400, 0]), "points"),
+    "zero area": (lambda d: _outline(d).update(points=[[0, 0], [5, 5], [9, 9]]), "area"),
+    "1 unsure point": (lambda d: _outline(d).update(unsure=[[0, 0]]), "unsure"),
+    "65 unsure points": (lambda d: _outline(d).update(unsure=_ring(65)), "unsure"),
+    "unsure outside the frame": (lambda d: _outline(d).update(unsure=[[0, 0], [0, 1501]]), "unsure"),
+    "41 features": (lambda d: _features(d, 41), "features"),
+    "no features": (lambda d: d.update(features=[]), "features"),
+    "features is not a list": (lambda d: d.update(features={}), "features"),
+    "201 outlines": (lambda d: _eye(d).update(outlines=[_outline(d)] * 201), "outlines"),
+    "201 outlines over features": (
+        lambda d: (_eye(d).update(outlines=[_outline(d)] * 101), _features(d, 3)), "outlines"),
+    "unknown key": (lambda d: d.update(extra=1), "answer"),
+    "unknown key in a feature": (lambda d: _eye(d).update(extra=1), r"features\[1\]"),
+    "a feature lacks on": (lambda d: _eye(d).pop("on"), r"features\[1\]"),
+    "a feature is text": (lambda d: d["features"].append("nose"), r"features\[2\]"),
+    "unknown key in an outline": (lambda d: _outline(d).update(extra=1), r"outlines\[0\]"),
+    "an outline lacks points": (lambda d: _outline(d).pop("points"), r"outlines\[0\]"),
+    "label_model gpt": (lambda d: d.update(label_model="gpt"), "label_model"),
+    "no label_model": (lambda d: d.pop("label_model"), "label_model"),
+    "corrected not a feature": (lambda d: d.update(corrected=["nose"]), "corrected"),
+    "corrected is text": (lambda d: d.update(corrected="body"), "corrected"),
+    "corrected holds a list": (lambda d: d.update(corrected=[["body"]]), "corrected"),
+    "self_fixed not a feature": (lambda d: d.update(self_fixed=["nose"]), "self_fixed"),
+}
+
+
+@pytest.mark.parametrize("case", BAD_ANSWERS)
+def test_check_features_refuses(case):
+    change, field = BAD_ANSWERS[case]
+    data = answer()
+    change(data)
+    with pytest.raises(fab.FabError, match=field):
+        fab._check_features(data, FRONT_VIEWS)
+
+
+def test_check_features_refuses_a_non_object():
+    with pytest.raises(fab.FabError, match="answer"):
+        fab._check_features([], FRONT_VIEWS)
