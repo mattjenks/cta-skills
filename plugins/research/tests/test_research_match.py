@@ -64,8 +64,8 @@ def test_match_eighty_percent(stored, match):
 
 
 def test_conjunctions_do_not_count(stored, match):
-    stored("Plan the work and then work the plan")
-    assert match("Plan the work, then work the plan") == ("title", [[1]])
+    stored("alpha and beta or gamma")
+    assert match("alpha beta gamma") == ("title", [[1]])
 
 
 def test_match_without_database(match):

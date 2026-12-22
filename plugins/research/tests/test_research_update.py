@@ -103,6 +103,18 @@ def test_unread_restores_deleted(add, run):  # noqa: F811
     assert statuses() == ["unread"]
 
 
+def test_mark_read_leaves_a_deleted_row_deleted(add, run):  # noqa: F811
+    add(entry(1), entry(2))
+    run("delete", 1)
+    before = rows()[0]
+    code, out, _ = run("mark", "read", 1, 2)
+    assert code == 0
+    assert out == {"articles": [{"id": 1, "title": "Story 1", "status": "deleted"},
+                                {"id": 2, "title": "Story 2", "status": "read"}]}
+    assert rows()[0] == before
+    assert statuses() == ["deleted", "read"]
+
+
 # ---- edit
 
 @pytest.fixture
