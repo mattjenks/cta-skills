@@ -66,7 +66,7 @@ Write the scan reply to `<dir>/scan.json`, the refresh reply to `<dir>/refresh.j
 
 `digest.py render --scan '<dir>/scan.json' --refresh '<dir>/refresh.json' --board '<dir>/board.json' --releases '<dir>/releases.json' --status '<dir>/status.json' --research '<dir>/research.json' --out '<dir>'`
 
-Add `--newsletters '<dir>/newsletters.json'` to this command only when `<dir>/newsletters.json` exists (the step was skipped otherwise). A failed step writes it with `ok` false; `render` then shows a `newsletters:` Problems line and no section.
+Add `--newsletters '<dir>/newsletters.json'` to this command only when `<dir>/newsletters.json` exists (the step was skipped otherwise). A failed step writes it with `ok` false; `render` then shows a `newsletters:` Problems line; the flag only adds Problems lines.
 
 Always pass `--research`. `render` lists the unread articles under "Today's research topics" and "Previous
 research topics".
