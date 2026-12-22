@@ -286,8 +286,36 @@ def test_newsletters_reads_every_teaser_before_triage():
 def test_newsletters_files_only_on_file_call():
     filing = section(read("newsletters", "SKILL.md"), "File")
     assert filing.split("\n", 1)[1].strip().startswith("Only when called with `file`")
-    assert "delivered" in filing
-    assert filing.index("delivered") < filing.index("update_message_labels")
+    assert "delivered" not in filing and "shown.jsonl" not in filing
+    for call in ("list_labels", "create_label", "update_message_labels"):
+        assert filing.index("nl actions") < filing.index(call), call
+
+
+def test_newsletters_gets_known_list_before_reading_mail():
+    collect = section(read("newsletters", "SKILL.md"), "Collect")
+    known = "/research:search known as a collector --out 'DIR/newsletters/known.json'"
+    assert known in collect
+    assert collect.index("mkdir -p 'DIR/newsletters'") < collect.index(known) < collect.index("search_threads")
+
+
+def test_newsletters_stores_picks_after_merge():
+    score = section(read("newsletters", "SKILL.md"), "Score")
+    assert "--known 'DIR/newsletters/known.json'" in score
+    assert "--articles 'DIR/newsletters/articles.json'" in score
+    add = ("/research:add as a collector --file 'DIR/newsletters/articles.json' "
+           "--out 'DIR/newsletters/added.json'")
+    assert score.index("nl merge") < score.index(add)
+
+
+def test_newsletters_store_failure_writes_the_failed_envelope():
+    report = " ".join(section(read("newsletters", "SKILL.md"), "Report").split())
+    assert "newsletters step failed: <collect|score|store>" in report
+    assert "a `research` skill does not report `ok`" in report
+
+
+def test_mail_marked_read_eval_checks_actions_first():
+    grader = read("newsletters", "evals", "mail-marked-read", "graders", "01-check.md")
+    assert "actions command before any" in grader and "delivered" not in grader
 
 
 def test_scoring_prompts_mark_data():

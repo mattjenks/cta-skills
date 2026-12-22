@@ -1,11 +1,13 @@
+import importlib.util
 import json
-from datetime import datetime, timedelta, timezone
+import sys
 from pathlib import Path
 
 import pytest
 
 import newsletters
 from test_newsletters_extract import run, run_ok
+from test_newsletters_items import DDODS, extract_items
 
 
 @pytest.fixture(autouse=True)
@@ -47,6 +49,19 @@ class Env:
                                     "scores": scores}))
         return str(path)
 
+    @property
+    def articles_path(self):
+        return self.run / "newsletters" / "articles.json"
+
+    def articles(self):
+        return json.loads(self.articles_path.read_text())
+
+    def known(self, keys=(), name="known.json"):
+        path = self.tmp / name
+        path.write_text(json.dumps({"schema": "cta.research.known", "version": 1, "ok": True,
+                                    "keys": list(keys)}))
+        return str(path)
+
     def candidates(self, n):
         rows = [{"id": f"id{i:02d}", "url": f"https://example.com/p{i}", "title": f"Title {i}",
                  "blurb": "b", "source": "Src"} for i in range(n)]
@@ -54,7 +69,7 @@ class Env:
 
     def shortlist(self, scores, capsys):
         self.candidates(max(len(scores), 1))
-        return run_ok(["shortlist", "--run", str(self.run), "--index", str(self.idx),
+        return run_ok(["shortlist", "--run", str(self.run), "--index", str(self.idx), "--known", self.known(),
                        "--triage", self.triage(scores)], capsys)["shortlist"]
 
     def reply(self, name, doc):
@@ -75,7 +90,7 @@ class Env:
 
     def merge(self, capsys, reads, fits, extra=()):
         out = self.tmp / "newsletters.json"
-        run_ok(["merge", *self.common(), "--out", str(out)]
+        run_ok(["merge", *self.common(), "--out", str(out), "--articles", str(self.articles_path)]
                + [a for r in reads for a in ("--read", r)]
                + [a for f in fits for a in ("--fit", f)] + list(extra), capsys)
         return json.loads(out.read_text())
@@ -146,20 +161,84 @@ def test_shortlist_writes_read_for_article_linked_to_its_email(env, capsys):
             {"id": "id01", "url": "https://example.com/p1", "title": "Web", "blurb": "b", "source": "Src",
              "kind": "full"}]
     (env.run / "newsletters" / "candidates.json").write_text(json.dumps({"candidates": rows}))
-    run_ok(["shortlist", "--run", str(env.run), "--index", str(env.idx),
+    run_ok(["shortlist", "--run", str(env.run), "--index", str(env.idx), "--known", env.known(),
             "--triage", env.triage([sc("id00", 9, "n1"), sc("id01", 9, "n1")])], capsys)
     read = json.loads((env.run / "newsletters" / "read-id00.json").read_text())
     assert read["technique"] == "Explains Jev." and read["repo_url"] is None
     assert not (env.run / "newsletters" / "read-id01.json").exists()
 
 
-def test_shown_items_not_repeated(env, capsys, tmp_path):
-    shown = tmp_path / "monitor" / "newsletters"
-    shown.mkdir(parents=True)
-    (shown / "shown.jsonl").write_text(
-        json.dumps({"url": "https://example.com/p0", "date": datetime.now(timezone.utc).date().isoformat()}) + "\n")
-    short = env.shortlist([sc("id00", 9, "n1"), sc("id01", 9, "n1")], capsys)
-    assert [s["id"] for s in short] == ["id01"]
+def load_script(name, path):
+    sys.path.insert(0, str(path.parent))
+    try:
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(path.parent))
+    return module
+
+
+def test_key_matches_research():
+    plugins = Path(__file__).resolve().parents[2]
+    research = load_script("research_for_keys", plugins / "research" / "scripts" / "research.py")
+    for url in ("https://Example.com/p/a/", "https://example.com/p/a?utm_source=x&id=2&Utm_Medium=y",
+                "HTTPS://example.com/p/a#part", "https://mail.google.com/mail/u/0/#all/abc",
+                "https://MAIL.google.com/mail/u/0/?utm_x=1#all/abc", "https://example.com/?q=&b=a+b"):
+        title = "  Five  Guardrails, EXPLAINED "
+        assert newsletters.article_key(url, title) == research.article_key(url, title), url
+
+
+def test_shortlist_skips_known(env, capsys):
+    env.candidates(3)
+    rows = json.loads((env.run / "newsletters" / "candidates.json").read_text())["candidates"]
+    rows[1].update(url="https://mail.google.com/mail/u/0/#all/abc", title="Jev  Explained")
+    rows[2].update(url="https://mail.google.com/mail/u/0/#all/abc", title="Another one")
+    (env.run / "newsletters" / "candidates.json").write_text(json.dumps({"candidates": rows}))
+    known = env.known(["https://example.com/p0", "https://mail.google.com/mail/u/0#all/abc\njev explained"])
+    out = run_ok(["shortlist", "--run", str(env.run), "--index", str(env.idx), "--known", known,
+                  "--triage", env.triage([sc(f"id{i:02d}", 9, "n1") for i in range(3)])], capsys)
+    assert [s["id"] for s in out["shortlist"]] == ["id02"]
+
+
+@pytest.mark.parametrize("content", [
+    None, "not json {", "[]", '{"schema": "other", "version": 1, "ok": true, "keys": []}',
+    '{"schema": "cta.research.known", "version": 2, "ok": true, "keys": []}',
+    '{"schema": "cta.research.known", "version": 1, "ok": false, "keys": []}',
+    '{"schema": "cta.research.known", "version": 1, "ok": true}',
+    '{"schema": "cta.research.known", "version": 1, "ok": true, "keys": [1]}',
+])
+def test_shortlist_needs_known_file(env, capsys, content):
+    env.candidates(1)
+    path = env.tmp / "known.json"
+    if content is not None:
+        path.write_text(content)
+    code, _, err = run(["shortlist", "--run", str(env.run), "--index", str(env.idx), "--known", str(path),
+                        "--triage", env.triage([sc("id00", 9, "n1")])], capsys)
+    assert code == 2 and "known" in json.loads(err)["error"]
+    assert not (env.run / "newsletters" / "shortlist.json").exists()
+
+
+def test_shortlist_requires_known_option(env, capsys):
+    env.candidates(1)
+    code, _, err = run(["shortlist", "--run", str(env.run), "--index", str(env.idx),
+                        "--triage", env.triage([])], capsys)
+    assert code == 2 and "--known" in json.loads(err)["error"]
+
+
+def test_known_file_over_one_megabyte(env, capsys):
+    env.candidates(2)
+    keys = [f"https://example.com/old/{i:07d}" for i in range(40000)] + ["https://example.com/p0"]
+    known = env.known(keys)
+    assert Path(known).stat().st_size > 1024 * 1024
+    out = run_ok(["shortlist", "--run", str(env.run), "--index", str(env.idx), "--known", known,
+                  "--triage", env.triage([sc("id00", 9, "n1"), sc("id01", 9, "n1")])], capsys)
+    assert [s["id"] for s in out["shortlist"]] == ["id01"]
+
+
+def test_shortlist_carries_score_and_reason(env, capsys):
+    short = env.shortlist([sn("id00", ("n2", 7), ("n1", 9))], capsys)
+    assert (short[0]["score"], short[0]["reason"]) == (9, "r")
 
 
 def make_short(env, capsys, n=1):
@@ -262,7 +341,8 @@ def test_merge_has_no_item_cap(env, capsys):
 
 def test_merge_empty_shortlist_still_writes(env, capsys):
     env.candidates(1)
-    run_ok(["shortlist", "--run", str(env.run), "--index", str(env.idx), "--triage", env.triage([])], capsys)
+    run_ok(["shortlist", "--run", str(env.run), "--index", str(env.idx), "--known", env.known(),
+            "--triage", env.triage([])], capsys)
     doc = env.merge(capsys, [], [])
     assert doc["items"] == [] and doc["ok"] is True
 
@@ -287,6 +367,73 @@ def test_envelope_has_no_counts(env, capsys):
     assert ints({k: v for k, v in doc.items() if k != "version"}) == []
 
 
+def test_merge_writes_articles_file(env, capsys):
+    make_short(env, capsys)
+    doc = env.merge(capsys, [env.read("id00", repo_url="https://github.com/o/r")], [env.fit("id00")])
+    assert env.articles() == {"schema": "cta.research.articles", "version": 1, "articles": [{
+        "title": "Title 0", "url": "https://example.com/p0", "repo_url": "https://github.com/o/r",
+        "source_type": "newsletter", "source": "Src", "score": 9, "need_id": "n1", "need_text": "Need 1",
+        "project": "alpha", "reason": "r", "suggestions": ["one", "two"]}]}
+    assert set(doc) == {"schema", "version", "ok", "errors", "items"}
+    assert set(doc["items"][0]) == {"title", "project", "need", "bullets", "url", "repo_url", "source"}
+
+
+def test_merge_writes_empty_articles_file(env, capsys):
+    make_short(env, capsys)
+    env.merge(capsys, [env.read("id00")], [env.fit("id00", keep=False)])
+    assert env.articles()["articles"] == []
+
+
+def test_merge_removes_old_added_file(env, capsys):
+    make_short(env, capsys)
+    added = env.run / "newsletters" / "added.json"
+    added.write_text('{"ok": true}')
+    env.merge(capsys, [env.read("id00")], [env.fit("id00")])
+    assert not added.exists()
+
+
+def test_merge_requires_articles_option(env, capsys):
+    make_short(env, capsys)
+    code, _, err = run(["merge", *env.common(), "--out", str(env.tmp / "n.json")], capsys)
+    assert code == 2 and "--articles" in json.loads(err)["error"]
+
+
+@pytest.mark.parametrize("reason", [None, {"a": 1}])
+def test_merge_survives_a_bad_reason_and_link(env, capsys, reason):
+    env.candidates(2)
+    rows = json.loads((env.run / "newsletters" / "candidates.json").read_text())["candidates"]
+    rows[1]["url"] = "https://example.com/bad\ud800"
+    (env.run / "newsletters" / "candidates.json").write_text(json.dumps({"candidates": rows}))
+    scores = [{**sc(id_, 9, "n1"), "reason": reason} for id_ in ("id00", "id01")]
+    run_ok(["shortlist", "--run", str(env.run), "--index", str(env.idx), "--known", env.known(),
+            "--triage", env.triage(scores)], capsys)
+    doc = env.merge(capsys, [env.read("id00"), env.read("id01")], [env.fit("id00"), env.fit("id01")])
+    [article] = env.articles()["articles"]
+    assert (article["url"], article["reason"]) == ("https://example.com/p0", "")
+    assert doc["errors"] == ["article id01: link is not printable, not stored"]
+    assert len(doc["items"]) == 2
+
+
+def test_repo_link_becomes_mail_link_and_repo_url(env, capsys):
+    title, repo = "How LLM routing actually works in production", "https://github.com/katanemo/plano"
+    config = env.config.read_text()
+    env.config.write_text(config.replace("a@b.com", "avi@dailydoseofds.com"))
+    code, _, err = extract_items(env.tmp, capsys, "msg-dd-0300", DDODS,
+                                 [{"title": title, "url": repo, "summary": "Routes requests.", "kind": "full"}])
+    assert code == 0, err
+    env.config.write_text(config)
+    run_ok(["dedupe", "--run", str(env.run), "--config", str(env.config)], capsys)
+    [cand] = json.loads((env.run / "newsletters" / "candidates.json").read_text())["candidates"]
+    assert cand["repo_url"] == repo
+    run_ok(["shortlist", "--run", str(env.run), "--index", str(env.idx), "--known", env.known(),
+            "--triage", env.triage([sc(cand["id"], 9, "n1")])], capsys)
+    read = env.run / "newsletters" / f"read-{cand['id']}.json"
+    env.merge(capsys, [str(read)], [env.fit(cand["id"])])
+    [article] = env.articles()["articles"]
+    assert article["url"] == "https://mail.google.com/mail/u/0/#all/t-msg-dd-0300"
+    assert (article["title"], article["repo_url"]) == (title, repo)
+
+
 def write_messages(env, ids):
     (env.run / "newsletters" / "messages.jsonl").write_text(
         "".join(json.dumps({"message_id": i}) + "\n" for i in ids))
@@ -303,6 +450,7 @@ def test_done_rejects_bad_id(env, capsys):
 
 def test_actions_skip_filed_and_done_records(env, capsys):
     write_messages(env, ["msg-0001", "msg-0002", "msg-0003", "msg-0004"])
+    write_stored(env, [])
     run_ok(["done", "--run", str(env.run), "--message-id", "msg-0001", "--result", "filed"], capsys)
     run_ok(["done", "--run", str(env.run), "--message-id", "msg-0002", "--result", "gone"], capsys)
     run_ok(["done", "--run", str(env.run), "--message-id", "msg-0003", "--result", "failed"], capsys)
@@ -311,21 +459,9 @@ def test_actions_skip_filed_and_done_records(env, capsys):
     assert out["message_ids"] == ["msg-0003", "msg-0004"]
 
 
-def test_delivered_appends_and_prunes(env, capsys, tmp_path):
-    make_short(env, capsys)
-    doc = env.merge(capsys, [env.read("id00")], [env.fit("id00")])
-    (env.run / "newsletters.json").write_text(json.dumps(doc))
-    shown = tmp_path / "monitor" / "newsletters" / "shown.jsonl"
-    shown.parent.mkdir(parents=True, exist_ok=True)
-    old = (datetime.now(timezone.utc).date() - timedelta(days=31)).isoformat()
-    shown.write_text(json.dumps({"url": "https://example.com/old", "date": old}) + "\n")
-    run_ok(["delivered", "--run", str(env.run)], capsys)
-    rows = [json.loads(l) for l in shown.read_text().splitlines()]
-    assert rows == [{"url": "https://example.com/p0", "date": datetime.now(timezone.utc).date().isoformat()}]
-
-
 def shortlist_raw(env, files, capsys):
-    return run(["shortlist", "--run", str(env.run), "--index", str(env.idx), "--triage", *files], capsys)
+    return run(["shortlist", "--run", str(env.run), "--index", str(env.idx), "--known", env.known(),
+                "--triage", *files], capsys)
 
 
 def test_shortlist_skips_bad_field_types(env, capsys):
@@ -394,3 +530,46 @@ def test_merge_drops_item_without_read_reply(env, capsys):
                     [env.read("id01"), env.read("id02", technique="")],
                     [env.fit("id00"), env.fit("id01"), env.fit("id02")])
     assert [i["url"] for i in doc["items"]] == ["https://example.com/p1"]
+
+
+def write_stored(env, articles, added=None):
+    env.articles_path.write_text(json.dumps({"schema": "cta.research.articles", "version": 1,
+                                             "articles": articles}))
+    if added is not None:
+        (env.run / "newsletters" / "added.json").write_text(added)
+
+
+def actions(env, capsys):
+    write_messages(env, ["msg-0001"])
+    return run(["actions", "--run", str(env.run), "--config", str(env.config)], capsys)
+
+
+def assert_refused(env, capsys):
+    code, out, err = actions(env, capsys)
+    assert code == 2 and out == "" and json.loads(err)["error"] == "articles are not stored yet"
+
+
+@pytest.mark.parametrize("added", [None, "not json", "[]", '{"ok": false}', '{"ok": "true"}'])
+def test_actions_refuse_until_stored(env, capsys, added):
+    write_stored(env, [{"title": "T"}], added)
+    assert_refused(env, capsys)
+
+
+@pytest.mark.parametrize("content", [None, "not json", "[]", '{"articles": "x"}'])
+def test_actions_refuse_without_articles_file(env, capsys, content):
+    if content is not None:
+        env.articles_path.write_text(content)
+    (env.run / "newsletters" / "added.json").write_text('{"ok": true}')
+    assert_refused(env, capsys)
+
+
+def test_actions_allow_with_no_articles(env, capsys):
+    write_stored(env, [])
+    code, out, _ = actions(env, capsys)
+    assert code == 0 and json.loads(out)["message_ids"] == ["msg-0001"]
+
+
+def test_actions_allow_once_stored(env, capsys):
+    write_stored(env, [{"title": "T"}], '{"schema": "cta.research.added", "version": 1, "ok": true, "ids": [1]}')
+    code, out, _ = actions(env, capsys)
+    assert code == 0 and json.loads(out)["message_ids"] == ["msg-0001"]
