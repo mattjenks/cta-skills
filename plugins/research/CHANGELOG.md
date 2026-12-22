@@ -1,3 +1,24 @@
 # Changelog
 
+## [0.2.0](https://github.com/mattjenks/cta-skills/compare/research-v0.1.0...research-v0.2.0) (2026-12-22)
+
+
+### Features
+
+* **research:** add the research articles database and its backup ([099c6d5](https://github.com/mattjenks/cta-skills/commit/099c6d563ae75d9e94bc7eb20558ae0ce6962534))
+* **research:** search, mark, edit and delete articles, and build the digest lists (task 2) ([37f86e5](https://github.com/mattjenks/cta-skills/commit/37f86e59e013f7d079a718b41cceaa0ebe07e9fd))
+* **research:** search, update and add skills ([4b981ea](https://github.com/mattjenks/cta-skills/commit/4b981ea398dc8558720113dfc488969ad8d6e723))
+
+
+### Bug Fixes
+
+* **research,monitor:** encode spaces in article links so the digest links them ([7842bd5](https://github.com/mattjenks/cta-skills/commit/7842bd534d72efd3177ac65f2464598feddffa21))
+* **research:** handle filler words in match, so the skills call it once (task 3) ([a5af3de](https://github.com/mattjenks/cta-skills/commit/a5af3de48d8bc6f2422c931ce15ac82131319bfe))
+* **research:** mark read leaves a deleted article deleted (task 2) ([f63c772](https://github.com/mattjenks/cta-skills/commit/f63c772f9a13b28467506d90a5af65dc54d91500))
+* **research:** match the owner's words before dropping filler, and remove an old known file (task 3) ([e149b86](https://github.com/mattjenks/cta-skills/commit/e149b86b7c9a238846af6f9257a51604c24fdf10))
+* **research:** migrate an unfinished database before reading it ([3c69d79](https://github.com/mattjenks/cta-skills/commit/3c69d798892c20a44b083674f7edcff53cea71c3))
+* **research:** order previous topics by date, then score ([02d34f2](https://github.com/mattjenks/cta-skills/commit/02d34f286b665a8dac68ddf1e641278937078372))
+* **research:** remove the old out file before add runs (task 1) ([01ca78e](https://github.com/mattjenks/cta-skills/commit/01ca78e9cbf47cc86f38ca34be747dd405f3b231))
+* **research:** show every row in search answers ([7b14fd5](https://github.com/mattjenks/cta-skills/commit/7b14fd5f8e27c2fc3148b5ba73c5a471e706b8b6))
+
 ## 0.1.0 — the research articles database

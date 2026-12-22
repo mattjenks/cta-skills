@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.10.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.9.2...monitor-v0.10.0) (2026-12-22)
+
+
+### Features
+
+* **monitor:** show today's and previous research topics in the digest (task 5) ([39f60a3](https://github.com/mattjenks/cta-skills/commit/39f60a33cc5a5af88f3e713fd2344c4e0e21e3d2))
+* **monitor:** store newsletter picks in the research database and link the article itself (task 4) ([bd978f9](https://github.com/mattjenks/cta-skills/commit/bd978f9739de328830d95894aa7d67d1a7045d3e))
+
+
+### Bug Fixes
+
+* **monitor:** name the store failure, the actions exit and the link rule in newsletters (task 4) ([6370d37](https://github.com/mattjenks/cta-skills/commit/6370d37bf4f64fb9e234d9acd69c845b5a55db03))
+* **monitor:** show research titles up to 300 characters ([d1c245b](https://github.com/mattjenks/cta-skills/commit/d1c245bdb0f084e8f0cae4b05b799435dce1f566))
+* **research,monitor:** encode spaces in article links so the digest links them ([7842bd5](https://github.com/mattjenks/cta-skills/commit/7842bd534d72efd3177ac65f2464598feddffa21))
+
 ## [0.9.2](https://github.com/mattjenks/cta-skills/compare/monitor-v0.9.1...monitor-v0.9.2) (2026-12-21)
 
 
