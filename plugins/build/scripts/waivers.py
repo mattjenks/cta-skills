@@ -11,12 +11,14 @@ file raises `WaiverError` and so waives nothing.
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
 import subprocess
+import sys
 import tomllib
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from findings import Finding, check_ref, git_env, toplevel
@@ -208,3 +210,44 @@ def ignored(top: Path) -> dict | None:
     if pattern.startswith("!"):
         return None
     return {"source": source, "line": int(line), "pattern": pattern}
+
+
+def changed(top: Path, base: str) -> list[Waiver]:
+    """Waivers at HEAD that were added or edited since the merge base with `base`."""
+    top = _top(top)
+    try:
+        check_ref(base)
+    except ValueError as exc:
+        raise WaiverError(str(exc)) from exc
+    fork = _git(top, "merge-base", base, "HEAD", env=git_env()).decode("ascii").strip()
+    head = load_commit(top, "HEAD")
+    try:
+        before = load_commit(top, fork)
+    except WaiverError:
+        before = []  # an invalid base file waived nothing, so every entry is new
+    return [w for w in head if w not in before]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Commit-gate waivers.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("ignored", help="the ignore rule that hides the waiver file, or null")
+    diff = commands.add_parser("changed", help="waivers added or edited since the merge base")
+    diff.add_argument("--base", required=True)
+    for command in commands.choices.values():
+        command.add_argument("--repo", required=True, type=Path)
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "ignored":
+            result = ignored(args.repo)
+        else:
+            result = [asdict(w) for w in changed(args.repo, args.base)]
+    except WaiverError as exc:
+        print(f"cta waivers: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
