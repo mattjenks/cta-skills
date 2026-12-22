@@ -51,9 +51,13 @@ Return:
 ## Outline
 
 Inputs: the `base` and `features` of the Name step, the view pictures and the close-up pictures. A redraw
-gets only the features to draw again, and the fault of each: the Check entries or the owner's words. Draw
-each one again in every view where its fault shows, whole in each of those views. Leave out the views that
-are right: their outlines stay.
+gets only the features to draw again, and the fault of each: the Check entries or the owner's words. It also
+gets the painted pictures of the same views, and for each feature the views that hold an outline of it now. A
+new close-up has no painted picture yet.
+
+For a redraw, compare the painted pictures with the plain ones. Draw each feature again in every view where
+its fault shows, whole in each of those views. Check each view that holds an outline now: a wrong one keeps
+painting the fault. Leave out the views that are right: their outlines stay.
 
 Draw each feature's edge on the pictures.
 
@@ -64,7 +68,8 @@ Draw each feature's edge on the pictures.
 - So outline a feature completely in each view you use for it. Draw every visible piece as its own
   outline.
 - When you cannot see a feature well enough in a view, leave the feature out of that view.
-- Outline a feature in every view that shows it clearly. Include side, back and top views.
+- In a first outline, outline a feature in every view that shows it clearly. Include side, back and top
+  views.
 - A surface seen only by views that skip the feature gets the base color, unless it is hidden inside
   that feature's outline in another view. Then its neighbours decide.
 - Check this most for features that wrap around, such as a hat cuff. Check it too for raised features

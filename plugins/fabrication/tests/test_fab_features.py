@@ -1705,11 +1705,15 @@ def test_color_skill_states_the_redraw_rule():
     assert "replace the earlier ones of the same views only" in commands
     assert '`"outlines": []` changes only the color or `on`' in commands
     assert "names still in `features`" in commands
-    assert "Leave out the views that are right" in said("references", "feature-prompts.md")
+    prompts = said("references", "feature-prompts.md")
+    assert "Leave out the views that are right" in prompts
+    assert "gets the painted pictures of the same views" in prompts
+    assert "the views that hold an outline of it now" in prompts
     skill = said("SKILL.md")
     assert skill.count("The views left out keep their outlines.") == 2
     assert "A color-only correction needs no labeller" in skill
     assert "take a close-up of it first" in skill
+    assert skill.count("its redraw inputs") == 2
 
 
 def test_color_commands_name_every_render_color():
