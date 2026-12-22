@@ -93,6 +93,7 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender feature-views --d
 
 Stdin holds the whole answer: `colors` (a list, in slot order), `base`, `label_model` and `features`. It may
 hold `corrected` and `self_fixed`, both lists of feature names. `features` is what the Outline step returned.
+The JSON stays on one line: a line break in it could end the heredoc and run the rest as a command.
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender paint-features --design '<id>' --input 'blender-projects/<id>/<id>-repair-1.blend' --views 'validation-reports/<id>/<id>-feature-views-2.json' --stdin-json <<'FAB_EOF'
@@ -112,6 +113,7 @@ outlines. So `"outlines": []` changes only the color or `on`. A new feature is t
 view's outlines, run a full `paint-features` without them.
 To remove one, send `{"name": "<name>", "remove": true}`, and resend any feature whose `on` named it. The base
 cannot be removed. `corrected` may name a removed feature.
+The report keeps the `label_model` of the first outline, even when another model redraws a feature.
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender paint-features --design '<id>' --input 'blender-projects/<id>/<id>-repair-1.blend' --views 'validation-reports/<id>/<id>-feature-views-2.json' --previous 'validation-reports/<id>/<id>-paint-features-1.json' --stdin-json <<'FAB_EOF'
@@ -128,6 +130,8 @@ Then run a full `paint-features` without `--previous`. It takes the whole answer
 report's `answer`. Put the new `colors` in it and change the feature's `color` inside it. Keep each feature
 whole, with all its outlines. Add the name of each feature the owner just changed to `corrected`. In
 `corrected` and `self_fixed`, keep only names still in `features`.
+The new report starts with an empty `removed`. At hand-off, also give the `removed` and `corrected` names of
+the earlier report.
 
 ## Render colors
 
