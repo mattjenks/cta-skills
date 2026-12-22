@@ -235,6 +235,16 @@ def test_chain_reports_unrunnable_hook(gated, env, tmp_path, monkeypatch, capsys
     assert "cta commit gate: could not run pre-commit: FileNotFoundError" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("target", ["older plugin", "launchers"])
+def test_never_chains_to_a_gate_folder(target, gated, tmp_path):
+    folder = (copy_plugin(tmp_path / "older") / "hooks" / "git" if target == "older plugin"
+              else gitgate.launcher_dir())
+    assert os.access(folder / "pre-commit", os.X_OK)  # a hook is there to chain to
+    path = gated / ".git" / "cta" / "gate.json"
+    path.write_text(json.dumps({**record(gated), "chain": str(folder)}), encoding="utf-8")
+    assert gitgate._previous_hook(gated, "pre-commit") is None
+
+
 def test_same_ignores_case_on_windows(monkeypatch):
     monkeypatch.setattr(os.path, "normcase", str.lower)
     assert gitgate._same("C:/A/hooks", "c:/a/hooks")
