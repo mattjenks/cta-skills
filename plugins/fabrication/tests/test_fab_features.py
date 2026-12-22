@@ -921,3 +921,97 @@ def rules(tmp_path_factory):
 def test_feature_rule(rules, name):
     assert set(rules) == set(RULE_CHECKS)
     assert rules[name] == "ok", rules[name]
+
+
+# The labeller and the scorer.
+
+SCORER = Path(__file__).parent / "tools" / "score_features.py"
+LABELLER = Path(__file__).resolve().parents[1] / "agents" / "feature-labeller.md"
+
+# Run inside Blender, for its numpy: write an answer key, and repaint faces on a copy of the mesh.
+SCORE_CASE = """
+import json, sys
+from pathlib import Path
+import bpy
+import numpy as np
+spec = json.loads(Path(sys.argv[-1]).read_text())
+np.savez(spec["key"], centres=np.array(spec["centres"]), labels=np.array(spec["labels"]),
+         names=np.array(spec["names"]))
+if spec["faces"]:
+    attr = bpy.data.objects["Model"].data.attributes["fab_region"]
+    for index in spec["faces"]:
+        attr.data[index].value = spec["region"]
+    bpy.ops.wm.save_as_mainfile(filepath=spec["blend"], copy=True)
+"""
+
+
+def test_labeller_is_read_only():
+    text = LABELLER.read_text()
+    head = text.split("---")[1].strip().splitlines()
+    assert "tools: Read" in head
+    assert "name: feature-labeller" in head
+    assert "model: sonnet" in head
+    assert not [word for word in ("opus", "fable") if word in text.lower()]
+
+
+def _blender(*args) -> str:
+    cmd = [str(fab_blender.find_blender()), "-b", "--factory-startup", "--disable-autoexec", *args]
+    return subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=300).stdout
+
+
+def _score(painting: dict, blend: Path, key: Path) -> dict:
+    report = ws() / painting["out"]["outputs"]["report"]
+    out = _blender("-P", str(SCORER), "--", str(blend), str(key), str(report))
+    lines = [line for line in out.splitlines() if line.startswith("FAB_SCORE ")]
+    assert len(lines) == 1, out
+    return json.loads(lines[0].removeprefix("FAB_SCORE "))
+
+
+def test_score_features(painted, tmp_path, monkeypatch):
+    plates = painted("plates")
+    monkeypatch.setenv("CTA_FABRICATION_WORKSPACE", str(plates["base"] / "workspace"))
+    painting = plates["exact"]
+    faces = painting["faces"]
+    names = [f["name"] for f in painting["answer"]["features"]]
+    base, feature = painting["answer"]["base"], "plates"
+    truth = [names.index(f["name"]) + 1 for f in faces]
+    # about 4 mm2 of the base, as far from every plate as the mesh goes
+    plate_at = [f["at"] for f in faces if f["name"] == feature]
+    body = [n for n, f in enumerate(faces) if f["name"] == base]
+    far = max(body[::50], key=lambda n: min(math.dist(faces[n]["at"], at) for at in plate_at[::50]))
+    patch, area = [], 0.0
+    for n in sorted(body, key=lambda n: math.dist(faces[n]["at"], faces[far]["at"])):
+        patch.append(n)
+        area += faces[n]["area"]
+        if area >= 4.0:
+            break
+
+    def case(label: str, labels=truth, key_names=names, flip=False) -> tuple[Path, Path]:
+        spec = {"centres": [f["at"] for f in faces], "labels": labels, "names": key_names,
+                "key": str(tmp_path / f"{label}.npz"), "blend": str(tmp_path / f"{label}.blend"),
+                "faces": patch if flip else [], "region": names.index(feature) + 1}
+        (tmp_path / "spec.json").write_text(json.dumps(spec))
+        (tmp_path / "case.py").write_text(SCORE_CASE)
+        source = ws() / painting["out"]["outputs"]["blend"]
+        _blender(str(source), "-P", str(tmp_path / "case.py"), "--", str(tmp_path / "spec.json"))
+        return (Path(spec["blend"]) if flip else source), Path(spec["key"])
+
+    own = _score(painting, *case("own"))
+    assert own["iou"] == {base: 1.0, feature: 1.0}
+    assert (own["stray"], own["missing"], own["extra"]) == ([], [], [])
+
+    flipped = _score(painting, *case("flipped", flip=True))
+    [stray] = flipped["stray"]
+    assert stray["feature"] == feature
+    assert stray["area_mm2"] == pytest.approx(area, rel=1e-3)
+    assert math.dist(stray["centre"], faces[far]["at"]) < 1.0
+    plate_area = sum(f["area"] for f in faces if f["name"] == feature)
+    assert flipped["iou"][feature] == pytest.approx(plate_area / (plate_area + area), abs=1e-4)
+
+    unknown = [0 if n in set(patch) else value for n, value in enumerate(truth)]
+    skipped = _score(painting, *case("unknown", labels=unknown, flip=True))
+    assert skipped["stray"] == [] and skipped["iou"] == {base: 1.0, feature: 1.0}
+
+    renamed = _score(painting, *case("renamed", key_names=[base, "spikes"]))
+    assert renamed["missing"] == ["spikes"] and renamed["extra"] == [feature]
+    assert renamed["iou"] == {base: 1.0}
