@@ -1061,6 +1061,14 @@ def test_validate_reuses_the_full_run_only_on_the_same_clean_commit():
     assert re.search(r"no active build[^.]*never (reuse|write)", body, re.I)
 
 
+def test_validate_full_fail_removes_the_recorded_run():
+    assert re.search(r"full `FAIL`[^.]*removes? (the|that) line|full `FAIL`, remove (the|that) line", one_line("validate", "SKILL.md"))
+
+
+def test_implement_task_without_tests_skips_the_test_kind():
+    assert re.search(r"no tests[^.]*`/build:validate types`[^.]*`/build:validate lint`", one_line("implement", "SKILL.md"))
+
+
 def test_validate_counts_only_the_ledger_line_as_earlier_evidence():
     body = one_line("validate")
     assert "never memory of an earlier run or a builder's report" not in body

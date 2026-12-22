@@ -47,7 +47,7 @@ for real.
 
 **Record.** After a full `PASS` (no argument) on a clean tree, write `Full run: PASS <sha>` in the ledger
 header, replacing an older line. `<sha>` is the full one that `git rev-parse HEAD` prints. With no ledger
-file, write nothing.
+file, write nothing. After a full `FAIL`, remove the line, so an older PASS is never reused.
 
 ## 3. Run
 

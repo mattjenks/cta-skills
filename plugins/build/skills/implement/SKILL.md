@@ -82,7 +82,8 @@ Repeat for each task in order, never in parallel.
    is still open is recorded as `open at PR` in the ledger and goes into the PR description for the owner
    to decide before merge (`references/fix-loop.md`, `references/models.md`).
 7. **Validate.** Run `/build:validate` with the task's test paths: the brief's tests and the tests for the
-   files the task changed. A FAIL goes back to the builder as a fix round.
+   files the task changed. For a task with no tests, run `/build:validate types` and `/build:validate lint`.
+   A FAIL goes back to the builder as a fix round.
 8. **Dependency check.** Before the push, after the fix loop and validate (a fix can add one), read the
    whole task range `BASE..HEAD` (the builder's commit and every fix commit) for a new production dependency: any manifest or lockfile change
    (`pyproject.toml`, `package.json`, `requirements*.txt`, `go.mod`, `Cargo.toml`, `Gemfile` and similar)
