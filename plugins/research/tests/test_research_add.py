@@ -85,6 +85,22 @@ def test_add_accepts_missing_optional_fields(add):
     assert [row[k] for k in ("repo_url", "source", "score", "need_id", "need_text", "project", "reason")] == [None] * 7
 
 
+def test_failed_add_removes_an_older_out_file(add, tmp_path):
+    out_path = tmp_path / "added.json"
+    out_path.write_text('{"ok": true, "ids": [1]}')
+    code, _, _ = add(article(title=""), extra=("--out", out_path))
+    assert code == 2
+    assert not out_path.exists()
+
+
+def test_out_path_that_cannot_be_removed_is_bad_input(add, tmp_path):
+    out_path = tmp_path / "added.json"
+    out_path.mkdir()
+    code, _, err = add(article(), extra=("--out", out_path))
+    assert code == 2 and err["error"]
+    assert rows() == []
+
+
 def test_add_keeps_a_blank_suggestion(add):
     assert add(article(suggestions=["Try it.", ""]))[0] == 0
     assert json.loads(rows()[0]["suggestions"]) == ["Try it.", ""]
@@ -111,7 +127,7 @@ def test_add_returns_an_id_for_every_article(add):
 
 
 @pytest.mark.parametrize("status", ["read", "deleted"])
-def test_add_never_changes_a_stored_row(add, status):
+def test_add_never_changes_a_read_row(add, status):
     add(article())
     set_column("status", status)
     before = rows()
