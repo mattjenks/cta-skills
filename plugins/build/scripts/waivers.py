@@ -13,15 +13,18 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import tomllib
 from dataclasses import dataclass
+from pathlib import Path
 
-from findings import Finding
+from findings import Finding, check_ref, git_env, toplevel
 
 WAIVERS = ".cta/waivers.toml"
 
 _KEYS = {"rule", "paths", "reason"}
 _UNWAIVABLE_RULES = {"semgrep.skipped-target", "unknown"}
+_FILE_MODES = ("100644", "100755")  # a symlink (120000) or folder is never read
 
 
 class WaiverError(ValueError):
@@ -80,6 +83,71 @@ def parse(text: str) -> list[Waiver]:
     if not isinstance(entries, list):
         raise WaiverError("waiver must be written as [[waiver]]")
     return [_waiver(entry) for entry in entries]
+
+
+def _git(top: Path, *args: str, env: dict) -> bytes:
+    """Output of a git call. A failure raises: it is never read as "no waiver file"."""
+    try:
+        done = subprocess.run(["git", "-C", str(top), *args], capture_output=True, env=env)
+    except OSError as exc:
+        raise WaiverError(f"git {args[0]} did not run: {exc}") from exc
+    if done.returncode != 0:
+        err = done.stderr.decode("utf-8", "replace").strip()[-300:]
+        raise WaiverError(f"git {args[0]} failed: {err!r}")
+    return done.stdout
+
+
+def _top(repo: Path) -> Path:
+    try:
+        return toplevel(repo)
+    except (RuntimeError, OSError) as exc:
+        raise WaiverError(str(exc)) from exc
+
+
+def _records(listing: bytes) -> list[tuple[list[str], bytes]]:
+    """`-z` output of ls-files or ls-tree: (the fields before the tab, the path)."""
+    rows = [row.partition(b"\t") for row in listing.split(b"\0") if row]
+    return [(meta.decode("ascii").split(), path) for meta, _, path in rows]
+
+
+def _load(top: Path, entries: list[tuple[str, str, bytes]], env: dict) -> list[Waiver]:
+    """Parse the one regular file among `entries` (mode, blob id, path); none means absent."""
+    if not entries:
+        return []
+    mode, oid, path = entries[0]
+    if len(entries) != 1 or mode not in _FILE_MODES or path != WAIVERS.encode():
+        raise WaiverError(f"{WAIVERS} is not one regular file")
+    data = _git(top, "cat-file", "blob", oid, env=env)
+    try:
+        return parse(data.decode("utf-8"))
+    except UnicodeDecodeError as exc:
+        raise WaiverError(f"{WAIVERS} is not UTF-8") from exc
+
+
+def load_index(top: Path, index_file: str | None) -> list[Waiver]:
+    """The waivers staged in `index_file`, else in the repository's index."""
+    top = _top(top)
+    env = git_env(GIT_INDEX_FILE=index_file) if index_file else git_env()
+    listing = _git(top, "ls-files", "--stage", "-z", "--full-name", "--", WAIVERS, env=env)
+    entries = []
+    for (mode, oid, stage), path in _records(listing):
+        if stage != "0":
+            raise WaiverError(f"{WAIVERS} is unmerged")
+        entries.append((mode, oid, path))
+    return _load(top, entries, env)
+
+
+def load_commit(top: Path, ref: str) -> list[Waiver]:
+    """The waivers in the commit `ref`."""
+    top = _top(top)
+    try:
+        check_ref(ref)
+    except ValueError as exc:
+        raise WaiverError(str(exc)) from exc
+    env = git_env()
+    listing = _git(top, "ls-tree", "-z", "--full-tree", ref, "--", WAIVERS, env=env)
+    entries = [(mode, oid, path) for (mode, _, oid), path in _records(listing)]
+    return _load(top, entries, env)
 
 
 def waivable(f: Finding) -> bool:
