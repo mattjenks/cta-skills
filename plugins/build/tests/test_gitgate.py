@@ -918,6 +918,15 @@ def test_invalid_waiver_file_blocks_and_says_why(staged, env):
     assert f"[medium] a.py:1 {IAC_RULE} - m" in text
 
 
+@pytest.mark.parametrize("waiver", [waiver_toml(), waiver_toml(reason="")], ids=["valid", "invalid"])
+def test_waiver_file_unused_when_no_judged_finding_remains(staged, env, waiver):
+    stage_waivers(staged, env, waiver)
+    code, text = check_found(staged, semgrep(line=99))  # an unchanged line
+    assert code == 0
+    assert "waived [" not in text and "waives nothing" not in text
+    assert "1 finding(s) on unchanged lines" in text
+
+
 SUBAGENT_SENTENCE = "A subagent reports this entry to the main session and does not edit the file."
 
 
