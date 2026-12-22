@@ -13,9 +13,9 @@ Usage:
   newsletters.py teasers --run DIR
   newsletters.py enrich --run DIR --read FILE...
   newsletters.py index --out DIR [--kb PATH] [--plugins PATH] [--config PATH] [--no-gh]
-  newsletters.py shortlist --run DIR --triage FILE... [--index DIR]
-  newsletters.py merge --run DIR --read FILE... --fit FILE... --out PATH [--index DIR] [--config PATH]
-  newsletters.py delivered --run DIR
+  newsletters.py shortlist --run DIR --triage FILE... --known PATH [--index DIR]
+  newsletters.py merge --run DIR --read FILE... --fit FILE... --out PATH --articles PATH [--index DIR]
+                       [--config PATH]
   newsletters.py actions --run DIR [--config PATH]
   newsletters.py done --run DIR --message-id ID --result filed|gone|failed
 
@@ -33,9 +33,10 @@ DIR/newsletters/items.jsonl. `dedupe` merges repeats into DIR/newsletters/candid
 batch-<n>.json files of 20 for triage. It reads and writes files only; it never fetches a link. A click-tracking
 link is decoded from its own text and never opened. `index` writes needs.json (open needs), built.json (what
 exists) and triage-view.md from the KB, the CTA plugins, allowed local repos and `gh`. It never reads
-gigatech-kb or any path under it. `shortlist` picks up to 8 scored items that serve an open need, `merge` joins
-the read and fit replies to them and writes the collector envelope, `delivered` records what was shown, and
-`actions` and `done` track which mail is filed.
+gigatech-kb or any path under it. `shortlist` picks the scored items that serve an open need and are not in the
+`--known` file from the research database. `merge` joins the read and fit replies to them, writes the collector
+envelope and the `--articles` file the research database stores. `actions` and `done` track which mail is
+filed; `actions` refuses until the articles are stored.
 
 Exit 0 done; 2 bad input. An error is `{"error": "<message>"}` on stderr.
 """
@@ -76,7 +77,7 @@ SUMMARY_CAP = 1500
 KINDS = ("full", "teaser")
 THREAD_ID_RE = re.compile(r"[0-9A-Za-z_-]{1,64}")
 MAIL_HOST = "mail.google.com"  # a Gmail link names its thread in the fragment
-CANDIDATE_KEYS = ("id", "url", "title", "blurb", "source", "kind")
+CANDIDATE_KEYS = ("id", "url", "title", "blurb", "source", "kind", "repo_url")
 MAX_BODY_BYTES = 1024 * 1024
 DROP_CUES = ("thanks to", "sponsor", "membership", "course", "subscribe", "last chance")
 SENDER_RULES: dict[str, dict] = {
@@ -159,6 +160,15 @@ def canonical_url(url: str) -> str:
     path = parts.path[:-1] if parts.path.endswith("/") else parts.path
     keep = parts.fragment if parts.netloc.lower() == MAIL_HOST else ""
     return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), path, query, keep))
+
+
+def article_key(url: str, title: str) -> str:
+    """The same key as `research.py:article_key`: one mail link holds several articles, so its key also names
+    the title."""
+    link = canonical_url(url)
+    if urlsplit(link).netloc.lower() != MAIL_HOST:
+        return link
+    return f"{link}\n{' '.join(title.casefold().split())}"
 
 
 def plain_https(url: str) -> bool:
@@ -342,21 +352,15 @@ PAGE_NAME_SKIP = frozenset("""about and are article com for from how html index 
 this what why with www you your""".split())
 
 
-def link_names_other_page(key, title: str, summary: str) -> bool:
-    """True when the link's page name has two or more words and none of them appears in the title or
-    summary. A newsletter can put an old heading and its link above a new article; the page name then
-    names that other page. Page names without words, such as short-link codes, are never judged."""
-    if not key:
-        return False
-    segments = [s for s in key[1].split("/") if s]
-    if not segments:
-        return False
-    words = [w for w in re.split(r"[-_.+]+", segments[-1].casefold())
-             if w.isalpha() and len(w) >= 3 and w not in PAGE_NAME_SKIP]
-    if len(words) < 2:
-        return False
-    text = f"{title} {summary}".casefold()
-    return not any(w in text for w in words)
+def page_names_title(key, title: str) -> bool:
+    """True when the link's page name holds at least half of the title's words, or the title has no words
+    to look for. A newsletter can put an old heading and its link, a course page or a repo above an article;
+    such a link is not the article."""
+    words = set(re.findall(r"[a-z0-9]+", title.casefold())) - PAGE_NAME_SKIP
+    if not words:
+        return True
+    page = key[1].rstrip("/").rsplit("/", 1)[-1] if key else ""
+    return 2 * len(words & set(re.findall(r"[a-z0-9]+", page.casefold()))) >= len(words)
 
 
 def mail_link(thread_id) -> str | None:
@@ -368,9 +372,10 @@ def mail_link(thread_id) -> str | None:
 
 def listed_items(doc, domain: str, reused: list | None = None, thread_id: str | None = None) -> list[dict]:
     """Items from an agent's list. A link given to an earlier item under another title is dropped and its
-    title added to `reused`, so the agent can correct it. A full article with no link, or with a link
-    whose page name names another page, is linked to its email; its id comes from the sender and title, so
-    twin copies of the email share it."""
+    title added to `reused`, so the agent can correct it. A full article with a summary is linked to its
+    email when it has no link, or its link's page name does not name its title; its id comes from the sender
+    and title, so twin copies of the email share it. A GitHub repo link dropped that way is kept as
+    `repo_url`."""
     rows = doc.get("items") if isinstance(doc, dict) else None
     if not isinstance(rows, list):
         raise MonitorError("items file needs an items list")
@@ -392,16 +397,14 @@ def listed_items(doc, domain: str, reused: list | None = None, thread_id: str | 
         kind = row.get("kind") if row.get("kind") in KINDS else "teaser"
         if not title or has_cue(title):
             continue
-        url = item_url(row.get("url"))
-        if url and kind == "full" and summary.strip() and mail_link(thread_id) \
-                and link_names_other_page(key, title, summary):
-            url = None
-        if url:
-            item_id = hashlib.sha256(url.encode()).hexdigest()[:12]
-        elif kind == "full" and summary.strip() and mail_link(thread_id) \
-                and (not row.get("url") or link_names_other_page(key, title, summary)):
+        url, repo = item_url(row.get("url")), None
+        if kind == "full" and summary.strip() and mail_link(thread_id) \
+                and (not row.get("url") or not page_names_title(key, title)):
+            repo = url if valid_repo_url(url) else None
             url = mail_link(thread_id)
             item_id = hashlib.sha256(f"mail:{domain}:{title.casefold()}".encode()).hexdigest()[:12]
+        elif url:
+            item_id = hashlib.sha256(url.encode()).hexdigest()[:12]
         else:
             continue
         if item_id in seen:
@@ -409,7 +412,7 @@ def listed_items(doc, domain: str, reused: list | None = None, thread_id: str | 
         seen.add(item_id)
         items.append({"id": item_id, "url": url, "title": title,
                       "blurb": " ".join(clean(summary, SUMMARY_CAP * 2).split())[:SUMMARY_CAP],
-                      "source": source, "kind": kind})
+                      "source": source, "kind": kind, **({"repo_url": repo} if repo else {})})
     return items
 
 
@@ -1081,7 +1084,6 @@ def cmd_index(args) -> int:
 
 
 SHORTLIST_MIN_SCORE = 7
-SHOWN_DAYS = 30
 BULLET_CAP = 300
 REPLY_MAX_BYTES = 1024 * 1024
 REPO_URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/?$")
@@ -1099,13 +1101,14 @@ def index_dir(arg: str | None) -> Path:
     return Path(arg).expanduser() if arg else monitor_newsletters_dir()
 
 
-def read_reply(path: str):
-    """Returns (document, problem). One of the two is None. Mirrors digest.py read_reply."""
+def read_reply(path: str, max_bytes: int | None = REPLY_MAX_BYTES):
+    """Returns (document, problem). One of the two is None. Mirrors digest.py read_reply.
+    `max_bytes=None` reads a file our own script wrote, whatever its size."""
     try:
         file = Path(path).expanduser()
         if not file.is_file():
             return None, "no reply (file missing)"
-        if file.stat().st_size > REPLY_MAX_BYTES:
+        if max_bytes is not None and file.stat().st_size > max_bytes:
             return None, "reply over 1 MB, not read"
         raw = file.read_bytes()
     except OSError:
@@ -1129,8 +1132,20 @@ def load_needs(index: Path) -> dict[str, dict]:
     return {n["id"]: n for n in rows if isinstance(n, dict) and isinstance(n.get("id"), str)}
 
 
-def shown_urls() -> set[str]:
-    return {r.get("url") for r in read_json_lines(monitor_newsletters_dir() / "shown.jsonl")}
+def read_known(path: str) -> set[str]:
+    """The keys of every stored article, as `research.py known` wrote them."""
+    doc, problem = read_reply(path, max_bytes=None)
+    keys = doc.get("keys") if isinstance(doc, dict) else None
+    if (problem or not isinstance(keys, list) or not all(isinstance(k, str) for k in keys)
+            or doc.get("schema") != "cta.research.known" or doc.get("version") != 1
+            or doc.get("ok") is not True):
+        raise MonitorError(f"cannot read the known file: {problem or 'wrong shape'}")
+    return set(keys)
+
+
+def text_of(value) -> str:
+    """A reply's text field, cleaned; `""` when it is not text."""
+    return clean(value) if isinstance(value, str) else ""
 
 
 def need_rank(score: float, need: dict) -> tuple:
@@ -1149,8 +1164,8 @@ def cmd_shortlist(args) -> int:
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise MonitorError(f"cannot read candidates.json: {clean(exc)}") from exc
     by_id = {c.get("id"): c for c in cands if isinstance(c, dict)}
-    shown = shown_urls()
-    best: dict[str, tuple[float, dict]] = {}
+    known = read_known(args.known)
+    best: dict[str, tuple[float, dict, str]] = {}
     errors: list[str] = []
     for path in args.triage:
         doc, problem = read_reply(path)
@@ -1176,24 +1191,26 @@ def cmd_shortlist(args) -> int:
                 if (isinstance(score, bool) or not isinstance(score, (int, float))
                         or not SHORTLIST_MIN_SCORE <= score <= 10):
                     continue
-                if id_ not in best or need_rank(score, needs[need_id]) < need_rank(*best[id_]):
-                    best[id_] = (score, needs[need_id])
-    kept = [(id_, score, need_row) for id_, (score, need_row) in best.items()
-            if canonical_url(str(by_id[id_].get("url", ""))) not in shown]
+                if id_ not in best or need_rank(score, needs[need_id]) < need_rank(*best[id_][:2]):
+                    best[id_] = (score, needs[need_id], text_of(row.get("reason")))
+    kept = [(id_, *found) for id_, found in best.items()
+            if article_key(str(by_id[id_].get("url", "")), str(by_id[id_].get("title", ""))) not in known]
     top: dict[str, float] = {}
-    for _, score, need_row in kept:
+    for _, score, need_row, _ in kept:
         top[need_row["id"]] = max(score, top.get(need_row["id"], 0))
     # Grouped by need: needs by priority, then by their best score; articles by score within a need.
     kept.sort(key=lambda k: (k[2].get("priority", 0), -top[k[2]["id"]], k[2]["id"], -k[1], k[0]))
     shortlist = [{"id": id_, "url": by_id[id_].get("url", ""), "title": by_id[id_].get("title", ""),
-                  "source": by_id[id_].get("source", ""), "need": need_row} for id_, _, need_row in kept]
+                  "source": by_id[id_].get("source", ""), "need": need_row, "score": score, "reason": reason}
+                 for id_, score, need_row, reason in kept]
     for item in shortlist:  # an article linked to its email has no page to read: its summary is the read
         cand = by_id[item["id"]]
         if (urlsplit(str(cand.get("url", ""))).hostname == MAIL_HOST and cand.get("kind") == "full"
                 and isinstance(cand.get("blurb"), str) and cand["blurb"].strip()):
             (out / f"read-{item['id']}.json").write_text(json.dumps(
                 {"schema": f"{ENVELOPE}.read", "version": 1, "id": item["id"], "technique": cand["blurb"],
-                 "prerequisites": "", "repo_url": None}) + "\n")
+                 "prerequisites": "",
+                 "repo_url": cand["repo_url"] if valid_repo_url(cand.get("repo_url")) else None}) + "\n")
     (out / "shortlist.json").write_text(json.dumps({"shortlist": shortlist, "errors": errors}, indent=2) + "\n")
     print(json.dumps({"shortlist": shortlist}))
     return 0
@@ -1232,10 +1249,22 @@ def checked_reply(path: str, kind: str):
     return doc, None
 
 
+def article_row(entry: dict, need_row: dict, item: dict) -> dict:
+    """One article for `research.py add`, from the shortlist, the need index and the kept item."""
+    return {"title": item["title"], "url": item["url"], "repo_url": item["repo_url"], "source_type": "newsletter",
+            "source": item["source"], "score": entry.get("score"), "need_id": clean(need_row.get("id"), 200),
+            "need_text": item["need"]["text"], "project": item["project"], "reason": text_of(entry.get("reason")),
+            "suggestions": item["bullets"]}
+
+
 def cmd_merge(args) -> int:
+    out_dir = run_dir(args.run)
+    try:  # an older file says `ok`, so it must not let `actions` file mail this run has not stored
+        (out_dir / "added.json").unlink(missing_ok=True)
+    except OSError as exc:
+        raise MonitorError(f"cannot remove the old added.json: {clean(exc)}") from exc
     settings = load_settings(config_path(args.config))
     config = read_config(config_path(args.config))
-    out_dir = run_dir(args.run)
     needs = load_needs(index_dir(args.index))
     try:
         short_doc = json.loads((out_dir / "shortlist.json").read_text())
@@ -1263,7 +1292,7 @@ def cmd_merge(args) -> int:
             errors.append(problem)
         elif doc["id"] in by_id:
             fits[doc["id"]] = doc
-    items = []
+    items, articles = [], []
     for id_, entry in by_id.items():
         fit = fits.get(id_)
         if id_ not in techniques:  # a failed fetch drops the item
@@ -1283,6 +1312,15 @@ def cmd_merge(args) -> int:
                       "need": {"text": clean(need_row.get("text"), TEXT_CAP), "path": str(need_row.get("path", ""))},
                       "bullets": [clean(b, BULLET_CAP) for b in bullets], "url": entry.get("url", ""),
                       "repo_url": repo_urls.get(id_), "source": clean(entry.get("source"), 100)})
+        url = items[-1]["url"]
+        if isinstance(url, str) and url.isprintable():
+            articles.append(article_row(entry, need_row, items[-1]))
+        else:
+            errors.append(f"article {clean(id_, 60)}: link is not printable, not stored")
+    stored = Path(args.articles).expanduser()
+    stored.parent.mkdir(parents=True, exist_ok=True)
+    stored.write_text(json.dumps({"schema": "cta.research.articles", "version": 1, "articles": articles},
+                                 indent=2) + "\n")
     envelope = {"schema": ENVELOPE, "version": 1, "ok": True, "errors": errors, "items": items}
     out = Path(args.out).expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -1291,28 +1329,24 @@ def cmd_merge(args) -> int:
     return 0
 
 
-def cmd_delivered(args) -> int:
-    run = Path(args.run).expanduser()
-    try:
-        items = json.loads((run / "newsletters.json").read_text())["items"]
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise MonitorError(f"cannot read newsletters.json: {clean(exc)}") from exc
-    today = datetime.now(timezone.utc).date()
-    cutoff = (today - timedelta(days=SHOWN_DAYS)).isoformat()
-    path = monitor_newsletters_dir() / "shown.jsonl"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    rows = [r for r in read_json_lines(path) if str(r.get("date", "")) >= cutoff]
-    rows += [{"url": canonical_url(i["url"]), "date": today.isoformat()}
-             for i in items if isinstance(i, dict) and isinstance(i.get("url"), str)]
-    write_json_lines(path, rows)
-    print(json.dumps({"shown": True}))
-    return 0
+def stored_json(path: Path) -> dict:
+    """A JSON object one of our scripts wrote, or `{}` when it is missing or unreadable."""
+    doc, _ = read_reply(str(path), max_bytes=None)
+    return doc if isinstance(doc, dict) else {}
+
+
+def check_stored(out: Path) -> None:
+    """Mail is filed only after this run's picks are in the research database."""
+    articles = stored_json(out / "articles.json").get("articles")
+    if not isinstance(articles, list) or (articles and stored_json(out / "added.json").get("ok") is not True):
+        raise MonitorError("articles are not stored yet")
 
 
 def cmd_actions(args) -> int:
     settings = load_settings(config_path(args.config))
     label = settings["label"] if settings["enabled"] else DEFAULT_LABEL
     out = run_dir(args.run)
+    check_stored(out)
     done = {r.get("message_id") for r in read_json_lines(out / "filed.jsonl")
             if r.get("result") in ("filed", "gone")}
     ids = [m["message_id"] for m in read_json_lines(out / "messages.jsonl")
@@ -1369,8 +1403,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--run", required=True)
     p.add_argument("--threads", required=True)
     p.set_defaults(func=cmd_plan)
-    for name, func in (("shortlist", cmd_shortlist), ("merge", cmd_merge), ("delivered", cmd_delivered),
-                       ("actions", cmd_actions), ("done", cmd_done)):
+    for name, func in (("shortlist", cmd_shortlist), ("merge", cmd_merge), ("actions", cmd_actions),
+                       ("done", cmd_done)):
         p = sub.add_parser(name)
         p.add_argument("--run", required=True)
         if name in ("merge", "actions"):
@@ -1379,10 +1413,12 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--index")
         if name == "shortlist":
             p.add_argument("--triage", nargs="*", action="extend", default=[])
+            p.add_argument("--known", required=True)
         if name == "merge":
             p.add_argument("--read", nargs="*", action="extend", default=[])
             p.add_argument("--fit", nargs="*", action="extend", default=[])
             p.add_argument("--out", required=True)
+            p.add_argument("--articles", required=True)
         if name == "done":
             p.add_argument("--message-id", required=True)
             p.add_argument("--result", required=True, choices=RESULTS)

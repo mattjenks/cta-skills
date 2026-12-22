@@ -29,7 +29,9 @@ watch = ["coleam00/skills", "obra/superpowers", "jkeen/tracking_number_data"]
 asks you to edit the file by hand. An entry that is not `owner/repo` is refused before any network call.
 
 Newsletters are optional. The morning digest reads the senders you list, picks the articles that fit what you
-have built and what you need, and files the mail after the digest is delivered. Add this to the same file:
+have built and what you need, and files the mail after the digest is delivered. It needs the `research` plugin:
+the picks are stored in its database, a stored article is not picked again, and mail is filed only after the
+picks are stored. An article whose link names another page links to its email. Add this to the same file:
 
 ```toml
 [monitor.newsletters]
@@ -47,7 +49,7 @@ no Problems line.
 |---|---|
 | `monitor:releases` | Reports new releases for the watch list as collector JSON, and adds repos to the list. |
 | `monitor:digest` | Collects mail scan, carrier refresh, package board and releases, then sends one email through `core:deliver`. With `--newsletters` it adds the "Worth your time" section and files the newsletters after delivery. |
-| `monitor:newsletters` | Scores newsletter articles against your open needs and what you have built, and files the mail. The digest calls it. |
+| `monitor:newsletters` | Scores newsletter articles against your open needs and what you have built, stores the picks with `research:add`, and files the mail. The digest calls it. |
 | `monitor:weekly-report` | Runs the KB audit, rules drift and the report, then emails the report through `core:deliver`. |
 | `monitor:tidy` | Called by a scheduled task after a delivery: moves older copies of the digest or the weekly report to Gmail's Trash and keeps the newest. Never a permanent delete. |
 | `monitor:schedule` | Sets up the two daily digest tasks (06:00 and 12:45) and the weekly report task (`cta-weekly-report`, Monday 07:00) as Claude desktop scheduled tasks. The morning task passes `--newsletters`; the afternoon task does not. After updating, run `/monitor:schedule` once so the morning task picks up the flag. |
