@@ -19,7 +19,7 @@ SNAP_ANGLE = 10.0  # degrees
 SNAP_PATCH = 0.01  # of the surface
 SNAP_MAJORITY = 0.75
 BASE_MIN_MM2 = 1.0
-ISLAND = 0.01  # a base piece under this share of the feature pieces it touches is a hole in them
+ISLAND = 0.01  # a base piece under this share of the features it touches is a hole in them
 GRID = 8  # pixels: the cell of the grid that finds faces near an outline
 
 
@@ -356,8 +356,8 @@ def _strays(label, table, base, support):
 
     A piece of a feature stays when it is the feature's largest, or holds more (by area) of the faces
     that voted for one of its outlines than any other piece does. A base piece stays from 1 mm2,
-    unless its area is under ISLAND times that of the feature pieces it touches; the largest base
-    piece is exempt from that.
+    unless its area is under ISLAND times that of the features it touches, each counted once with all
+    its pieces; the largest base piece is exempt from that.
     """
     piece = pieces(label, table)
     count = int(piece.max()) + 1
@@ -379,9 +379,10 @@ def _strays(label, table, base, support):
     source = np.concatenate([pa[border], pb[border]])
     target = np.concatenate([pb[border], pa[border]])
     length = np.concatenate([table["weight"][border]] * 2)
-    # two base pieces never touch, so every neighbour of a base piece is a feature piece
-    pairs = np.unique(np.stack([source, target], axis=1), axis=0)
-    around = np.bincount(pairs[:, 0], weights=area[pairs[:, 1]], minlength=count)
+    # every neighbour of a base piece is a feature piece; each feature it touches counts once, whole
+    pairs = np.unique(np.stack([source, owner[target]], axis=1), axis=0)
+    total = np.bincount(owner, weights=area)
+    around = np.bincount(pairs[:, 0], weights=total[pairs[:, 1]], minlength=count)
     hole = (owner == base) & (area < ISLAND * around)
     if (owner == base).any():
         hole[np.where(owner == base, area, -1.0).argmax()] = False

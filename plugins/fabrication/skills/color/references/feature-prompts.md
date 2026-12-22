@@ -62,7 +62,8 @@ Draw each feature's edge on the pictures.
   outline.
 - When you cannot see a feature well enough in a view, leave the feature out of that view.
 - Outline a feature in every view that shows it clearly. Include side, back and top views.
-- A surface seen only by views that skip the feature gets the base color.
+- A surface seen only by views that skip the feature gets the base color, unless it is hidden inside
+  that feature's outline in another view. Then its neighbours decide.
 - Check this most for features that wrap around, such as a hat cuff. Check it too for raised features
   with steep sides.
 
