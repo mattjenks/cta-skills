@@ -5,6 +5,7 @@ from a file (names, extras, text, materials) is untrusted: repair scrubs it, so 
 one mesh object named Model and no other author-chosen name. The result goes out as one stdout line,
 `FAB_RESULT <nonce> <json>`.
 """
+import hashlib
 import json
 import math
 import re
@@ -1653,6 +1654,104 @@ def op_region_preview(p):
     result.update({"regions": len(stats), "visible": {k: [int(i) for i in v] for k, v in visible.items()},
                    "closeups": closeups, "color_by": "slot" if slots is not None else "region",
                    "region_color_key": keys})
+    return {"metrics": result}
+
+
+FRAME = 1500  # pixels, both ways, of every feature view
+CLOSEUP_MARGIN = 1.3  # a close-up spans this many times its box's longer side
+
+
+def mesh_digest(mesh):
+    """sha256 of the vertex positions, then the loop vertex indices, then the loop starts."""
+    import numpy as np
+    digest = hashlib.sha256()
+    for items, name, width, kind in ((mesh.vertices, "co", 3, np.float32),
+                                     (mesh.loops, "vertex_index", 1, np.int32),
+                                     (mesh.polygons, "loop_start", 1, np.int32)):
+        buf = np.empty(len(items) * width, dtype=kind)
+        items.foreach_get(name, buf)
+        digest.update(buf.tobytes())
+    return digest.hexdigest()
+
+
+def view_camera(euler, target, scale):
+    """An orthographic view: `scale` mm across a FRAME x FRAME picture centred on `target`."""
+    rot = Euler(euler).to_matrix()
+    return {"target": list(target), "right": list(rot @ Vector((1, 0, 0))),
+            "up": list(rot @ Vector((0, 1, 0))), "look": list(rot @ Vector((0, 0, -1))),
+            "scale": scale, "size": FRAME}
+
+
+def box_camera(wide, box):
+    """The camera that looks along `wide`'s direction at `box`, a pixel box of its picture."""
+    x0, y0, x1, y1 = box
+    across = wide["scale"] / FRAME  # mm per pixel
+    target = (Vector(wide["target"]) + Vector(wide["right"]) * (((x0 + x1) / 2 - FRAME / 2) * across)
+              - Vector(wide["up"]) * (((y0 + y1) / 2 - FRAME / 2) * across))
+    return {**wide, "target": list(target), "scale": max(x1 - x0, y1 - y0) * across * CLOSEUP_MARGIN}
+
+
+def op_feature_views(p):
+    obj = get_model(p)
+    mesh = obj.data
+    if not len(mesh.polygons):
+        raise OpFailed("the mesh has no faces")
+    digest = mesh_digest(mesh)
+    wanted = p["params"].get("closeups")
+    if wanted and p["params"]["mesh"] != digest:
+        raise OpFailed("the mesh changed after these views; run feature-views again")
+    scene = bpy.context.scene
+    scene.render.engine = "BLENDER_WORKBENCH"
+    scene.render.resolution_x = FRAME
+    scene.render.resolution_y = FRAME
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.use_file_extension = False
+    scene.render.film_transparent = False
+    scene.view_settings.view_transform = "Standard"
+    shading = scene.display.shading
+    shading.light = "STUDIO"
+    shading.show_cavity = True
+    shading.cavity_type = "BOTH"
+    colors = mesh.color_attributes.get(COLOR)
+    if colors is not None and float((face_table(mesh)["alpha"] > 0).mean()) > 0.5:
+        mesh.color_attributes.active_color = colors
+        shading.color_type = "VERTEX"
+    else:
+        shading.color_type = "SINGLE"
+        shading.single_color = (0.7, 0.7, 0.7)
+    if scene.world is None:
+        scene.world = bpy.data.worlds.new("fab_world")
+    scene.world.color = (0.85, 0.85, 0.87)
+    corners = [Vector(c) for c in obj.bound_box]
+    lo = Vector([min(c[i] for c in corners) for i in range(3)])
+    hi = Vector([max(c[i] for c in corners) for i in range(3)])
+    centre = (lo + hi) / 2
+    radius = (hi - lo).length / 2 or 1.0
+    cam_data = bpy.data.cameras.new("fab_camera")
+    cam_data.type = "ORTHO"
+    cam_data.clip_start = 0.1
+    cam_data.clip_end = radius * 10 + 100
+    cam = bpy.data.objects.new("fab_camera", cam_data)
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+    if wanted:
+        given = p["params"]["views"]
+        cameras = {name: {**box_camera(given[item["view"]], item["box"]), "of": item["view"]}
+                   for name, item in wanted.items()}
+    else:  # one scale for all six, so a length reads the same in every picture
+        scale = max(*(hi - lo), 1.0) * 1.15
+        cameras = {name: view_camera(euler, centre, scale)
+                   for name, (euler, _) in REGION_VIEWS.items()}
+    for name, camera in cameras.items():
+        cam.rotation_euler = REGION_VIEWS[camera.get("of", name)][0]
+        cam.location = Vector(camera["target"]) - Vector(camera["look"]) * (radius * 3 + 10)
+        cam_data.ortho_scale = camera["scale"]
+        bpy.context.view_layer.update()
+        scene.render.filepath = p["outputs"][name]
+        bpy.ops.render.render(write_still=True)
+    result = metrics(obj)
+    result.update({"mesh": digest, "views": cameras})
     return {"metrics": result}
 
 

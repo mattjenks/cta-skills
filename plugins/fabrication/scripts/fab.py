@@ -507,7 +507,7 @@ BLEND_INPUTS = {
     "size": {".blend"}, "base": {".blend"}, "recess": {".blend"}, "preview": {".blend"},
     "export": {".blend"}, "analyze": {".blend", ".stl"}, "coupon": set(), "segment": {".blend"},
     "region-preview": {".blend"},
-    "paint": {".blend"},
+    "paint": {".blend"}, "feature-views": {".blend"},
     "image-prep": {".png", ".jpg", ".jpeg", ".webp"},
 }
 BLEND_OUTPUTS = {  # op -> (kind, extension)
@@ -524,6 +524,16 @@ IMAGE_CONTRAST = (0.5, 3.0)
 PREVIEW_VIEWS = ("front", "back", "right", "underside")
 REGION_VIEWS = ("front", "back", "left", "right", "top", "underside")
 CLOSEUPS_MAX = 8
+STRICT_OPS = ("feature-views",)  # a failed run of these deletes every file it reserved
+FRAME = 1500  # pixels, both ways, of a feature view
+VIEW_CLOSEUPS_RUN = 12
+VIEW_CLOSEUPS_REPORT = 24
+VIEW_REPORT_MAX = 8 * 1024 * 1024
+VIEW_NUMBER_MAX = 1e7  # mm; a larger camera number is not from feature-views
+NESTED_STDIN_MAX = 2_000_000
+DIGEST_RE = re.compile(r"[0-9a-f]{64}")
+CAMERA_KEYS = {"target", "right", "up", "look", "scale", "size"}
+VIEWS_AGAIN = "not a usable views report for this file; run feature-views again"
 BLEND_OPTS = ("input", "size_mm", "axis", "rotate", "cut_mm", "diameter", "depth", "x", "y", "margin",
               "cover", "min_wall", "steps", "signal", "colors", "angle", "merge_share", "bump_mm",
               "region")
@@ -779,6 +789,105 @@ def _segment_report_regions(a, source: Path, root: Path) -> set[int]:
     raise FabError("no segment report for this file; run segment again")
 
 
+def _read_nested_stdin(keys: set[str]) -> dict:
+    """One JSON object from stdin, nested values allowed, with no key outside `keys`."""
+    try:
+        text = sys.stdin.read(NESTED_STDIN_MAX + 1)  # bytes that are not text raise ValueError
+        if len(text) > NESTED_STDIN_MAX:
+            raise FabError(f"--stdin-json: more than {NESTED_STDIN_MAX} characters")
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        raise FabError("--stdin-json: not valid JSON") from None
+    if not isinstance(data, dict):
+        raise FabError("--stdin-json: expected one JSON object")
+    if set(data) - keys:
+        raise FabError(f"--stdin-json: the only keys are {', '.join(sorted(keys))}")
+    return data
+
+
+def _within(value, lo: float, hi: float) -> bool:
+    """A JSON number (not a boolean) from lo to hi. The range is checked first: a huge whole number
+    would overflow math.isfinite."""
+    return (isinstance(value, (int, float)) and not isinstance(value, bool) and lo <= value <= hi
+            and math.isfinite(value))
+
+
+def _camera_ok(name: str, camera) -> bool:
+    wide = name in REGION_VIEWS
+    if not wide:
+        number = name.removeprefix("closeup-")
+        if name != f"closeup-{number}" or number not in map(str, range(1, VIEW_CLOSEUPS_REPORT + 1)):
+            return False
+    if not isinstance(camera, dict) or set(camera) != (CAMERA_KEYS if wide else CAMERA_KEYS | {"of"}):
+        return False
+    if not wide and camera["of"] not in REGION_VIEWS:
+        return False
+    for key in ("target", "right", "up", "look"):
+        vector = camera[key]
+        if not isinstance(vector, list) or len(vector) != 3:
+            return False
+        if not all(_within(v, -VIEW_NUMBER_MAX, VIEW_NUMBER_MAX) for v in vector):
+            return False
+    return (_within(camera["scale"], 0, VIEW_NUMBER_MAX) and camera["scale"] > 0
+            and _within(camera["size"], FRAME, FRAME))
+
+
+def _views_report(a, raw: str, source: Path, root: Path) -> dict:
+    """The views report at `raw`, checked; exit 2 unless it is the one feature-views wrote for `source`.
+
+    Only a plain file of a bounded size directly under validation-reports/<design>/ is opened, and no
+    part of its path may be a symlink.
+    """
+    folder = root / KIND_FOLDERS["report"] / a.design
+    path = root / raw
+    try:
+        if "\x00" in raw or path.parent != folder or path.resolve() != path or not path.is_file():
+            raise FabError(VIEWS_AGAIN)
+        if path.stat().st_size > VIEW_REPORT_MAX:
+            raise FabError(VIEWS_AGAIN)
+        data = json.loads(path.read_bytes())
+    except (OSError, ValueError, RecursionError, RuntimeError):
+        raise FabError(VIEWS_AGAIN) from None
+    if (not isinstance(data, dict) or data.get("kind") != "feature-views"
+            or data.get("input") != source.relative_to(root).as_posix()
+            or not DIGEST_RE.fullmatch(str(data.get("mesh")))):
+        raise FabError(VIEWS_AGAIN)
+    views = data.get("views")
+    if (not isinstance(views, dict) or not set(REGION_VIEWS) <= set(views)
+            or not all(_camera_ok(name, camera) for name, camera in views.items())):
+        raise FabError(VIEWS_AGAIN)
+    return data
+
+
+def _views_input(a, source: Path, root: Path) -> dict | None:
+    """The report and the close-ups of a close-up run, by new name; None for the six wide views."""
+    if (a.views is None) != (not a.stdin_json):
+        raise FabError("--views and --stdin-json go together")
+    if a.views is None:
+        return None
+    report = _views_report(a, a.views, source, root)
+    wanted = _read_nested_stdin({"closeups"}).get("closeups")
+    if not isinstance(wanted, list) or not 1 <= len(wanted) <= VIEW_CLOSEUPS_RUN:
+        raise FabError(f"give 1 to {VIEW_CLOSEUPS_RUN} close-ups")
+    for item in wanted:
+        if not isinstance(item, dict) or set(item) != {"view", "box"}:
+            raise FabError("a close-up is a view and a box")
+        if not isinstance(item["view"], str) or item["view"] not in REGION_VIEWS:
+            raise FabError(f"a close-up's view is one of {', '.join(REGION_VIEWS)}")
+        box = item["box"]
+        if (not isinstance(box, list) or len(box) != 4 or not all(_within(v, 0, FRAME) for v in box)
+                or box[2] <= box[0] or box[3] <= box[1]):
+            raise FabError(f"a box is [x0, y0, x1, y1] inside the {FRAME} pixel frame, "
+                           "with x1 above x0 and y1 above y0")
+    last = max((int(name.removeprefix("closeup-")) for name in report["views"]
+                if name not in REGION_VIEWS), default=0)
+    if last + len(wanted) > VIEW_CLOSEUPS_REPORT:
+        raise FabError(f"a views report holds {VIEW_CLOSEUPS_REPORT} close-ups; "
+                       "run feature-views again")
+    return {"report": report,
+            "closeups": {f"closeup-{last + n}": item for n, item in enumerate(wanted, 1)}}
+
+
 def _paint_input(a, source: Path, root: Path) -> dict:
     """Read and check the paint answer from stdin; return the params for Blender and the report."""
     if not getattr(a, "stdin_json", None):
@@ -806,8 +915,8 @@ def _blender_params(op: str, a) -> dict:
     """Validate every number given; return the params the op uses, with defaults filled in."""
     if op == "image-prep":
         return _image_prep_params(a)
-    if op == "paint":
-        return {}  # its answer is checked after the input, in _paint_input
+    if op in ("paint", "feature-views"):
+        return {}  # its answer is checked after the input, in _paint_input or _views_input
     if op == "export":
         fmt = a.format if getattr(a, "format", None) is not None else "stl"
         if fmt not in EXPORT_FORMATS:
@@ -1045,6 +1154,13 @@ def cmd_blender(conn, a) -> dict:
     if op == "paint":
         answer = _paint_input(a, source, root)
         params = answer["params"]
+    earlier = None
+    if op == "feature-views":
+        earlier = _views_input(a, source, root)
+        if earlier is not None:
+            report = earlier["report"]
+            params = {"views": report["views"], "mesh": report["mesh"],
+                      "closeups": earlier["closeups"]}
     reserved: list[Path] = []
     outputs: dict[str, Path] = {}
 
@@ -1064,6 +1180,9 @@ def cmd_blender(conn, a) -> dict:
                 reserve(view, "preview", f"region-preview-{view}", ".png")
             for rank in range(1, CLOSEUPS_MAX + 1):
                 reserve(f"closeup-{rank}", "preview", f"region-preview-closeup-{rank}", ".png")
+        elif op == "feature-views":
+            for name in (earlier["closeups"] if earlier else REGION_VIEWS):
+                reserve(name, "preview", f"feature-views-{name}", ".png")
         elif op == "export" and params["format"] == "3mf":
             reserve("model_3mf", "model_3mf", "export", ".3mf")
         elif op in BLEND_OUTPUTS:
@@ -1106,6 +1225,12 @@ def cmd_blender(conn, a) -> dict:
             metrics["corrected"] = answer["corrected"]
             reserve("report", "report", "paint", ".json")
             outputs["report"].write_text(json.dumps(report, indent=2) + "\n")
+        elif op == "feature-views":
+            views = earlier["report"]["views"] if earlier else {}
+            report = {"kind": "feature-views", "input": source.relative_to(root).as_posix(),
+                      "mesh": metrics.pop("mesh"), "views": {**views, **metrics.pop("views")}}
+            reserve("report", "report", "feature-views", ".json")
+            outputs["report"].write_text(json.dumps(report, indent=2) + "\n")
         elif op == "segment":
             listing = metrics.pop("region_list", [])
             report = {"kind": "segment", "input": outputs["blend"].relative_to(root).as_posix(),
@@ -1116,7 +1241,7 @@ def cmd_blender(conn, a) -> dict:
     except BaseException:
         for target in reserved:  # a failed run leaves no empty reserved file behind
             try:
-                if target.stat().st_size == 0:
+                if op in STRICT_OPS or target.stat().st_size == 0:
                     target.unlink()
             except OSError:
                 pass
@@ -4685,6 +4810,8 @@ def build_parser() -> argparse.ArgumentParser:
             d.add_argument("--input", dest="input", action="append", default=None)
         elif op == "paint":  # free text arrives on stdin only, never on the command line
             _opts(d, "design", "input", "border_passes", flags=("stdin_json",))
+        elif op == "feature-views":
+            _opts(d, "design", "input", "views", flags=("stdin_json",))
         elif op == "export":
             _opts(d, "design", *BLEND_OPTS, "format")
         else:
