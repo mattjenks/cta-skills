@@ -670,6 +670,30 @@ def test_a_record_that_cannot_be_written_is_a_json_error(command, tmp_path, kb, 
     assert _hooks_path(repo) is None
 
 
+@pytest.mark.parametrize("failure", ["launchers", "refresh", "record", "not working"])
+def test_gate_errors_start_with_the_label(failure, tmp_path, kb, capsys, monkeypatch):
+    import gitgate
+
+    repo = _gated_repo(tmp_path, kb)
+    _pin(repo, "/old")
+
+    def boom(create=False):
+        raise PermissionError("no")
+
+    if failure == "launchers":  # the refresh inside install_gate
+        monkeypatch.setattr(gitgate, "refresh", lambda create=False: boom() if create else False)
+    elif failure == "refresh":  # the refresh inside ensure_gate
+        monkeypatch.setattr(gitgate, "refresh", boom)
+    elif failure == "record":
+        monkeypatch.setattr(gitgate, "_write_record", lambda path, record: boom())
+    else:
+        monkeypatch.setattr(gitgate, "gate_installed", lambda repo: False)
+    code, out = _gate_cli(capsys, repo)
+    assert code == 1
+    assert out["error"].startswith(f"{gitgate.label()}: ")
+    assert out["error"].count("commit gate") == 1
+
+
 def test_clear_cli_removes_pointer_and_gate(tmp_path, kb, capsys):
     import gitgate
 

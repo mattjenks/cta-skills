@@ -457,8 +457,7 @@ def ensure_gate(repo: Path) -> str:
     try:
         refreshed = gitgate.refresh()
     except OSError as exc:
-        raise gitgate.GateError(f"could not write the commit gate launchers in {gitgate.launcher_dir()}: "
-                                f"{type(exc).__name__}") from exc
+        raise gitgate.launcher_write_error(exc) from exc
     if gitgate.gate_installed(top):
         return "reinstalled" if refreshed else "ok"
     gitgate.install_gate(top)

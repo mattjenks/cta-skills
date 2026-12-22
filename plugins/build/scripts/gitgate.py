@@ -279,6 +279,10 @@ def _same(a: str | None, b: str | Path | None) -> bool:
 
 # ------------------------------------------------------------------ install
 
+def launcher_write_error(exc: OSError) -> GateError:
+    return GateError(f"{label()}: could not write the launchers in {launcher_dir()}: {type(exc).__name__}")
+
+
 def _recorded(state: dict, current: str | None) -> bool:
     """`current` is the value the gate record put there, or the one an unfinished install was
     replacing (`moved_from`)."""
@@ -300,8 +304,7 @@ def install_gate(repo: Path) -> None:
     try:
         refresh(create=True)  # first: a failure here leaves the repository alone
     except OSError as exc:
-        raise GateError(f"could not write the commit gate launchers in {launcher_dir()}: "
-                        f"{type(exc).__name__}") from exc
+        raise launcher_write_error(exc) from exc
     target = str(launcher_dir())
     current = _hooks_path(top)
     state = read_state(top) or {}
@@ -332,9 +335,9 @@ def install_gate(repo: Path) -> None:
                 raise
             _write_record(path, record)
     except OSError as exc:
-        raise GateError(f"could not write the commit gate record {path}: {type(exc).__name__}") from exc
+        raise GateError(f"{label()}: could not write the record {path}: {type(exc).__name__}") from exc
     if not gate_installed(top):
-        raise GateError(f"the commit gate is not working after install; check {launcher_dir()}")
+        raise GateError(f"{label()}: not working after install; check {launcher_dir()}")
 
 
 def migrate(repo: Path) -> bool:
