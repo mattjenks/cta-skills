@@ -7,6 +7,7 @@ import contextlib
 import copy
 import io
 import json
+import math
 import shutil
 import subprocess
 from pathlib import Path
@@ -21,10 +22,20 @@ from test_fab_blender_ops import (  # noqa: F401 - `design` is a fixture, used b
     DID, no_blender, ok, run, ws)
 from test_fab_color import png_size
 
-pytestmark = pytest.mark.skipif(no_blender(), reason="Blender is not installed")
-
 INSPECT = Path(__file__).parent / "blender_inspect.py"
 VIEW_NAMES = ("front", "back", "left", "right", "top", "underside")
+
+
+@contextlib.contextmanager
+def _environment(base: Path):
+    """A workspace and database of their own under `base`, for a module fixture."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("CTA_FABRICATION_DIR", str(base / "fabrication"))
+        patch.setenv("CTA_FABRICATION_WORKSPACE", str(base / "workspace"))
+        patch.setenv("CTA_INVENTORY_DIR", str(base / "inventory"))
+        patch.setenv("CTA_CONFIG", str(base / "missing-config.toml"))
+        patch.delenv("CTA_FABRICATION_BACKUP_DIR", raising=False)
+        yield patch
 
 
 def _quiet(*argv) -> dict:
@@ -37,15 +48,16 @@ def _quiet(*argv) -> dict:
 
 @pytest.fixture(scope="module")
 def golden(tmp_path_factory):
-    """A workspace and database holding two repaired meshes and the wide views of each."""
+    """A workspace and database holding two repaired meshes and the wide views of each.
+
+    Every test that runs Blender comes through here or through `painted`, which skip without it; the
+    tests of the answer check need no Blender.
+    """
+    if no_blender():
+        pytest.skip("Blender is not installed")
     base = tmp_path_factory.mktemp("golden")
     (base / "workspace").mkdir()
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("CTA_FABRICATION_DIR", str(base / "fabrication"))
-        patch.setenv("CTA_FABRICATION_WORKSPACE", str(base / "workspace"))
-        patch.setenv("CTA_INVENTORY_DIR", str(base / "inventory"))
-        patch.setenv("CTA_CONFIG", str(base / "missing-config.toml"))
-        patch.delenv("CTA_FABRICATION_BACKUP_DIR", raising=False)
+    with _environment(base):
         _quiet("design", "add", "--id", DID, "--title", "Test Dragon", "--kind", "toy")
         corners = color_fixtures.offset_cubes_stl(base / "workspace" / "cubes.stl")
         color_fixtures.vertex_color_obj(base / "workspace" / "painted.obj")
@@ -463,3 +475,420 @@ def test_check_features_refuses(case):
 def test_check_features_refuses_a_non_object():
     with pytest.raises(fab.FabError, match="answer"):
         fab._check_features([], FRONT_VIEWS)
+
+
+# Painting from outlines. Each mesh is built, shot and painted once; the tests read the result.
+
+SHIFT = 6  # pixels down: across the cuff, the worst way to be wrong
+
+
+def _pixel(camera, point) -> list[float]:
+    return [min(max(round(v, 2), 0), 1500) for v in project(camera, point)]
+
+
+def _box(camera, points) -> list[float]:
+    xs, ys = zip(*(_pixel(camera, p) for p in points))
+    return [min(xs), min(ys), max(xs), max(ys)]
+
+
+def _answer(mesh: dict, cameras: dict, shift: float = 0.0, order: int = 1, edit=None) -> dict:
+    """The labeller's answer for a fixture mesh: each 3D outline projected into its view."""
+    features = []
+    for feature in mesh["features"][::order]:
+        outlines = [{"view": view, "points": [[x, min(y + shift, 1500)]
+                                              for x, y in (_pixel(cameras[view], p) for p in points)]}
+                    for view, points in feature["outlines"]]
+        features.append({**feature, "outlines": outlines})
+    answer = {"colors": mesh["colors"], "base": mesh["features"][0]["name"], "label_model": "sonnet",
+              "features": features}
+    if edit is not None:
+        edit(answer, cameras)
+    return answer
+
+
+def _paint(patch, blend: str, views_report: str, answer: dict) -> dict:
+    """Run paint-features; return its output, report and one record per face of the painted mesh."""
+    patch.setattr("sys.stdin", io.StringIO(json.dumps(answer)))
+    out = _quiet("blender", "paint-features", "--design", DID, "--input", blend,
+                 "--views", views_report, "--stdin-json")
+    dump = ws() / "inspect.json"
+    subprocess.run([str(fab_blender.find_blender()), "-b", "--factory-startup", "--disable-autoexec",
+                    str(ws() / out["outputs"]["blend"]), "--python", str(INSPECT), "--", str(dump),
+                    "extra"], check=True, capture_output=True, timeout=120)
+    data = json.loads(dump.read_text())
+    attrs = data["attributes"]
+    names = [f["name"] for f in answer["features"]]
+    faces = [{"at": at, "area": area, "name": names[int(region) - 1], "slot": int(slot),
+              "unsure": int(unsure)}
+             for at, area, region, slot, unsure in zip(
+                 data["centroids"], data["areas"], attrs["fab_region"]["values"],
+                 attrs["fab_slot"]["values"], attrs["fab_unsure"]["values"])]
+    return {"out": out, "report": read_report(out), "faces": faces, "answer": answer, "data": data}
+
+
+def _build(base: Path, writer, variants: dict, closeups: bool = False) -> dict:
+    """Repair and shoot one fixture mesh, then paint it once per variant of the answer."""
+    (base / "workspace").mkdir()
+    with _environment(base) as patch:
+        _quiet("design", "add", "--id", DID, "--title", "Test Dragon", "--kind", "toy")
+        mesh = writer(base / "workspace" / "mesh.stl")
+        blend = _quiet("blender", "repair", "--design", DID, "--input", "mesh.stl")["outputs"]["blend"]
+        views = _quiet("blender", "feature-views", "--design", DID, "--input", blend)
+        if closeups:
+            front = read_report(views)["views"]["front"]
+            wanted = [{"view": "front", "box": _box(front, points)}
+                      for points in mesh["closeups"].values()]
+            patch.setattr("sys.stdin", io.StringIO(json.dumps({"closeups": wanted})))
+            views = _quiet("blender", "feature-views", "--design", DID, "--input", blend,
+                           "--views", views["outputs"]["report"], "--stdin-json")
+        report = views["outputs"]["report"]
+        cameras = read_report(views)["views"]
+        built = {"base": base, "mesh": mesh, "blend": blend, "views": report, "cameras": cameras}
+        for key, options in variants.items():
+            built[key] = _paint(patch, blend, report, _answer(mesh, cameras, **options))
+    return built
+
+
+def _notch(answer: dict, cameras: dict, mesh: dict) -> None:
+    """Run the cuff's front outline 8 pixels down onto the right brow."""
+    cuff = next(f for f in answer["features"] if f["name"] == "cuff")
+    front = next(o for o in cuff["outlines"] if o["view"] == "front")
+    bottom = front["points"][0][1]  # the outline closes along its bottom edge, left to right
+    deep = _pixel(cameras["front"], mesh["brow_top"])[1] + 8
+    left, right = (_pixel(cameras["front"], (x, -31.0, 7.0))[0] for x in mesh["brow_span"])
+    front["points"] += [[left, bottom], [left, deep], [right, deep], [right, bottom]]
+
+
+def _head(base: Path) -> dict:
+    mesh = {}
+
+    def writer(path):
+        mesh.update(color_fixtures.head_stl(path))
+        return mesh
+
+    def notch(answer, cameras):
+        _notch(answer, cameras, mesh)
+
+    # "sloppy" moves every outline and lists the features the other way round
+    return _build(base, writer, {"exact": {"edit": notch}, "sloppy": {"shift": SHIFT, "order": -1}})
+
+
+def _unsure_arc(answer: dict, cameras: dict) -> None:
+    """Mark the right side of the narrow spot's ring, radius 4.2, as unsure in its close-up."""
+    spot = next(f for f in answer["features"] if f["name"] == "spot_narrow")
+    close = next(o for o in spot["outlines"] if o["view"] == "closeup-3")
+    cx, cz = color_fixtures._SPOTS["narrow"]
+    arc = [(cx + 4.2 * math.cos(math.radians(a)), cz + 4.2 * math.sin(math.radians(a)))
+           for a in range(-60, 61, 10)]
+    close["unsure"] = [_pixel(cameras["closeup-3"], color_fixtures._front_point(x, z, 40.0, 0.0))
+                       for x, z in arc]
+
+
+BUILDS = {
+    "head": _head,
+    "plates": lambda base: _build(base, color_fixtures.plated_body_stl, {"exact": {}}),
+    "balls": lambda base: _build(base, color_fixtures.balls_and_wall_stl, {"exact": {}}),
+    "scene": lambda base: _build(base, color_fixtures.eyeball_scene_stl,
+                                 {"exact": {"edit": _unsure_arc}}, closeups=True),
+    "pocket": lambda base: _build(base, color_fixtures.voxel_pocket_stl, {"exact": {}}),
+    "cube": lambda base: _build(base, color_fixtures.circles_cube_stl, {"exact": {}}),
+}
+
+
+@pytest.fixture(scope="module")
+def painted(tmp_path_factory):
+    if no_blender():
+        pytest.skip("Blender is not installed")
+    built = {}
+
+    def get(key: str) -> dict:
+        if key not in built:
+            built[key] = BUILDS[key](tmp_path_factory.mktemp(key))
+        return built[key]
+
+    return get
+
+
+def iou(painting: dict, classify, name: str, where=lambda face: True) -> float:
+    """Area-weighted overlap of the faces painted `name` with the faces that truly are."""
+    both = either = 0.0
+    for face in filter(where, painting["faces"]):
+        truth, got = classify(face["at"]) == name, face["name"] == name
+        both += face["area"] * (truth and got)
+        either += face["area"] * (truth or got)
+    assert either > 0, name
+    print(f"IoU {name}: {both / either:.4f}")
+    return both / either
+
+
+def names_in(faces) -> set[str]:
+    return {face["name"] for face in faces}
+
+
+def test_head_matches_truth(painted):
+    head = painted("head")
+    classify, painting = head["mesh"]["classify"], head["exact"]
+    assert iou(painting, classify, "cuff") >= 0.95
+    for name in ("eye_left", "eye_right", "pupil_left", "pupil_right"):
+        assert iou(painting, classify, name) >= 0.90, name
+    cuff_slot = head["mesh"]["colors"].index("white") + 1
+    brows = [f for f in painting["faces"] if classify(f["at"]).startswith("brow")]
+    assert brows and not [f for f in brows if f["slot"] == cuff_slot]
+
+
+def test_painted_mesh_and_report(painted):
+    head = painted("head")
+    painting = head["exact"]
+    out, report, data = painting["out"], painting["report"], painting["data"]
+    assert report["kind"] == "paint-features"
+    assert (report["input"], report["views"]) == (head["blend"], head["views"])
+    assert report["output"] == out["outputs"]["blend"]
+    assert report["answer"] == painting["answer"]
+    assert list(report["features"]) == [f["name"] for f in painting["answer"]["features"]]
+    for feature in painting["answer"]["features"]:
+        entry = report["features"][feature["name"]]
+        assert set(entry) == {"color", "area_mm2", "unsure_mm2", "pieces"}
+        mine = [f for f in painting["faces"] if f["name"] == feature["name"]]
+        assert entry["color"] == feature["color"]
+        assert entry["area_mm2"] == pytest.approx(sum(f["area"] for f in mine), rel=1e-3)
+        assert entry["unsure_mm2"] == pytest.approx(
+            sum(f["area"] for f in mine if f["unsure"]), rel=1e-3, abs=1e-3)
+        assert {f["slot"] for f in mine} == {painting["answer"]["colors"].index(feature["color"]) + 1}
+    assert report["features"]["cuff"]["pieces"] == 1
+    metrics = out["metrics"]
+    assert metrics["unseen_share"] == report["unseen_share"]
+    assert metrics["unsure_mm2"] == pytest.approx(
+        sum(f["area"] for f in painting["faces"] if f["unsure"]), rel=1e-3, abs=1e-3)
+    assert metrics["faces_added"] == data["faces"] - 20 * 4 ** 6 > 0
+    assert data["props"]["fab_colors"] == painting["answer"]["colors"]
+    assert data["materials"] == len(painting["answer"]["colors"])
+    assert {f["unsure"] for f in painting["faces"]} <= {0, 1}
+    for name in ("fab_region", "fab_slot", "fab_unsure"):
+        assert (data["attributes"][name]["domain"], data["attributes"][name]["type"]) == ("FACE", "INT")
+
+
+def test_plates_match_truth(painted):
+    plates = painted("plates")
+    assert iou(plates["exact"], plates["mesh"]["classify"], "plates") >= 0.95
+    assert plates["exact"]["report"]["features"]["plates"]["pieces"] == 4
+
+
+def test_sloppy_outline_still_holds(painted):
+    head = painted("head")
+    assert iou(head["sloppy"], head["mesh"]["classify"], "cuff") >= 0.90
+
+
+def test_inner_feature_wins(painted):
+    head = painted("head")
+    for painting in (head["exact"], head["sloppy"]):  # they list the features in opposite orders
+        for side, cx in (("left", -7.0), ("right", 7.0)):
+            at = []
+            for face in painting["faces"]:
+                x, y, z = face["at"]
+                if y < 0:
+                    k = 30 / math.hypot(x, y, z)
+                    at.append((math.hypot(x * k - cx, z * k + 3), face))
+            assert names_in(f for d, f in at if d < 1.2) == {f"pupil_{side}"}
+            assert names_in(f for d, f in at if 2.8 < d < 3.6) == {f"eye_{side}"}
+
+
+def _shells(balls: dict) -> dict:
+    classify = balls["mesh"]["classify"]
+    shells: dict[str, list] = {}
+    for face in balls["exact"]["faces"]:
+        shells.setdefault(classify(face["at"]), []).append(face)
+    return shells
+
+
+def test_outline_stops_at_what_it_hides(painted):
+    shells = _shells(painted("balls"))
+    assert names_in(shells["wall"]) == {"wall"}
+    assert names_in(f for f in shells["b1"] if f["at"][1] < -1) == {"studs"}
+
+
+def test_stray_piece_returns(painted):
+    balls = painted("balls")
+    shells = _shells(balls)
+    assert names_in(shells["c"]) == {"wall"}
+    assert names_in(f for f in shells["a"] if f["at"][1] < -1.5) == {"knob"}
+    assert balls["exact"]["report"]["features"]["knob"]["pieces"] == 1
+
+
+def test_two_outlined_pieces_stay(painted):
+    balls = painted("balls")
+    shells = _shells(balls)
+    for name in ("b1", "b2"):
+        assert names_in(f for f in shells[name] if f["at"][1] < -1) == {"studs"}, name
+    assert balls["exact"]["report"]["features"]["studs"]["pieces"] == 2
+
+
+def _spot_faces(scene: dict, spot: str, lo: float, hi: float, side=None) -> list:
+    """Front faces of the body `lo` to `hi` mm (in x, z) from a spot; `side` picks by angle."""
+    cx, cz = scene["mesh"]["spots"][spot]
+    found = []
+    for face in scene["exact"]["faces"]:
+        x, y, z = face["at"]
+        angle = math.degrees(math.atan2(z - cz, x - cx))
+        if (y < -30 and lo <= math.hypot(x - cx, z - cz) <= hi
+                and scene["mesh"]["classify"](face["at"]) == "body"
+                and (side is None or side(angle))):
+            found.append(face)
+    assert found
+    return found
+
+
+def test_closeup_outweighs_wide_view(painted):
+    scene = painted("scene")
+
+    def away(angle):  # clear of the unsure arc
+        return abs(angle) > 90
+
+    # the wide view drew 4, the close-up 6
+    assert names_in(_spot_faces(scene, "wide", 0, 5.5)) == {"spot_wide"}
+    assert names_in(_spot_faces(scene, "wide", 6.5, 9)) == {"body"}
+    # the wide view drew 6, the close-up 4
+    assert names_in(_spot_faces(scene, "narrow", 0, 3.5)) == {"spot_narrow"}
+    assert names_in(_spot_faces(scene, "narrow", 4.5, 9, away)) == {"body"}
+
+
+def test_unsure_line_counts_for_less_and_flags_faces(painted):
+    scene = painted("scene")
+    near = _spot_faces(scene, "narrow", 4.1, 4.35, lambda angle: abs(angle) < 45)
+    # on the unsure line the close-up counts a quarter, so the wide view carries the face, barely
+    assert names_in(near) == {"spot_narrow"} and {f["unsure"] for f in near} == {1}
+    far = _spot_faces(scene, "narrow", 4.1, 4.35, lambda angle: abs(angle) > 135)
+    assert names_in(far) == {"body"} and {f["unsure"] for f in far} == {0}
+    assert scene["exact"]["report"]["features"]["spot_narrow"]["unsure_mm2"] > 0
+
+
+def _eyeball_front(scene: dict):
+    (_, cy, _), r = scene["mesh"]["eyeball"]
+    classify = scene["mesh"]["classify"]
+    return lambda face: classify(face["at"]) != "body" and (cy - face["at"][1]) / r > 0.25
+
+
+def test_closeup_of_inner_feature_keeps_outer(painted):
+    scene = painted("scene")
+    assert iou(scene["exact"], scene["mesh"]["classify"], "eye", _eyeball_front(scene)) >= 0.95
+    # where the close-up says the core is smaller, the face stays with what the core sits on
+    assert names_in(_spot_faces(scene, "core", 0, 1.2)) == {"core"}
+    assert names_in(_spot_faces(scene, "core", 1.8, 2.7)) == {"ring"}
+    assert names_in(_spot_faces(scene, "core", 3.3, 4.5)) == {"ring"}
+    assert names_in(_spot_faces(scene, "core", 5.5, 8)) == {"body"}
+
+
+def test_flat_inner_feature_survives_snap(painted):
+    scene = painted("scene")
+    faces, classify = scene["exact"]["faces"], scene["mesh"]["classify"]
+    ball = sum(f["area"] for f in faces if classify(f["at"]) != "body")
+    assert ball < 0.01 * sum(f["area"] for f in faces)
+    assert iou(scene["exact"], classify, "pupil") >= 0.90
+
+
+def test_unseen_is_filled_and_reported(painted):
+    pocket = painted("pocket")
+    painting, classify = pocket["exact"], pocket["mesh"]["classify"]
+    by_part: dict[str, list] = {}
+    for face in painting["faces"]:
+        by_part.setdefault(classify(face["at"]), []).append(face)
+    assert min(f["slot"] for f in painting["faces"]) >= 1
+    assert names_in(by_part["floor"]) == {"pad"}  # seen, down the shaft
+    assert names_in(by_part["arm_near"]) == {"pad"}  # hidden, next to the floor
+    assert names_in(by_part["shell"]) == {"block"}
+    assert painting["out"]["metrics"]["unseen_share"] > 0.02
+
+
+def test_coarse_border_is_cut(painted):
+    cube = painted("cube")
+    painting = cube["exact"]
+    front = [f for f in painting["faces"] if f["at"][1] < 0.01]
+    for name, ((cx, cz), r) in cube["mesh"]["circles"].items():
+        inside = [f for f in front if f["name"] == name]
+
+        def d(face):
+            return math.hypot(face["at"][0] - cx, face["at"][2] - cz)
+
+        assert inside and max(map(d, inside)) <= r + 0.5, name
+        assert min(d(f) for f in front if f["name"] != name) >= r - 0.5, name
+        assert sum(f["area"] for f in inside) == pytest.approx(math.pi * r * r, rel=0.05), name
+    assert painting["out"]["metrics"]["faces_added"] == len(painting["faces"]) - 12 > 0
+
+
+def test_painted_mesh_exports(painted):
+    cube = painted("cube")
+    with _environment(cube["base"]):
+        recessed = _quiet("blender", "recess", "--design", DID, "--input",
+                          cube["exact"]["out"]["outputs"]["blend"], "--diameter", "6", "--depth", "2")
+        exported = _quiet("blender", "export", "--design", DID, "--input",
+                          recessed["outputs"]["blend"], "--format", "3mf")
+    slots = exported["metrics"]["slots"]
+    assert set(slots) == {"1", "2", "3"} and min(slots.values()) > 0
+
+
+# Refusals and the private payload, on the golden cubes.
+
+def golden_answer() -> dict:
+    data = answer()
+    data["features"][1]["outlines"][0].pop("unsure")
+    return data
+
+
+def paint_argv(views) -> list:
+    plain = views["plain"]
+    return ["blender", "paint-features", "--design", DID, "--input", plain["blend"],
+            "--views", plain["views"]["outputs"]["report"], "--stdin-json"]
+
+
+def test_stale_views_refused(capsys, monkeypatch, views):
+    rel = views["plain"]["views"]["outputs"]["report"]
+    report = read_report(views["plain"]["views"])
+    report["mesh"] = "0" * 64
+    (ws() / rel).write_text(json.dumps(report))
+    before = all_files()
+    feed(monkeypatch, golden_answer())
+    code, _, err = run(capsys, *paint_argv(views))
+    assert code == 2 and "run feature-views again" in err, err
+    assert all_files() == before
+
+
+@pytest.mark.parametrize("case", ["bad color", "unknown key", "no stdin", "no views"])
+def test_paint_features_input_refused(capsys, monkeypatch, views, case):
+    data, argv = golden_answer(), paint_argv(views)
+    if case == "bad color":
+        data["features"][1]["color"] = "purple"
+    elif case == "unknown key":
+        data["extra"] = 1
+    elif case == "no stdin":
+        argv.remove("--stdin-json")
+    else:
+        del argv[argv.index("--views"):argv.index("--views") + 2]
+    before = all_files()
+    feed(monkeypatch, data)
+    code, _, err = run(capsys, *argv)
+    assert code == 2, err
+    assert all_files() == before
+
+
+@pytest.mark.parametrize("how", ["refused", "crashed"])
+def test_answer_goes_in_a_private_file(capsys, monkeypatch, views, how):
+    seen = {}
+
+    def fake(payload, timeout=None):
+        path = Path(payload["params"]["payload"])
+        seen.update(path=path, mode=path.stat().st_mode & 0o777, data=json.loads(path.read_text()),
+                    command=json.dumps(payload))
+        for target in payload["outputs"].values():
+            Path(target).write_bytes(b"half a run")
+        if how == "crashed":
+            raise FabDbError("Blender exit 1")
+        return {"ok": False, "reason": "no", "metrics": {}}
+
+    before = all_files()
+    monkeypatch.setattr(fab_blender, "run", fake)
+    feed(monkeypatch, golden_answer())
+    code, _, _ = run(capsys, *paint_argv(views))
+    assert code == (1 if how == "crashed" else 2)
+    assert seen["mode"] == 0o600 and seen["data"]["answer"] == golden_answer()
+    assert set(seen["data"]["views"]) == set(VIEW_NAMES) and len(seen["data"]["mesh"]) == 64
+    assert "eye_left" not in seen["command"] and "points" not in seen["command"]
+    assert not seen["path"].exists() and all_files() == before
