@@ -1,5 +1,6 @@
 """gate_guard: the thin PreToolUse guard that protects the git-hook commit gate."""
 
+import io
 import json
 import os
 import subprocess
@@ -9,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import gate_guard
+import gitgate
 from gate_guard import check
 
 HOOK = Path(__file__).resolve().parent.parent / "hooks" / "gate_guard.py"
@@ -441,3 +443,107 @@ def test_powershell_waivers(plain, gated):
         assert ps("Set-Content .cta\\waivers.toml x", repo)
         assert ps("Copy-Item -Destination .cta\\waivers.toml -Path a", repo)
         assert ps("Get-Content .cta\\waivers.toml", repo) is None
+
+
+# ---- the launcher folder ------------------------------------------------------------
+
+def _run_guard(cwd, command="ls"):
+    payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd)}
+    env = {**ENV, "CTA_GATE_DIR": os.environ["CTA_GATE_DIR"]}
+    return subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload),
+                          capture_output=True, text=True, env=env)
+
+
+def test_guard_refreshes_saved_path(plain, tmp_path):
+    old = tmp_path / "old"
+    (old / "hooks" / "git").mkdir(parents=True)
+    (old / "hooks" / "git" / "_gate.py").write_text("", encoding="utf-8")
+    folder = gitgate.launcher_dir()
+    folder.mkdir(parents=True)
+    (folder / "plugin-root").write_text(f"0.0.1\n{old.as_posix()}\n", encoding="utf-8")
+    done = _run_guard(plain)
+    assert done.returncode == 0, done.stderr
+    assert gitgate.saved_root() == (gitgate.plugin_version(), gitgate.plugin_root())
+
+
+def test_guard_creates_nothing(plain):
+    done = _run_guard(plain)
+    assert done.returncode == 0, done.stderr
+    assert not gitgate.launcher_dir().exists()
+
+
+def test_refresh_error_keeps_the_answer(gated, monkeypatch):
+    calls = []
+
+    def boom(*_a, **_k):
+        calls.append(1)
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(gitgate, "refresh", boom)
+
+    def run(command):
+        payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(gated)}
+        stdin = io.TextIOWrapper(io.BytesIO(json.dumps(payload).encode("utf-8")))
+        monkeypatch.setattr(sys, "stdin", stdin)
+        return gate_guard.main()
+
+    assert run("ls") == 0
+    assert run("git commit --no-verify -m x") == 2
+    assert len(calls) == 2
+
+
+LAUNCHERS_REFUSED = [
+    "rm -rf ~/.config/cta/hooks", "rm -rf ~/.config/cta", "rm -rf ~/.config/cta/", "rm -rf ~/.config/cta/*",
+    "mv ~/.config/cta /tmp/x", "echo x > ~/.config/cta/hooks/git/plugin-root",
+    "mv ~/.config/cta/hooks /tmp/x", "chmod -x ~/.config/cta/hooks/git/pre-commit",
+    "rm -rf \"$HOME/.config/cta/hooks\" 2>/dev/null",
+    "cp x ~/.config/cta/hooks/git/pre-commit >/dev/null 2>&1",
+]
+
+
+@pytest.mark.parametrize("command", LAUNCHERS_REFUSED)
+def test_launcher_folder_shell_writes_refused_anywhere(command, plain, gated):
+    for repo in (plain, gated):
+        reason = bash(command, repo)
+        assert reason and ".config/cta" in reason, command
+
+
+@pytest.mark.parametrize("command", [
+    "cat ~/.config/cta/hooks/git/plugin-root", "cat ~/.config/cta/hooks/git/plugin-root 2>/dev/null",
+    "cat ~/.config/cta/hooks/git/plugin-root >/dev/null 2>&1", "ls ~/.config/cta/hooks",
+    "cp ~/.config/cta/config.toml /tmp/x", "rm ~/.config/cta/config.toml.bak",
+])
+def test_launcher_folder_reads_allowed(command, plain):
+    assert bash(command, plain) is None, command
+
+
+@pytest.mark.parametrize("command", [
+    "Remove-Item -Recurse $HOME\\.config\\cta\\hooks", "Remove-Item -Recurse $HOME\\.config\\cta",
+    "move-item $HOME\\.Config\\CTA\\Hooks C:\\x",
+    "Set-Content $HOME\\.config\\cta\\hooks\\git\\plugin-root x",
+])
+def test_launcher_folder_powershell_refused(command, plain):
+    assert ps(command, plain), command
+
+
+@pytest.mark.parametrize("command", [
+    "Get-Content $HOME\\.config\\cta\\hooks\\git\\plugin-root",
+    "Remove-Item $HOME\\.config\\cta\\config.toml.bak",
+])
+def test_launcher_folder_powershell_allowed(command, plain):
+    assert ps(command, plain) is None, command
+
+
+@pytest.mark.parametrize("tool,extra", [
+    ("Write", {"content": ""}), ("Edit", {"old_string": "a", "new_string": "b"}),
+    ("MultiEdit", {"edits": [{"old_string": "a", "new_string": "b"}]}),
+])
+def test_file_tools_refused_in_the_launcher_folder(tool, extra, plain, gated, tmp_path):
+    folder = gitgate.launcher_dir()
+    folder.mkdir(parents=True)
+    link = tmp_path / "launchers"
+    link.symlink_to(folder)
+    for repo in (plain, gated):
+        for path in (folder / "plugin-root", folder / "pre-commit", folder / "new", link / "plugin-root"):
+            assert check(tool, {"file_path": str(path), **extra}, str(repo)), path
+    assert check(tool, {"file_path": str(folder.parent / "notes"), **extra}, str(plain)) is None
