@@ -82,14 +82,25 @@ def migrate(conn: sqlite3.Connection) -> int:
     return current
 
 
+def _open_readonly(path: Path) -> sqlite3.Connection:
+    uri = "file:" + urllib.parse.quote(str(path)) + "?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=BUSY_TIMEOUT_MS / 1000)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA query_only=ON")
+    conn.execute("PRAGMA busy_timeout=5000")
+    return conn
+
+
 def connect(path: Path | None = None, *, readonly: bool = False) -> sqlite3.Connection:
     path = Path(path) if path is not None else db_path()
     if readonly:
-        uri = "file:" + urllib.parse.quote(str(path)) + "?mode=ro"
-        conn = sqlite3.connect(uri, uri=True, timeout=BUSY_TIMEOUT_MS / 1000)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA query_only=ON")
-        conn.execute("PRAGMA busy_timeout=5000")
+        conn = _open_readonly(path)
+        if conn.execute("PRAGMA user_version").fetchone()[0] < _migration_files()[-1][0]:
+            # A first write that died before its migration leaves a file with no tables. A missing file
+            # never gets here, because the read-only open above fails on it.
+            conn.close()
+            connect(path).close()
+            conn = _open_readonly(path)
         return conn
     folder = path.parent
     if not folder.exists():

@@ -119,3 +119,20 @@ def test_failed_digest_removes_an_older_out_file(run, tmp_path):  # noqa: F811
     database.write_bytes(b"not a database" * 100)
     assert run("digest", "--out", path)[0] == 1
     assert not path.exists()
+
+
+@pytest.mark.parametrize("command", ["known", "digest", "list", "show", "match"])
+def test_empty_database_file_is_migrated_on_read(run, tmp_path, command):  # noqa: F811
+    """A first write that died before its migration leaves a 0-byte file."""
+    database = research_db.db_path()
+    database.parent.mkdir(parents=True)
+    database.touch()
+    argv = {"known": ("known", "--out", tmp_path / "known.json"),
+            "digest": ("digest", "--out", tmp_path / "research.json"),
+            "list": ("list",), "show": ("show", "1"), "match": ("match", "anything")}[command]
+    code, _, err = run(*argv)
+    if command == "show":
+        assert (code, err) == (2, {"error": "no article with id 1"})
+    else:
+        assert code == 0, err
+    assert rows() == []
