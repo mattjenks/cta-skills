@@ -430,3 +430,43 @@ def test_fit_prompts_cover_issue_needs():
         assert "`kind: issue`" in flat
         assert "confirmed by its id and title in `shortlist.json`" in flat
         assert "its evidence may be the need's path" in flat
+
+
+SEARCH_DIGEST = "/research:search digest as a collector --out '<dir>/research.json'"
+MARK_SHOWN = "/research:update shown as a collector --file '<dir>/research.json'"
+
+
+def test_digest_builds_the_research_lists_in_every_run():
+    body = read("digest", "SKILL.md")
+    collect = " ".join(section(body, "Collect").split())
+    assert SEARCH_DIGEST in collect
+    assert collect.index("/monitor:newsletters as a collector") < collect.index(SEARCH_DIGEST)
+    assert "Do this in every run, with or without `--newsletters`" in collect
+    assert "Never open `<dir>/research.json`" in collect
+
+
+def test_digest_always_passes_research_to_render():
+    render_step = " ".join(section(read("digest", "SKILL.md"), "Write and render").split())
+    command = render_step[render_step.index("`digest.py render"):]
+    assert "--research '<dir>/research.json'" in command[:command.index("` ", 1)]
+
+
+def test_digest_marks_shown_only_after_email_and_before_filing():
+    flat = " ".join(read("digest", "SKILL.md").split())
+    after = flat[flat.index("/core:deliver --source"):]
+    assert "only when `core:deliver` said `emailed`" in after
+    assert after.index(MARK_SHOWN) < after.index("/monitor:newsletters file --run")
+    assert "A failure here never stops the run" in after
+
+
+def test_digest_research_eval_exists():
+    case = SKILLS / "digest" / "evals" / "research-shown-after-delivery"
+    assert (case / "case.yaml").is_file() and (case / "prompt.md").is_file()
+    assert list((case / "graders").glob("01-*.md"))
+
+
+def test_docs_name_the_research_sections():
+    for readme in (REPO / "README.md", SKILLS.parent / "README.md"):
+        body = readme.read_text()
+        assert "Worth your time" not in body, readme
+        assert "Today's research topics" in body and "Previous research topics" in body, readme
