@@ -646,6 +646,21 @@ def test_open_without_a_working_gate_is_not_active(earlier, tmp_path, kb, capsys
     assert (pointer.read_bytes() if pointer.exists() else None) == earlier
 
 
+@pytest.mark.parametrize("command", ["gate", "open"])
+def test_a_record_that_cannot_be_written_is_a_json_error(command, tmp_path, kb, capsys):
+    repo = make_repo(tmp_path / "repo")
+    (repo / ".git" / "cta").write_text("x\n", encoding="utf-8")  # a file where the record folder goes
+    args = ["gate"]
+    if command == "gate":
+        (repo / ".cta").mkdir()
+        (repo / ".cta" / "active-build").write_text("{}\n", encoding="utf-8")
+    else:
+        args = ["open", "--kb", str(kb), "--slug", "app", "--topic", "login", "--root", str(tmp_path / "wt")]
+    assert kbwork.main([*args, "--repo", str(repo)]) == 1
+    assert list(json.loads(capsys.readouterr().out)) == ["error"]
+    assert _hooks_path(repo) is None
+
+
 def test_clear_cli_removes_pointer_and_gate(tmp_path, kb, capsys):
     import gitgate
 

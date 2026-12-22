@@ -315,21 +315,24 @@ def install_gate(repo: Path) -> None:
     record = {"hooks_path": target, "previous": previous, "chain": chain,
               "build": (top / POINTER).exists(), "opted_in": opted_in(top)}
     path = state_path(top)
-    if current == target:
-        _write_record(path, record)
-    else:
-        earlier = path.read_bytes() if path.is_file() else None
-        # `moved_from` stays only when the process dies here, so a later call can finish the move
-        _write_record(path, {**record, "moved_from": current})
-        try:
-            _set_hooks_path(top, target)
-        except Exception:
-            if earlier is None:
-                path.unlink(missing_ok=True)
-            else:
-                _write(path, earlier, 0o644)
-            raise
-        _write_record(path, record)
+    try:
+        if current == target:
+            _write_record(path, record)
+        else:
+            earlier = path.read_bytes() if path.is_file() else None
+            # `moved_from` stays only when the process dies here, so a later call can finish the move
+            _write_record(path, {**record, "moved_from": current})
+            try:
+                _set_hooks_path(top, target)
+            except Exception:
+                if earlier is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    _write(path, earlier, 0o644)
+                raise
+            _write_record(path, record)
+    except OSError as exc:
+        raise GateError(f"could not write the commit gate record {path}: {type(exc).__name__}") from exc
     if not gate_installed(top):
         raise GateError(f"the commit gate is not working after install; check {launcher_dir()}")
 
