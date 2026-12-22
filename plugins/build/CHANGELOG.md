@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.8.0](https://github.com/mattjenks/cta-skills/compare/build-v1.7.1...build-v1.8.0) (2026-12-22)
+
+
+### Features
+
+* **build:** ask the owner before a waiver is added ([af5aa1a](https://github.com/mattjenks/cta-skills/commit/af5aa1a23d2b95ac9c0c05915a7e57766f4f7016))
+* **build:** let the commit gate honor owner-approved waivers ([272f72a](https://github.com/mattjenks/cta-skills/commit/272f72a93fd2dcf3f28b65802b7d285322be30f5))
+* **build:** list the waivers a branch adds, with a small command line ([1af169e](https://github.com/mattjenks/cta-skills/commit/1af169ea320d3188c2c7c1322f10fab00f06985f))
+* **build:** name the ignore rule that hides the waiver file ([8a59558](https://github.com/mattjenks/cta-skills/commit/8a595585a34b0f61c09cea459a18c43d6c987327))
+* **build:** owner-approved waivers for the commit gate ([882fa55](https://github.com/mattjenks/cta-skills/commit/882fa5559c27550e819ed2d02c29fcb994b192aa))
+* **build:** parse and match commit-gate waivers ([0cc18ce](https://github.com/mattjenks/cta-skills/commit/0cc18cecc2b48bf6446c695b88b7a76ba09a32ff))
+* **build:** read waivers from the index or a commit, never the working tree ([ce2ddf0](https://github.com/mattjenks/cta-skills/commit/ce2ddf03ebac6f6fcee3e96da7e22d010529fe7b))
+* **build:** record waived findings in the branch scan ([ca97c95](https://github.com/mattjenks/cta-skills/commit/ca97c952ba6af9e083cc6b280bc70eb66e85f208))
+
+
+### Bug Fixes
+
+* **build:** never waive a Semgrep rule that reports a secret ([c701495](https://github.com/mattjenks/cta-skills/commit/c701495df7a2123d616ae46de1c16da1aa02de19))
+* **build:** reject a carriage return in a waiver reason ([0f2e8de](https://github.com/mattjenks/cta-skills/commit/0f2e8dec7a35d31f92572ddf5771fd37581425f5))
+
 ## [1.7.1](https://github.com/mattjenks/cta-skills/compare/build-v1.7.0...build-v1.7.1) (2026-12-09)
 
 
