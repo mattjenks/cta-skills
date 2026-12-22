@@ -19,6 +19,7 @@ Keeps the articles worth reading in a local database, so a picked article stays 
 
 An article matches your words when the title is the same, or 80% of its words are. The skill then acts without
 asking. It also acts when your words fit one article. It asks when they fit different articles.
+You can say filler words such as "the", "one" and "article" around a title. `match` handles them.
 
 ## Requirements
 

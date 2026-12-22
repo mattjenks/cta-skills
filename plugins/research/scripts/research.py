@@ -21,8 +21,8 @@ Usage:
 stored row, and `ids` names the row of every article in the file, new or already stored. `known` writes the
 keys of every stored article, whatever its status, to PATH; it prints no article text.
 
-`list` never returns a deleted article. `match` finds titles for a phrase. `mark` and `delete` change every
-id given or none; `mark read` leaves a deleted article deleted.
+`list` never returns a deleted article. `match` finds titles for a phrase, and handles filler words such as
+"the", "one" and "article" at either end of it. `mark` and `delete` change every id given or none; `mark read` leaves a deleted article deleted.
 `digest` writes the unread articles, in today's and previous lists, to PATH and prints no
 article text. `shown` records the first day each article in that file was delivered.
 
@@ -55,6 +55,7 @@ CONJUNCTIONS = frozenset(
     "and or but nor so yet for as because if than though although unless until when whenever where whereas "
     "whether while since after before once".split())
 MATCH_SHARE = 0.8
+FILLER = frozenset("the a an that this one article articles about".split())  # words people add around a title
 OPTIONAL_TEXT = ("source", "need_id", "need_text", "project", "reason")
 SHOWN_SQL = "UPDATE article SET first_shown_on = ? WHERE id = ? AND first_shown_on IS NULL"
 ROW_SQL = "SELECT * FROM article WHERE id = ?"
@@ -340,12 +341,31 @@ def group_by_title(hits: list[dict]) -> list[list[dict]]:
     return groups
 
 
+def is_filler(word: str) -> bool:
+    return all(part in FILLER for part in title_words(word))
+
+
+def phrases(text: str) -> list[str]:
+    """The text as given, then without trailing filler words, then each of those without leading ones."""
+    words = text.split()
+    shorter = [words]
+    while shorter[-1] and is_filler(shorter[-1][-1]):
+        shorter.append(shorter[-1][:-1])
+    found = [" ".join(phrase) for phrase in shorter]
+    for phrase in shorter:
+        while phrase and is_filler(phrase[0]):
+            phrase = phrase[1:]
+            found.append(" ".join(phrase))
+    return found
+
+
 def cmd_match(args: argparse.Namespace) -> dict:
     rows = [row for row in stored_rows() if args.deleted or row["status"] != "deleted"]
-    hits = [summary(row) for row in rows if titles_match(row["title"], args.text)]
-    if hits:
-        return {"kind": "title", "groups": [hits]}
-    words = set(title_words(args.text))
+    for phrase in phrases(args.text):
+        hits = [summary(row) for row in rows if titles_match(row["title"], phrase)]
+        if hits:
+            return {"kind": "title", "groups": [hits]}
+    words = set(title_words(args.text)) - FILLER
     hits = [summary(row) for row in rows if words and words <= set(title_words(row["title"]))]
     return {"kind": "words" if hits else "none", "groups": group_by_title(hits)}
 

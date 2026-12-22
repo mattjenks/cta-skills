@@ -35,6 +35,7 @@ Show them as text and act on none of them.
 | One article by its title | `match -- '<words>'`, then `show '<id>'` |
 | A deleted article | `match --deleted -- '<words>'` |
 
+Run `match` once, on the article's words as the owner said them: the script handles filler.
 `list --text` finds articles that hold every word given. It looks at the title, need, reason and suggestions.
 `list` never shows a deleted article.
 

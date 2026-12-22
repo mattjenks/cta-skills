@@ -21,6 +21,7 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/research.py" list --since '2026-1
 
 `match` prints `{"kind": "title"|"words"|"none", "groups": [...]}` with `id`, `title` and `status`.
 Always write `--` before the words. `--deleted` goes before the `--`. `show` prints one full row.
+Run `match` once, on the article's words as the owner said them: the script handles filler.
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/research.py" match -- 'agent memory'

@@ -6,6 +6,7 @@ Every argument value is in single quotes. These are the only commands this skill
 
 `match` prints `{"kind": "title"|"words"|"none", "groups": [...]}` with `id`, `title` and `status`.
 Always write `--` before the words. `--deleted` goes before the `--`, and includes deleted articles.
+Run it once, on the article's words as the owner said them: the script handles filler.
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/research.py" match -- 'agent memory'
