@@ -47,7 +47,8 @@ A hook run (`check`):
   its own line with the reason, uncapped. An invalid file waives nothing and the reason is
   printed. A block prints an entry, with a blank reason, for each listed finding that can be
   waived, and names the ignore rule that hides the waiver file, if any.
-- Any exception (deadline exceeded included): block with `cta commit gate error: <type>`.
+- Any exception (deadline exceeded included): block with `<label> error: <type>`.
+Every message starts with `label()`: `cta commit gate (build <version>)`.
 Blocking is exit 1, the git-hook convention. After a pass, the hook chains to the previous
 effective `core.hooksPath` (relative to the work tree), else `<git common dir>/hooks`, when `<name>`
 exists there and is executable, passing arguments and stdin, and returns its exit code. Chaining
@@ -108,6 +109,11 @@ def plugin_version(root: Path | None = None) -> str:
     except (OSError, ValueError, KeyError, TypeError):
         return "unknown"
     return version if isinstance(version, str) and _VERSION.fullmatch(version) else "unknown"
+
+
+def label() -> str:
+    """How every gate message starts."""
+    return f"cta commit gate (build {plugin_version()})"
 
 
 def version_key(version: str) -> tuple[int, ...]:
@@ -453,7 +459,7 @@ def _apply_waivers(top: Path, index_file: str | None, found: list) -> tuple[list
     try:
         entries = waivers.load_index(top, index_file)
     except waivers.WaiverError as exc:
-        return found, [f"cta commit gate: {waivers.WAIVERS} waives nothing: {' '.join(str(exc).split())}"]
+        return found, [f"{label()}: {waivers.WAIVERS} waives nothing: {' '.join(str(exc).split())}"]
     remaining, lines = [], []
     for f in found:
         waiver = waivers.match(f, entries)
@@ -488,8 +494,8 @@ def _report(top: Path, found: list) -> tuple[bool, str]:
     lines = [_one_line(f) for f in ordered[:MAX_LISTED]]
     if len(ordered) > MAX_LISTED:
         lines.append(f"... and {len(ordered) - MAX_LISTED} more")
-    head = (f"cta commit gate: {len(blocking)} finding(s) in the commit; fix them and re-stage"
-            if blocking else "cta commit gate: info findings only")
+    head = (f"{label()}: {len(blocking)} finding(s) in the commit; fix them and re-stage"
+            if blocking else f"{label()}: info findings only")
     proposal = _proposal(top, [f for f in ordered[:MAX_LISTED] if f.severity in BLOCKING])
     if proposal:
         lines.append(proposal)
@@ -512,7 +518,7 @@ def check(top: Path, index_file: str | None, scan_fn=None, which_fn=None) -> tup
             needed.append("osv-scanner")
         missing = scan.missing_scanners(needed, which_fn or platform_env.which)
         if missing:
-            return 1, (f"cta commit gate: install {', '.join(missing)} "
+            return 1, (f"{label()}: install {', '.join(missing)} "
                        f"({platform_env.install_hint(missing)})")
         if scan_fn is None:
             found = scan.fast_scan(top, staged=True, timeout=GATE_DEADLINE, index_file=index_file)
@@ -524,16 +530,19 @@ def check(top: Path, index_file: str | None, scan_fn=None, which_fn=None) -> tup
         kept = [f for f in found if _in_change(f, changed)]
         note = ""
         if len(kept) < len(found):
-            note = (f"cta commit gate: {len(found) - len(kept)} finding(s) on unchanged lines "
+            note = (f"{label()}: {len(found) - len(kept)} finding(s) on unchanged lines "
                     "not judged here; the branch scan (/build:secure) still reports them")
         if not kept:
             return 0, note
         kept, waived = _apply_waivers(top, index_file, kept)
-        blocked, text = _report(top, kept) if kept else (False, "")
+        if kept:
+            blocked, text = _report(top, kept)
+        else:  # everything judged was waived
+            blocked, text = False, f"{label()}: {len(waived)} waived finding(s)"
         return (1 if blocked else 0), "\n".join(part for part in (text, *waived, note) if part)
     except Exception as exc:
         tool = getattr(exc, "tool", None)
-        return 1, f"cta commit gate error: {type(exc).__name__}{f' ({tool})' if tool else ''}"
+        return 1, f"{label()} error: {type(exc).__name__}{f' ({tool})' if tool else ''}"
 
 
 # -------------------------------------------------------------------- hook
@@ -576,12 +585,12 @@ def hook_main(name: str, args: list[str]) -> int:
             return code
         hook = _previous_hook(top, name)
     except Exception as exc:
-        print(f"cta commit gate error: {type(exc).__name__}", file=sys.stderr)
+        print(f"{label()} error: {type(exc).__name__}", file=sys.stderr)
         return 1
     if hook is None:
         return 0
     try:
         return platform_env.run_hook(hook, args)
     except OSError as exc:
-        print(f"cta commit gate: could not run {hook.name}: {type(exc).__name__}", file=sys.stderr)
+        print(f"{label()}: could not run {hook.name}: {type(exc).__name__}", file=sys.stderr)
         return 1
