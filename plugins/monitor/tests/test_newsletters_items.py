@@ -298,6 +298,7 @@ def test_page_names_title_wants_half_the_title_words():
     assert named(("example.com", "/p/agent"), "Agent memory")
     assert not named(("example.com", "/building-llama-4-from-scratch"), "Jev judge")
     assert not named(("example.com", "/p/agents"), "Agent memory")  # whole words only
+    assert not named(("example.com", "/p/agent"), "Agent memory schemas")  # 1 of 3 words is under half
     assert not named(("example.com", ""), "Agent memory")
     assert not named(None, "Agent memory")
     assert named(("fandf.co", "/4rt2zfx"), "How about this new")  # no words left to look for
