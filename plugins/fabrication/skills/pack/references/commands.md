@@ -91,7 +91,10 @@ digest. The line then reads `project swap --design '<id>' --approved '<digest>' 
 | `colours` | Paint number to wanted color, `#RRGGBB`. |
 | `filaments` | Paint number to a project filament number, or `{"preset", "colour"}` for a new one. |
 
-A paint number that the new file does not have is refused. A plain file keeps the part's filament.
+A paint number that the new file does not have is refused. An unpainted file keeps the part's filament.
+
+A painted number with no color is a problem, even when it is the only one. Name its color in `colours`, or
+its filament in `filaments`. In `add`, `filament` also answers for it.
 
 ### swap answer
 

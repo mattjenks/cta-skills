@@ -455,6 +455,17 @@ def test_color_without_a_filament_is_refused_when_approved(env):
     assert env.outputs() == []
 
 
+def test_a_part_painted_with_one_number_and_no_color_stops_the_swap(env):
+    src = env.one(box(20, 20, 20))
+    req = request(src, env.new(box(20, 20, 20, slots=[2] * 36)))
+    answer = env.preview(req)
+    assert answer["parts"][0]["colours"][0]["filament"] is None
+    assert answer["problems"] == [
+        "paint number 2 of part 1 has no filament; give one in filaments"]
+    env.refused(req, "paint number 2 ", answer["digest"])
+    assert env.outputs() == []
+
+
 def test_new_filament_is_added_once_for_two_parts(env):
     wanted = {"1": {"preset": PLA, "colour": "#123456"}}
     src = env.project()
@@ -987,6 +998,19 @@ def test_added_color_without_a_filament_is_refused_when_approved(env):
     assert answer["problems"] == ["paint number 1 has no filament; give one in filaments"]
     code, _, err = add(env, req, answer["digest"])
     assert json.loads(err)["error"] == "; ".join(answer["problems"])
+
+
+def test_a_part_painted_with_one_number_and_no_color_stops_the_add(env):
+    env.new(box(4, 4, 4, slots=[2] * 36), "c.3mf")
+    req = extra(env, role="part", file="exports/c.3mf")
+    answer = add_preview(env, req)
+    assert answer["part"]["colours"][0]["filament"] is None
+    assert answer["problems"] == ["paint number 2 has no filament; give one in filaments"]
+    add_refused(env, req, "paint number 2 ", answer["digest"])
+    assert env.outputs() == []
+    req["filament"] = 3   # a given filament answers for it
+    answer = add_preview(env, req)
+    assert answer["problems"] == [] and answer["part"]["colours"][0]["filament"] == 3
 
 
 def test_add_reports_the_lift_of_the_object(env):

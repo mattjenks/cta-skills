@@ -1360,11 +1360,12 @@ class Filaments:
         return self.count + keys.index(wanted) + 1, True
 
     def map(self, mesh: MeshData, file_colours: list, colours: dict[int, str],
-            filaments: dict, own: int) -> tuple[MeshData, list[dict]]:
+            filaments: dict, own: int | None) -> tuple[MeshData, list[dict]]:
         """The mesh with project filament numbers as slots, and its color table.
 
-        `mesh` comes from `new_mesh`; `own` is the filament of the part it goes into. A table row
-        with "filament": None has no filament yet, and the mesh cannot be written.
+        `mesh` comes from `new_mesh`; `own` is the filament of the part it goes into, and None
+        when a number with no color must not take it. A table row with "filament": None has no
+        filament yet, and the mesh cannot be written.
         """
         from fab_filaments import propose  # fab_filaments imports this module
         codes = mesh.slots.tobytes()
@@ -1740,8 +1741,9 @@ def prepare_swap(spec: dict) -> dict:
         mesh, info = files[entry["file"]]
         reference = files[entry["previous"]][0] if entry["previous"] else None
         mesh, placement = place(mesh, old[part.number], part.world, entry["align"], reference)
+        # A lone painted number is not the part's own.
         mesh, table = filaments.map(mesh, info["colours"], entry["colours"], entry["filaments"],
-                                    part.filament)
+                                    None if info["painted"] else part.filament)
         new[part.number] = mesh
         edits[(part.entry, part.mesh_id)] = (mesh, part.filament)
 
@@ -2047,8 +2049,10 @@ def prepare_add(spec: dict) -> dict:
         lost = _lost_paint(mesh, mesh, own, True)["new"]  # its whole-face paint is mapped
         # A plain file on a chosen filament takes it, whatever color the file names.
         plain = spec["filament"] and not (info["painted"] or spec["colours"] or spec["filaments"])
+        # A lone painted number is not the part's own, unless a filament was given for it.
+        keep = None if info["painted"] and not spec["filament"] else own
         mesh, table = filaments.map(mesh, [] if plain else info["colours"], spec["colours"],
-                                    spec["filaments"], own)
+                                    spec["filaments"], keep)
     else:  # only a printable part is painted
         lost = _lost_paint(mesh, mesh, info["own"], False)["old"]
         mesh.slots = array("B", bytes([own]) * new_faces)
@@ -2336,12 +2340,10 @@ def _build_object(spec: dict, read, filaments: Filaments, problems: list[str]) -
             lost = _lost_paint(mesh, mesh, info["own"], True)["new"]
             # A plain file on a chosen filament takes it, whatever color the file names.
             plain = choice and not (info["painted"] or entry["colours"] or entry["filaments"])
+            # A lone painted number is not the part's own, unless a filament was given for it.
+            keep = choice or (None if info["painted"] else 1)
             mesh, table = filaments.map(mesh, [] if plain else info["colours"], entry["colours"],
-                                        entry["filaments"], choice or 1)
-            if info["painted"] and not choice:  # a lone painted number is not the part's own
-                for r in table:
-                    if r["wanted"] is None and r["choice"] == "proposed":
-                        r["filament"] = None
+                                        entry["filaments"], keep)
             # `filament` cannot answer for a color that was given
             fix = "it in filaments" if entry["colours"] else "filament or filaments"
             problems += [f"paint number {r['paint']} of part {entry['name']} has no filament; "
