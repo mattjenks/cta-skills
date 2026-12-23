@@ -530,7 +530,8 @@ def test_the_archive_is_complete_and_dated_alike(env):
         uuids = [value for name in zf.namelist() if name.endswith(".model")
                  for element in ET.fromstring(zf.read(name)).iter()
                  for key, value in element.attrib.items() if key.endswith("}UUID")]
-    assert {"rels", "model", "config"} <= {e.get("Extension") for e in types}
+    # The slicer's own files leave .config out, and so did the cube that sliced by hand.
+    assert [e.get("Extension") for e in types] == ["rels", "model"]
     assert [e.get("Target") for e in rels] == ["/3D/3dmodel.model"]
     assert len(uuids) > 10 and len(set(uuids)) == len(uuids)
 

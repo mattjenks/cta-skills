@@ -2121,8 +2121,7 @@ _CONTENT_TYPES = (
     '<Default Extension="rels" '
     'ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
     '<Default Extension="model" '
-    'ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>'
-    '<Default Extension="config" ContentType="application/xml"/></Types>')
+    'ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>')
 _MODEL_HEAD = (
     '<?xml version="1.0" encoding="UTF-8"?>\n'
     '<model unit="millimeter" xml:lang="en-US" '
