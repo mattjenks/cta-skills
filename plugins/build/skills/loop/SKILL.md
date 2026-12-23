@@ -33,9 +33,9 @@ step is `/build:<skill>`, and each skill's own preconditions apply. Execution al
    with no remote is allowed; pushes and its PR are skipped with a note.
 2. If a build is already active (`kbwork.py pointer --repo "$PWD"` is not `null`), resume it from the
    ledger instead of starting another. The commit gate lives in git config and can go stale when the plugin
-   updates: run `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/kbwork.py" gate --repo "$PWD"`. It calls
-   `gate_installed` and, when the gate is missing or its hooksPath is stale, runs `install_gate` again and
-   prints `reinstalled`. Announce a repair.
+   updates: run `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/kbwork.py" gate --repo "$PWD"`. The check
+   covers every worktree, since they share the gate. It answers `ok`, `reinstalled` (the gate was missing or
+   stale; announce the repair) or `not gated`. `gate --status --repo "$PWD"` reports and changes nothing.
 3. Say the plan in one line: the stops ahead. A normal change stops for the owner's design approval; a small
    change does not, unless it comes from a GitHub issue. A reviewer approves the plan. The owner's other
    decisions wait for the PR.

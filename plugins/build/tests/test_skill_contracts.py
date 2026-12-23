@@ -823,7 +823,8 @@ def test_loop_stops_follow_the_size():
 
 
 def test_loop_gate_carry_and_kb_without_git():
-    has("loop", r"kbwork\.py\" gate|kbwork\.py gate|ensure_gate|gate_installed", r"stale|missing", r"/core:init-kb", r"git")
+    has("loop", r"kbwork\.py\" gate|kbwork\.py gate|ensure_gate|gate_installed", r"stale|missing", r"/core:init-kb", r"git",
+        r"`not gated`", r"`reinstalled`", r"`ok`", r"--status", r"every worktree")
 
 
 def test_loop_does_not_duplicate_procedures():
