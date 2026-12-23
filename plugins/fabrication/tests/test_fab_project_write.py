@@ -383,3 +383,146 @@ def test_a_self_closing_mesh_is_replaced(tmp_path):
     new = entries(dst)[FIRST]
     at = old.index(b"<mesh/>")
     assert new.startswith(old[:at]) and new.endswith(old[at + len(b"<mesh/>"):])
+
+
+# --- the check does not trust the writer ----------------------------------------------------
+
+
+def test_verify_without_the_source_still_removes_the_output(tmp_path):
+    src = two_plates(tmp_path)
+    dst = tmp_path / "out.3mf"
+    rewrite(src, dst, swap())
+    src.unlink()
+    with pytest.raises(SliceError):
+        verify(src, dst, swap(), 4)
+    assert not dst.exists()
+
+
+def refused(tmp_path, src, change, match="differs|expected|relationship"):
+    dst = tmp_path / "out.3mf"
+    rewrite(src, dst, change)
+    with pytest.raises(SliceError, match=match):
+        verify(src, dst, change, 4)
+    assert not dst.exists()
+
+
+def bad_splicer(monkeypatch, damage):
+    """A writer that also damages the first object entry."""
+    real = fab_project._spliced
+
+    def spliced(fh, splices, name):
+        if name != FIRST or not splices:  # damage the write only
+            return real(fh, splices, name)
+        return iter([damage(b"".join(real(fh, splices, name)))])
+
+    monkeypatch.setattr(fab_project, "_spliced", spliced)
+
+
+def neighbor_vertex(data):
+    at = data.index(b'<object id="2"')
+    return data[:at] + data[at:].replace(b'x="', b'x="1', 1)
+
+
+@pytest.mark.parametrize("damage", [
+    neighbor_vertex,
+    lambda data: data.replace(b'unit="millimeter"', b'unit="inch"'),
+    lambda data: data.replace(b'<object id="1" type="model">', b'<object id="1" type="other">'),
+    lambda data: data + b"<!-- more -->",
+])
+def test_verify_catches_a_writer_that_changes_bytes_outside_the_edit(tmp_path, monkeypatch,
+                                                                     damage):
+    bad_splicer(monkeypatch, damage)
+    refused(tmp_path, two_plates(tmp_path), swap())
+
+
+def test_verify_catches_a_writer_that_drops_too_much(tmp_path, monkeypatch):
+    src = two_plates(tmp_path)
+    update(src, **{KEPT[1]: b"<c/>"})
+    monkeypatch.setattr(fab_project, "_DROPPED", re.compile(r"Metadata/cut_information\.xml"))
+    refused(tmp_path, src, swap())
+
+
+def test_verify_catches_a_writer_that_drops_too_little(tmp_path, monkeypatch):
+    src = two_plates(tmp_path)
+    update(src, **{DROPPED[3]: b"p"})
+    monkeypatch.setattr(fab_project, "_DROPPED", re.compile("nothing"))
+    refused(tmp_path, src, swap())
+
+
+@pytest.mark.parametrize("picture", [False, True])
+def test_verify_catches_a_writer_that_drops_a_live_relationship(tmp_path, monkeypatch, picture):
+    src = two_plates(tmp_path)
+    if picture:
+        update(src, **{DROPPED[3]: b"p"})
+    real = fab_project._plan
+
+    def plan(zf, by_name, change):
+        out = real(zf, by_name, change)
+        data = zf.read("_rels/.rels")
+        start = data.index(b"<Relationship ")
+        cut = (start, data.index(b"/>", start) + 2, lambda: iter(()))
+        return [(n, i, d, [cut] if n == "_rels/.rels" else s) for n, i, d, s in out]
+
+    monkeypatch.setattr(fab_project, "_plan", plan)
+    refused(tmp_path, src, swap())
+
+
+@pytest.mark.parametrize("damage", [
+    lambda data: data.replace(b"<!--1-->", b"<!--x-->"),
+    lambda data: data.replace(b"<!--1-->", b"") + b"<!--1-->",
+])
+def test_verify_wants_each_root_splice_at_its_place(tmp_path, monkeypatch, damage):
+    src = two_plates(tmp_path)
+    at = entries(src)[ROOT].index(b"<build>")
+    real = fab_project._spliced
+
+    def spliced(fh, splices, name):
+        if name != ROOT or not splices:  # damage the write only
+            return real(fh, splices, name)
+        return iter([damage(b"".join(real(fh, splices, name)))])
+
+    monkeypatch.setattr(fab_project, "_spliced", spliced)
+    refused(tmp_path, src, edits(root=[(at, at, b"<!--1-->")]))
+
+
+def test_verify_wants_a_new_object_among_the_resources(tmp_path, monkeypatch):
+    def move(data):
+        start = data.index(b'<object id="90"')
+        end = data.index(b"</object>", start) + len(b"</object>")
+        block, rest = data[start:end], data[:start] + data[end:]
+        at = rest.index(b"<build>")
+        return rest[:at] + block + rest[at:]
+
+    bad_splicer(monkeypatch, move)
+    refused(tmp_path, two_plates(tmp_path), edits(new_meshes={FIRST: [(90, box(1, 1, 1), 1)]}),
+            match="resources|differs")
+
+
+def test_verify_compares_new_config_and_settings_exactly(tmp_path, monkeypatch):
+    src = two_plates(tmp_path)
+    real = fab_project._plan
+
+    def plan(zf, by_name, change):
+        return [(n, i, d + b" " if d is not None else d, s)
+                for n, i, d, s in real(zf, by_name, change)]
+
+    monkeypatch.setattr(fab_project, "_plan", plan)
+    refused(tmp_path, src, edits(settings=entries(src)[SETTINGS]))
+
+
+def test_verify_accepts_a_config_that_the_source_lacks(tmp_path):
+    src = two_plates(tmp_path)
+    data = entries(src)
+    config = data.pop(CONFIG)
+    store(src, data)
+    dst = tmp_path / "out.3mf"
+    rewrite(src, dst, edits(config=config))
+    assert fab_project._compare(src, dst, edits(config=config))["changed"] == [CONFIG]
+
+
+def test_pictures_outside_the_metadata_folder_stay(tmp_path):
+    src = two_plates(tmp_path)
+    stay = ("3D/Textures/a.png", "Auxiliaries/x.png", "Metadata/sub/x.png")
+    update(src, **{n: b"p" for n in stay})
+    dst, check = written(tmp_path, src, swap())
+    assert set(stay) <= set(entries(dst)) and check["changed"] == [FIRST]
