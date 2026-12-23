@@ -6,20 +6,28 @@ read keeps the limits and refusals of `fab_slice`.
 
 from __future__ import annotations
 
+import hashlib
+import io
 import math
+import os
+import posixpath
 import re
+import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from array import array
 from collections import Counter
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import unquote
 from xml.parsers import expat
 
 import fab_slice
-from fab_db import FabError
+from fab_db import FabDbError, FabError
 from fab_printer import clean_text
+from fab_slice import SliceError
 
 ROOT_MODEL = "3D/3dmodel.model"
 MAX_PARTS = 200          # counting every copy
@@ -33,6 +41,14 @@ ROLES = {"normal_part": "part", "support_blocker": "blocker", "support_enforcer"
 OTHER_PAINT = ("paint_supports", "paint_seam", "paint_fuzzy_skin")
 IDENTITY = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
 _SPLIT_CODE = re.compile(r"[0-9A-F]{2,}")
+CONFIG_ENTRY = "Metadata/model_settings.config"
+SETTINGS_ENTRY = "Metadata/project_settings.config"
+# Old slices and old pictures: they no longer match an edited project.
+_DROPPED = re.compile(
+    r"Metadata/(plate_[^/]*\.gcode[^/]*|plate_[^/]*\.json|[^/]*\.png|slice_info\.config)",
+    re.IGNORECASE)
+_BATCH = 4096  # vertices or triangles written at a time
+_DAMAGED = (OSError, EOFError, zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError)
 
 
 @dataclass
@@ -445,3 +461,393 @@ def show(path: Path) -> dict:
     objects = [{k: o[k] for k in ("number", "name", "plate", "copies")} for o in project.objects]
     return {"plates": project.plates, "objects": objects, "parts": parts, "filaments": filaments,
             "ranges": project.ranges}
+
+
+@dataclass
+class Edits:
+    meshes: dict[tuple[str, int], tuple[MeshData, int]]     # (entry, mesh id) -> mesh, own filament
+    new_meshes: dict[str, list[tuple[int, MeshData, int]]]
+    # entry -> [(mesh id, mesh, own filament)]
+    root: list[tuple[int, int, bytes]]
+    # byte splices of 3D/3dmodel.model: start, end, new text
+    config: bytes | None                      # new model_settings.config
+    settings: bytes | None                    # new project_settings.config
+
+
+def paint_attr(slot: int, own: int) -> str:
+    """The attribute that paints a face with filament `slot` on a part of filament `own`."""
+    if slot == 0 or slot == own:
+        return ""
+    if not 1 <= slot <= MAX_FILAMENTS:
+        raise SliceError(f"there is no filament {slot}")
+    code = {1: "4", 2: "8"}.get(slot) or format(slot - 3, "X") + "C"
+    return f' paint_color="{code}"'
+
+
+def _object_xml(prefix: str, mesh_id: int, mesh: MeshData, own: int) -> Iterator[bytes]:
+    yield f'<{prefix}object id="{int(mesh_id)}" type="model">'.encode()
+    yield from _mesh_xml(prefix, mesh, own)
+    yield f"</{prefix}object>".encode()
+
+
+def _mesh_xml(prefix: str, mesh: MeshData, own: int) -> Iterator[bytes]:
+    """A `<mesh>` element in pieces. Split paint and other paint are not written."""
+    v, t, p = mesh.vertices, mesh.triangles, prefix
+    yield f"<{p}mesh><{p}vertices>".encode()
+    for low in range(0, len(v), 3 * _BATCH):
+        yield "".join(
+            f'<{p}vertex x="{v[i]:.6f}" y="{v[i + 1]:.6f}" z="{v[i + 2]:.6f}"/>'
+            for i in range(low, min(low + 3 * _BATCH, len(v)), 3)).encode()
+    yield f"</{p}vertices><{p}triangles>".encode()
+    paint: dict[int, str] = {}
+    faces = len(t) // 3
+    for low in range(0, faces, _BATCH):
+        out = []
+        for f in range(low, min(low + _BATCH, faces)):
+            slot = mesh.slots[f]
+            if slot not in paint:
+                paint[slot] = paint_attr(slot, own)
+            out.append(f'<{p}triangle v1="{t[3 * f]}" v2="{t[3 * f + 1]}" '
+                       f'v3="{t[3 * f + 2]}"{paint[slot]}/>')
+        yield "".join(out).encode()
+    yield f"</{p}triangles></{p}mesh>".encode()
+
+
+def _walk(fh, name: str, start, end) -> None:
+    """Parse an XML stream. `start(raw tag, attributes, first byte)` and
+    `end(raw tag, first byte, byte after the element)` get byte offsets into the stream."""
+    parser = expat.ParserCreate()
+    held = bytearray()  # the bytes from where the parser has got to
+    base = [0]
+
+    def declared(version, encoding, standalone):
+        if encoding and encoding.lower() not in ("utf-8", "us-ascii", "ascii"):
+            raise SliceError(f"{clean_text(name, 120)} is not UTF-8, so it cannot be changed")
+
+    def closed(tag):
+        at = parser.CurrentByteIndex
+        close = b"</" + tag.encode()
+        after = at - base[0] + len(close)
+        # A self-closing element reports the byte after itself, not an end tag.
+        if held[at - base[0]:after] == close and held[after:after + 1] in (
+                b">", b" ", b"\t", b"\r", b"\n"):
+            end(tag, at, base[0] + held.index(b">", after) + 1)
+        else:
+            end(tag, at, at)
+
+    parser.XmlDeclHandler = declared
+    parser.StartElementHandler = lambda tag, attrs: start(tag, attrs, parser.CurrentByteIndex)
+    parser.EndElementHandler = closed
+    try:
+        while chunk := fh.read(65536):
+            held += chunk
+            parser.Parse(chunk, False)
+            done = parser.CurrentByteIndex - base[0]
+            if done > 0:
+                del held[:done]
+                base[0] += done
+        parser.Parse(b"", True)
+    except (expat.ExpatError, LookupError, ValueError) as exc:
+        raise SliceError(f"{clean_text(name, 120)} is not valid XML") from exc
+
+
+def _model_splices(zf: zipfile.ZipFile, info: zipfile.ZipInfo, meshes: dict, new: list,
+                   root: bool) -> list[tuple]:
+    """(start, end, text) for the replaced and the added meshes of one model entry.
+
+    A new object goes before `</resources>`. In the root model it goes before the first object,
+    because an object must come before the object that uses it.
+    """
+    shown = clean_text(info.filename, 120)
+    ids: set[int] = set()
+    spans: dict[int, tuple] = {}
+    spot: list = [None, ""]  # where new objects go, and the prefix there
+    current: list = [None, 0]  # the object id, and the first byte of its mesh
+
+    def start(tag, attrs, at):
+        name = _local(tag)
+        if name == "object":
+            oid = _id(attrs.get("id"), "an object")
+            if oid in ids:
+                raise SliceError(f"{shown} has two objects with one id: {oid}")
+            ids.add(oid)
+            current[0] = oid
+            if root and spot[0] is None:
+                spot[:] = [at, tag[:-len(name)]]
+        elif name == "mesh":
+            current[1] = at
+
+    def end(tag, at, after):
+        name = _local(tag)
+        if name == "mesh" and current[0] in meshes:
+            spans[current[0]] = (current[1], after, tag[:-len(name)])
+        elif name == "object":
+            current[0] = None
+        elif name == "resources" and spot[0] is None:
+            spot[:] = [at, tag[:-len(name)]]
+
+    with zf.open(info) as fh:
+        _walk(fab_slice._GuardedReader(fh, info.filename, fab_slice.MAX_MODEL_BYTES),
+              info.filename, start, end)
+    missing = sorted(set(meshes) - set(spans))
+    if missing:
+        raise SliceError(f"{shown} has no mesh {missing[0]}")
+    out = []
+    for mesh_id, (first, after, prefix) in spans.items():
+        mesh, own = meshes[mesh_id]
+        out.append((first, after, lambda p=prefix, m=mesh, o=own: _mesh_xml(p, m, o)))
+    if new:
+        if spot[0] is None:
+            raise SliceError(f"{shown} has no place for a new object")
+        for mesh_id, mesh, own in new:
+            if mesh_id in ids:
+                raise SliceError(f"{shown} already has an object {mesh_id}")
+            ids.add(mesh_id)
+            out.append((spot[0], spot[0], lambda i=mesh_id, m=mesh, o=own:
+                        _object_xml(spot[1], i, m, o)))
+    return out
+
+
+def _rels_splices(zf: zipfile.ZipFile, info: zipfile.ZipInfo, dropped: set[str]) -> list[tuple]:
+    """Splices that remove the relationships whose target is a dropped entry."""
+    head, _, _ = info.filename.rpartition("_rels/")  # the folder that targets start from
+    first: list[int] = [0]
+    gone: list[bool] = [False]
+    out: list[tuple] = []
+
+    def start(tag, attrs, at):
+        if _local(tag) != "Relationship":
+            return
+        target = unquote(attrs.get("Target", ""))
+        where = target if target.startswith("/") else "/" + head + target
+        first[0] = at
+        gone[0] = (attrs.get("TargetMode") != "External"
+                   and posixpath.normpath(where).lstrip("/").casefold() in dropped)
+
+    def end(tag, at, after):
+        if _local(tag) == "Relationship" and gone[0]:
+            out.append((first[0], after, lambda: iter(())))
+            gone[0] = False
+
+    _walk(io.BytesIO(fab_slice._read_entry(zf, info, True)), info.filename, start, end)
+    return out
+
+
+def _checked(splices: list[tuple], name: str) -> list[tuple]:
+    """The splices in byte order; insertions at one place keep their order."""
+    at = 0
+    out = sorted(splices, key=lambda s: (s[0], s[1]))
+    for start, end, _ in out:
+        if not at <= start <= end:
+            raise SliceError(f"a splice of {clean_text(name, 80)} overlaps another or is not valid")
+        at = end
+    return out
+
+
+def _spliced(fh, splices: list[tuple], name: str) -> Iterator[bytes]:
+    def take(size):
+        while size > 0:
+            chunk = fh.read(min(size, 65536))
+            if not chunk:
+                raise SliceError(f"a splice is past the end of {clean_text(name, 80)}")
+            size -= len(chunk)
+            yield chunk
+
+    at = 0
+    for start, end, new in splices:
+        yield from take(start - at)
+        yield from new()
+        for _ in take(end - start):
+            pass
+        at = end
+    while chunk := fh.read(65536):
+        yield chunk
+
+
+def _plan(zf: zipfile.ZipFile, by_name: dict, edits: Edits) -> list[tuple]:
+    """The entries of the new file as (name, source info or None, new bytes, splices)."""
+    dropped = {n.casefold() for n in by_name if _DROPPED.fullmatch(n)}
+    whole: dict[str, bytes] = {}
+    for name, data in ((CONFIG_ENTRY, edits.config), (SETTINGS_ENTRY, edits.settings)):
+        if data is None:
+            continue
+        if len(data) > fab_slice.MAX_CONFIG_BYTES:
+            raise fab_slice._too_large(name)
+        info = by_name.get(name)
+        whole[name if info is None else info.filename] = data
+
+    def actual(entry: str) -> str:
+        info = by_name.get(entry)
+        if info is None:
+            raise SliceError(f"there is no mesh entry {clean_text(entry, 80)}")
+        return info.filename
+
+    changes: dict[str, tuple[dict, list]] = {}
+    for (entry, mesh_id), value in edits.meshes.items():
+        changes.setdefault(actual(entry), ({}, []))[0][mesh_id] = value
+    for entry, added in edits.new_meshes.items():
+        if added:
+            changes.setdefault(actual(entry), ({}, []))[1].extend(added)
+    info = by_name.get(ROOT_MODEL)
+    root = actual(ROOT_MODEL) if edits.root else info and info.filename
+    splices = {name: _model_splices(zf, by_name[name], meshes, added, name == root)
+               for name, (meshes, added) in changes.items()}
+    if edits.root:
+        splices.setdefault(root, []).extend(
+            (start, end, lambda text=bytes(text): iter((text,)))
+            for start, end, text in edits.root)
+
+    out = []
+    for info in zf.infolist():
+        name = info.filename
+        if name.casefold() in dropped:
+            continue
+        if name in whole:
+            out.append((name, info, whole.pop(name), []))
+            continue
+        cuts = splices.get(name, [])
+        if dropped and name.casefold().endswith(".rels"):
+            cuts = cuts + _rels_splices(zf, info, dropped)
+        out.append((name, info, None, _checked(cuts, name)))
+    out += [(name, None, data, []) for name, data in whole.items()]
+    if sum(info.file_size for _, info, _, _ in out if info) > fab_slice.MAX_COPY_BYTES:
+        raise fab_slice._too_large("the project")
+    return out
+
+
+def _content(zf: zipfile.ZipFile, info, data: bytes | None, splices: list, left: list[int]
+             ) -> Iterator[bytes]:
+    """The bytes of one entry of the new file."""
+    if data is not None:
+        yield data
+        return
+    with zf.open(info) as fh:
+        yield from _spliced(fab_slice._Budget(fh, info.filename, left), splices, info.filename)
+
+
+@contextmanager
+def _source(path: Path):
+    try:
+        with zipfile.ZipFile(path) as zf:
+            yield zf, fab_slice._check_archive(zf)
+    except _DAMAGED as exc:
+        raise SliceError(f"{clean_text(path.name, 80)} is not a readable 3MF") from exc
+
+
+def rewrite(src: Path, dst: Path, edits: Edits) -> None:
+    """Copy `src` to `dst` with `edits`. Old slices and pictures are left out.
+
+    The source is never changed and an existing destination is never overwritten. A failed
+    write leaves no destination.
+    """
+    src, dst = Path(src), Path(dst)
+    with _source(src) as (zf, by_name):
+        plan = _plan(zf, by_name, edits)
+        try:
+            raw = open(dst, "xb")
+        except FileExistsError:
+            raise SliceError(f"{clean_text(dst.name, 80)} already exists") from None
+        except OSError as exc:
+            raise FabDbError(f"cannot write {clean_text(dst.name, 80)}") from exc
+        try:
+            left, models = [fab_slice.MAX_COPY_BYTES], 0
+            with raw, zipfile.ZipFile(raw, "w") as out:
+                for name, info, data, splices in plan:
+                    new = zipfile.ZipInfo(name, info.date_time if info else (1980, 1, 1, 0, 0, 0))
+                    new.compress_type = info.compress_type if info else zipfile.ZIP_DEFLATED
+                    if info:
+                        new.external_attr = info.external_attr
+                        if info.is_dir():
+                            out.writestr(new, b"")
+                            continue
+                    model = name.casefold().endswith(".model")
+                    size = 0
+                    with out.open(new, "w") as target:
+                        for chunk in _content(zf, info, data, splices, left):
+                            size += len(chunk)
+                            if model:
+                                models += len(chunk)
+                                if (size > fab_slice.MAX_MODEL_BYTES
+                                        or models > fab_slice.MAX_MODELS_TOTAL):
+                                    raise fab_slice._too_large(name)
+                            target.write(chunk)
+        except OSError as exc:
+            dst.unlink(missing_ok=True)
+            raise FabDbError(f"cannot write {clean_text(dst.name, 80)}") from exc
+        except BaseException:
+            dst.unlink(missing_ok=True)
+            raise
+
+
+def _digest_of(chunks) -> bytes:
+    sha = hashlib.sha256()
+    for chunk in chunks:
+        sha.update(chunk)
+    return sha.digest()
+
+
+def _compare(src: Path, dst: Path, edits: Edits) -> dict:
+    """Every entry of `dst` must be the source entry with `edits` applied, byte for byte."""
+    unchanged, changed = 0, []
+    with _source(src) as (old, old_names), _source(dst) as (new, new_names):
+        plan = _plan(old, old_names, edits)
+        if sorted(name for name, *_ in plan) != sorted(new.namelist()):
+            raise SliceError("the new file does not hold the expected entries")
+        left, right = [fab_slice.MAX_COPY_BYTES], [fab_slice.MAX_COPY_BYTES]
+        for name, info, data, splices in plan:
+            got = _digest_of(_content(new, new_names[name], None, [], right))
+            want = _digest_of(_content(old, info, data, splices, left))
+            if got != want:
+                raise SliceError(f"the new file differs in {clean_text(name, 120)}")
+            edited = data is not None or bool(splices)
+            if info is not None and (not edited or got == _digest_of(
+                    _content(old, info, None, [], [fab_slice.MAX_COPY_BYTES]))):
+                unchanged += 1
+            else:
+                changed.append(name)
+    return {"unchanged": unchanged, "changed": sorted(changed)}
+
+
+def _check_meshes(dst: Path, edits: Edits, count: int) -> None:
+    """The written meshes read back as asked, and no face names a filament above `count`."""
+    wanted = dict(edits.meshes)
+    for entry, added in edits.new_meshes.items():
+        wanted.update({(entry, mesh_id): (mesh, own) for mesh_id, mesh, own in added})
+    project = load(dst)
+    meshes = read_meshes(dst, {(p.entry, p.mesh_id) for p in project.parts} | set(wanted))
+    for mesh in meshes.values():
+        high = max(mesh.slots, default=0)
+        if high > count:
+            raise SliceError(f"a face is painted with filament {high} of {count}")
+    for key, (mesh, own) in wanted.items():
+        got = meshes[key]
+        if (got.triangles != mesh.triangles or len(got.vertices) != len(mesh.vertices)
+                or any(abs(a - b) > 1e-6 for a, b in zip(got.vertices, mesh.vertices))
+                or got.slots != array("B", (0 if s == own else s for s in mesh.slots))
+                or got.split or got.other_paint):
+            raise SliceError(f"mesh {key[1]} does not read back as written")
+
+
+def verify(src: Path, dst: Path, edits: Edits, count: int) -> dict:
+    """Check a file that `rewrite` made; `count` is its number of filaments.
+
+    Any failure removes `dst`. Returns {"unchanged": n, "changed": [entry names]}.
+    """
+    src, dst = Path(src), Path(dst)
+    if dst.exists() and os.path.samefile(src, dst):
+        raise SliceError("the new file is the source file")
+    try:
+        result = _compare(src, dst, edits)
+        _check_meshes(dst, edits, count)
+    except BaseException:
+        dst.unlink(missing_ok=True)
+        raise
+    return result
+
+
+def tidy_config(config: ET.Element) -> None:
+    """Remove the plate metadata of model_settings.config that names a dropped entry."""
+    for plate in config.findall("plate"):
+        for meta in plate.findall("metadata"):
+            if _DROPPED.fullmatch(meta.get("value", "").lstrip("/")):
+                plate.remove(meta)
