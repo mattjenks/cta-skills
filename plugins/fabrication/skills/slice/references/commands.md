@@ -68,6 +68,9 @@ Without it the run exits 2 and says to ask the owner. A file that names its own 
 when `materials` is given. Never guess a material or read one from a part name.
 
 ```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" slice run --design '2026-12-08-small-dragon' --input 'models/clips.stl' --label 'baseline' --as-is --stdin-json <<'FAB_EOF'
+{"materials": ["PETG"]}
+FAB_EOF
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" slice run --design '2026-12-08-small-dragon' --input 'models/clips.stl' --label 'optimized' --stdin-json <<'FAB_EOF'
 {"materials": ["PETG"]}
 FAB_EOF

@@ -1296,11 +1296,22 @@ def test_pla_cf_is_never_read_as_pla(env, capsys, monkeypatch, stub):
     assert json.loads(out)["materials"][0]["preset"] == "Generic PLA-CF @BBL P2S"
 
 
-@pytest.mark.parametrize("text", ["PLA CF", "Acme pla cf", "PLA GF", "PETG CF"])
+@pytest.mark.parametrize("text", ["PLA CF", "Acme pla cf", "PLA GF", "PETG CF", "CF PLA",
+                                  "Acme PLA CF10", "PETG Carbon Fiber", "PLA glass fibre"])
 def test_a_spaced_fibre_name_is_never_read_as_the_plain_type(env, capsys, monkeypatch, stub, text):
     code, out, err = stated(capsys, monkeypatch, [text])
     assert code == 2 and text in err
     nothing_written(env, stub)
+
+
+@pytest.mark.parametrize("extra", [(), ("--printer", "Daedalus")])
+def test_a_material_only_daedalus_has(env, capsys, monkeypatch, extra):
+    add_filament("Generic TPU", "TPU", printers=("H3C",))
+    code, out, err = stated(capsys, monkeypatch, ["TPU"], *extra)
+    assert code == 0, err
+    data = json.loads(out)
+    assert data["printer"] == "Daedalus"
+    assert data["materials"][0]["preset"] == "Generic TPU @BBL H3C"
 
 
 def test_a_spaced_fibre_name_uses_the_fibre_preset(env, capsys, monkeypatch):
@@ -1435,6 +1446,15 @@ def test_part_settings_from_height_ranges(env, capsys, monkeypatch, settings):
                         stdin={"ranges": [NEW_RANGE]})
     assert code == 0, err
     assert json.loads(out)["part_settings"] == []  # the run's ranges replace the file's
+
+
+def test_a_very_long_range_id_is_not_a_crash(env, capsys, monkeypatch):
+    add_row("layer_height", "0.2")
+    build_3mf(env / "models" / "lid.3mf", model_settings=TWO,
+              ranges=LID_RANGE.replace('id="2"', 'id="' + "9" * 5000 + '"'))
+    code, out, err = go(capsys, monkeypatch, input="models/lid.3mf")
+    assert code == 0, err
+    assert json.loads(out)["part_settings"][0]["value"] == "0.08"
 
 
 def test_part_settings_text_is_cleaned(env, capsys, monkeypatch):

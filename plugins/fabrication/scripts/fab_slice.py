@@ -473,7 +473,7 @@ def _file_settings(path: Path, include_ranges: bool) -> list[tuple[str, str, str
         for obj in [] if root is None else root.findall("object"):
             # ranges are numbered by the object's position, from 1
             text = obj.get("id", "")
-            n = int(text) if text.isascii() and text.isdigit() else 0
+            n = int(text) if text.isascii() and text.isdigit() and len(text) < 10 else 0
             label = labels[n - 1] if 1 <= n <= len(labels) else f"object {clean_text(text, 20)}"
             out += [(label, o.get("opt_key"), o.text or "")
                     for o in obj.iter("option") if o.get("opt_key")]
@@ -486,13 +486,15 @@ def part_settings(path: Path, applied: list[dict], *, include_ranges: bool) -> l
         return []
     ours = {e["key"]: e for e in applied}
     out: list[dict] = []
+    seen = set()
     for part, key, value in _file_settings(path, include_ranges):
         entry = ours.get(key)
         if entry is None or _same_setting(entry["value"], value):
             continue
         found = {"part": clean_text(part), "key": key, "value": clean_text(value),
                  "replaces": entry["value"], "source": entry["source"]}
-        if found not in out:
+        if (found["part"], key, found["value"]) not in seen:
+            seen.add((found["part"], key, found["value"]))
             out.append(found)
     return out
 
@@ -559,6 +561,10 @@ def _filament_preset(name: str, printer: str, kind: str | None) -> tuple[dict, b
     raise SliceError(f"no filament preset for {clean_text(name)} on {printer}")
 
 
+# a fibre-filled filament, however it is written
+_FIBRE_RE = re.compile(r"\b(CF|GF)\d*\b|CARBON|GLASS|FIBER|FIBRE")
+
+
 def stated_material(name: str, printer: str) -> dict:
     """A material the owner stated, as `{"preset", "type", "substituted"}` for this printer.
 
@@ -571,7 +577,8 @@ def stated_material(name: str, printer: str) -> dict:
         base = re.sub(r"\s+(CF|GF)\b", r"-\1", name.split(" @BBL ")[0].upper())
         words = base.split()
         kinds = {w for w in words if w in KNOWN_MATERIALS}
-        if len(kinds) == 1:
+        fibre = _FIBRE_RE.search(base) and not any("-CF" in k for k in kinds)
+        if len(kinds) == 1 and not fibre:
             kind = kinds.pop()
             found, swapped = _generic_filament(index, kind, printer), len(words) > 1
     if not found:
