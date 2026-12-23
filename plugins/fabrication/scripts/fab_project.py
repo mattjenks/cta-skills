@@ -835,33 +835,34 @@ def _spooled(zf: zipfile.ZipFile, info: zipfile.ZipInfo):
 
 
 def _locate(data: mmap.mmap, name: str, swapped: set[int], added: set[int]
-            ) -> tuple[dict[int, tuple[int, int]], dict[int, tuple[int, int]]]:
-    """The byte spans of the `<mesh>` of each swapped object, and of each added object."""
+            ) -> tuple[dict[int, tuple[int, int]], dict[int, tuple[int, int, str]]]:
+    """The byte spans of the `<mesh>` of each swapped or added object, and the span of each
+    added object with the prefix of the resources it is in."""
     meshes: dict[int, tuple[int, int]] = {}
-    objects: dict[int, tuple[int, int]] = {}
-    open_tags: list[tuple] = []  # (tag, first byte, object id or None)
+    objects: dict[int, tuple[int, int, str]] = {}
+    open_tags: list[tuple] = []  # (tag, first byte, object id or None, prefix)
     parser = expat.ParserCreate()
 
     def start(tag, attrs):
         local = tag.rsplit(":", 1)[-1]
         oid = _id(attrs.get("id"), "an object") if local == "object" else None
-        open_tags.append((local, parser.CurrentByteIndex, oid))
+        open_tags.append((local, parser.CurrentByteIndex, oid, tag[:-len(local)]))
 
     def end(tag):
-        local, first, oid = open_tags.pop()
+        local, first, oid, _ = open_tags.pop()
         at = parser.CurrentByteIndex
         close = b"</" + tag.encode()
         after = at
         # An end tag starts here. A self-closing element reports the byte after itself.
         if data[at:at + len(close)] == close and data[at + len(close)] in b"> \t\r\n":
             after = data.find(b">", at) + 1
-        parent = open_tags[-1] if open_tags else ("", 0, None)
-        if local == "mesh" and parent[2] in swapped:
+        parent = open_tags[-1] if open_tags else ("", 0, None, "")
+        if local == "mesh" and (parent[2] in swapped or parent[2] in added):
             meshes[parent[2]] = (first, after)
         elif local == "object" and oid in added:
             if parent[0] != "resources" or oid in objects:
                 raise SliceError(f"object {oid} is not once among the resources")
-            objects[oid] = (first, after)
+            objects[oid] = (first, after, parent[3])
 
     parser.StartElementHandler = start
     parser.EndElementHandler = end
@@ -871,21 +872,28 @@ def _locate(data: mmap.mmap, name: str, swapped: set[int], added: set[int]
         parser.Parse(b"", True)
     except (expat.ExpatError, LookupError, ValueError) as exc:
         raise SliceError(f"{clean_text(name, 120)} is not valid XML") from exc
-    if set(meshes) != swapped or set(objects) != added:
+    if set(meshes) != swapped | added or set(objects) != added:
         raise SliceError(f"{clean_text(name, 120)} differs: a mesh is not where it belongs")
     return meshes, objects
 
 
 def _check_model(old: mmap.mmap, new: mmap.mmap, name: str, swapped: set[int],
-                 added: set[int], root: list[tuple[int, int, bytes]]) -> None:
+                 added: set[int], root: list[tuple[int, int, bytes]],
+                 attrs: dict[int, str]) -> None:
     """Every byte of `new` outside the edit must be the byte of `old`, in the same order."""
     differs = SliceError(f"the new file differs in {clean_text(name, 120)}")
     old_meshes, _ = _locate(old, name, swapped, set())
     new_meshes, new_objects = _locate(new, name, swapped, added)
+    for oid, (first, after, prefix) in new_objects.items():
+        mesh_first, mesh_after = new_meshes[oid]
+        head = f'<{prefix}object id="{oid}"{attrs.get(oid, "")} type="model">'.encode()
+        if (new[first:mesh_first] != head
+                or new[mesh_after:after] != f"</{prefix}object>".encode()):
+            raise differs
     # (first and last byte of the source, then the swapped mesh id or the new text)
     cuts = [(*span, mesh_id) for mesh_id, span in old_meshes.items()]
     cuts = sorted(cuts + list(root), key=lambda cut: (cut[0], cut[1]))
-    inserted = dict(new_objects.values())  # first byte -> byte after
+    inserted = {first: after for first, after, _ in new_objects.values()}
     stops = sorted(inserted)
     at = [0, 0]  # in the source, in the new file
 
@@ -999,7 +1007,8 @@ def _compare(src: Path, dst: Path, edits: Edits) -> dict:
             elif name in edited:
                 with _spooled(old, info) as before, _spooled(new, got) as after:
                     _check_model(before, after, name, swapped.get(name, set()),
-                                 added.get(name, set()), edits.root if name == root else [])
+                                 added.get(name, set()), edits.root if name == root else [],
+                                 edits.new_attrs)
             elif gone and name.casefold().endswith(".rels"):
                 _check_rels(fab_slice._read_entry(old, info, True),
                             fab_slice._read_entry(new, got, True), name, gone)
@@ -1859,10 +1868,14 @@ def _number(value: str | None) -> int:
     return int(value) if ok else 0
 
 
-def _survey(path: Path, config: ET.Element) -> tuple[int, dict, Counter]:
+def _survey(path: Path, config: ET.Element) -> tuple[int, dict, Counter, int]:
     """The highest id in any model entry or the config, the name of the UUID attribute of each
-    object by (entry, id), and the triangles of each model entry."""
-    top = max((_number(e.get("id")) for e in config.iter()), default=0)
+    object by (entry, id), the triangles of each model entry, and the components of the root
+    model, printed or not."""
+    named = [e.get(key) for e in config.iter() for key in ("id", "object_id")]
+    named += [m.get("value") for m in config.iter("metadata") if m.get("key") == "object_id"]
+    top = max(map(_number, named), default=0)
+    components = 0
     uuids: dict[tuple[str, int], str | None] = {}
     faces: Counter = Counter()
     budget = [fab_slice.MAX_MODELS_TOTAL]
@@ -1872,7 +1885,9 @@ def _survey(path: Path, config: ET.Element) -> tuple[int, dict, Counter]:
                 continue
 
             def start(tag, attrs):
-                nonlocal top
+                nonlocal top, components
+                if tag == "component" and info.filename.casefold() == ROOT_MODEL.casefold():
+                    components += 1
                 if tag == "triangle":
                     faces[info.filename] += 1
                 elif tag != "vertex" and "id" in attrs:
@@ -1883,7 +1898,7 @@ def _survey(path: Path, config: ET.Element) -> tuple[int, dict, Counter]:
                             (k for k in attrs if _local(k) == "UUID"), None)
 
             _parse(zf, info, budget, start, lambda tag: None)
-    return top, uuids, faces
+    return top, uuids, faces, components
 
 
 def _component_spot(path: Path, object_id: int) -> tuple[int, list[tuple[str, dict]]]:
@@ -1961,6 +1976,8 @@ def prepare_add(spec: dict) -> dict:
         raise FabError(f"the project has no object {spec['object']}")
     obj = project.objects[spec["object"] - 1]
     mates = [p for p in project.parts if p.object_id == obj["id"]]
+    if not mates:
+        raise FabError("this object has no parts, so a part cannot be added to it")
     printable = [p for p in mates if p.role == "part"]
     reference = spec["reference"]
     if reference:
@@ -1970,8 +1987,9 @@ def prepare_add(spec: dict) -> dict:
     else:
         template = (printable or mates)[0]
     copies = {o["id"]: o["copies"] for o in project.objects}
+    too_many = f"with this part the project has more than {MAX_PARTS} parts"
     if sum(copies[p.object_id] for p in project.parts) + obj["copies"] > MAX_PARTS:
-        raise FabError(f"with this part the project has more than {MAX_PARTS} parts")
+        raise FabError(too_many)
     config = read_config_tree(project.path)
     settings = None if config is None else config.find(f"object[@id='{obj['id']}']")
     if settings is None:
@@ -1998,7 +2016,9 @@ def prepare_add(spec: dict) -> dict:
         union = MeshData(points, array("i"), array("B"), 0, {})
         mesh, _ = place(mesh, union, obj["items"][0], "same_center", None)
 
-    top, uuids, faces = _survey(project.path, config)
+    top, uuids, faces, components = _survey(project.path, config)
+    if components + 1 > MAX_PARTS:  # `load` counts these too
+        raise FabError(too_many)
     new_id, new_faces = top + 1, len(mesh.slots)
     if new_id >= 2 ** 31:
         raise FabError("the project has no free id for a new part")
