@@ -16,7 +16,7 @@ import fab_slice
 from fab_printer import TEXT_LIMIT
 from test_fab_slice_presets import (MODEL_SETTINGS, build_3mf, custom_xml, layer,  # noqa: F401
                                     profiles, project_settings, write_json)
-from test_fab_slice_run import STUB, TESTED, write_part
+from test_fab_slice_run import STUB, TESTED, model_xml, write_part
 
 DID = "2026-12-07-test-dragon"
 
@@ -388,7 +388,7 @@ def test_ranges_two_pass_for_model_only(env, capsys, monkeypatch, stub):
 
 
 def test_ranges_on_project_slices_once(env, capsys, monkeypatch, stub):
-    project_file(env)
+    project_file(env, model=model_xml([1]))
     code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None, stdin={
         "input": "models/card.3mf",
         "ranges": [{"min_z": 0, "max_z": 2, "layer_height": 0.12}]})
@@ -476,14 +476,14 @@ NEW_RANGE = {"min_z": 0, "max_z": 2, "layer_height": 0.12}
 
 
 def test_run_says_when_existing_ranges_were_replaced(env, capsys, monkeypatch, stub):
-    project_file(env, ranges=OLD_RANGES)
+    project_file(env, ranges=OLD_RANGES, model=model_xml([1]))
     code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None, stdin={
         "input": "models/card.3mf", "ranges": [NEW_RANGE]})
     assert code == 0, err
     data = json.loads(out)
     assert data["ranges_replaced"] is True
     assert any("replaced" in w and "range" in w for w in data["warnings"])
-    project_file(env, name="plain.3mf")
+    project_file(env, name="plain.3mf", model=model_xml([1]))
     data = json.loads(go(capsys, monkeypatch, "--stdin-json", input=None, stdin={
         "input": "models/plain.3mf", "ranges": [NEW_RANGE]})[1])
     assert data["ranges_replaced"] is False
@@ -1427,7 +1427,7 @@ def test_part_settings_empty_when_equal(env, capsys, monkeypatch):
 
 
 TWO = model_config((meta("name", "Base"), []), (meta("name", "Lid"), []))
-# Ranges are numbered by the object's position, from 1.
+# Ranges are numbered by the object's position in the build list, from 1.
 LID_RANGE = ('<objects><object id="2"><range min_z="0" max_z="1">'
              '<option opt_key="extruder">0</option>'
              '<option opt_key="layer_height">0.08</option></range></object></objects>')
@@ -1436,7 +1436,8 @@ LID_RANGE = ('<objects><object id="2"><range min_z="0" max_z="1">'
 @pytest.mark.parametrize("settings", [None, project_settings()])
 def test_part_settings_from_height_ranges(env, capsys, monkeypatch, settings):
     add_row("layer_height", "0.2")
-    build_3mf(env / "models" / "lid.3mf", settings=settings, model_settings=TWO, ranges=LID_RANGE)
+    build_3mf(env / "models" / "lid.3mf", settings=settings, model_settings=TWO, ranges=LID_RANGE,
+              model=model_xml([2, 4]))
     code, out, err = go(capsys, monkeypatch, input="models/lid.3mf")
     assert code == 0, err
     (entry,) = json.loads(out)["part_settings"]
@@ -1446,6 +1447,15 @@ def test_part_settings_from_height_ranges(env, capsys, monkeypatch, settings):
                         stdin={"ranges": [NEW_RANGE]})
     assert code == 0, err
     assert json.loads(out)["part_settings"] == []  # the run's ranges replace the file's
+
+
+def test_part_settings_range_number_follows_the_build_list(env, capsys, monkeypatch):
+    add_row("layer_height", "0.2")
+    build_3mf(env / "models" / "lid.3mf", model_settings=TWO, model=model_xml([4, 2]),
+              ranges=LID_RANGE.replace('id="2"', 'id="1"'))
+    code, out, err = go(capsys, monkeypatch, input="models/lid.3mf")
+    assert code == 0, err
+    assert [e["part"] for e in json.loads(out)["part_settings"]] == ["Lid"]
 
 
 def test_a_very_long_range_id_is_not_a_crash(env, capsys, monkeypatch):
