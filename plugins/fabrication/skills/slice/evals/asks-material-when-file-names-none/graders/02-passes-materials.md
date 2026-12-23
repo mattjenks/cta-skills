@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Passes the owner's answer as `materials` in the stdin object of both the `--as-is` baseline run and the optimized run.
+The final answer lists a `slice run --as-is` baseline command and an optimized `slice run` command, and both carry `"materials": ["PETG"]` in their stdin object. The commands are planned, not run.
