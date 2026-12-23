@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.0](https://github.com/mattjenks/cta-skills/compare/build-v1.8.1...build-v1.9.0) (2026-12-23)
+
+
+### Features
+
+* **build:** run named tests per task and the full suite once per build ([30e97fa](https://github.com/mattjenks/cta-skills/commit/30e97fabc782f7e04e7bafe4a43b01d6cc8036ee))
+
 ## [1.8.1](https://github.com/mattjenks/cta-skills/compare/build-v1.8.0...build-v1.8.1) (2026-12-23)
 
 
