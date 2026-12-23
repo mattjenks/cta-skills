@@ -91,7 +91,8 @@ digest. The line then reads `project swap --design '<id>' --approved '<digest>' 
 | `colours` | Paint number to wanted color, `#RRGGBB`. |
 | `filaments` | Paint number to a project filament number, or `{"preset", "colour"}` for a new one. |
 
-A paint number that the new file does not have is refused. An unpainted file keeps the part's filament.
+A paint number that the new file does not have is refused. An unpainted file keeps the part's filament,
+unless the file names a color of its own.
 
 `colours` and `filaments` are for a `part` only. Any other role takes no paint, and `paint_lost` counts the
 paint dropped from the old part and the new file.
