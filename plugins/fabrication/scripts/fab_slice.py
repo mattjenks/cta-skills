@@ -567,7 +567,9 @@ def stated_material(name: str, printer: str) -> dict:
     index = _index("filament")
     found, kind, swapped = _exact_filament(index, name, printer), None, False
     if not found:
-        words = name.split(" @BBL ")[0].upper().split()
+        # "PLA CF" is PLA-CF: a fibre filament must never slice as the plain type
+        base = re.sub(r"\s+(CF|GF)\b", r"-\1", name.split(" @BBL ")[0].upper())
+        words = base.split()
         kinds = {w for w in words if w in KNOWN_MATERIALS}
         if len(kinds) == 1:
             kind = kinds.pop()

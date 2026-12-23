@@ -1296,6 +1296,21 @@ def test_pla_cf_is_never_read_as_pla(env, capsys, monkeypatch, stub):
     assert json.loads(out)["materials"][0]["preset"] == "Generic PLA-CF @BBL P2S"
 
 
+@pytest.mark.parametrize("text", ["PLA CF", "Acme pla cf", "PLA GF", "PETG CF"])
+def test_a_spaced_fibre_name_is_never_read_as_the_plain_type(env, capsys, monkeypatch, stub, text):
+    code, out, err = stated(capsys, monkeypatch, [text])
+    assert code == 2 and text in err
+    nothing_written(env, stub)
+
+
+def test_a_spaced_fibre_name_uses_the_fibre_preset(env, capsys, monkeypatch):
+    add_filament("Generic PLA-CF", "PLA-CF")
+    code, out, err = stated(capsys, monkeypatch, ["pla cf"])
+    assert code == 0, err
+    assert json.loads(out)["materials"] == [
+        {"stated": "pla cf", "preset": "Generic PLA-CF @BBL P2S", "type": "PLA-CF"}]
+
+
 @pytest.mark.parametrize("text", ["Mystery Goo", "PETG or PLA"])
 def test_an_unknown_material_exits_2(env, capsys, monkeypatch, stub, text):
     code, out, err = stated(capsys, monkeypatch, [text])
