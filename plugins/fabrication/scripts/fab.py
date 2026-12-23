@@ -4252,13 +4252,13 @@ def _techniques(techs: list[dict], tconds: dict, ctx: dict, stated: list[str]) -
     return {"detected": proven, "stated": list(stated), "needs_answer": unproven}
 
 
-def _filament_count(project: dict | None, source: Path, notes: list[str]) -> int:
-    """The highest filament a 3MF without project settings uses; 1 for any other input.
+def _filament_count(source: Path, notes: list[str]) -> int:
+    """The highest filament a 3MF's paint and assignments use; 1 for any other input.
 
     A filament is used by a paint number, or by the `extruder` of an object or part. Unpainted
     faces and an unset `extruder` count as filament 1.
     """
-    if project is not None or source.suffix.lower() != ".3mf":
+    if source.suffix.lower() != ".3mf":
         return 1
     highest = 1
     for value in fab_slice.assigned_filaments(source):
@@ -4274,8 +4274,11 @@ def _filament_count(project: dict | None, source: Path, notes: list[str]) -> int
         highest = max(highest, number)
     try:
         return max(highest, *fab_slice.painted_slots(source), 1)
-    except fab_slice.SliceError as exc:
-        notes.append(f"the paint could not be read ({exc}); sliced as if it were unpainted")
+    except fab_slice.PaintNumberError:
+        raise
+    except fab_slice.SliceError:
+        # fixed wording: the reason quotes text from the file
+        notes.append("the paint could not be read; sliced as if it were unpainted")
         return highest
 
 
@@ -4286,7 +4289,7 @@ def _shades(moved: list[dict]) -> list[str]:
 
 def _given_colours(given: list[str] | None, count: int, highest: int,
                    notes: list[str]) -> list[str] | None:
-    """The colors for a model without project settings, or None to keep the preset's.
+    """The colors for a file without filament colors of its own, or None to keep the preset's.
 
     Filaments of one color get merged by the slicer, which loses the paint.
     """
@@ -4342,18 +4345,24 @@ def _plan_slice(a, data: dict, design: dict, project: dict | None, book: tuple,
     settings = project["settings"] if project else {}
     ids = settings.get("filament_settings_id")
     ids = ids if isinstance(ids, list) and ids else None
-    if project is not None and data.get("colours"):
-        raise FabError("--stdin-json: colours is only for a model without project settings; "
+    listed = settings.get("filament_colour")
+    listed = listed if isinstance(listed, list) else []
+    if project is not None and data.get("colours") and (ids or any(map(fab_slice._rgb, listed))):
+        raise FabError("--stdin-json: colours is not for a project with filaments of its own; "
                        "this project's own colors hold")
     notes: list[str] = []
-    highest = _filament_count(project, source, notes)
+    # without filament ids, the colors, paint and assignments say how many filaments there are
+    highest = 1 if ids else max(_filament_count(source, notes), len(listed))
+    if highest > fab_project.MAX_FILAMENTS:
+        raise FabError(f"the project lists {highest} filament colors; at most "
+                       f"{fab_project.MAX_FILAMENTS} filaments can be sliced")
     asked = data.get("count")
     if highest > 1 and asked is not None and not highest <= asked <= fab_project.MAX_FILAMENTS:
         raise FabError(f"--stdin-json: the model uses filament number {highest}, so count must "
                        f"be at least {highest} and at most {fab_project.MAX_FILAMENTS}")
     count = len(ids) if ids else asked or highest
-    colours = (None if project is not None
-               else _given_colours(data.get("colours"), count, highest, notes))
+    colours = (_given_colours(data.get("colours"), count, highest, notes)
+               if project is None or data.get("colours") else None)
     types = settings.get("filament_type") if isinstance(settings.get("filament_type"), list) else []
     tokens = _slice_tokens(design, data, as_is)
     known = {t["name"].lower(): t["name"] for t in techs}

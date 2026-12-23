@@ -254,6 +254,14 @@ def _count_triangles(zf: zipfile.ZipFile, info: zipfile.ZipInfo, budget: list[in
             raise SliceError(f"{info.filename} is not valid XML") from e
 
 
+class PaintNumberError(SliceError):
+    """A whole face is painted with a filament above 16."""
+
+
+# Filament 17 is "EC"; from 18 on the code carries one or more leading "F" digits.
+_PAINT_OVER_16 = re.compile(r"EC|[0-9A-E]F+C")
+
+
 def _paint_slot(code: str) -> int | None:
     """A Bambu paint_color code to its filament slot; None when the code is unknown.
 
@@ -272,6 +280,7 @@ def painted_slots(path: Path) -> dict[int, int]:
     """Slot to triangle count for every triangle in the 3MF's model files."""
     counts: dict[int, int] = {}
     budget, total = [MAX_MODELS_TOTAL], [0]
+    unknown = None
     try:
         with zipfile.ZipFile(path) as zf:
             by_name = _check_archive(zf)
@@ -290,12 +299,20 @@ def painted_slots(path: Path) -> dict[int, int]:
                             raise _too_large(name)
                         slot = _paint_slot(elem.get("paint_color", ""))
                         if slot is None:
-                            raise SliceError(f"{clean_text(name, 120)} has an unknown "
-                                             f"paint_color: {clean_text(elem.get('paint_color'), 20)}")
-                        counts[slot] = counts.get(slot, 0) + 1
+                            code = elem.get("paint_color", "")
+                            if _PAINT_OVER_16.fullmatch(code):
+                                raise PaintNumberError(f"{clean_text(name, 120)} has a paint "
+                                                       "number above 16")
+                            # read on: a number above 16 may follow a split code
+                            unknown = unknown or (f"{clean_text(name, 120)} has an unknown "
+                                                  f"paint_color: {clean_text(code, 20)}")
+                        else:
+                            counts[slot] = counts.get(slot, 0) + 1
                         elem.clear()
     except (zipfile.BadZipFile, ET.ParseError, OSError) as e:
         raise SliceError("not a readable 3MF archive") from e
+    if unknown:
+        raise SliceError(unknown)
     return counts
 
 
