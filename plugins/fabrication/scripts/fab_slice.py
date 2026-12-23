@@ -444,6 +444,39 @@ def read_project(path: Path) -> dict | None:
     }
 
 
+def _build_order(zf: zipfile.ZipFile, by_name: dict[str, zipfile.ZipInfo]) -> list[int]:
+    """The distinct object ids of `3D/3dmodel.model`'s build items, in order of first appearance.
+
+    Bambu Studio numbers height ranges by an object's position in this list, from 1.
+    """
+    name = "3D/3dmodel.model"
+    info = by_name.get(name)
+    if info is None:
+        return []
+    if info.file_size > MAX_MODEL_BYTES:
+        raise _too_large(name)
+    ids: dict[int, None] = {}
+    in_build = False
+    with zf.open(info) as fh:
+        reader = _GuardedReader(fh, name, MAX_MODEL_BYTES, [MAX_MODELS_TOTAL])
+        try:
+            for event, elem in ET.iterparse(reader, events=("start", "end")):
+                tag = elem.tag.rsplit("}", 1)[-1]
+                if tag == "build":
+                    in_build = event == "start"
+                elif event == "start":
+                    continue
+                elif tag == "item" and in_build:
+                    ids[int(elem.get("objectid", ""))] = None
+                elif tag in ("vertex", "triangle", "object"):
+                    elem.clear()
+        except ET.ParseError as e:
+            raise SliceError(f"{name} is not valid XML") from e
+        except ValueError as e:
+            raise SliceError(f"{name} has a build item without a numeric objectid") from e
+    return list(ids)
+
+
 def _file_settings(path: Path, include_ranges: bool) -> list[tuple[str, str, str]]:
     """`(part, key, value)` for each setting an object, a part or a height range carries."""
     out: list[tuple[str, str, str]] = []
@@ -458,23 +491,25 @@ def _file_settings(path: Path, include_ranges: bool) -> list[tuple[str, str, str
             info = by_name.get("Metadata/" + name)
             return None if info is None else _parse_xml(name, _read_entry(zf, info, True))
 
-        labels: list[str] = []
+        labels: dict[str, str] = {}  # by object id
         root = root_of("model_settings.config")
-        for obj in [] if root is None else root.findall("object"):
+        for index, obj in enumerate([] if root is None else root.findall("object"), 1):
             own = {m.get("key"): m.get("value") for m in obj.findall("metadata")}
-            label = own.get("name") or f"object {len(labels) + 1}"
-            labels.append(label)
+            label = own.get("name") or f"object {index}"
+            labels[obj.get("id", "")] = label
             out += [(label, k, v) for k, v in own.items() if k and v is not None]
             for part in obj.findall("part"):
                 meta = {m.get("key"): m.get("value") for m in part.findall("metadata")}
                 out += [(meta.get("name") or label, k, v)
                         for k, v in meta.items() if k and v is not None]
         root = root_of("layer_config_ranges.xml") if include_ranges else None
+        order = [] if root is None else _build_order(zf, by_name)
         for obj in [] if root is None else root.findall("object"):
-            # ranges are numbered by the object's position, from 1
+            # ranges are numbered by the object's position in the build list, from 1
             text = obj.get("id", "")
             n = int(text) if text.isascii() and text.isdigit() and len(text) < 10 else 0
-            label = labels[n - 1] if 1 <= n <= len(labels) else f"object {clean_text(text, 20)}"
+            label = labels.get(str(order[n - 1])) if 1 <= n <= len(order) else None
+            label = label or f"object {clean_text(text, 20)}"
             out += [(label, o.get("opt_key"), o.text or "")
                     for o in obj.iter("option") if o.get("opt_key")]
     return out
@@ -1216,7 +1251,8 @@ def run_slicer(input_path: Path, outdir: Path, *, settings: list[Path], filament
     """Slice every plate of `input_path` into `outdir` and return `parse_result(outdir, name)`.
 
     `settings` (machine, process) and `filaments` are always loaded: there is no settings-less
-    slice. The slicer gets a fresh `--datadir` beside `outdir`, removed when the run ends.
+    slice. The slicer gets a fresh `--datadir` and home folder beside `outdir`, both removed when
+    the run ends.
     """
     if not settings or not filaments:
         raise SliceError("settings and filaments are always needed to slice")
@@ -1240,15 +1276,19 @@ def run_slicer(input_path: Path, outdir: Path, *, settings: list[Path], filament
              _argv_path(source)]
     for stale in (outdir / "result.json", outdir / name):
         stale.unlink(missing_ok=True)
-    if datadir.exists():
-        shutil.rmtree(datadir)
-    datadir.mkdir(mode=0o700)
-    datadir.chmod(0o700)
+    # after a crash, macOS asks "reopen windows?" and a headless run waits; an empty home avoids it
+    home = outdir.parent / "home"
+    for folder in (datadir, home):
+        if folder.exists():
+            shutil.rmtree(folder)
+        folder.mkdir(mode=0o700)
+        folder.chmod(0o700)
     log = outdir / "slicer.log"
     try:
         try:
             with open(log, "wb") as fh:
                 proc = subprocess.run(argv, stdout=fh, stderr=subprocess.STDOUT, shell=False,
+                                      env={**os.environ, "CFFIXED_USER_HOME": str(home)},
                                       timeout=TIMEOUT_S, check=False)
         except subprocess.TimeoutExpired:
             raise SliceError(f"slicer timed out after {TIMEOUT_S} s") from None
@@ -1256,6 +1296,7 @@ def run_slicer(input_path: Path, outdir: Path, *, settings: list[Path], filament
             raise SliceError(f"could not run Bambu Studio: {clean_text(e, 200)}") from None
     finally:
         shutil.rmtree(datadir, ignore_errors=True)
+        shutil.rmtree(home, ignore_errors=True)
     if proc.returncode != 0:
         data = _read_result_json(outdir)
         reason = clean_text((data or {}).get("error_string"), 200) or _log_tail(log)
@@ -1969,8 +2010,8 @@ class _Budget:
 def write_ranges(src_3mf: Path, dst_3mf: Path, ranges: list[dict]) -> Path:
     """Copy `src_3mf` to `dst_3mf` with `layer_config_ranges.xml` set to `ranges`.
 
-    The new ranges apply to every object in `model_settings.config` and replace any ranges the
-    source had. The source is never changed and the destination is never overwritten.
+    The new ranges apply to every object in the build list, numbered by position from 1 as Bambu
+    Studio reads them, and replace any ranges the source had. The source is never changed and the destination is never overwritten.
     """
     checked = [_check_range(r) for r in ranges or []]
     if not checked:
@@ -1989,12 +2030,13 @@ def write_ranges(src_3mf: Path, dst_3mf: Path, ranges: list[dict]) -> Path:
         if info is not None:
             objects, _ = _check_model_settings(
                 _parse_xml("model_settings.config", _read_entry(zf, info, True)))
-        if not objects:
+        count = len(_build_order(zf, by_name)) if objects else 0
+        if not count:
             raise SliceError("the 3MF has no objects to set ranges on")
         keep = [i for i in zf.infolist() if i.filename.casefold() != _RANGES_ENTRY.casefold()]
         if sum(i.file_size for i in keep) > MAX_COPY_BYTES:
             raise _too_large(src.name)
-        payload = _ranges_xml([o["id"] for o in objects], checked)
+        payload = _ranges_xml(list(range(1, count + 1)), checked)
         left = [MAX_COPY_BYTES]
         try:
             with open(dst, "xb") as raw, zipfile.ZipFile(raw, "w") as out:
