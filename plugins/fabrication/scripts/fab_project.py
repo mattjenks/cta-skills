@@ -1521,8 +1521,16 @@ def lifts(project: Project, object_id: int, meshes: dict[int, MeshData]) -> list
     return out
 
 
-_ITEM_TAG = re.compile(rb"""<(?:[\w.-]+:)?item(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*?(?=\s*/?>)""")
+# A whole start tag. Each character has one way to match, so the time grows with the length only.
+_ITEM_TAG = re.compile(
+    rb"""<(?:[\w.-]+:)?item(?=[\s/>])[^>"']*(?:(?:"[^"]*"|'[^']*')[^>"']*)*>""")
 _TRANSFORM_ATTR = re.compile(rb"""\stransform\s*=\s*(["'])(.*?)\1""", re.DOTALL)
+
+
+def _item_tag(data: bytes, at: int) -> bytes | None:
+    """The build item tag at `at`, up to its closing `/>` or `>` and the spaces before that."""
+    tag = _ITEM_TAG.match(data, at)
+    return None if tag is None else tag.group(0)[:-1].removesuffix(b"/").rstrip()
 
 
 def _lowered(text: str | None, drop: float) -> str:
@@ -1561,17 +1569,17 @@ def settle(project: Project, drops: dict[int, list[float]], config: ET.Element |
         number, copy[oid] = copy[oid], copy[oid] + 1
         if oid not in drops:
             continue
-        tag = _ITEM_TAG.match(data, at)
-        if tag is None:
+        text = _item_tag(data, at)
+        if text is None:
             raise FabError("a build item cannot be changed")
-        text = tag.group(0)
+        end = at + len(text)
         attr = _TRANSFORM_ATTR.search(text)
         new = _lowered(attr.group(2).decode() if attr else None, drops[oid][number]).encode()
         if attr:
             text = text[:attr.start(2)] + new + text[attr.end(2):]
         else:
             text += b' transform="' + new + b'"'
-        out.append((at, tag.end(), bytes(text)))
+        out.append((at, end, bytes(text)))
     for item in config.iter("assemble_item") if config is not None else ():
         for oid, values in drops.items():
             copies = {str(n): drop for n, drop in enumerate(values)}

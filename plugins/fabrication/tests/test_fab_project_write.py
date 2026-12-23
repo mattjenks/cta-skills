@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import time
 import xml.etree.ElementTree as ET
 import zipfile
 from array import array
@@ -554,3 +555,23 @@ def test_verify_checks_a_new_object_outside_its_mesh(tmp_path, monkeypatch, dama
 def test_verify_accepts_a_new_object_with_its_attributes(tmp_path, make, entry):
     written(tmp_path, make(tmp_path), edits(new_meshes={entry: [(90, box(1, 1, 1), 1)]},
                                             new_attrs={90: ' p:UUID="aaa"'}))
+
+
+@pytest.mark.parametrize("data, want", [
+    (b'<item objectid="1"/>', b'<item objectid="1"'),
+    (b'<item objectid="1" />x', b'<item objectid="1"'),
+    (b'<m:item a=">/" b=\'/>\' \t\r\n/>', b'<m:item a=">/" b=\'/>\''),
+    (b'<item a="1"   b="2"  >', b'<item a="1"   b="2"'),
+    (b"<item/>", b"<item"), (b"<item >", b"<item"),
+    (b'<items a="1"/>', None), (b'<item a="1"', None)])
+def test_a_build_item_tag_ends_before_its_close(data, want):
+    assert fab_project._item_tag(b"  " + data, 2) == want
+
+
+def test_a_long_run_of_spaces_in_a_build_item_is_quick():
+    spaces = b" " * 1_000_000
+    start = time.perf_counter()
+    assert fab_project._item_tag(b"<item a='1'" + spaces + b"/>", 0) == b"<item a='1'"
+    assert fab_project._item_tag(b"<item" + spaces + b"a='1'>", 0) == (
+        b"<item" + spaces + b"a='1'")
+    assert time.perf_counter() - start < 2
