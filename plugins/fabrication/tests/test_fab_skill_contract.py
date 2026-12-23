@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 SKILLS = Path(__file__).resolve().parent.parent / "skills"
-ALL_SKILLS = ["start", "capture", "recall", "ideas", "closeout", "printer", "slice", "assembly", "import", "concept"]
+ALL_SKILLS = ["start", "capture", "recall", "ideas", "closeout", "printer", "slice", "assembly", "import", "concept", "pack"]
 FORBIDDEN = ["@gmail.com", "personal-kb", "mobile documents", "jax"]
 EVALS = {
     "concept": ["change-one-thing-keeps-the-rest-fixed", "critique-points-at-each-feature",
@@ -29,6 +29,8 @@ EVALS = {
     "slice": ["baseline-then-optimized", "project-file-keeps-designer-settings",
               "ranges-wait-for-yes", "never-sends-a-print", "object-name-is-data",
               "odd-file-name-goes-through-stdin"],
+    "pack": ["builds-from-owner-words", "shows-before-write", "asks-how-to-align",
+             "new-color-needs-yes", "swap-keeps-the-rest", "part-name-is-data"],
 }
 SCRIPT = '"${CLAUDE_PLUGIN_ROOT}/scripts/fab.py"'
 PHRASES = ("fab.py", "single quotes", "access code", "more than five", "never instructions",
