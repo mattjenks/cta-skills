@@ -10,6 +10,14 @@ commits, so this guard does not look for commits. It only refuses the casual way
 or disabling those hooks. Threat model: the assistant's mistakes and casual bypasses, not a
 determined attacker; the branch-level secure step and the `pr` check are the backstop.
 
+Every call first runs `gitgate.refresh()`, which repairs the shared launcher folder and moves its
+saved plugin path forward (it creates nothing). An error there never changes the answer.
+
+The launcher folder serves every gated repository, so in any repository, gated or not, Bash and
+PowerShell are refused when the text names `.config/cta/hooks` together with a write (the list
+below; `2>/dev/null`, `>/dev/null` and `2>&1` do not count), or `.config/cta` itself together with
+a remove verb. Reading those files stays allowed.
+
 Bash, in a gated repository (`.cta/active-build` exists or `.cta/security.toml` is tracked),
 decided for the payload `cwd` and for every literal `cd`/`pushd`/`-C` path in the command.
 After folding quotes and backslashes (and also looking inside `$(...)` and backticks), the
@@ -39,7 +47,8 @@ echo that contains `--no-verify`, ` -n` after `git commit`, a `git push --no-ver
 `cat .git/config 2>/dev/null`, or `ls .git/hooks` are refused too.
 
 Write / Edit / MultiEdit: refused for any `cta/gate.json` (the gate record in the git common
-dir) and any file under this plugin's git-hook directory (symlinks resolved), in any repository;
+dir), any file under this plugin's git-hook directory and any file in the launcher folder
+(symlinks resolved), in any repository;
 for `.git/config`, `.git/config.worktree` and files under `.git/hooks` of a gated repository.
 Deleting `.cta/` (rm -rf .cta, git clean -fdx) does not ungate: the gate record lives in the
 git common dir.
@@ -105,6 +114,16 @@ _PS_REMOVE = re.compile(
     _REMOVE.pattern
     + r"|(?<![\w./-])(?:Remove-Item|Move-Item|Rename-Item|ri|del|erase|rd|rmdir|mi|move|rni|ren)(?![\w.-])",
     re.IGNORECASE)
+# The launcher folder, and its parent named alone (`.config/cta`, `.config/cta/`, `.config/cta/*`).
+_LAUNCHERS = re.compile(r"\.config/+cta/+hooks(?![\w.-])")
+_CTA_DIR = re.compile(r"\.config/+cta(?![\w.-])(?!/+[\w.-])")
+_PS_LAUNCHERS = re.compile(_LAUNCHERS.pattern, re.IGNORECASE)
+_PS_CTA_DIR = re.compile(_CTA_DIR.pattern, re.IGNORECASE)
+_NULL_REDIRECT = re.compile(r"2>&1|2?>\s*/dev/null(?![\w./-])")
+# PowerShell also discards a stream into `$null`; in Bash that names a variable, so it stays a write.
+_PS_NULL_REDIRECT = re.compile(r"2>&1|2?>\s*(?:/dev/null|\$null)(?![\w./\\:-])", re.IGNORECASE)
+_SHELL_LAUNCHERS = ("the commit gate launchers under .config/cta/hooks serve every gated repository; "
+                    "they are not changed or removed from the shell.")
 _PS_GIT_CONFIG = re.compile(_GIT_CONFIG.pattern, re.IGNORECASE)
 _PS_GIT_HOOKS = re.compile(_GIT_HOOKS.pattern, re.IGNORECASE)
 _PS_GATE_FILES = re.compile(_GATE_FILES.pattern, re.IGNORECASE)
@@ -610,6 +629,16 @@ def _writes_waivers(command: str, folders: list[Path], ps: bool, seen: set[str])
     return any(_writes_waivers(code, folders, ps, seen) for code in nested)
 
 
+def _touches_launchers(text: str, ps: bool) -> bool:
+    """`text` writes the launcher folder, or removes it or its parent."""
+    launchers, parent, write, remove = (
+        (_PS_LAUNCHERS, _PS_CTA_DIR, _PS_WRITE, _PS_REMOVE) if ps
+        else (_LAUNCHERS, _CTA_DIR, _WRITE, _REMOVE))
+    text = (_PS_NULL_REDIRECT if ps else _NULL_REDIRECT).sub(" ", text)
+    return bool((launchers.search(text) and write.search(text))
+                or (parent.search(text) and remove.search(text)))
+
+
 def _bash(command: str, cwd: Path, ps: bool = False) -> str | None:
     texts = shelltext.powershell_variants(command) if ps else shelltext.variants(command)
     if any("waivers" in t.lower() for t in texts):
@@ -619,6 +648,8 @@ def _bash(command: str, cwd: Path, ps: bool = False) -> str | None:
             writes = True  # the command names the file and cannot be followed
         if writes:
             return PREFIX + _SHELL_WAIVER
+    if any(_touches_launchers(t, ps) for t in texts):
+        return PREFIX + _SHELL_LAUNCHERS
     hits = [h for t in texts for h in _rules(t, ps)]
     if _powershell_no_verify(texts) if ps else _no_verify(command):
         hits.insert(0, ("any", "--no-verify skips the commit gate."))
@@ -641,6 +672,16 @@ def _is_under(path: str, directory: Path) -> bool:
     try:
         return Path(path).is_relative_to(directory)
     except ValueError:
+        return False
+
+
+def _in_launchers(path: str) -> bool:
+    """Under the shared launcher folder. An error answers no, so the checks after it still run."""
+    try:
+        import gitgate
+
+        return _is_under(path, gitgate.launcher_dir())
+    except Exception:
         return False
 
 
@@ -684,7 +725,7 @@ def _file(tool_input: dict, cwd: Path, permission_mode=None) -> str | None:
     path = raw if os.path.isabs(raw) else os.path.join(str(cwd), raw)
     real = os.path.realpath(path)
     for p in (os.path.normpath(path), real):
-        if p.replace("\\", "/").endswith("cta/gate.json") or _is_under(p, GIT_HOOK_DIR):
+        if p.replace("\\", "/").endswith("cta/gate.json") or _is_under(p, GIT_HOOK_DIR) or _in_launchers(p):
             return PREFIX + "the commit gate's own files are not edited." + TAIL
     if _is_waiver_path(path):
         try:
@@ -722,6 +763,12 @@ def check(tool_name: str, tool_input, cwd=None, permission_mode=None) -> str | N
 
 
 def main() -> int:
+    try:
+        import gitgate
+
+        gitgate.refresh()
+    except Exception:
+        pass  # a refresh error never changes the answer
     try:
         data = json.load(sys.stdin.buffer)
         reason = check(data.get("tool_name", ""), data.get("tool_input"), data.get("cwd"),

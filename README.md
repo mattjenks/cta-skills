@@ -74,6 +74,21 @@ Every digest lists unread articles under "Today's research topics" and "Previous
 - `/monitor:weekly-report` builds the weekly learn report and emails it now.
 - `/monitor:releases` reports new releases for the watch list and adds repos to it.
 
+## Commit gate
+
+The `build` plugin's commit gate runs as git hooks. Each gated repository points at fixed launchers in
+`~/.config/cta/hooks/git/`. The launchers run the plugin folder named in `plugin-root` there.
+
+A plugin update reaches every gated repository once a session loads it. Every gate message names the plugin
+version that printed it.
+
+To see a repository's gate without changing it, ask Claude for the gate status, or run this from the plugin
+folder:
+
+```sh
+uv run --script scripts/kbwork.py gate --status --repo /path/to/repo
+```
+
 ## Waivers
 
 The `build` plugin's commit gate blocks every Semgrep finding. A finding that is a decision can be waived in
