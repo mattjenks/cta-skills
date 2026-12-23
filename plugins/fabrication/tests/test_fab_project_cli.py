@@ -492,6 +492,22 @@ def test_a_part_on_a_filament_the_project_lacks_is_refused(env):
     env.refused(request(src, env.stl(box(20, 20, 20))), "the project has no filament 7")
 
 
+PARTIAL = [{}, *({k: v for k, v in settings_for().items() if k != gone} for gone in (
+    "printer_settings_id", "print_settings_id", "printer_model", "filament_settings_id",
+    "filament_colour", "filament_type")),
+    {**settings_for(), "print_settings_id": ""},
+    {**settings_for(), "filament_type": ["PLA"] * 3},
+    {**settings_for(), "filament_settings_id": [PLA] * 5}]
+
+
+@pytest.mark.parametrize("settings", PARTIAL)
+def test_a_project_without_full_settings_is_not_swapped(env, settings):
+    src = env.one(box(20, 20, 20))
+    update(env.ws / src, {SETTINGS: json.dumps(settings).encode()})
+    env.refused(request(src, env.stl(box(20, 20, 20))), "full settings")
+    assert env.run("project", "show", "--input", src)[0] == 0   # still readable
+
+
 def test_mesh_used_by_two_parts_is_refused(env):
     shared = box(10, 10, 10)
     src = env.project([{"name": "A", "parts": [{"mesh": shared}]},
@@ -1016,6 +1032,13 @@ def test_a_part_painted_with_one_number_and_no_color_stops_the_add(env):
     req["filament"] = 3   # a given filament answers for it
     answer = add_preview(env, req)
     assert answer["problems"] == [] and answer["part"]["colours"][0]["filament"] == 3
+
+
+@pytest.mark.parametrize("settings", PARTIAL)
+def test_nothing_is_added_to_a_project_without_full_settings(env, settings):
+    req = extra(env)
+    update(env.ws / req["input"], {SETTINGS: json.dumps(settings).encode()})
+    add_refused(env, req, "full settings")
 
 
 def test_add_reports_the_lift_of_the_object(env):

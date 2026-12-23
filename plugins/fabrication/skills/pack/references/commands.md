@@ -93,6 +93,9 @@ digest. The line then reads `project swap --design '<id>' --approved '<digest>' 
 
 A paint number that the new file does not have is refused. An unpainted file keeps the part's filament.
 
+`swap` and `add` refuse a project without full settings. `show` still reads it. The owner opens it in Bambu
+Studio and saves it.
+
 A painted number with no color is a problem, even when it is the only one. Name its color in `colours`, or
 its filament in `filaments`. In `add`, `filament` also answers for it.
 

@@ -1303,6 +1303,25 @@ def _preset(kind: str, name: object) -> dict | None:
         return None
 
 
+def _has_core(settings: dict) -> bool:
+    """True when the settings name the printer and process and list the filaments alike."""
+    lists = [settings.get(k) for k in
+             ("filament_settings_id", "filament_colour", "filament_type")]
+    return (all(isinstance(settings.get(k), str) and settings[k]
+                for k in ("printer_settings_id", "print_settings_id", "printer_model"))
+            and all(isinstance(v, list) and v for v in lists)
+            and len({len(v) for v in lists}) == 1)
+
+
+def _load_full(path: Path) -> Project:
+    """`load` for a write: no file is written without full settings."""
+    project = load(path)
+    if not _has_core(project.settings):
+        raise FabError("the project does not hold full settings, so nothing can be written; "
+                       "open it in Bambu Studio and save it")
+    return project
+
+
 def gcode_notes(project: Project) -> list[str]:
     """The G-code keys that differ from the printer's system preset.
 
@@ -1714,7 +1733,7 @@ def prepare_swap(spec: dict) -> dict:
     `spec` comes from `swap_request`. Returns {"source", "edits", "count", "problems",
     "answer", "pictures"}: `problems` stop a write, and `pictures()` gives (stem, draw) pairs.
     """
-    project = load(spec["input"])
+    project = _load_full(spec["input"])
     notes = gcode_notes(project)
     chosen = []
     for entry in spec["parts"]:
@@ -1989,7 +2008,7 @@ def prepare_add(spec: dict) -> dict:
 
     `spec` comes from `add_request`. Returns what `prepare_swap` returns.
     """
-    project = load(spec["input"])
+    project = _load_full(spec["input"])
     notes = gcode_notes(project)
     if spec["object"] > len(project.objects):
         raise FabError(f"the project has no object {spec['object']}")
@@ -2469,14 +2488,8 @@ def prepare_build(spec: dict) -> dict:
 
 def _are_full(settings: dict, count: int) -> bool:
     """True when the slicer wrote every setting that a project of `count` filaments needs."""
-    def listed(key: str, size: int) -> bool:
-        return isinstance(settings.get(key), list) and len(settings[key]) == size
-
     matrix = settings.get("flush_volumes_matrix")
-    return (all(isinstance(settings.get(k), str) and settings[k]
-                for k in ("printer_settings_id", "print_settings_id", "printer_model"))
-            and all(listed(k, count) for k in
-                    ("filament_settings_id", "filament_colour", "filament_type"))
+    return (_has_core(settings) and len(settings["filament_colour"]) == count
             and isinstance(settings.get("printable_area"), list)
             and isinstance(matrix, list) and bool(matrix) and len(matrix) % (count * count) == 0)
 
