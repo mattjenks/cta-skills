@@ -1413,6 +1413,8 @@ def test_a_bad_assignment_is_refused(env, capsys, monkeypatch, value):
     code, out, err = painted_run(capsys, monkeypatch)
     assert code == 2 and "filament number from 1 to 16" in err
     assert rows() == [] and scratch() == []
+
+
 @pytest.mark.parametrize("codes", [("4", None), (None, None)])
 def test_single_color_model_is_unchanged(env, capsys, monkeypatch, stub, codes):
     painted_file(env, *codes)
