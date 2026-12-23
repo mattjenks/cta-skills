@@ -9,9 +9,12 @@ from __future__ import annotations
 import hashlib
 import io
 import math
+import mmap
 import os
 import posixpath
 import re
+import shutil
+import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
@@ -20,6 +23,7 @@ from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import Path
 from urllib.parse import unquote
 from xml.parsers import expat
@@ -779,29 +783,209 @@ def rewrite(src: Path, dst: Path, edits: Edits) -> None:
             raise
 
 
-def _digest_of(chunks) -> bytes:
+# The check below states its own rules and reads the files its own way. It shares no code with
+# the writer above, so a mistake there cannot hide itself here.
+
+# The entries that an edit leaves out, one pattern for each folder level.
+_EXPECT_GONE = tuple(p.split("/") for p in (
+    "metadata/plate_*.gcode*", "metadata/plate_*.json", "metadata/*.png",
+    "metadata/slice_info.config"))
+
+
+def _expect_gone(name: str) -> bool:
+    levels = name.lower().split("/")
+    return any(len(levels) == len(pattern) and all(map(fnmatchcase, levels, pattern))
+               for pattern in _EXPECT_GONE)
+
+
+@contextmanager
+def _spooled(zf: zipfile.ZipFile, info: zipfile.ZipInfo):
+    """One entry unpacked to a temporary file and mapped, so it is never held in memory."""
+    with tempfile.TemporaryFile() as tmp:
+        with zf.open(info) as fh:
+            shutil.copyfileobj(fab_slice._Budget(fh, info.filename,
+                                                 [fab_slice.MAX_MODEL_BYTES]), tmp)
+        tmp.flush()
+        if not tmp.tell():
+            raise SliceError(f"{clean_text(info.filename, 120)} is empty")
+        with mmap.mmap(tmp.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            yield data
+
+
+def _locate(data: mmap.mmap, name: str, swapped: set[int], added: set[int]
+            ) -> tuple[dict[int, tuple[int, int]], dict[int, tuple[int, int]]]:
+    """The byte spans of the `<mesh>` of each swapped object, and of each added object."""
+    meshes: dict[int, tuple[int, int]] = {}
+    objects: dict[int, tuple[int, int]] = {}
+    open_tags: list[tuple] = []  # (tag, first byte, object id or None)
+    parser = expat.ParserCreate()
+
+    def start(tag, attrs):
+        local = tag.rsplit(":", 1)[-1]
+        oid = _id(attrs.get("id"), "an object") if local == "object" else None
+        open_tags.append((local, parser.CurrentByteIndex, oid))
+
+    def end(tag):
+        local, first, oid = open_tags.pop()
+        at = parser.CurrentByteIndex
+        close = b"</" + tag.encode()
+        after = at
+        # An end tag starts here. A self-closing element reports the byte after itself.
+        if data[at:at + len(close)] == close and data[at + len(close)] in b"> \t\r\n":
+            after = data.find(b">", at) + 1
+        parent = open_tags[-1] if open_tags else ("", 0, None)
+        if local == "mesh" and parent[2] in swapped:
+            meshes[parent[2]] = (first, after)
+        elif local == "object" and oid in added:
+            if parent[0] != "resources" or oid in objects:
+                raise SliceError(f"object {oid} is not once among the resources")
+            objects[oid] = (first, after)
+
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    try:
+        for low in range(0, len(data), 65536):
+            parser.Parse(data[low:low + 65536], False)
+        parser.Parse(b"", True)
+    except (expat.ExpatError, LookupError, ValueError) as exc:
+        raise SliceError(f"{clean_text(name, 120)} is not valid XML") from exc
+    if set(meshes) != swapped or set(objects) != added:
+        raise SliceError(f"{clean_text(name, 120)} differs: a mesh is not where it belongs")
+    return meshes, objects
+
+
+def _check_model(old: mmap.mmap, new: mmap.mmap, name: str, swapped: set[int],
+                 added: set[int], root: list[tuple[int, int, bytes]]) -> None:
+    """Every byte of `new` outside the edit must be the byte of `old`, in the same order."""
+    differs = SliceError(f"the new file differs in {clean_text(name, 120)}")
+    old_meshes, _ = _locate(old, name, swapped, set())
+    new_meshes, new_objects = _locate(new, name, swapped, added)
+    # (first and last byte of the source, then the swapped mesh id or the new text)
+    cuts = [(*span, mesh_id) for mesh_id, span in old_meshes.items()]
+    cuts = sorted(cuts + list(root), key=lambda cut: (cut[0], cut[1]))
+    inserted = dict(new_objects.values())  # first byte -> byte after
+    stops = sorted(inserted)
+    at = [0, 0]  # in the source, in the new file
+
+    def skip_objects():
+        while at[1] in inserted:
+            at[1] = inserted.pop(at[1])
+
+    def same(upto):
+        while at[0] < upto:
+            skip_objects()
+            stop = next((s for s in stops if s > at[1]), len(new))
+            size = min(upto - at[0], stop - at[1], 65536)
+            if size <= 0 or old[at[0]:at[0] + size] != new[at[1]:at[1] + size]:
+                raise differs
+            at[0] += size
+            at[1] += size
+        skip_objects()
+
+    for first, after, what in cuts:
+        if not at[0] <= first <= after <= len(old):
+            raise differs
+        same(first)
+        if isinstance(what, int):
+            if new_meshes[what][0] != at[1]:
+                raise differs
+            at[1] = new_meshes[what][1]
+        else:
+            if new[at[1]:at[1] + len(what)] != what:
+                raise differs
+            at[1] += len(what)
+        at[0] = after
+    same(len(old))
+    if inserted or at[1] != len(new):
+        raise differs
+
+
+def _check_rels(old: bytes, new: bytes, name: str, gone: set[str]) -> None:
+    """The only relationships missing from `new` are those whose target is a dropped entry."""
+    folder = posixpath.dirname(posixpath.dirname("/" + name))  # where relative targets start
+
+    def dropped(link: ET.Element) -> bool:
+        if link.tag.rsplit("}", 1)[-1] != "Relationship" or link.get("TargetMode") == "External":
+            return False
+        target = posixpath.join(folder, unquote(link.get("Target", "")))
+        return posixpath.normpath(target).lstrip("/").casefold() in gone
+
+    def tree(elem: ET.Element) -> tuple:
+        return (elem.tag, elem.attrib, (elem.text or "").strip(),
+                [tree(child) for child in elem])
+
+    try:
+        before, after = ET.fromstring(old), ET.fromstring(new)
+    except ET.ParseError as exc:
+        raise SliceError(f"{clean_text(name, 120)} is not valid XML") from exc
+    links = list(before)
+    expected = [link for link in links if not dropped(link)]
+    if len(expected) == len(links):
+        same = old == new
+    else:
+        same = (before.tag, before.attrib) == (after.tag, after.attrib) and \
+            [tree(c) for c in expected] == [tree(c) for c in after]
+    if not same:
+        raise SliceError(f"{clean_text(name, 120)} has a relationship that changed")
+
+
+def _entry_digest(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
     sha = hashlib.sha256()
-    for chunk in chunks:
-        sha.update(chunk)
+    with zf.open(info) as fh:
+        budget = fab_slice._Budget(fh, info.filename, [fab_slice.MAX_COPY_BYTES])
+        while chunk := budget.read(65536):
+            sha.update(chunk)
     return sha.digest()
 
 
 def _compare(src: Path, dst: Path, edits: Edits) -> dict:
-    """Every entry of `dst` must be the source entry with `edits` applied, byte for byte."""
+    """Check every entry of `dst` against `src` and the edits that were asked for."""
     unchanged, changed = 0, []
     with _source(src) as (old, old_names), _source(dst) as (new, new_names):
-        plan = _plan(old, old_names, edits)
-        if sorted(name for name, *_ in plan) != sorted(new.namelist()):
+
+        def actual(entry: str) -> str:
+            info = old_names.get(entry)
+            return entry if info is None else info.filename
+
+        whole = {actual(name): data for name, data in
+                 ((CONFIG_ENTRY, edits.config), (SETTINGS_ENTRY, edits.settings))
+                 if data is not None}
+        swapped: dict[str, set[int]] = {}
+        added: dict[str, set[int]] = {}
+        for entry, mesh_id in edits.meshes:
+            swapped.setdefault(actual(entry), set()).add(mesh_id)
+        for entry, meshes in edits.new_meshes.items():
+            if meshes:
+                added.setdefault(actual(entry), set()).update(m[0] for m in meshes)
+        root = actual(ROOT_MODEL) if edits.root else None
+        edited = set(swapped) | set(added) | ({root} if root else set())
+
+        names = old.namelist()
+        kept = [n for n in names if not _expect_gone(n)]
+        gone = {n.casefold() for n in names if _expect_gone(n)}
+        expected = kept + [n for n in whole if n not in kept]
+        if sorted(expected) != sorted(new.namelist()) or edited - set(kept):
             raise SliceError("the new file does not hold the expected entries")
-        left, right = [fab_slice.MAX_COPY_BYTES], [fab_slice.MAX_COPY_BYTES]
-        for name, info, data, splices in plan:
-            got = _digest_of(_content(new, new_names[name], None, [], right))
-            want = _digest_of(_content(old, info, data, splices, left))
-            if got != want:
-                raise SliceError(f"the new file differs in {clean_text(name, 120)}")
-            edited = data is not None or bool(splices)
-            if info is not None and (not edited or got == _digest_of(
-                    _content(old, info, None, [], [fab_slice.MAX_COPY_BYTES]))):
+
+        for name in expected:
+            info = old_names.get(name) if name in kept else None
+            got = new_names[name]
+            same = False  # known to hold the source bytes
+            if name in whole:
+                if fab_slice._read_entry(new, got, False) != whole[name]:
+                    raise SliceError(f"the new file differs in {clean_text(name, 120)}")
+            elif name in edited:
+                with _spooled(old, info) as before, _spooled(new, got) as after:
+                    _check_model(before, after, name, swapped.get(name, set()),
+                                 added.get(name, set()), edits.root if name == root else [])
+            elif gone and name.casefold().endswith(".rels"):
+                _check_rels(fab_slice._read_entry(old, info, True),
+                            fab_slice._read_entry(new, got, True), name, gone)
+            else:
+                if _entry_digest(old, info) != _entry_digest(new, got):
+                    raise SliceError(f"the new file differs in {clean_text(name, 120)}")
+                same = True
+            if info is not None and (same or _entry_digest(old, info) == _entry_digest(new, got)):
                 unchanged += 1
             else:
                 changed.append(name)
@@ -834,7 +1018,11 @@ def verify(src: Path, dst: Path, edits: Edits, count: int) -> dict:
     Any failure removes `dst`. Returns {"unchanged": n, "changed": [entry names]}.
     """
     src, dst = Path(src), Path(dst)
-    if dst.exists() and os.path.samefile(src, dst):
+    try:
+        same = os.path.samefile(src, dst)
+    except OSError:  # one of them is not there
+        same = src.resolve() == dst.resolve()
+    if same:
         raise SliceError("the new file is the source file")
     try:
         result = _compare(src, dst, edits)
