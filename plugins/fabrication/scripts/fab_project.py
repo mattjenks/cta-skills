@@ -2101,7 +2101,8 @@ def prepare_add(spec: dict) -> dict:
 # --- build ----------------------------------------------------------------------------------
 
 BUILD_KEYS = {"printer", "process", "bed", "filaments", "plates"}
-_BUILD_PART_KEYS = {"file", "name", "role", "filament", "filaments", "infill", "walls"}
+_BUILD_PART_KEYS = {"file", "name", "role", "filament", "colours", "filaments", "infill",
+                    "walls"}
 GAP_MM = 10.0            # between two objects
 EDGE_MM = 5.0            # between an object and the edge of the plate
 TOWER_EXTRA_MM = 16      # added to the prime tower width
@@ -2203,9 +2204,10 @@ def _build_part(entry: object, count: int) -> dict:
         _filament_number(filament, count)
         if role not in ("part", "modifier"):
             raise FabError("only a part or a modifier takes a filament")
+    colours = colour_request(entry.get("colours"))
     filaments = filament_request(entry.get("filaments"))
-    if filaments and role != "part":
-        raise FabError("filaments is only for a printable part")
+    if role != "part" and (colours or filaments):
+        raise FabError("colours and filaments are only for a printable part")
     for choice in filaments.values():
         _filament_number(choice, count)
     infill, walls = entry.get("infill"), entry.get("walls")
@@ -2216,7 +2218,7 @@ def _build_part(entry: object, count: int) -> dict:
     if walls is not None and not (type(walls) is int and 0 <= walls <= MAX_WALLS):
         raise FabError(f"walls must be a whole number from 0 to {MAX_WALLS}")
     return {"name": _part_name(entry.get("name")), "role": role, "filament": filament,
-            "filaments": filaments, "infill": infill, "walls": walls,
+            "colours": colours, "filaments": filaments, "infill": infill, "walls": walls,
             "file": workspace_file(entry.get("file"), (".3mf", ".stl"), "file")}
 
 
@@ -2316,15 +2318,17 @@ def _build_object(spec: dict, read, filaments: Filaments, problems: list[str]) -
         if entry["role"] == "part":
             lost = _lost_paint(mesh, mesh, info["own"], True)["new"]
             # A plain file on a chosen filament takes it, whatever color the file names.
-            plain = choice and not (info["painted"] or entry["filaments"])
-            mesh, table = filaments.map(mesh, [] if plain else info["colours"], {},
+            plain = choice and not (info["painted"] or entry["colours"] or entry["filaments"])
+            mesh, table = filaments.map(mesh, [] if plain else info["colours"], entry["colours"],
                                         entry["filaments"], choice or 1)
             if info["painted"] and not choice:  # a lone painted number is not the part's own
                 for r in table:
                     if r["wanted"] is None and r["choice"] == "proposed":
                         r["filament"] = None
+            # `filament` cannot answer for a color that was given
+            fix = "it in filaments" if entry["colours"] else "filament or filaments"
             problems += [f"paint number {r['paint']} of part {entry['name']} has no filament; "
-                         "give filament or filaments" for r in table if r["filament"] is None]
+                         f"give {fix}" for r in table if r["filament"] is None]
             common = Counter(s for s in mesh.slots if s <= filaments.count).most_common(1)
             own = choice or (common[0][0] if common else 1)
             extruder = extruder or own

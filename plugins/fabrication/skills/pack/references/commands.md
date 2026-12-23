@@ -171,7 +171,7 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" project build --design '2
  "filaments": [{"preset": "Bambu PLA Basic @BBL P2S", "colour": "#000000"},
                {"preset": "Bambu PLA Basic @BBL P2S", "colour": "#FFFFFF"}],
  "plates": [{"name": "Body", "objects": [{"name": "Body", "parts": [
-   {"file": "exports/body-v2.3mf", "name": "shell", "role": "part", "filaments": {"1": 1, "2": 2}},
+   {"file": "exports/body-v2.3mf", "name": "shell", "role": "part", "colours": {"1": "#000000", "2": "#FFFFFF"}},
    {"file": "exports/tip.stl", "name": "tip infill", "role": "modifier", "infill": "100%"}]}]},
    {"name": "Spring", "objects": [{"name": "Spring", "parts": [
    {"file": "exports/coil.stl", "name": "coil", "role": "part", "filament": 2}]}]}]}
@@ -192,11 +192,14 @@ The preview starts no slicer. The approved run, with `--approved` and the digest
 |---|---|
 | `file`, `name`, `role` | The mesh, its name and its role. |
 | `filament` | A filament number, for a `part` or a `modifier`. |
-| `filaments` | For a painted `part`: paint number to filament number. No new filament objects here. |
+| `colours` | For a `part` only: paint number to wanted color, `#RRGGBB`. |
+| `filaments` | For a `part` only: paint number to filament number. It wins over `colours`. |
 | `infill`, `walls` | For a `modifier` only. |
 
-A build takes no `colours`. A paint number takes the close filament of the colors in its file. A file from
-`blender export` has no colors, so give `filaments`.
+Each paint number takes the close filament of its `colours` value, else of its color in the file. A file from
+`blender export` has no colors, so give the paint report's colors in `colours`. A number with no close
+filament is a problem. Name a filament for it in `filaments`, or add one to the request. With `colours`,
+`filament` sets only the part's own filament.
 
 ### build answer
 

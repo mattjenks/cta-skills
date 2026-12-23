@@ -611,9 +611,9 @@ def test_colours_beat_the_files_own_colors(env):
 
 
 def test_filaments_beat_colours(env):
-    req = _painted(env, colours={"1": BLACK, "2": WHITE}, filaments={"2": 1})
+    req = _painted(env, colours={"1": WHITE, "2": WHITE}, filaments={"2": 1})
     assert [(r["filament"], r["choice"]) for r in _table(env.preview(req))] == [
-        (1, "proposed"), (1, "chosen")]
+        (2, "proposed"), (1, "chosen")]
 
 
 def test_a_color_with_no_close_filament_stops_the_write(env):

@@ -62,12 +62,13 @@ A project centers its parts and forgets the original offset.
 
 A painted part holds paint numbers. Paint number n is the nth color in the paint report's `colors` list.
 
-- Give each paint number its wanted color in `colours` (swap and add). The command proposes a close filament.
+- Give each paint number its wanted color in `colours`, in all three commands. The command proposes a close
+  filament.
 - Take the hex value for a named color from the owner's filaments or words. Show each hex value before you
   use it.
 - A number with no close filament needs a choice in `filaments`: a project filament, or a new one.
 - **A new filament needs the owner's yes** to its preset and its color. Never pick one silently.
-- A build lists every filament up front, and each part names filament numbers.
+- A build lists every filament up front. Its `filaments` takes only those filament numbers.
 
 ## 5. Preview, then ask
 
@@ -75,7 +76,7 @@ Run the command without `--approved`. It writes no project. Then:
 
 1. Look at each picture yourself with Read. `workspace` gives the root for the picture paths. Say what looks
    wrong.
-2. Show the pictures.
+2. Show the pictures. For old beside new, ask the owner to check the new part, on the right.
 3. Show the color table: paint number, wanted color, filament, and `proposed` or `chosen` (given in the request).
 4. Say each of these when present:
    - `filaments_added`: each new filament.
