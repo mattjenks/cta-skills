@@ -518,8 +518,11 @@ _PRESET_OPTIONAL = {
 
 
 def retarget(project: dict | None, printer: str, process: str,
-             filaments: list[str] | None = None) -> dict:
-    """The system presets for `printer` plus the project's safe changes (see Global Constraints)."""
+             filaments: list[str] | None = None, colours: list[str] | None = None) -> dict:
+    """The system presets for `printer` plus the project's safe changes (see Global Constraints).
+
+    `colours`, in filament order, replaces the project's own filament colors.
+    """
     if printer not in ("P2S", "H3C"):
         raise SliceError(f"unknown printer preset {clean_text(printer)}")
     machine = resolve_preset("machine", f"Bambu Lab {printer} 0.4 nozzle")
@@ -531,8 +534,9 @@ def retarget(project: dict | None, printer: str, process: str,
         [str(i) for i in ids] if ids else [DEFAULT_FILAMENT.format(printer=printer)])
     types = settings.get("filament_type")
     types = types if isinstance(types, list) else []
-    colours = settings.get("filament_colour")
-    colours = colours if isinstance(colours, list) else []
+    if colours is None:
+        colours = settings.get("filament_colour")
+        colours = colours if isinstance(colours, list) else []
     proc_keys, fil_keys, machine_keys = _diff_entries(settings)
 
     kept: dict = {}

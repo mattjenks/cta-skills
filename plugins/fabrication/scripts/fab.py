@@ -32,6 +32,7 @@ from urllib.parse import unquote
 import fab_blender
 import fab_cad
 import fab_db
+import fab_filaments
 import fab_mesh
 import fab_meshy
 import fab_photos
@@ -3700,13 +3701,19 @@ def cmd_gallery_export(conn, a) -> dict:
 TOKEN_RE = re.compile(r"[a-z0-9.]+(?:-[a-z0-9.]+)*")
 TOKEN_MAX = 40
 SLICE_STDIN_BYTES = 1 << 20
-SLICE_STDIN_KEYS = frozenset({"input", "overrides", "ranges", "count", "tokens", "visible_top",
-                              "figure", "keep_designer", "ams", "nozzle_mm", "answers", "techniques"})
+SLICE_STDIN_KEYS = frozenset({"input", "overrides", "ranges", "count", "colours", "tokens",
+                              "visible_top", "figure", "keep_designer", "ams", "nozzle_mm",
+                              "answers", "techniques"})
 OVERRIDE_KEY_RE = re.compile(r"[a-z0-9_]{1,80}")
 CLI_PATH_RE = re.compile(r"[A-Za-z0-9._/ -]+")
 MAX_OVERRIDES, MAX_RANGES, MAX_TOKENS, MAX_COUNT, MAX_LABELS = 50, 200, 8, 64, 50
 MAX_ANSWERS = 50
 SLICE_INPUT_EXTS = (".3mf", ".stl")
+# Placeholder filament colors for a painted model, in filament order; all far apart.
+DEFAULT_COLOURS = ("#FFFFFF", "#000000", "#FF0000", "#0000FF", "#00AA00", "#FFFF00", "#FF8000",
+                   "#8000FF", "#00FFFF", "#FF00FF", "#808080", "#804000", "#FF9999", "#000080",
+                   "#005500", "#C0C0C0")
+HEX_COLOUR_RE = re.compile(r"#[0-9A-Fa-f]{6}")
 OPEN_TIMEOUT_S = 30
 _CONTROL_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
 
@@ -3760,6 +3767,12 @@ def read_slice_stdin(args, allowed=SLICE_STDIN_KEYS) -> dict:
             if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_COUNT:
                 raise FabError(f"--stdin-json: count must be a whole number from 1 to {MAX_COUNT}")
             out[key] = value
+        elif key == "colours":
+            if not (isinstance(value, list) and 1 <= len(value) <= fab_project.MAX_FILAMENTS
+                    and all(isinstance(c, str) and HEX_COLOUR_RE.fullmatch(c) for c in value)):
+                raise FabError(f"--stdin-json: colours must be a list of 1 to "
+                               f"{fab_project.MAX_FILAMENTS} #RRGGBB strings")
+            out[key] = [c.upper() for c in value]
         elif key == "tokens":
             if not isinstance(value, list) or len(value) > MAX_TOKENS:
                 raise FabError(f"--stdin-json: tokens must be a list of at most {MAX_TOKENS}")
@@ -4239,6 +4252,57 @@ def _techniques(techs: list[dict], tconds: dict, ctx: dict, stated: list[str]) -
     return {"detected": proven, "stated": list(stated), "needs_answer": unproven}
 
 
+def _paint_count(project: dict | None, source: Path, notes: list[str]) -> int:
+    """The highest paint number of a 3MF without project settings; 1 for any other input.
+
+    Unpainted faces count as filament 1.
+    """
+    if project is not None or source.suffix.lower() != ".3mf":
+        return 1
+    try:
+        return max(fab_slice.painted_slots(source), default=1)
+    except fab_slice.SliceError as exc:
+        notes.append(f"the paint could not be read ({exc}); sliced as a one-color model")
+        return 1
+
+
+def _shades(moved: list[dict]) -> list[str]:
+    return [f"filament {m['filament']} shared a color; changed {m['from']} to {m['to']} so the "
+            "slicer keeps them apart" for m in moved]
+
+
+def _filament_colours(project: dict | None, given: list[str] | None, count: int, painted: int,
+                      as_is: bool, notes: list[str]) -> list | None:
+    """The filament colors to slice with, or None to leave them as they are.
+
+    Filaments of one color get merged by the slicer, which loses the paint.
+    """
+    if project is not None:
+        own = project["settings"].get("filament_colour")
+        own = own[:count] if isinstance(own, list) else []
+        fixed, moved = fab_filaments.distinct(own)
+        if moved and as_is:
+            notes.append("filaments " + ", ".join(str(m["filament"]) for m in moved)
+                         + " share a color with an earlier one; as-is keeps them, and the slicer "
+                           "may merge them")
+            return None
+        notes += _shades(moved)
+        return fixed if moved else None
+    if given is not None:
+        if len(given) != count:
+            raise FabError(f"--stdin-json: {len(given)} colours for {count} filaments; give one "
+                           "colour for each filament")
+        fixed, moved = fab_filaments.distinct(given)
+        notes += _shades(moved)
+        return fixed
+    if painted == 1:
+        return None
+    colours = list(DEFAULT_COLOURS[:count])
+    notes.append("no colours given; these are placeholders: "
+                 + ", ".join(f"filament {i} {c}" for i, c in enumerate(colours, 1)))
+    return colours
+
+
 def _plan_slice(a, data: dict, design: dict, project: dict | None, book: tuple,
                 source: Path) -> dict:
     """Printer, facts, process and applied values for one run. Writes nothing."""
@@ -4247,7 +4311,17 @@ def _plan_slice(a, data: dict, design: dict, project: dict | None, book: tuple,
     settings = project["settings"] if project else {}
     ids = settings.get("filament_settings_id")
     ids = ids if isinstance(ids, list) and ids else None
-    count = len(ids) if ids else data.get("count") or 1
+    if project is not None and data.get("colours"):
+        raise FabError("--stdin-json: colours is only for a model without project settings; "
+                       "this project's own colors hold")
+    notes: list[str] = []
+    painted = _paint_count(project, source, notes)
+    asked = data.get("count")
+    if painted > 1 and asked is not None and not painted <= asked <= fab_project.MAX_FILAMENTS:
+        raise FabError(f"--stdin-json: the model uses paint number {painted}, so count must be "
+                       f"at least {painted} and at most {fab_project.MAX_FILAMENTS}")
+    count = len(ids) if ids else asked or painted
+    colours = _filament_colours(project, data.get("colours"), count, painted, as_is, notes)
     types = settings.get("filament_type") if isinstance(settings.get("filament_type"), list) else []
     tokens = _slice_tokens(design, data, as_is)
     known = {t["name"].lower(): t["name"] for t in techs}
@@ -4256,7 +4330,6 @@ def _plan_slice(a, data: dict, design: dict, project: dict | None, book: tuple,
         raise FabError("unknown technique: " + ", ".join(fab_slice.clean_text(n, 80) for n in unknown)
                        + " (see `technique list`)")
     stated = list(dict.fromkeys(known[n.lower()] for n in data.get("techniques") or []))
-    notes: list[str] = []
     if a.printer is not None:
         if a.printer not in fab_slice.PRINTERS:
             raise FabError(f"--printer must be one of {', '.join(fab_slice.PRINTERS)}")
@@ -4296,7 +4369,7 @@ def _plan_slice(a, data: dict, design: dict, project: dict | None, book: tuple,
             process_name = fallback
     else:
         process_name = fab_slice.process_name(job, preset)
-    plan = fab_slice.retarget(project, preset, process_name, names)
+    plan = fab_slice.retarget(project, preset, process_name, names, colours)
     if project:
         fab_slice.refuse_custom_gcode(project, plan["machine"])
     process, applied, dropped = plan["process"], [], list(plan["dropped"])
