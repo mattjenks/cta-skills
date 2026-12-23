@@ -30,7 +30,7 @@ _SOURCES = {
 # The others are copied from a filament the project has.
 _FIXED = (*_SOURCES, "filament_diameter_map", "filament_idle_travel_cooling_enabled",
           "fins_extrude_safe_temp")
-# Copied too, but only when they hold whole blocks: some exports keep one value or an old count.
+# Grown only when they hold whole blocks: some exports keep one value or an old count.
 _LOOSE = (
     "default_filament_colour", "enable_overhang_bridge_fan", "enable_pressure_advance",
     "pressure_advance", "filament_is_mixed", "filament_mixed_components",
@@ -245,7 +245,7 @@ def add_filaments(settings: dict, new: list[dict]) -> tuple[dict, list[str]]:
         m = _per_filament(key, out[key], count)
         old = out[key][:]
         for (_, _, flat), twin in zip(presets, twins):
-            source = _SOURCES.get(key) if key in (*_FIXED, *_LOOSE) else key
+            source = _SOURCES.get(key) if key in _FIXED else key
             values = None
             if twin is not None:
                 values = old[twin * m:(twin + 1) * m]
