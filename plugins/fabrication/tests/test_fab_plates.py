@@ -226,3 +226,80 @@ def test_an_existing_file_is_not_replaced(tmp_path):
     with pytest.raises(FabError):
         fab_plates.plate_picture([], BED, tmp_path / "plate.png")
     assert (tmp_path / "plate.png").read_bytes() == b"mine"
+
+
+def inlay(n, top):
+    """A 16 mm square face at height `top`, cut into n by n squares."""
+    step = 16 / n
+    v = array("d", (c for j in range(n + 1) for i in range(n + 1)
+                    for c in (120 + i * step, 120 + j * step, top)))
+    t = array("i")
+    for j in range(n):
+        for i in range(n):
+            a = j * (n + 1) + i
+            t.extend((a, a + 1, a + n + 2, a, a + n + 2, a + n + 1))
+    return MeshData(v, t, array("B", bytes(len(t) // 3)), 0, {})
+
+
+@pytest.mark.parametrize("top,shows", [(10, True), (9.99995, True), (9.99, False)])
+@pytest.mark.parametrize("fine", [False, True])
+def test_a_flush_later_part_wins(tmp_path, top, shows, fine):
+    base = shape(box(40, 40, 10, at=(128, 128, 5)), own=2)
+    red = inlay(200, top) if fine else box(16, 16, 10, at=(128, 128, top - 5))
+    width, height, rows = plate(tmp_path, [base, shape(red)])
+    assert is_red(rows[height // 2][width // 2]) == shows
+
+
+def test_a_flush_thin_inlay_is_not_lost(tmp_path):
+    base = shape(box(40, 40, 10, at=(128, 128, 5)), own=2)
+    _, _, rows = plate(tmp_path, [base, shape(box(0.05, 16, 10, at=(128.1, 128, 5)))])
+    assert where(rows, is_red)
+
+
+def test_too_much_overlap_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(fab_plates, "MAX_PIXELS_DRAWN", 1000)
+    with pytest.raises(FabError, match="overlap too much"):
+        plate(tmp_path, [shape(box(40, 40, 10, at=(128, 128, 5)))])
+    with pytest.raises(FabError, match="overlap too much"):
+        plate(tmp_path, [shape(inlay(100, 10))])
+    assert not list(tmp_path.glob("*.png"))
+
+
+def test_outline_masks_share_the_work_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(fab_plates, "MAX_PIXELS_DRAWN", 250_000)
+    mesh = box(80, 80, 10, at=(128, 128, 5))
+    plate(tmp_path, [shape(mesh)])
+    with pytest.raises(FabError, match="overlap too much"):
+        plate(tmp_path, [shape(mesh), shape(mesh, role="blocker")], name="both.png")
+    assert not (tmp_path / "both.png").exists()
+
+
+def test_a_part_that_runs_far_off_leaves_the_bed_large(tmp_path):
+    long = shape(box(1e6 - 200, 40, 10, at=((1e6 + 200) / 2, 128, 5)))
+    width, _, rows = plate(tmp_path, [long])
+    edge = [x for x, _ in where(rows, lambda p: p == fab_plates.BED_EDGE)]
+    assert (max(edge) - min(edge)) / width > 0.6 and where(rows, is_red)
+
+
+def pair(tmp_path, old_at, new_at):
+    fab_plates.pair_picture([shape(box(20, 20, 20, at=old_at))],
+                            [shape(box(20, 20, 20, at=new_at), own=3)], tmp_path / "p.png")
+    width, height, rows = read_png(tmp_path / "p.png")
+    return width, where(rows, is_red), where(rows, is_green)
+
+
+@pytest.mark.parametrize("move", [30, -30])
+def test_pair_shows_a_sideways_move(tmp_path, move):
+    width, old, new = pair(tmp_path, (100, 100, 10), (100 + move, 100, 10))
+    mm = extent(old)[0] / 20
+    shift = min(x for x, _ in new) - width / 2 - min(x for x, _ in old)
+    assert shift == pytest.approx(move * mm, abs=2)
+
+
+@pytest.mark.parametrize("lift", [30, -30])
+def test_pair_shows_a_lift(tmp_path, lift):
+    _, old, new = pair(tmp_path, (0, 0, 50), (0, 0, 50 + lift))
+    mm = extent(old)[0] / 20
+    # the front view is the lower one
+    rise = max(y for _, y in old) - max(y for _, y in new)
+    assert rise == pytest.approx(lift * mm, abs=2)
