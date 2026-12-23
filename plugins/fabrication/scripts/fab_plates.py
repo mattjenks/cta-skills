@@ -19,6 +19,7 @@ from fab_db import FabDbError, FabError
 from fab_project import MeshData
 
 SIZE = 1000                       # pixels on the longer side
+MAX_PIXELS_DRAWN = 500_000_000    # per picture, over every layer
 BACKGROUND = (132, 152, 178)      # apart from white and black parts
 BED = (148, 168, 192)
 BED_EDGE = (44, 52, 68)
@@ -31,7 +32,8 @@ OUTLINES = {"blocker": (255, 140, 0), "modifier": (0, 90, 255),
 _COLOUR = re.compile(r"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?")
 _LIGHT = (-0.35, 0.45, 0.82)      # right, up, towards the viewer
 _LEVELS = 64
-_REACH = 1.0                      # the plate picture grows at most one bed past each side
+_REACH = 0.5                      # the plate picture grows at most half a bed past a side
+_FLUSH = 1e-4                     # mm; a later shape this close behind an earlier one wins
 _NONE = float("-inf")
 
 
@@ -81,10 +83,16 @@ def _extent(worlds: list[tuple]) -> list[tuple[float, float]]:
 
 
 class _Canvas:
-    def __init__(self, width: int, height: int, fill: tuple[int, int, int] = BACKGROUND):
+    def __init__(self, width: int, height: int, work: list[int] | None = None):
         self.width, self.height = width, height
-        self.rgb = bytearray(bytes(fill) * (width * height))
+        self.work = [0] if work is None else work   # covered pixels, shared by the layers
+        self.rgb = bytearray(bytes(BACKGROUND) * (width * height))
         self.depth = [_NONE] * (width * height)
+
+    def spend(self, pixels: int) -> None:
+        self.work[0] += pixels
+        if self.work[0] > MAX_PIXELS_DRAWN:
+            raise FabError("the parts overlap too much to picture")
 
     def rect(self, x0: int, y0: int, x1: int, y1: int, colour: tuple) -> None:
         x0, y0 = max(x0, 0), max(y0, 0)
@@ -108,8 +116,8 @@ class _Canvas:
                 + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
 
 
-def _line(canvas: _Canvas, a: tuple, b: tuple, colour: bytes) -> None:
-    """A one pixel line from (x, y, depth) to (x, y, depth), just behind a face at that depth."""
+def _line(canvas: _Canvas, a: tuple, b: tuple, colour: bytes, behind: float) -> None:
+    """A one pixel line from (x, y, depth) to (x, y, depth), `behind` farther than that."""
     width, height, rgb, depth = canvas.width, canvas.height, canvas.rgb, canvas.depth
     low, high = 0.0, 1.0   # the piece of the line that is inside the canvas
     for start, delta, size in ((a[0], b[0] - a[0], width), (a[1], b[1] - a[1], height)):
@@ -121,12 +129,13 @@ def _line(canvas: _Canvas, a: tuple, b: tuple, colour: bytes) -> None:
     if low > high:
         return
     steps = int((high - low) * max(abs(b[0] - a[0]), abs(b[1] - a[1]))) + 1
+    canvas.spend(steps)
     for step in range(steps + 1):
         t = low + (high - low) * step / steps
         x, y = int(a[0] + (b[0] - a[0]) * t), int(a[1] + (b[1] - a[1]) * t)
         if 0 <= x < width and 0 <= y < height:
             i = y * width + x
-            d = a[2] + (b[2] - a[2]) * t - 0.01
+            d = a[2] + (b[2] - a[2]) * t - behind
             if d > depth[i]:
                 depth[i] = d
                 rgb[3 * i:3 * i + 3] = colour
@@ -140,6 +149,8 @@ def _raster(canvas: _Canvas, mesh: MeshData, us: list, vs: list, ds: list,
     top = _LEVELS - 1
     sqrt, ceil = math.sqrt, math.ceil
     corners = iter(mesh.triangles)
+    drawn = 0   # covered pixels not yet counted on the canvas
+    limit = MAX_PIXELS_DRAWN - canvas.work[0]
     for a, b, c, slot in zip(corners, corners, corners, mesh.slots):
         ax, bx, cx = us[a], us[b], us[c]
         ay, by, cy = vs[a], vs[b], vs[c]
@@ -171,6 +182,7 @@ def _raster(canvas: _Canvas, mesh: MeshData, us: list, vs: list, ds: list,
                 continue
             i = y * width + x
             z = (ds[a] + ds[b] + ds[c]) / 3
+            drawn += 1
             if z <= depth[i]:
                 continue
         az = ds[a]
@@ -215,6 +227,7 @@ def _raster(canvas: _Canvas, mesh: MeshData, us: list, vs: list, ds: list,
                 if start >= stop:
                     continue
                 covered = True
+                drawn += stop - start
                 z = az + (start + 0.5 - ax) * step_x + (centre - ay) * step_y
                 row = y * width
                 for i in range(row + start, row + stop):
@@ -222,11 +235,33 @@ def _raster(canvas: _Canvas, mesh: MeshData, us: list, vs: list, ds: list,
                         depth[i] = z
                         rgb[3 * i:3 * i + 3] = shade
                     z += step_x
+        if drawn > limit:
+            break
         if not covered:   # thinner than a pixel, or seen edge on: keep its longest side
             points = ((ax, ay, az), (bx, by, ds[b]), (cx, cy, ds[c]))
             ends = max(((points[0], points[1]), (points[1], points[2]), (points[2], points[0])),
                        key=lambda e: (e[0][0] - e[1][0]) ** 2 + (e[0][1] - e[1][1]) ** 2)
-            _line(canvas, *ends, shade)
+            _line(canvas, *ends, shade, 0.01 if abs(nz) <= 0.01 * length else 0.0)
+
+
+    canvas.spend(drawn)
+
+
+def _over(canvas: _Canvas, shape: dict, us: list, vs: list, ds: list, slack: float) -> None:
+    """Draw a later shape: where it is within `slack` behind what is there, it wins."""
+    width, depth = canvas.width, canvas.depth
+    x0, x1 = max(int(min(us)) - 1, 0), min(int(max(us)) + 2, width)
+    rows = range(max(int(min(vs)) - 1, 0), min(int(max(vs)) + 2, canvas.height))
+    if x0 >= x1:
+        return
+    before = []
+    for y in rows:
+        at = slice(y * width + x0, y * width + x1)
+        before.append((at, depth[at]))
+        depth[at] = [d - slack for d in depth[at]]
+    _raster(canvas, shape["mesh"], us, vs, ds, _palette(shape))
+    for at, old in before:   # untouched pixels get their depth back
+        depth[at] = map(max, depth[at], old)
 
 
 def _ring(canvas: _Canvas, mask: _Canvas, colour: tuple, thick: int) -> None:
@@ -254,17 +289,20 @@ def _ring(canvas: _Canvas, mask: _Canvas, colour: tuple, thick: int) -> None:
             x = flags.find(1, x + 1)
 
 
-def _draw(canvas: _Canvas, views: list[tuple]) -> None:
+def _draw(canvas: _Canvas, views: list[tuple], scale: float) -> None:
     """Draw (shape, us, vs, ds) lists: the parts in their colors, then the other roles as lines."""
     masks: dict[str, _Canvas] = {}
     for shape, us, vs, ds in views:
         role = shape.get("role", "part")
         if role in OUTLINES:
             if role not in masks:
-                masks[role] = _Canvas(canvas.width, canvas.height)
+                masks[role] = _Canvas(canvas.width, canvas.height, canvas.work)
             _raster(masks[role], shape["mesh"], us, vs, ds, _palette(shape))
-    for shape, us, vs, ds in views:
-        if shape.get("role", "part") not in OUTLINES:
+    parts = [view for view in views if view[0].get("role", "part") not in OUTLINES]
+    for number, (shape, us, vs, ds) in enumerate(parts):
+        if number:
+            _over(canvas, shape, us, vs, ds, _FLUSH * scale)
+        else:
             _raster(canvas, shape["mesh"], us, vs, ds, _palette(shape))
     _ring(canvas, canvas, EDGE_OF_PART, 1)
     for role, colour in OUTLINES.items():
@@ -322,7 +360,7 @@ def plate_picture(shapes: list[dict], bed: tuple[float, float], out: Path) -> No
                       [c * scale for c in z]))
         if min(x) < left or max(x) > right or min(y) < bottom or max(y) > upper:
             lost.append(((min(x) + max(x)) / 2, (min(y) + max(y)) / 2))
-    _draw(canvas, views)
+    _draw(canvas, views, scale)
 
     # The bed edge stays readable across a part: a thin dashed line over it.
     for at in range(bx0, bx1, 12):
@@ -341,20 +379,20 @@ def plate_picture(shapes: list[dict], bed: tuple[float, float], out: Path) -> No
 
 def pair_picture(old: list[dict], new: list[dict], out: Path) -> None:
     """Old left, new right; from above in the top row, from the front below. One scale."""
-    sides = []
-    for shapes in (old, new):
-        worlds = [_world(s) for s in shapes]
-        sides.append((shapes, worlds, _extent(worlds)))
-    wide, deep, tall = (max(e[k][1] - e[k][0] for _, _, e in sides) for k in range(3))
+    sides = [(shapes, [_world(s) for s in shapes]) for shapes in (old, new)]
+    # One frame for both sides, so a part that moved or lifted shows it.
+    extent = _extent([w for _, worlds in sides for w in worlds])
+    wide, deep, tall = (high - low for low, high in extent)
     pad = 0.04 * max(wide, deep, tall) or 1.0
     column, upper, lower = wide + 2 * pad, deep + 2 * pad, tall + 2 * pad
     scale = SIZE / max(2 * column, upper + lower)
     canvas = _Canvas(max(2, round(2 * column * scale)), max(2, round((upper + lower) * scale)))
+    mid_x, mid_y = ((low + high) / 2 for low, high in extent[:2])
+    low_z = extent[2][0]
+    floor = (upper + lower - pad) * scale   # both front views stand on one line
 
     views = []
-    for side, (shapes, worlds, extent) in enumerate(sides):
-        mid_x, mid_y = ((low + high) / 2 for low, high in extent[:2])
-        low_z = extent[2][0]
+    for side, (shapes, worlds) in enumerate(sides):
         across = (side + 0.5) * column * scale
         for shape, (x, y, z) in zip(shapes, worlds):
             if not x:
@@ -363,11 +401,10 @@ def pair_picture(old: list[dict], new: list[dict], out: Path) -> None:
             # from above: y up, higher z is nearer
             views.append((shape, us, [upper / 2 * scale - (b - mid_y) * scale for b in y],
                           [c * scale for c in z]))
-            # from the front: z up, lower y is nearer; both sides stand on one floor line
-            floor = (upper + lower - pad) * scale
+            # from the front: z up, lower y is nearer
             views.append((shape, us, [floor - (c - low_z) * scale for c in z],
                           [-b * scale for b in y]))
-    _draw(canvas, views)
+    _draw(canvas, views, scale)
     middle, row = canvas.width // 2, round(upper * scale)
     canvas.rect(middle - 1, 0, middle + 1, canvas.height, DIVIDER)
     canvas.rect(0, row - 1, canvas.width, row + 1, DIVIDER)
