@@ -213,11 +213,12 @@ def test_add_fins_grows_only_with_n_values(profiles, size):
 
 def test_add_never_grows_printer_lists(profiles):
     printer = {"printable_area": ["0x0", "1x1"], "wipe_tower_x": ["1", "2"],
-               "extruder_colour": ["#000000", "#000000"], "compatible_printers": ["a", "b"]}
+               "extruder_colour": ["#000000", "#000000"], "compatible_printers": ["a", "b"],
+               "machine_max_speed_x": ["500"] * 6}
     write_json(profiles / "filament" / "compat.json", {
         "name": "Compat @BBL P2S", "inherits": "fdm_filament_common",
         "compatible_printers": ["Bambu Lab P2S 0.4 nozzle"]})
-    out, _ = add(settings(**printer), {"preset": "Compat @BBL P2S", "colour": "#00FF00"})
+    out, _ = add(settings(6, **printer), {"preset": "Compat @BBL P2S", "colour": "#00FF00"})
     assert {k: out[k] for k in printer} == printer
 
 
@@ -319,3 +320,56 @@ def test_add_never_grows_compatible_prints(profiles):
 def test_add_short_purge_vector_is_refused(profiles):
     with pytest.raises(FabError, match="flush_volumes_vector"):
         add(settings(flush_volumes_vector=["140"] * 3))
+
+
+def test_add_of_a_preset_the_project_uses_copies_that_filaments_blocks(profiles):
+    def blocks(*names):
+        return [f"{n}{i}" for n in names for i in range(2)]
+
+    project = settings(
+        3, filament_settings_id=[PLA, PLA, PETG], filament_type=["PLA", "PLA", "PETG"],
+        filament_ids=["A", "B", "C"], filament_map=["2", "3", "4"],
+        nozzle_temperature=blocks("a", "b", "c"), filament_end_gcode=["a", "b", "c"],
+        filament_extruder_variant=blocks("a", "b", "c"),
+        optional_cooling_fan_speed=["a", "b", "c"], additional_cooling_fan_speed=["1", "2", "3"],
+        different_settings_to_system=["p", "da", "db", "dc", "m"],
+        inherits_group=["p", "ia", "ib", "ic", "m"],
+        filament_dev_value_count=["k:5,6,7"])
+    out, _ = add(project, {"preset": PLA, "colour": "#00FF00"})
+    assert out["nozzle_temperature"][6:] == ["b0", "b1"]
+    assert out["filament_extruder_variant"][6:] == ["b0", "b1"]
+    assert [out[k][-1] for k in ("filament_ids", "filament_map", "filament_end_gcode",
+                                 "optional_cooling_fan_speed", "filament_type")] == [
+        "B", "3", "b", "b", "PLA"]
+    assert out["different_settings_to_system"] == ["p", "da", "db", "dc", "db", "m"]
+    assert out["inherits_group"] == ["p", "ia", "ib", "ic", "ib", "m"]
+    assert out["filament_dev_value_count"] == ["k:5,6,7,6"]
+    assert out["filament_colour"][-1] == "#00FF00"
+
+
+def test_add_never_repeats_one_preset_value_as_the_extruder_variants(profiles):
+    write_json(profiles / "filament" / "one.json", {
+        "name": "One @BBL P2S", "inherits": "fdm_filament_common",
+        "filament_extruder_variant": ["Standard"]})
+    variants = ["Standard", "High Flow", "E3D"]
+    out, _ = add(settings(filament_extruder_variant=variants * 2),
+                 {"preset": "One @BBL P2S", "colour": "#00FF00"})
+    assert out["filament_extruder_variant"] == variants * 3
+
+
+@pytest.mark.parametrize("key", [
+    "default_filament_colour", "enable_overhang_bridge_fan", "enable_pressure_advance",
+    "pressure_advance", "filament_is_mixed", "filament_mixed_components",
+    "filament_mixed_gradient", "filament_mixed_gradient_curve",
+    "filament_mixed_gradient_per_part", "filament_mixed_gradient_range",
+    "filament_mixed_sublayer_ratios", "filament_retract_length_toolchange",
+    "filament_retract_restart_extra_toolchange", "first_x_layer_part_fan_speed",
+    "ironing_fan_speed", "min_temperature_when_ec",
+    "overhang_threshold_participating_cooling", "pre_start_fan_time",
+])
+def test_add_grows_an_unlisted_key_only_in_whole_blocks(profiles, key):
+    kinds = ["PETG", "PLA"]
+    assert add(settings(filament_type=kinds, **{key: ["a", "b"]}))[0][key] == ["a", "b", "a"]
+    assert add(settings(3, **{key: ["a"]}))[0][key] == ["a"]
+    assert add(settings(4, **{key: ["a", "b", "c"]}))[0][key] == ["a", "b", "c"]
+    assert add(settings(**{key: []}))[0][key] == []
