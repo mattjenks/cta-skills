@@ -373,3 +373,13 @@ def test_add_grows_an_unlisted_key_only_in_whole_blocks(profiles, key):
     assert add(settings(3, **{key: ["a"]}))[0][key] == ["a"]
     assert add(settings(4, **{key: ["a", "b", "c"]}))[0][key] == ["a", "b", "c"]
     assert add(settings(**{key: []}))[0][key] == []
+
+
+def test_add_takes_an_extra_key_from_a_preset_that_lists_it(profiles):
+    write_json(profiles / "filament" / "fan-time.json", {
+        "name": "Timed @BBL P2S", "inherits": "fdm_filament_common",
+        "pre_start_fan_time": ["2"]})
+    timed = {"preset": "Timed @BBL P2S", "colour": "#00FF00"}
+    out, copied = add(settings(pre_start_fan_time=["0", "0"]), timed)
+    assert out["pre_start_fan_time"] == ["0", "0", "2"] and "pre_start_fan_time" not in copied
+    assert add(settings(3, pre_start_fan_time=["0"]), timed)[0]["pre_start_fan_time"] == ["0"]
