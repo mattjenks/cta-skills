@@ -12,6 +12,7 @@ import fab
 import fab_3mf
 import fab_db
 import fab_mesh
+import fab_plates
 import fab_project
 import pytest
 from project_fixtures import box, build_project, settings_for
@@ -251,10 +252,11 @@ def test_align_same_center_keeps_center_and_bottom(env):
 def test_align_file_uses_the_previous_file(env):
     src = env.one(box(20, 20, 20))
     previous = env.new(box(20, 20, 20, at=(10, 20, 30)), "old.3mf")
-    new = env.stl(box(20, 20, 40, at=(10, 20, 40)))  # the same base, 20 mm up in the file
+    # the same base and left side as the old file, 10 mm more to the right and 20 mm more up
+    new = env.stl(box(30, 20, 40, at=(15, 20, 40)))
     answer = env.write(request(src, new, align="file", previous=previous))
     mesh = written(env, answer)[1]
-    near(fab_project.bounds(mesh), [(-10, -10, -10), (10, 10, 30)])
+    near(fab_project.bounds(mesh), [(-10, -10, -10), (20, 10, 30)])
 
 
 def test_align_file_without_previous_is_refused(env):
@@ -512,6 +514,83 @@ def test_copies_are_counted(env):
     src = env.project([{"name": "A", "copies": 2, "parts": [{"mesh": box(10, 10, 10)}]}])
     answer = env.preview(request(src, env.new(box(10, 10, 10))))
     assert answer["parts"][0]["copies"] == 2
+
+
+def two_copies(env, second="1 0 0 0 0 1 0 -1 0 188 128 20"):
+    """A part 40 mm high in two copies; the second is turned, so it floats 10 mm up."""
+    src = env.project([{"name": "A", "copies": 2, "parts": [{"mesh": box(10, 20, 40)}]}])
+    root = entries(env.ws / src)[ROOT].decode()
+    old = 'transform="1 0 0 0 1 0 0 0 1 188 128 20"'
+    assert root.count(old) == 1
+    update(env.ws / src, {ROOT: root.replace(old, f'transform="{second}"').encode()})
+    return src
+
+
+def drawn(env, monkeypatch, req):
+    """The preview, and the lowest point of every shape on the plate pictures."""
+    lows = []
+
+    def plate_picture(shapes, bed, out):
+        lows.extend(round(fab_project.bounds(s["mesh"], s["transform"])[0][2], 3) + 0.0
+                    for s in shapes)
+        out.write_bytes(b"")
+
+    monkeypatch.setattr(fab_plates, "plate_picture", plate_picture)
+    return env.preview(req), lows
+
+
+@pytest.mark.parametrize("settle, pictured", [(False, [0, 10]), (True, [0, 0])])
+def test_every_copy_has_its_own_lift(env, monkeypatch, settle, pictured):
+    req = request(two_copies(env), env.new(box(10, 20, 40)), settle=settle)
+    answer, lows = drawn(env, monkeypatch, req)
+    row = answer["parts"][0]
+    assert row["lift_mm"] == 10 and row["lifts_mm"] == [0, 10]
+    assert lows == pictured
+    done = env.write(req)
+    project = fab_project.load(env.ws / done["output"])
+    assert [m[11] for m in project.objects[0]["items"]] == ([20, 10] if settle else [20, 20])
+
+
+def test_sunk_copy_counts_by_its_size(env):
+    src = two_copies(env, "1 0 0 0 1 0 0 0 1 188 128 8")  # 12 mm under the plate
+    row = env.preview(request(src, env.new(box(10, 20, 40))))["parts"][0]
+    assert row["lift_mm"] == -12 and row["lifts_mm"] == [0, -12]
+
+
+def test_copy_off_the_plate_is_still_pictured(env, monkeypatch):
+    src = two_copies(env, "1 0 0 0 1 0 0 0 1 900 128 20")
+    answer, lows = drawn(env, monkeypatch, request(src, env.new(box(10, 20, 40))))
+    assert lows == [0, 0] and "lifts_mm" not in answer["parts"][0]
+
+
+def test_new_filament_the_project_has_is_used(env):
+    src = env.one(box(20, 20, 20))
+    req = request(src, env.new(box(20, 20, 20)),
+                  filaments={"1": {"preset": PLA, "colour": "#ffffffff"}})
+    answer = env.write(req)
+    assert answer["filaments_added"] == []
+    assert answer["parts"][0]["colours"] == [
+        {"paint": 1, "faces": 36, "wanted": None, "filament": 2, "choice": "chosen"}]
+    assert len(settings_of(env, answer)["filament_colour"]) == 4
+    assert set(written(env, answer)[1].slots) == {2}
+
+
+def test_another_preset_with_the_same_color_is_added_and_shaded(env):
+    src = env.one(box(20, 20, 20))
+    req = request(src, env.new(box(20, 20, 20)), filaments={
+        "1": {"preset": "Generic PETG @BBL P2S", "colour": "#FFFFFF"}})
+    answer = env.write(req)
+    assert [(f["number"], f["colour"]) for f in answer["filaments_added"]] == [(5, "#FEFEFE")]
+    assert [c["filament"] for c in answer["recoloured"]] == [5]
+
+
+def test_mesh_entry_that_cannot_be_rewritten_is_refused_at_the_preview(env):
+    src = env.project()
+    name = "3D/Objects/object_1.model"
+    text = entries(env.ws / src)[name].replace(b'encoding="UTF-8"', b'encoding="ISO-8859-1"')
+    assert b"ISO-8859-1" in text
+    update(env.ws / src, {name: text})
+    env.refused(request(src, env.new(box(40, 40, 40))), "not UTF-8")
 
 
 def test_two_parts_in_one_request(env):
