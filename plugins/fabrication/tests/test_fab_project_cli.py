@@ -832,6 +832,13 @@ def test_new_id_is_unused_everywhere(env):
                                                    b'<object id="900"/></config>')
     update(env.ws / src, {CONFIG: config})
     assert added(env, add_write(env, extra(env, src)))[0].mesh_id == 901
+    for spot, number in (
+            (b'<assemble><assemble_item object_id="950"/></assemble>', 951),
+            (b'<plate><model_instance><metadata key="object_id" value="990"/>'
+             b'</model_instance></plate>', 991)):
+        config = entries(env.ws / src)[CONFIG].replace(b"</config>", spot + b"</config>")
+        update(env.ws / src, {CONFIG: config})
+        assert added(env, add_write(env, extra(env, src)))[0].mesh_id == number
 
 
 @pytest.mark.parametrize("turn", ["1 0 0 0 1 0 0 0 1 0 0 0", "1 0 0 0 0 1 0 -1 0 5 0 0"])
@@ -1035,3 +1042,65 @@ def test_add_that_passes_the_triangle_limit_is_refused(env, monkeypatch):
     req = extra(env)
     monkeypatch.setattr(fab_project.fab_slice, "MAX_PROJECT_TRIANGLES", 120)
     add_refused(env, req, "triangles")
+
+
+def test_new_part_is_pictured_on_the_plate_and_the_new_side_only(env, monkeypatch):
+    plates, pairs = [], []
+
+    def plate_picture(shapes, bed, out):
+        plates.append(shapes)
+        out.write_bytes(b"")
+
+    def pair_picture(old, new, out):
+        pairs.append((old, new))
+        out.write_bytes(b"")
+
+    monkeypatch.setattr(fab_plates, "plate_picture", plate_picture)
+    monkeypatch.setattr(fab_plates, "pair_picture", pair_picture)
+    add_preview(env, extra(env))
+
+    def has_new(shapes):
+        sizes = [fab_project.bounds(s["mesh"], s["transform"]) for s in shapes]
+        return any([h - l for l, h in zip(*size)] == pytest.approx([4, 4, 4]) for size in sizes)
+
+    assert len(plates) == 1 and has_new(plates[0])
+    (old, new), = pairs
+    assert has_new(new) and not has_new(old) and len(new) == len(old) + 1
+
+
+@pytest.mark.parametrize("role, total", [("part", "72"), ("modifier", "36")])
+def test_add_keeps_the_objects_face_count(env, role, total):
+    src = env.project()
+    with_stats(env.ws / src)
+    answer = add_write(env, extra(env, src, role=role))
+    assert face_counts(config_object(env.ws / answer["output"]))[0] == [total]
+
+
+def test_add_to_a_project_without_uuids_writes_none(env):
+    answer = add_write(env, extra(env))
+    for name, raw in entries(env.ws / answer["output"]).items():
+        assert b"uuid" not in raw.lower(), name
+
+
+def test_add_to_an_object_with_no_parts_is_refused(env):
+    src = env.project()
+    root = entries(env.ws / src)[ROOT].decode()
+    start = root.index("<components>", root.index('<object id="5"')) + len("<components>")
+    end = root.index("</components>", start)
+    config = ET.fromstring(entries(env.ws / src)[CONFIG])
+    spring = config.findall("object")[1]
+    spring.remove(spring.find("part"))
+    update(env.ws / src, {ROOT: (root[:start] + root[end:]).encode(),
+                          CONFIG: ET.tostring(config)})
+    add_refused(env, extra(env, src, object=2), "this object has no parts")
+
+
+def test_add_counts_the_components_of_unprinted_objects(env, monkeypatch):
+    src = env.project()
+    spare = (b'<object id="900" type="model"><components><component '
+             b'p:path="/3D/Objects/object_1.model" objectid="1"/></components></object>')
+    root = entries(env.ws / src)[ROOT].replace(b"</resources>", spare + b"</resources>")
+    update(env.ws / src, {ROOT: root})
+    req = extra(env, src)
+    monkeypatch.setattr(fab_project, "MAX_PARTS", 4)
+    add_refused(env, req, "more than 4 parts")

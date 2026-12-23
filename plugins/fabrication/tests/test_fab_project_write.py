@@ -526,3 +526,31 @@ def test_pictures_outside_the_metadata_folder_stay(tmp_path):
     update(src, **{n: b"p" for n in stay})
     dst, check = written(tmp_path, src, swap())
     assert set(stay) <= set(entries(dst)) and check["changed"] == [FIRST]
+
+
+def retag(old, new):
+    return lambda xml: xml.replace(old, new, 1)
+
+
+@pytest.mark.parametrize("damage", [
+    retag(b'p:UUID="aaa"', b'p:UUID="bbb"'),
+    retag(b' type="model"', b' type="model" name="x"'),
+    retag(b'type="model"', b'type="other"'),
+    retag(b"<mesh>", b'<metadata name="x">1</metadata><mesh>'),
+    retag(b"</mesh>", b'</mesh><metadata name="x">1</metadata>'),
+])
+def test_verify_checks_a_new_object_outside_its_mesh(tmp_path, monkeypatch, damage):
+    real = fab_project._object_xml
+
+    def object_xml(*args):
+        return iter([damage(b"".join(real(*args)))])
+
+    monkeypatch.setattr(fab_project, "_object_xml", object_xml)
+    refused(tmp_path, two_plates(tmp_path),
+            edits(new_meshes={FIRST: [(90, box(1, 1, 1), 1)]}, new_attrs={90: ' p:UUID="aaa"'}))
+
+
+@pytest.mark.parametrize("make, entry", [(two_plates, FIRST), (inline_project, ROOT)])
+def test_verify_accepts_a_new_object_with_its_attributes(tmp_path, make, entry):
+    written(tmp_path, make(tmp_path), edits(new_meshes={entry: [(90, box(1, 1, 1), 1)]},
+                                            new_attrs={90: ' p:UUID="aaa"'}))
