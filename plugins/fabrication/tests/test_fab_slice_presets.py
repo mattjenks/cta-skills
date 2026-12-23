@@ -443,8 +443,11 @@ def test_retarget_allowlist(profiles, tmp_path):
     assert "brand_new_key" not in out["process"] and out["kept"] == {}
 
 
-def test_retarget_model_only_defaults(profiles):
-    out = fab_slice.retarget(None, "H3C", "0.20mm Standard @BBL H3C")
+def test_retarget_model_only_needs_filaments(profiles):
+    with pytest.raises(SliceError, match="no filament"):
+        fab_slice.retarget(None, "H3C", "0.20mm Standard @BBL H3C")
+    out = fab_slice.retarget(None, "H3C", "0.20mm Standard @BBL H3C",
+                             ["Bambu PLA Basic @BBL H3C"])
     assert out["machine"]["name"] == "Bambu Lab H3C 0.4 nozzle"
     assert [f["name"] for f in out["filaments"]] == ["Bambu PLA Basic @BBL H3C"]
     assert out["kept"] == {} and out["dropped"] == [] and out["substituted"] == []

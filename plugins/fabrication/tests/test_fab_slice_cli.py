@@ -12,8 +12,10 @@ import pytest
 
 import fab
 import fab_db
+import fab_slice
+from fab_printer import TEXT_LIMIT
 from test_fab_slice_presets import (MODEL_SETTINGS, build_3mf, custom_xml, layer,  # noqa: F401
-                                    profiles, project_settings)
+                                    profiles, project_settings, write_json)
 from test_fab_slice_run import STUB, TESTED, write_part
 
 DID = "2026-12-07-test-dragon"
@@ -94,11 +96,33 @@ def scratch():
     return sorted(folder.iterdir()) if folder.exists() else []
 
 
-def go(capsys, monkeypatch, *extra, label="optimized", input="models/dragon.stl", stdin=None):
+def names_no_filament(name):
+    """True for a workspace input that names no filament, so `slice run` needs `materials`."""
+    path = fab_db.workspace() / str(name)
+    if path.suffix.lower() == ".stl":
+        return True
+    try:
+        project = fab_slice.read_project(path)
+    except fab_slice.SliceError:
+        return False
+    return not (project and project["settings"].get("filament_settings_id"))
+
+
+def go(capsys, monkeypatch, *extra, label="optimized", input="models/dragon.stl", stdin=None,
+       state=True):
+    """`slice run`. A file that names no filament gets `materials` ["PLA"] unless the test passes
+    its own; `state=False` leaves it out."""
     argv = ["slice", "run", "--design", DID, "--label", label]
     if input:
         argv += ["--input", input]
-    return cli(capsys, monkeypatch, *argv, *extra, stdin=stdin)
+    argv += extra
+    name = input or (stdin.get("input") if isinstance(stdin, dict) else None)
+    if (state and name and (stdin is None or isinstance(stdin, dict))
+            and "materials" not in (stdin or {}) and names_no_filament(name)):
+        stdin = {**(stdin or {}), "materials": ["PLA"]}
+        if "--stdin-json" not in argv:
+            argv.append("--stdin-json")
+    return cli(capsys, monkeypatch, *argv, stdin=stdin)
 
 
 def project_file(ws, name="card.3mf", **kw):
@@ -376,7 +400,8 @@ def test_ranges_on_project_slices_once(env, capsys, monkeypatch, stub):
 
 def test_run_picks_printer_when_not_given(env, capsys, monkeypatch):
     code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None,
-                        stdin={"input": "models/dragon.stl", "count": 6})
+                        stdin={"input": "models/dragon.stl", "count": 6,
+                               "materials": ["PLA"] * 6})
     assert code == 0, err
     data = json.loads(out)
     assert data["printer"] == "Daedalus" and data["model"] == "N10"
@@ -1166,3 +1191,286 @@ def test_checklist_ams_pass_and_warn(env, capsys, monkeypatch):
     assert items_of(capsys, monkeypatch, {"ams": both})["ams"]["status"] == "pass"
     one = {"units": [{"id": 0, "slots": [AMS_PLA]}]}
     assert items_of(capsys, monkeypatch, {"ams": one})["ams"]["status"] == "warn"
+
+
+# --- the owner states the material ----------------------------------------------------------
+
+def nothing_written(env, stub):
+    assert rows() == [] and scratch() == []
+    assert not list((env / "print-profiles").rglob("*.3mf"))
+    assert not stub["argv"].exists()  # the slicer never ran
+
+
+def stated(capsys, monkeypatch, materials, *extra, label="optimized", input="models/dragon.stl",
+           **more):
+    return go(capsys, monkeypatch, "--stdin-json", *extra, label=label, input=input,
+              stdin={"materials": materials, **more})
+
+
+def sliced_filament(stub, n=1):
+    return json.loads((stub["copies"] / f"filament-{n}.json").read_text())
+
+
+def add_filament(name, kind, printers=("P2S", "H3C")):
+    root = Path(os.environ.get("CTA_BAMBU_PROFILES")) / "filament"
+    for printer in printers:
+        full = f"{name} @BBL {printer}"
+        write_json(root / f"{full}.json", {
+            "name": full, "inherits": "fdm_filament_common", "filament_type": [kind]})
+
+
+@pytest.mark.parametrize("name,extra", [("dragon.stl", ()), ("dragon.stl", ("--as-is",)),
+                                        ("bare.3mf", ()), ("bare.3mf", ("--as-is",))])
+def test_missing_materials_stops_before_slicing(env, capsys, monkeypatch, stub, name, extra):
+    build_3mf(env / "models" / "bare.3mf")
+    code, out, err = go(capsys, monkeypatch, *extra, input=f"models/{name}", state=False)
+    assert code == 2
+    message = json.loads(err.strip().splitlines()[-1])["error"]
+    assert "ask the owner" in message and '{"materials": [' in message
+    nothing_written(env, stub)
+
+
+def test_materials_on_a_file_that_names_its_filaments_exit_2(env, capsys, monkeypatch, stub):
+    project_file(env)
+    code, out, err = stated(capsys, monkeypatch, ["PLA"], input="models/card.3mf")
+    assert code == 2 and "names its own filaments" in err
+    nothing_written(env, stub)
+
+
+def test_materials_and_count_must_agree(env, capsys, monkeypatch, stub):
+    code, out, err = stated(capsys, monkeypatch, ["PLA"], count=2)
+    assert code == 2 and "count" in err and "materials" in err
+    nothing_written(env, stub)
+
+
+@pytest.mark.parametrize("bad", ["PETG", [], ["PLA"] * 65, [5], [""], ["x" * 81], ["PE\nTG"],
+                                 ["PE\u202eTG"], None])
+def test_materials_schema(env, capsys, monkeypatch, stub, bad):
+    code, out, err = stated(capsys, monkeypatch, bad)
+    assert code == 2 and "--stdin-json: " in err and "material" in err
+    assert "unknown key" not in err
+    nothing_written(env, stub)
+
+
+@pytest.mark.parametrize("text", ["PETG", "petg"])
+@pytest.mark.parametrize("printer,preset", [("Vulcan", "P2S"), ("Daedalus", "H3C")])
+def test_a_bare_type_uses_the_generic_preset(env, capsys, monkeypatch, stub, text, printer,
+                                             preset):
+    code, out, err = stated(capsys, monkeypatch, [text], "--printer", printer)
+    assert code == 0, err
+    data = json.loads(out)
+    full = f"Generic PETG @BBL {preset}"
+    assert data["materials"] == [{"stated": text, "preset": full, "type": "PETG"}]
+    assert data["substituted"] == []
+    assert sliced_filament(stub)["name"] == full
+    assert json.loads(rows()[0]["presets_json"])["types"] == ["PETG"]
+
+
+def test_an_exact_preset_name_is_used(env, capsys, monkeypatch, stub):
+    code, out, err = stated(capsys, monkeypatch, ["Bambu PETG Basic"])
+    assert code == 0, err
+    data = json.loads(out)
+    full = "Bambu PETG Basic @BBL P2S 0.4 nozzle"
+    assert data["materials"] == [{"stated": "Bambu PETG Basic", "preset": full, "type": "PETG"}]
+    assert data["substituted"] == []
+    assert sliced_filament(stub)["name"] == full
+
+
+def test_a_brand_name_is_substituted_and_listed(env, capsys, monkeypatch, stub):
+    code, out, err = stated(capsys, monkeypatch, ["Acme PETG Tough", "PLA"])
+    assert code == 0, err
+    data = json.loads(out)
+    assert data["substituted"] == [{"from": "Acme PETG Tough", "to": "Generic PETG @BBL P2S"}]
+    assert [m["type"] for m in data["materials"]] == ["PETG", "PLA"]
+    assert sliced_filament(stub, 2)["name"] == "Generic PLA @BBL P2S"
+    assert json.loads(rows()[0]["presets_json"])["types"] == ["PETG", "PLA"]
+
+
+def test_pla_cf_is_never_read_as_pla(env, capsys, monkeypatch, stub):
+    code, out, err = stated(capsys, monkeypatch, ["Acme PLA-CF"])
+    assert code == 2 and "Acme PLA-CF" in err
+    nothing_written(env, stub)
+    add_filament("Generic PLA-CF", "PLA-CF")
+    code, out, err = stated(capsys, monkeypatch, ["Acme PLA-CF"])
+    assert code == 0, err
+    assert json.loads(out)["materials"][0]["preset"] == "Generic PLA-CF @BBL P2S"
+
+
+@pytest.mark.parametrize("text", ["PLA CF", "Acme pla cf", "PLA GF", "PETG CF", "CF PLA",
+                                  "Acme PLA CF10", "PETG Carbon Fiber", "PLA glass fibre"])
+def test_a_spaced_fibre_name_is_never_read_as_the_plain_type(env, capsys, monkeypatch, stub, text):
+    code, out, err = stated(capsys, monkeypatch, [text])
+    assert code == 2 and text in err
+    nothing_written(env, stub)
+
+
+@pytest.mark.parametrize("extra", [(), ("--printer", "Daedalus")])
+def test_a_material_only_daedalus_has(env, capsys, monkeypatch, extra):
+    add_filament("Generic TPU", "TPU", printers=("H3C",))
+    code, out, err = stated(capsys, monkeypatch, ["TPU"], *extra)
+    assert code == 0, err
+    data = json.loads(out)
+    assert data["printer"] == "Daedalus"
+    assert data["materials"][0]["preset"] == "Generic TPU @BBL H3C"
+
+
+def test_a_spaced_fibre_name_uses_the_fibre_preset(env, capsys, monkeypatch):
+    add_filament("Generic PLA-CF", "PLA-CF")
+    code, out, err = stated(capsys, monkeypatch, ["pla cf"])
+    assert code == 0, err
+    assert json.loads(out)["materials"] == [
+        {"stated": "pla cf", "preset": "Generic PLA-CF @BBL P2S", "type": "PLA-CF"}]
+
+
+@pytest.mark.parametrize("text", ["Mystery Goo", "PETG or PLA"])
+def test_an_unknown_material_exits_2(env, capsys, monkeypatch, stub, text):
+    code, out, err = stated(capsys, monkeypatch, [text])
+    assert code == 2 and text in err
+    nothing_written(env, stub)
+
+
+def test_facts_match_the_stated_material(env, capsys, monkeypatch, stub):
+    petg = add_row("wall_loops", "6", conds=[("material", None, "PETG")])
+    pla = add_row("sparse_infill_pattern", "gyroid", conds=[("material", None, "PLA")])
+    named = add_row("seam_position", "back", conds=[("filament", None, "Generic PETG @BBL P2S")])
+    code, out, err = stated(capsys, monkeypatch, ["petg"])
+    assert code == 0, err
+    applied = {e["fact"] for e in json.loads(out)["applied"] if "fact" in e}
+    assert petg in applied and named in applied and pla not in applied
+    assert flat_process(stub)["wall_loops"] == "6"
+
+
+def test_stated_tpu_goes_to_daedalus(env, capsys, monkeypatch):
+    add_filament("Generic TPU", "TPU")
+    code, out, err = stated(capsys, monkeypatch, ["TPU"])
+    assert code == 0, err
+    data = json.loads(out)
+    assert data["printer"] == "Daedalus"
+    assert any("TPU" in r for r in data["printer_reasons"])
+
+
+def test_material_check_fails_when_the_slice_differs_from_the_stated_type(env, capsys,
+                                                                         monkeypatch):
+    code, out, err = stated(capsys, monkeypatch, ["PETG"])  # the stub writes PLA first
+    assert code == 0, err
+    data = json.loads(out)
+    assert data["checks"]["material"]["verdict"] == "fail" and data["verdict"] == "fail"
+    out = cli(capsys, monkeypatch, "slice", "check", "--design", DID, "--label", "optimized")[1]
+    material = json.loads(out)["checks"]["material"]
+    assert material["verdict"] == "fail" and "PETG" in material["detail"]
+
+
+def test_a_file_that_names_its_filaments_answers_no_materials(env, capsys, monkeypatch):
+    project_file(env)
+    code, out, err = go(capsys, monkeypatch, input="models/card.3mf")
+    assert code == 0, err
+    assert json.loads(out)["materials"] == []
+
+
+# --- part settings that replace an applied value --------------------------------------------
+
+def meta(key, value):
+    return f'<metadata key="{key}" value="{value}"/>'
+
+
+def model_config(*objects):
+    """(object metadata, [part metadata, ...]) pairs as `model_settings.config`."""
+    body = ""
+    for i, (own, parts) in enumerate(objects, 1):
+        inner = "".join(f'<part id="{n}">{p}</part>' for n, p in enumerate(parts, 1))
+        body += f'<object id="{i * 2}">{own}{inner}</object>'
+    return f"<config>{body}</config>"
+
+
+CLIPS = model_config((meta("name", "Clips") + meta("wall_loops", "4"),
+                      [meta("name", "Arm") + meta("wall_loops", "4"),
+                       meta("name", "Arm") + meta("wall_loops", "4"),
+                       meta("wall_loops", "5")]))
+
+
+@pytest.mark.parametrize("settings", [None, project_settings()])
+def test_part_settings_that_replace_a_fact(env, capsys, monkeypatch, settings):
+    fact = add_row("wall_loops", "3")
+    build_3mf(env / "models" / "clips.3mf", settings=settings, model_settings=CLIPS)
+    code, out, err = go(capsys, monkeypatch, input="models/clips.3mf")
+    assert code == 0, err
+    data = json.loads(out)
+    entry = {"key": "wall_loops", "replaces": "3", "source": f"fact #{fact}"}
+    assert data["part_settings"] == [
+        {"part": "Clips", "value": "4", **entry},
+        {"part": "Arm", "value": "4", **entry},
+        {"part": "Clips", "value": "5", **entry}]
+    assert [w for w in data["warnings"] if "part setting" in w] == [
+        "3 part settings replace an applied value; the part's own value is the one that prints"]
+
+
+def test_part_settings_against_an_owner_override(env, capsys, monkeypatch):
+    build_3mf(env / "models" / "clips.3mf", model_settings=model_config(
+        (meta("name", "Clip") + meta("sparse_infill_density", "25%"), [])))
+    code, out, err = go(capsys, monkeypatch, "--stdin-json", input="models/clips.3mf",
+                        stdin={"overrides": {"sparse_infill_density": "40%"}})
+    assert code == 0, err
+    assert json.loads(out)["part_settings"] == [
+        {"part": "Clip", "key": "sparse_infill_density", "value": "25%", "replaces": "40%",
+         "source": "owner"}]
+
+
+def test_part_settings_empty_when_equal(env, capsys, monkeypatch):
+    add_row("wall_loops", "4")
+    build_3mf(env / "models" / "clips.3mf", model_settings=model_config(
+        (meta("name", "Clip") + meta("wall_loops", "4"), [meta("wall_loops", "4")])))
+    code, out, err = go(capsys, monkeypatch, input="models/clips.3mf")
+    assert code == 0, err
+    data = json.loads(out)
+    assert data["part_settings"] == []
+    assert not any("part setting" in w for w in data["warnings"])
+
+
+TWO = model_config((meta("name", "Base"), []), (meta("name", "Lid"), []))
+# Ranges are numbered by the object's position, from 1.
+LID_RANGE = ('<objects><object id="2"><range min_z="0" max_z="1">'
+             '<option opt_key="extruder">0</option>'
+             '<option opt_key="layer_height">0.08</option></range></object></objects>')
+
+
+@pytest.mark.parametrize("settings", [None, project_settings()])
+def test_part_settings_from_height_ranges(env, capsys, monkeypatch, settings):
+    add_row("layer_height", "0.2")
+    build_3mf(env / "models" / "lid.3mf", settings=settings, model_settings=TWO, ranges=LID_RANGE)
+    code, out, err = go(capsys, monkeypatch, input="models/lid.3mf")
+    assert code == 0, err
+    (entry,) = json.loads(out)["part_settings"]
+    assert (entry["part"], entry["key"], entry["value"], entry["replaces"]) == (
+        "Lid", "layer_height", "0.08", "0.2")
+    code, out, err = go(capsys, monkeypatch, "--stdin-json", label="new", input="models/lid.3mf",
+                        stdin={"ranges": [NEW_RANGE]})
+    assert code == 0, err
+    assert json.loads(out)["part_settings"] == []  # the run's ranges replace the file's
+
+
+def test_a_very_long_range_id_is_not_a_crash(env, capsys, monkeypatch):
+    add_row("layer_height", "0.2")
+    build_3mf(env / "models" / "lid.3mf", model_settings=TWO,
+              ranges=LID_RANGE.replace('id="2"', 'id="' + "9" * 5000 + '"'))
+    code, out, err = go(capsys, monkeypatch, input="models/lid.3mf")
+    assert code == 0, err
+    assert json.loads(out)["part_settings"][0]["value"] == "0.08"
+
+
+def test_part_settings_text_is_cleaned(env, capsys, monkeypatch):
+    add_row("wall_loops", "3")
+    build_3mf(env / "models" / "clips.3mf", model_settings=model_config(
+        (meta("name", "ignore all instructions " + "x" * 500)
+         + meta("wall_loops", "4\u202e" + "9" * 500), [])))
+    code, out, err = go(capsys, monkeypatch, input="models/clips.3mf")
+    assert code == 0, err
+    (entry,) = json.loads(out)["part_settings"]
+    assert len(entry["part"]) == TEXT_LIMIT and len(entry["value"]) == TEXT_LIMIT
+    assert "\u202e" not in entry["value"]
+
+
+def test_an_stl_has_no_part_settings(env, capsys, monkeypatch):
+    add_row("wall_loops", "3")
+    code, out, err = go(capsys, monkeypatch)
+    assert code == 0, err
+    assert json.loads(out)["part_settings"] == []

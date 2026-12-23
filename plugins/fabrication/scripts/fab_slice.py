@@ -444,6 +444,61 @@ def read_project(path: Path) -> dict | None:
     }
 
 
+def _file_settings(path: Path, include_ranges: bool) -> list[tuple[str, str, str]]:
+    """`(part, key, value)` for each setting an object, a part or a height range carries."""
+    out: list[tuple[str, str, str]] = []
+    try:
+        zf = zipfile.ZipFile(path)
+    except (OSError, zipfile.BadZipFile) as e:
+        raise UnreadableProject(f"{clean_text(Path(path).name, 80)} is not a readable 3MF") from e
+    with zf:
+        by_name = _check_archive(zf)
+
+        def root_of(name: str) -> ET.Element | None:
+            info = by_name.get("Metadata/" + name)
+            return None if info is None else _parse_xml(name, _read_entry(zf, info, True))
+
+        labels: list[str] = []
+        root = root_of("model_settings.config")
+        for obj in [] if root is None else root.findall("object"):
+            own = {m.get("key"): m.get("value") for m in obj.findall("metadata")}
+            label = own.get("name") or f"object {len(labels) + 1}"
+            labels.append(label)
+            out += [(label, k, v) for k, v in own.items() if k and v is not None]
+            for part in obj.findall("part"):
+                meta = {m.get("key"): m.get("value") for m in part.findall("metadata")}
+                out += [(meta.get("name") or label, k, v)
+                        for k, v in meta.items() if k and v is not None]
+        root = root_of("layer_config_ranges.xml") if include_ranges else None
+        for obj in [] if root is None else root.findall("object"):
+            # ranges are numbered by the object's position, from 1
+            text = obj.get("id", "")
+            n = int(text) if text.isascii() and text.isdigit() and len(text) < 10 else 0
+            label = labels[n - 1] if 1 <= n <= len(labels) else f"object {clean_text(text, 20)}"
+            out += [(label, o.get("opt_key"), o.text or "")
+                    for o in obj.iter("option") if o.get("opt_key")]
+    return out
+
+
+def part_settings(path: Path, applied: list[dict], *, include_ranges: bool) -> list[dict]:
+    """The file's own object, part and range settings that replace a value in `applied`."""
+    if Path(path).suffix.lower() != ".3mf":
+        return []
+    ours = {e["key"]: e for e in applied}
+    out: list[dict] = []
+    seen = set()
+    for part, key, value in _file_settings(path, include_ranges):
+        entry = ours.get(key)
+        if entry is None or _same_setting(entry["value"], value):
+            continue
+        found = {"part": clean_text(part), "key": key, "value": clean_text(value),
+                 "replaces": entry["value"], "source": entry["source"]}
+        if (found["part"], key, found["value"]) not in seen:
+            seen.add((found["part"], key, found["value"]))
+            out.append(found)
+    return out
+
+
 def _z_text(z: float) -> str:
     return f"{z:g}"
 
@@ -470,7 +525,6 @@ def refuse_custom_gcode(project: dict, machine: dict) -> None:
 
 _RESERVED_KEYS = frozenset({"name", "inherits"})
 _FILAMENT_TYPES = ("PETG", "PLA", "ABS", "ASA", "TPU", "PVA", "PET", "PC", "PA")
-DEFAULT_FILAMENT = "Bambu PLA Basic @BBL {printer}"
 
 
 def baseline_printer(project: dict | None, chosen: str) -> str:
@@ -478,23 +532,73 @@ def baseline_printer(project: dict | None, chosen: str) -> str:
     return (project or {}).get("printer") or chosen
 
 
-def _filament_preset(name: str, printer: str, kind: str | None) -> tuple[dict, bool]:
-    """Resolve a filament for the printer. Returns the preset and whether it was substituted."""
-    index = _index("filament")
+def _exact_filament(index: dict, name: str, printer: str) -> str | None:
+    """The preset `name` means on this printer, or None."""
     base = name.split(" @BBL ")[0].strip()
     bases = [f"{base} @BBL {printer}", f"{base} @BBL {printer} 0.4 nozzle"]
     if " @BBL " not in name:
         bases.append(name)
-    for candidate in bases:
-        if candidate in index and not candidate.startswith("."):
-            return resolve_preset("filament", candidate), False
+    return next((c for c in bases if c in index and not c.startswith(".")), None)
+
+
+def _generic_filament(index: dict, kind: str, printer: str) -> str | None:
+    names = (f"Generic {kind} @BBL {printer}", f"Generic {kind} @BBL {printer} 0.4 nozzle")
+    return next((c for c in names if c in index), None)
+
+
+def _filament_preset(name: str, printer: str, kind: str | None) -> tuple[dict, bool]:
+    """Resolve a filament for the printer. Returns the preset and whether it was substituted."""
+    index = _index("filament")
+    found = _exact_filament(index, name, printer)
+    if found:
+        return resolve_preset("filament", found), False
     if kind is None:
+        base = name.split(" @BBL ")[0]
         kind = next((t for t in _FILAMENT_TYPES if t in base.upper().split()), None)
-    for candidate in ([f"Generic {kind} @BBL {printer}",
-                       f"Generic {kind} @BBL {printer} 0.4 nozzle"] if kind else []):
-        if candidate in index:
-            return resolve_preset("filament", candidate), True
+    found = _generic_filament(index, kind, printer) if kind else None
+    if found:
+        return resolve_preset("filament", found), True
     raise SliceError(f"no filament preset for {clean_text(name)} on {printer}")
+
+
+# a fibre-filled filament, however it is written
+_FIBRE_RE = re.compile(r"\b(CF|GF)\d*\b|CARBON|GLASS|FIBER|FIBRE")
+
+
+def stated_material(name: str, printer: str) -> dict:
+    """A material the owner stated, as `{"preset", "type", "substituted"}` for this printer.
+
+    The exact preset wins, else `Generic <TYPE>` for the one known type the name holds as a word.
+    """
+    index = _index("filament")
+    found, kind, swapped = _exact_filament(index, name, printer), None, False
+    if not found:
+        # "PLA CF" is PLA-CF: a fibre filament must never slice as the plain type
+        base = re.sub(r"\s+(CF|GF)\b", r"-\1", name.split(" @BBL ")[0].upper())
+        words = base.split()
+        kinds = {w for w in words if w in KNOWN_MATERIALS}
+        fibre = _FIBRE_RE.search(base) and not any("-CF" in k for k in kinds)
+        if len(kinds) == 1 and not fibre:
+            kind = kinds.pop()
+            found, swapped = _generic_filament(index, kind, printer), len(words) > 1
+    if not found:
+        raise SliceError(f"no filament preset for {clean_text(name, 80)} on {printer}")
+    preset = resolve_preset("filament", found)
+    if kind is None:
+        value = preset.get("filament_type")
+        value = value[0] if isinstance(value, list) and value else value
+        if not isinstance(value, str) or not value:
+            raise SliceError(f"the preset {clean_text(found, 80)} has no filament type")
+        kind = clean_text(value, 40)
+    return {"preset": preset, "type": kind, "substituted": swapped}
+
+
+def find_material(name: str) -> dict:
+    """`stated_material` before the printer is chosen: the first of P2S, H3C that has it."""
+    try:
+        return stated_material(name, "P2S")
+    except SliceError:
+        return stated_material(name, "H3C")
 
 
 def _diff_entries(settings: dict) -> tuple[list[str], list[list[str]], list[str]]:
@@ -518,7 +622,10 @@ _PRESET_OPTIONAL = {
 
 def retarget(project: dict | None, printer: str, process: str,
              filaments: list[str] | None = None) -> dict:
-    """The system presets for `printer` plus the project's safe changes (see Global Constraints)."""
+    """The system presets for `printer` plus the project's safe changes (see Global Constraints).
+
+    `filaments` is needed when the project names none; there is no default material.
+    """
     if printer not in ("P2S", "H3C"):
         raise SliceError(f"unknown printer preset {clean_text(printer)}")
     machine = resolve_preset("machine", f"Bambu Lab {printer} 0.4 nozzle")
@@ -526,8 +633,9 @@ def retarget(project: dict | None, printer: str, process: str,
     settings = project["settings"] if project else {}
     ids = settings.get("filament_settings_id")
     ids = ids if isinstance(ids, list) and ids else None
-    names = list(filaments) if filaments else (
-        [str(i) for i in ids] if ids else [DEFAULT_FILAMENT.format(printer=printer)])
+    names = list(filaments) if filaments else [str(i) for i in ids or []]
+    if not names:
+        raise SliceError("no filament is named for this slice")
     types = settings.get("filament_type")
     types = types if isinstance(types, list) else []
     colours = settings.get("filament_colour")
