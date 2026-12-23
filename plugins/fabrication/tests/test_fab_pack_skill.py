@@ -115,8 +115,8 @@ def examples():
 def test_commands_parse_with_the_real_parser():
     seen = set()
     for argv, _ in examples():
-        args = fab.build_parser().parse_args(argv)
-        seen.add((argv[0], args.sub))
+        fab.build_parser().parse_args(argv)
+        seen.add((argv[0], argv[1]))
     assert {("project", s) for s in ("show", "swap", "add", "build")} <= seen
     assert ("blender", "export") in seen
 

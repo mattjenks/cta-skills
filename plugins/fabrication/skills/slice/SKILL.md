@@ -25,10 +25,9 @@ contents alone.
 - **Odd file names.** A path with a character outside `[A-Za-z0-9._/ -]` goes as `input` in the
   `--stdin-json` object, through a heredoc with a quoted delimiter (`<<'FAB_EOF'`), never on the
   command line. Overrides, ranges and AMS data always go through stdin.
-- **Never start, pause or cancel a print, and never say a print has started.** No tool here
-  reaches the printer except the read-only `printer_ams`. Hand over with: "press Print in Bambu
-  Studio" (or send it from the Handy app). `slice open` opens the result in Bambu Studio for the
-  owner.
+- **Never start, pause or cancel a print, and never say a print has started.** No tool here reaches
+  the printer except the read-only `printer_ams`. Hand over with: "press Print in Bambu Studio" (or
+  send it from the Handy app). `slice open` opens the result in Bambu Studio for the owner.
 - **Never take or store a printer access code**, address or serial number.
 - **Echo the backup.** Each writing command prints `{"backup": ...}` on stderr: echo it in one line.
 - **Say the answer's `source`** (`slicer`, `profile`, `rules`, `designer`, `owner`) and every
@@ -48,9 +47,8 @@ contents alone.
 Run `design show`. It holds `purpose` (`decorative`, `functional`, `load_bearing`), `audience`
 (`adult`, `child`), `age_min` (0 to 17, only for a child) and `priority` (`quality`, `balanced`,
 `speed`); `start` asks them. If any is missing, ask once, show the choices, then `design update`.
-Never guess a default. Matching facts override a project 3MF's designer settings.
-The owner can say to keep the designer's settings for this job. Then pass `keep_designer: true`
-(see step 4).
+Never guess a default. Matching facts override a project 3MF's designer settings. The owner can say
+to keep the designer's settings for this job. Then pass `keep_designer: true` (see step 4).
 
 ### 2. Printer
 
@@ -77,6 +75,8 @@ designer's file.
   that job. Never set it on your own, and never carry it to the next job.
 - **`figure` and `visible_top`.** Set them in stdin only on what the owner said about the part.
 - **Overrides.** They go in `overrides`, only for a setting the owner asked for.
+- **Colors.** A painted file without filament colors needs `colours`. Ask the owner, or take the
+  paint report's list in slot order. Say each warning about placeholder or changed colors.
 - **Conflict.** Two facts with equal reach and different values stop the slice. The error names both
   ids. Show it as written. The fix is `fact supersede` through `fabrication:capture`.
 

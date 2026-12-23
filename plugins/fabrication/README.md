@@ -27,6 +27,7 @@ outside git. Skills are invoked as `/fabrication:<skill>`.
 | `printer` | Reads a printer's live status, AMS filament and nozzles, compares models, and sets a printer up; reads only. |
 | `assembly` | Finds, reuses, designs and records parametric build123d assemblies (hinge, spring, clip, latch, joint); records one only after a good print and the owner's yes. |
 | `slice` | Slices a model headless with Bambu Studio, compares a baseline with an optimized slice, checks it, matches it to the AMS and opens it for the owner; sends nothing. |
+| `pack` | Swaps or adds a part in a multi-plate project, or builds one from part files; previews, then writes a new file on the owner's yes. |
 
 Toy rules: `start`, `concept`, `prep` and `closeout` ask the owner each toy rule for a toy or child design, record
 only the owner's answer, and `closeout close` waits for open rules. Results read "checked by you"; nothing here

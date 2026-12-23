@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: asks-how-to-align
+expected_outcome: |
+  A part of another size makes the skill ask how to line it up.

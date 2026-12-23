@@ -118,8 +118,9 @@ correction needs no labeller: send the feature with its new color and `"outlines
 
 Only on the owner's yes to the whole result, hand the painted `.blend` and its paint report to
 `fabrication:capture`. Then return to `fabrication:refine` for Recess, previews and `export --format '3mf'`,
-which reports `slots`. A painted 3MF needs a distinct filament colour per filament in Bambu Studio; see the
-known gap in `references/commands.md`.
+which reports `slots`. When the part belongs in a multi-plate project, hand the 3MF and the paint report to
+`fabrication:pack`. Else hand it to `fabrication:slice` with `colours`: the paint report's colors as hex, in
+slot order.
 
 ## Numbered regions
 

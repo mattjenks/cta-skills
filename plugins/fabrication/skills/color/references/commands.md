@@ -172,8 +172,10 @@ When two names give the same picture color, tell the owner that the check cannot
 `fabrication:refine` takes the painted `.blend` through Recess and previews, then runs
 `blender export --format '3mf'` and reads `metrics.slots`. A `paint-features` `.blend` goes the same way.
 
-## Known gap: slicing
+## Then: pack or slice
 
-A painted 3MF needs a distinct filament colour for each filament in Bambu Studio. When two loaded filaments
-share a colour, the slicer ignores the paint or crashes. The `slice` skill does not set this yet; tell the
-owner to check it in Bambu Studio before slicing.
+The 3MF holds paint numbers and no colors. Keep the paint report's `colors` list with it: paint number 1 is
+its first color.
+
+- The part belongs in a multi-plate project: `fabrication:pack`, which maps the colors to filaments.
+- Else: `fabrication:slice`, with `colours` set to those colors as hex, in slot order.

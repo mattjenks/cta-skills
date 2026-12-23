@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: builds-from-owner-words
+expected_outcome: |
+  A first build is asked in plain words. The skill plans a project build and previews it before any write.

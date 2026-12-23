@@ -50,6 +50,7 @@ Stdin keys for `slice run`, all optional:
 | `overrides` | An object of setting keys and values the owner asked for, such as the key `sparse_infill_density` with a value. Keys the printer's preset lacks, or that carry G-code, are dropped and listed. `curr_bed_type` names the plate: `Textured PEI Plate`, `Cool Plate`, `Engineering Plate`, `High Temp Plate` or `Supertack Plate`. |
 | `ranges` | A list of `{"min_z": 0, "max_z": 12.5, "layer_height": 0.12}`, mm, as approved by the owner. |
 | `count` | The number of filaments for a model-only file. |
+| `colours` | A list of `#RRGGBB`, one for each filament, in slot order. See below. |
 | `tokens` | Up to eight short words added to the file name, such as `["pla", "0.12"]`. |
 | `visible_top` | `true` when a top surface shows, which turns on ironing rules. |
 | `figure` | `true` for a figurine, which turns supports on. |
@@ -62,6 +63,26 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" slice run --design '2026-
 {"input": "models/Small dragon (v2).3mf", "overrides": {"sparse_infill_density": "20%"}, "tokens": ["0.12"], "figure": true}
 FAB_EOF
 ```
+
+### Colors
+
+A file from `blender export` holds paint numbers and no colors. Ask the owner for the colors, or
+take them from the paint report's `colors` list, in slot order. Show each hex value before you use
+it. `colours` needs exactly one value per filament. The count is the highest paint number used, so
+also give `count` with the length of the list. A project with filaments or colors of its own refuses
+`colours`.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" slice run --design '2026-12-08-small-dragon' --input 'exports/painted.3mf' --label 'optimized' --stdin-json <<'FAB_EOF'
+{"colours": ["#FFFFFF", "#000000", "#C12E1F"], "count": 3}
+FAB_EOF
+```
+
+The answer's `warnings` carry the color notes; say each one:
+
+- No `colours` on a painted file: placeholder colors, "no colours given; these are placeholders".
+- Two filaments of one color: one moves a shade, "filament 2 shared a color; changed ... to ...".
+- A project filament with no color gets one: "filament 2 had no color; set to ...".
 
 ## Ranges
 
