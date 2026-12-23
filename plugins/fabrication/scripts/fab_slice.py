@@ -37,6 +37,7 @@ MAX_ENTRIES = 20_000
 MAX_CONFIG_BYTES = 16 * 1024 * 1024
 MAX_MODEL_BYTES = 256 * 1024 * 1024
 MAX_MODELS_TOTAL = 512 * 1024 * 1024
+MAX_PROJECT_TRIANGLES = 6_000_000  # a multi-plate project; one STL keeps MAX_TRIANGLES
 _CONFIG_SUFFIXES = (".config", ".xml", ".json")
 _CONTROL_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
 _COLOUR_RE = re.compile(r"#(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})")
@@ -246,7 +247,7 @@ def _count_triangles(zf: zipfile.ZipFile, info: zipfile.ZipInfo, budget: list[in
             for _event, elem in ET.iterparse(reader, events=("end",)):
                 if elem.tag.rsplit("}", 1)[-1] == "triangle":
                     total[0] += 1
-                    if total[0] > MAX_TRIANGLES:
+                    if total[0] > MAX_PROJECT_TRIANGLES:
                         raise _too_large(info.filename)
                     elem.clear()
         except ET.ParseError as e:
@@ -285,7 +286,7 @@ def painted_slots(path: Path) -> dict[int, int]:
                         if elem.tag.rsplit("}", 1)[-1] != "triangle":
                             continue
                         total[0] += 1
-                        if total[0] > MAX_TRIANGLES:
+                        if total[0] > MAX_PROJECT_TRIANGLES:
                             raise _too_large(name)
                         slot = _paint_slot(elem.get("paint_color", ""))
                         if slot is None:

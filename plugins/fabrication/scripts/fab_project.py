@@ -19,7 +19,6 @@ from xml.parsers import expat
 
 import fab_slice
 from fab_db import FabError
-from fab_mesh import MAX_TRIANGLES
 from fab_printer import clean_text
 
 ROOT_MODEL = "3D/3dmodel.model"
@@ -268,18 +267,19 @@ def load(path: Path) -> Project:
         first: dict[int, tuple] = {}
         for oid, transform in items:
             first.setdefault(oid, transform)
-        wanted = [oid for oid in objects if oid in copies or oid in config]
-        found = {oid: _components(oid, objects, by_name) for oid in wanted}
+        # A mesh object that only components name is not a use of itself.
+        found = {oid: _components(oid, objects, by_name) for oid, obj in objects.items()
+                 if obj["components"] or oid in copies or oid in config}
 
     for oid, obj in config.items():
         have = {mesh_id for _, mesh_id, _ in found.get(oid, [])}
         for pid in obj["parts"]:
             if pid not in have:
                 raise FabError(f"part {pid} of object {oid} has no mesh")
+    uses = Counter((entry, mesh_id) for comps in found.values() for entry, mesh_id, _ in comps)
     found = {oid: comps for oid, comps in found.items() if oid in copies}  # only what prints
     if sum(len(c) * copies[oid] for oid, c in found.items()) > MAX_PARTS:
         raise FabError(f"the project has more than {MAX_PARTS} parts")
-    uses = Counter((entry, mesh_id) for comps in found.values() for entry, mesh_id, _ in comps)
 
     parts: list[Part] = []
     listed: list[dict] = []
@@ -348,7 +348,8 @@ def read_meshes(path: Path, wanted: set[tuple[str, int]]) -> dict[tuple[str, int
     out: dict[tuple[str, int], MeshData] = {}
     budget = [fab_slice.MAX_MODELS_TOTAL]
     seen = {"vertex": 0, "triangle": 0}
-    limits = {"vertex": 3 * MAX_TRIANGLES, "triangle": MAX_TRIANGLES}
+    limits = {"vertex": 3 * fab_slice.MAX_PROJECT_TRIANGLES,
+              "triangle": fab_slice.MAX_PROJECT_TRIANGLES}
     with _archive(Path(path)) as (zf, by_name):
         for entry, ids in by_entry.items():
             info = by_name.get(entry)
