@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.8.1](https://github.com/mattjenks/cta-skills/compare/build-v1.8.0...build-v1.8.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **build:** a gate record that cannot be written is a reported error ([d51cbcf](https://github.com/mattjenks/cta-skills/commit/d51cbcfb8b821e621e12811f4c4d16ead2a606dc))
+* **build:** a PowerShell read that discards errors is allowed ([cf5ad9a](https://github.com/mattjenks/cta-skills/commit/cf5ad9a52c58fc45fce89c82d7a1e9affc99ede0))
+* **build:** an install that stops part way leaves a gate that can still move ([d03825d](https://github.com/mattjenks/cta-skills/commit/d03825d48157fd31fd75cdfbcc94c6e1b44a94db))
+* **build:** kbwork gate reports what it checked ([224987b](https://github.com/mattjenks/cta-skills/commit/224987b4b7aa762fdbd53bfc5caf42d12d66533d))
+* **build:** keep the commit gate working after plugin updates ([c0b1c60](https://github.com/mattjenks/cta-skills/commit/c0b1c60615e4e9b4979138c76c2545096bb6a7bb))
+* **build:** name the plugin version in every gate message ([813dae0](https://github.com/mattjenks/cta-skills/commit/813dae07e425928edfb59c11eec3aed6c4a9a4e6))
+* **build:** name the plugin version in the gate install errors ([0680522](https://github.com/mattjenks/cta-skills/commit/0680522a88bc32debf347aea789c209559ff5589))
+* **build:** refresh the gate from the guard and at session start ([c8e06f8](https://github.com/mattjenks/cta-skills/commit/c8e06f88bcb634fe0fbee78f9f1ab124189c1a4d))
+* **build:** run the commit gate from fixed launchers ([50fc18b](https://github.com/mattjenks/cta-skills/commit/50fc18b2ccb05c7d995c0cf71c1b4e0d2b97f82b))
+
 ## [1.8.0](https://github.com/mattjenks/cta-skills/compare/build-v1.7.1...build-v1.8.0) (2026-12-22)
 
 
