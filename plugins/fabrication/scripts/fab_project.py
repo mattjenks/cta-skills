@@ -1792,7 +1792,7 @@ def prepare_swap(spec: dict) -> dict:
 
     return {"source": project.path, "edits": result, "count": count, "problems": problems,
             "answer": {"gcode_changed": notes, "settle": spec["settle"], **changes,
-                       "parts": rows},
+                       "parts": rows, "problems": problems},
             "pictures": pictures}
 
 
@@ -2094,7 +2094,8 @@ def prepare_add(spec: dict) -> dict:
         return out + [("project-part", draw_pair)]
 
     return {"source": project.path, "edits": result, "count": count, "problems": problems,
-            "answer": {"gcode_changed": notes, **changes, "part": row}, "pictures": pictures}
+            "answer": {"gcode_changed": notes, **changes, "part": row, "problems": problems},
+            "pictures": pictures}
 
 
 # --- build ----------------------------------------------------------------------------------
@@ -2120,7 +2121,8 @@ _CONTENT_TYPES = (
     '<Default Extension="rels" '
     'ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
     '<Default Extension="model" '
-    'ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>')
+    'ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>'
+    '<Default Extension="config" ContentType="application/xml"/></Types>')
 _MODEL_HEAD = (
     '<?xml version="1.0" encoding="UTF-8"?>\n'
     '<model unit="millimeter" xml:lang="en-US" '
@@ -2318,6 +2320,10 @@ def _build_object(spec: dict, read, filaments: Filaments, problems: list[str]) -
             plain = choice and not (info["painted"] or entry["filaments"])
             mesh, table = filaments.map(mesh, [] if plain else info["colours"], {},
                                         entry["filaments"], choice or 1)
+            if info["painted"] and not choice:  # a lone painted number is not the part's own
+                for r in table:
+                    if r["wanted"] is None and r["choice"] == "proposed":
+                        r["filament"] = None
             problems += [f"paint number {r['paint']} of part {entry['name']} has no filament; "
                          "give filament or filaments" for r in table if r["filament"] is None]
             common = Counter(s for s in mesh.slots if s <= filaments.count).most_common(1)
