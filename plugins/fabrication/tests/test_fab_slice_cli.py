@@ -1,6 +1,8 @@
 import hashlib
 import io
+import itertools
 import json
+import math
 import os
 import plistlib
 import subprocess
@@ -12,6 +14,8 @@ import pytest
 
 import fab
 import fab_db
+import fab_project
+import fab_slice
 from test_fab_slice_presets import (MODEL_SETTINGS, build_3mf, custom_xml, layer,  # noqa: F401
                                     profiles, project_settings)
 from test_fab_slice_run import STUB, TESTED, write_part
@@ -1166,3 +1170,183 @@ def test_checklist_ams_pass_and_warn(env, capsys, monkeypatch):
     assert items_of(capsys, monkeypatch, {"ams": both})["ams"]["status"] == "pass"
     one = {"units": [{"id": 0, "slots": [AMS_PLA]}]}
     assert items_of(capsys, monkeypatch, {"ams": one})["ams"]["status"] == "warn"
+
+
+# --- painted parts get distinct colors -------------------------------------------------------
+
+def painted_file(ws, *codes, name="painted.3mf"):
+    """A model-only 3MF with one triangle per paint code; None is an unpainted face."""
+    faces = "".join('<triangle v1="0" v2="1" v3="2"'
+                    + ("" if c is None else f' paint_color="{c}"') + "/>" for c in codes)
+    model = ('<model><resources><object id="1"><mesh><vertices>'
+             '<vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/><vertex x="0" y="10" z="5"/>'
+             f"</vertices><triangles>{faces}</triangles></mesh></object></resources></model>")
+    return build_3mf(ws / "models" / name, model_settings=None, model=model.encode())
+
+
+def flat_filaments(stub):
+    count = len(list(stub["copies"].glob("filament-*.json")))
+    return [json.loads((stub["copies"] / f"filament-{i}.json").read_text())
+            for i in range(1, count + 1)]
+
+
+def flat_colours(stub):
+    return [f["filament_colour"] for f in flat_filaments(stub)]
+
+
+def plain_filament():
+    return fab_slice.resolve_preset("filament", "Bambu PLA Basic @BBL P2S")
+
+
+def painted_run(capsys, monkeypatch, name="painted.3mf", *extra, **stdin):
+    return go(capsys, monkeypatch, "--printer", "Vulcan", "--stdin-json", *extra, input=None,
+              stdin={"input": f"models/{name}", **stdin})
+
+
+def warnings_of(out):
+    return " | ".join(json.loads(out)["warnings"])
+
+
+def test_painted_model_gets_distinct_colors(env, capsys, monkeypatch, stub):
+    painted_file(env, None, "8", "0C")
+    code, out, err = painted_run(capsys, monkeypatch)
+    assert code == 0, err
+    colours = [c[0] for c in flat_colours(stub)]
+    assert len(colours) == 3 == len(set(colours))
+    note = warnings_of(out)
+    assert "placeholder" in note and all(c in note for c in colours)
+
+
+def test_default_colours_are_all_apart():
+    colours = fab.DEFAULT_COLOURS
+    assert len(colours) == fab_project.MAX_FILAMENTS
+    assert all(math.dist(fab_slice._rgb(a), fab_slice._rgb(b)) >= fab_slice.COLOUR_MATCH_DISTANCE
+               for a, b in itertools.combinations(colours, 2))
+
+
+def test_given_colours_reach_the_filaments(env, capsys, monkeypatch, stub):
+    painted_file(env, "4", "8", "0C")
+    code, out, err = painted_run(capsys, monkeypatch, colours=["#102030", "#405060", "#708090"])
+    assert code == 0, err
+    assert flat_colours(stub) == [["#102030"], ["#405060"], ["#708090"]]
+    assert "placeholder" not in warnings_of(out)
+
+
+def test_given_colours_that_repeat_are_made_distinct(env, capsys, monkeypatch, stub):
+    painted_file(env, "4", "8")
+    code, out, err = painted_run(capsys, monkeypatch, colours=["#000000", "#000000"])
+    assert code == 0, err
+    assert flat_colours(stub) == [["#000000"], ["#010101"]]
+    assert "filament 2" in warnings_of(out)
+
+
+@pytest.mark.parametrize("colours", [["#000000", "#FFFFFF"],
+                                     ["#000000", "#FFFFFF", "#FF0000", "#00FF00"]])
+def test_fewer_colours_than_painted_slots_is_refused(env, capsys, monkeypatch, colours):
+    painted_file(env, "4", "8", "0C")
+    code, out, err = painted_run(capsys, monkeypatch, colours=colours)
+    assert code == 2 and f"{len(colours)} colours for 3 filaments" in err
+    assert rows() == [] and scratch() == []
+
+
+def test_count_below_the_highest_paint_number_is_refused(env, capsys, monkeypatch, stub):
+    painted_file(env, "4", "0C")
+    code, out, err = painted_run(capsys, monkeypatch, count=2)
+    assert code == 2 and "paint number 3" in err
+    code, out, err = painted_run(capsys, monkeypatch, count=4)
+    assert code == 0, err
+    assert len({c[0] for c in flat_colours(stub)}) == 4
+
+
+def test_painted_model_takes_at_most_16_filaments(env, capsys, monkeypatch):
+    painted_file(env, "4", "8")
+    code, out, err = painted_run(capsys, monkeypatch, count=17)
+    assert code == 2 and "at most 16" in err
+
+
+@pytest.mark.parametrize("colours", ["#000000", [], ["#000000"] * 17, ["black"], ["#00000000"],
+                                     [1], ["#000000\n"]])
+def test_colours_are_validated(env, capsys, monkeypatch, colours):
+    code, out, err = go(capsys, monkeypatch, "--stdin-json", input=None,
+                        stdin={"input": "models/dragon.stl", "colours": colours})
+    assert code == 2 and "colours must be a list of 1 to 16" in err
+
+
+def test_colours_on_a_project_is_refused(env, capsys, monkeypatch):
+    project_file(env)
+    code, out, err = painted_run(capsys, monkeypatch, "card.3mf", colours=["#000000"])
+    assert code == 2 and "project's own colors" in err
+    assert rows() == []
+
+
+def two_filaments(env, *colours):
+    project_file(env, settings=project_settings(
+        filament_settings_id=["Bambu PLA Basic @BBL P2S"] * 2, filament_type=["PLA"] * 2,
+        filament_colour=list(colours), different_settings_to_system=["", "", "", ""]))
+
+
+def test_project_with_two_blacks_is_made_distinct_and_noted(env, capsys, monkeypatch, stub):
+    two_filaments(env, "#000000", "#000000")
+    code, out, err = painted_run(capsys, monkeypatch, "card.3mf")
+    assert code == 0, err
+    assert flat_colours(stub) == [["#000000"], ["#010101"]]
+    assert "filament 2" in warnings_of(out) and "#000000 to #010101" in warnings_of(out)
+
+
+def test_project_with_distinct_colors_is_unchanged(env, capsys, monkeypatch, stub):
+    two_filaments(env, "#000000", "#ffffff")
+    code, out, err = painted_run(capsys, monkeypatch, "card.3mf")
+    assert code == 0, err
+    assert flat_filaments(stub) == [{**plain_filament(), "filament_colour": [c]}
+                                    for c in ("#000000", "#ffffff")]
+    assert "share a color" not in warnings_of(out)
+
+
+def test_as_is_keeps_a_projects_colors_and_says_so(env, capsys, monkeypatch, stub):
+    two_filaments(env, "#000000", "#000000")
+    code, out, err = painted_run(capsys, monkeypatch, "card.3mf", "--as-is")
+    assert code == 0, err
+    assert flat_colours(stub) == [["#000000"], ["#000000"]]
+    assert "share a color" in warnings_of(out)
+
+
+@pytest.mark.parametrize("colours", [["#000000"], [7, "black"], "#000000", None])
+def test_project_with_short_or_bad_colors_does_not_crash(env, capsys, monkeypatch, colours):
+    project_file(env, settings=project_settings(
+        filament_settings_id=["Bambu PLA Basic @BBL P2S"] * 2, filament_colour=colours))
+    code, out, err = painted_run(capsys, monkeypatch, "card.3mf")
+    assert code == 0, err
+
+
+@pytest.mark.parametrize("codes", [("4", None), (None, None)])
+def test_single_color_model_is_unchanged(env, capsys, monkeypatch, stub, codes):
+    painted_file(env, *codes)
+    code, out, err = painted_run(capsys, monkeypatch)
+    assert code == 0, err
+    assert flat_filaments(stub) == [plain_filament()]
+    assert json.loads(out)["warnings"] == []
+
+
+def test_stl_still_slices(env, capsys, monkeypatch, stub):
+    def never(path):
+        raise AssertionError("painted_slots ran for an STL")
+
+    monkeypatch.setattr(fab_slice, "painted_slots", never)
+    code, out, err = painted_run(capsys, monkeypatch, "dragon.stl", count=2)
+    assert code == 0, err
+    assert flat_filaments(stub) == [plain_filament()] * 2
+
+
+def test_split_paint_model_still_slices_with_a_note(env, capsys, monkeypatch, stub):
+    painted_file(env, "8", "481")
+    code, out, err = painted_run(capsys, monkeypatch)
+    assert code == 0, err
+    assert flat_filaments(stub) == [plain_filament()]
+    assert "paint" in warnings_of(out) and "481" in warnings_of(out)
+
+
+def test_painted_slot_count_reaches_the_printer_choice(env, capsys, monkeypatch):
+    painted_file(env, "4", "3C")     # filament 6
+    code, out, err = go(capsys, monkeypatch, input="models/painted.3mf")
+    assert code == 0, err
+    assert json.loads(out)["printer"] == "Daedalus"
