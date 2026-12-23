@@ -3907,6 +3907,18 @@ def cmd_project_swap(conn, a) -> dict:
     return _project_finish(conn, a, request, files, {**prepared, "digest": digest})
 
 
+def cmd_project_add(conn, a) -> dict:
+    """Preview an added part or modifier, or with --approved DIGEST write the new project."""
+    _project_design(conn, a)
+    request = _read_nested_stdin(fab_project.ADD_KEYS)
+    spec, files = fab_project.add_request(request)
+    digest = fab_project.digest(a.sub, a.design, request, files)
+    if a.approved not in (None, digest):  # before the files are read, so a change says so
+        raise FabError(PROJECT_CHANGED)
+    prepared = fab_project.prepare_add(spec)
+    return _project_finish(conn, a, request, files, {**prepared, "digest": digest})
+
+
 def _relative(path: Path) -> str:
     return path.relative_to(fab_db.workspace().resolve()).as_posix()
 
@@ -5129,6 +5141,9 @@ def build_parser() -> argparse.ArgumentParser:
     d = project.add_parser("swap")
     _opts(d, "design", "approved", flags=("stdin_json",))
     d.set_defaults(fn=cmd_project_swap)
+    d = project.add_parser("add")
+    _opts(d, "design", "approved", flags=("stdin_json",))
+    d.set_defaults(fn=cmd_project_add)
 
     sl = top.add_parser("slice").add_subparsers(dest="sub", required=True)
     d = sl.add_parser("run")
