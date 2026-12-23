@@ -1115,3 +1115,22 @@ def test_add_counts_the_components_of_unprinted_objects(env, monkeypatch):
 
 def test_an_added_part_with_nothing_open_has_no_problems(env):
     assert add_preview(env, extra(env))["problems"] == []
+
+
+OFF = "the shape does not touch the object; check its position or align"
+
+
+@pytest.mark.parametrize("role, x, off", [
+    ("modifier", 11, False), ("modifier", 12, False), ("modifier", 13, True),
+    ("negative", 13, True), ("blocker", 40, False), ("enforcer", 40, False),
+    ("part", 40, False)])
+def test_an_added_shape_off_its_object_stops_the_write(env, role, x, off):
+    src = env.one(box(20, 30, 40))
+    reference = {"part": 1, "file": env.new(box(20, 30, 40), "old.3mf")}
+    req = extra(env, src, box(4, 4, 4, at=(x, 0, 0)), role=role, align="file",
+                reference=reference)
+    answer = add_preview(env, req)
+    assert answer["problems"] == ([f"part thin finger: {OFF}"] if off else [])
+    if off:
+        add_refused(env, req, OFF, answer["digest"])
+        assert env.outputs() == []

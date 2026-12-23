@@ -654,3 +654,21 @@ def test_colours_are_only_for_a_printable_part(env):
     ({"1": "black"}, "not a color")])
 def test_bad_colours_are_refused(env, colours, words):
     env.refused(_painted(env, colours=colours), words)
+
+
+# --- a shape that misses its object ---------------------------------------------------------
+
+OFF = "the shape does not touch the object; check its position or align"
+
+
+@pytest.mark.parametrize("role, x, off", [
+    ("modifier", 11, False), ("modifier", 12, False), ("modifier", 13, True),
+    ("negative", 13, True), ("blocker", 40, False), ("enforcer", 40, False)])
+def test_a_build_shape_off_its_object_stops_the_write(env, role, x, off):
+    zone = part(env, box(4, 4, 4, at=(x, 0, 0)), "zone", role)
+    req = request([plate(obj(part(env, box(20, 20, 20)), zone))])
+    answer = env.preview(req)
+    assert answer["problems"] == ([f"part zone: {OFF}"] if off else [])
+    if off:
+        env.refused(req, OFF, approved=answer["digest"])
+        assert env.slices() == [] and env.outputs() == []
