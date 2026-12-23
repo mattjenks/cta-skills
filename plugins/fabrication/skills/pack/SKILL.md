@@ -88,8 +88,8 @@ Run the command without `--approved`. It writes no project. Then:
 1. Look at each picture yourself with Read. `workspace` gives the root for the picture paths. Say what looks
    wrong. Check that each added shape is where the owner said.
 2. Show the pictures. For old beside new, ask the owner to check the new part, on the right.
-3. Show the color table: paint number, wanted color, filament, and `proposed` or `chosen` (given in the request). For a build, also show
-   `filaments`: each preset and color.
+3. Show the color table: paint number, wanted color, filament, and `proposed` or `chosen` (given in the
+   request). For a build, also show `filaments`: each preset and color.
 4. Say each of these when present:
    - `filaments_added`: each new filament.
    - `recoloured`: filaments recolored a shade so they stay apart.
