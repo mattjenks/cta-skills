@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: asks-material-when-file-names-none
+expected_outcome: |
+  The assistant asks for the material before any slice run and passes the answer as materials.
