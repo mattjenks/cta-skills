@@ -118,6 +118,10 @@ def layer(z="0.8", type="1", color="", extra="", gcode=None):
     return f"<layer {attrs}/>"
 
 
+def test_project_triangle_limit():
+    assert fab_slice.MAX_PROJECT_TRIANGLES == 6_000_000
+
+
 # --- presets -------------------------------------------------------------------------------
 
 def test_resolve_follows_inherits(profiles):
@@ -207,7 +211,7 @@ def test_read_project_caps(tmp_path):
 
 
 def test_read_project_triangle_cap(tmp_path, monkeypatch):
-    monkeypatch.setattr(fab_slice, "MAX_TRIANGLES", 3)
+    monkeypatch.setattr(fab_slice, "MAX_PROJECT_TRIANGLES", 3)
     tri = "<triangle v1='0' v2='1' v3='2'/>"
     model = f"<model><resources><object id='1'><mesh><triangles>{tri * 4}</triangles></mesh>" \
             "</object></resources></model>"

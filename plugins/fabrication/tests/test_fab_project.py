@@ -8,6 +8,7 @@ import pytest
 import fab
 import fab_db
 import fab_project
+import fab_slice
 from fab_db import FabError
 from fab_slice import SliceError
 from project_fixtures import box, build_project, settings_for
@@ -137,6 +138,18 @@ def test_mesh_shared_by_two_parts_has_uses_2(tmp_path):
     assert len({(p.entry, p.mesh_id) for p in project.parts}) == 1
 
 
+def test_uses_counts_objects_with_no_build_item(tmp_path):
+    shared = box(10, 10, 10)
+    path = build_project(tmp_path / "s.3mf", [
+        {"name": "A", "parts": [{"mesh": shared}]}, {"name": "B", "parts": [{"mesh": shared}]},
+    ], plates=[], settings=settings_for())
+    with zipfile.ZipFile(path) as zf:
+        root = zf.read(ROOT).decode()
+    change(path, ROOT, root[root.rindex("<item "):root.index("</build>")], "")
+    (part,) = fab_project.load(path).parts
+    assert part.uses == 2
+
+
 def test_object_printed_twice_has_copies_2(tmp_path):
     project = fab_project.load(one(tmp_path, copies=2))
     assert [o["copies"] for o in project.objects] == [2]
@@ -149,7 +162,7 @@ def test_mesh_inside_the_root_model_is_read(tmp_path):
            f'<resources><object id="1" type="model">{TRIANGLE_MESH}</object>')
     change(path, ROOT, f' p:path="/{FIRST}"', "")
     (part,) = fab_project.load(path).parts
-    assert part.entry == ROOT
+    assert (part.entry, part.uses) == (ROOT, 1)  # the mesh object itself is not a use
     assert fab_project.show(path)["parts"][0]["size_mm"] == [3.0, 4.0, 0.0]
 
 
@@ -305,15 +318,28 @@ def test_too_many_parts_or_plates_are_refused(tmp_path):
 
 def test_entry_named_MODEL_still_counts_triangles(tmp_path, monkeypatch):
     path = upper(one(tmp_path))
-    monkeypatch.setattr(fab_project, "MAX_TRIANGLES", 35)
+    monkeypatch.setattr(fab_slice, "MAX_PROJECT_TRIANGLES", 35)
     with pytest.raises(FabError, match="too large"):
         meshes_of(path)
+
+
+def test_project_past_the_stl_triangle_limit_still_loads(tmp_path, monkeypatch):
+    path = one(tmp_path)
+    monkeypatch.setattr(fab_slice, "MAX_TRIANGLES", 35)
+    assert fab_project.show(path)["parts"][0]["faces"] == 36
+
+
+def test_too_many_objects_are_refused(tmp_path):
+    extra = "".join(f'<object id="{n}" type="model"/>' for n in range(100, 1100))
+    path = change(one(tmp_path), ROOT, "<resources>", "<resources>" + extra)
+    with pytest.raises(FabError, match="too many objects"):
+        fab_project.load(path)
 
 
 def test_too_many_vertices_are_refused(tmp_path, monkeypatch):
     path = change(one(tmp_path), FIRST, "<vertices>",
                   "<vertices>" + '<vertex x="0" y="0" z="0"/>' * 100)
-    monkeypatch.setattr(fab_project, "MAX_TRIANGLES", 36)
+    monkeypatch.setattr(fab_slice, "MAX_PROJECT_TRIANGLES", 36)
     with pytest.raises(FabError, match="too large"):
         meshes_of(path)
 
