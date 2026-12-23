@@ -383,3 +383,12 @@ def test_add_takes_an_extra_key_from_a_preset_that_lists_it(profiles):
     out, copied = add(settings(pre_start_fan_time=["0", "0"]), timed)
     assert out["pre_start_fan_time"] == ["0", "0", "2"] and "pre_start_fan_time" not in copied
     assert add(settings(3, pre_start_fan_time=["0"]), timed)[0]["pre_start_fan_time"] == ["0"]
+
+
+def test_add_two_filaments_in_one_call(profiles):
+    out, _ = add(settings(filament_self_index=["1", "2"], pre_start_fan_time=["0", "1"]),
+                 NEW_PETG, {"preset": PLA, "colour": "#0000FF"})
+    assert out["filament_settings_id"] == [PLA, PLA, PETG, PLA]
+    assert out["filament_colour"] == ["#000000", "#000000", "#00FF00", "#0000FF"]
+    assert out["filament_self_index"] == ["1", "2", "3", "4"]
+    assert out["pre_start_fan_time"] == ["0", "1", "1", "1"]
