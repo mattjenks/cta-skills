@@ -249,6 +249,16 @@ def test_a_file_the_slicer_can_read_is_sliced(slicer, run, settings, model):
     assert slicer.argv_file.exists()
 
 
+def test_the_crash_check_has_one_size_limit_for_all_model_files(slicer, run, monkeypatch):
+    monkeypatch.setattr(fab_slice, "MAX_MODELS_TOTAL", 1500)
+    with zipfile.ZipFile(run["model"], "w") as zf:
+        for name in ("3D/a.MODEL", "3D/b.MODEL"):
+            zf.writestr(name, b"<model>" + b" " * 1000 + b"</model>")
+    with pytest.raises(SliceError, match="too large"):
+        go(run)
+    assert not slicer.argv_file.exists()
+
+
 def test_a_3mf_that_is_not_a_zip_never_reaches_the_slicer(slicer, run):
     run["model"].write_bytes(b"x")
     with pytest.raises(SliceError, match="not a readable 3MF"):

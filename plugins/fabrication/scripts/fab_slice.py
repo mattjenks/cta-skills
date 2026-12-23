@@ -716,11 +716,18 @@ _PRESET_OPTIONAL = {
 def _own_values(settings: dict, key: str, i: int, count: int, flat: dict) -> list:
     """Filament `i`'s values of a project setting, in the shape its new preset `flat` uses.
 
-    A project holds one value, or one for each extruder variant, for each filament in turn. The
-    values are matched by variant name, and the first one fills a variant the project lacks.
+    A project holds one value, or one for each extruder variant, for each filament in turn, and
+    `filament_self_index` names the filament of each. The values are matched by variant name, and
+    the first one fills a variant the project lacks.
     """
+    owners = settings.get("filament_self_index")
+
     def block(values: object) -> list:
-        if not isinstance(values, list) or not count or i >= count or len(values) % count:
+        if not isinstance(values, list) or not count or i >= count:
+            return []
+        if isinstance(owners, list) and len(owners) == len(values):
+            return [v for v, owner in zip(values, owners) if str(owner) == str(i + 1)]
+        if len(values) % count:
             return []
         m = len(values) // count
         return values[i * m:(i + 1) * m]
@@ -1347,12 +1354,12 @@ def is_full(settings: object) -> bool:
             and bool(matrix) and len(matrix) % len(settings["filament_colour"]) ** 2 == 0)
 
 
-def _says_bambu(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
+def _says_bambu(zf: zipfile.ZipFile, info: zipfile.ZipInfo, budget: list[int]) -> bool:
     """True when a model file names Bambu Studio as its `Application`, wherever it says so."""
     found = False
     path: list = []
     with zf.open(info) as fh:
-        reader = _GuardedReader(fh, info.filename, MAX_MODEL_BYTES)
+        reader = _GuardedReader(fh, info.filename, MAX_MODEL_BYTES, budget)
         try:
             for event, elem in ET.iterparse(reader, events=("start", "end")):
                 if event == "start":
@@ -1388,7 +1395,8 @@ def _refuse_crash(source: Path) -> None:
             raise SliceError("project_settings.config is not valid JSON") from e
         if is_full(settings):
             return
-        marked = any(_says_bambu(zf, info) for name, info in by_name.items()
+        budget = [MAX_MODELS_TOTAL]
+        marked = any(_says_bambu(zf, info, budget) for name, info in by_name.items()
                      if name.lower().endswith(".model"))
     if marked:
         raise SliceError(f"{clean_text(source.name, 80)} says Bambu Studio made it, but it does "

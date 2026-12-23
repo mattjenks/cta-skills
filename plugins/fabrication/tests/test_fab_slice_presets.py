@@ -482,6 +482,22 @@ def test_a_kept_filament_setting_is_the_filaments_own(profiles, tmp_path, values
     assert out["kept"] == {"filament_retraction_length@2": wanted}
 
 
+@pytest.mark.parametrize("i, wanted", [(1, ["1a", "1b", "1c"]), (2, ["2a", "2a", "2a"])])
+def test_filaments_with_unlike_variant_counts_keep_their_own_values(profiles, tmp_path, i,
+                                                                    wanted):
+    with_variants(profiles)
+    diffs = ["", "", "", ""]
+    diffs[i] = "filament_retraction_length"
+    project = make_project(
+        tmp_path, filament_settings_id=["Bambu PLA Basic @BBL P2S"] * 2,
+        filament_type=["PLA"] * 2, filament_colour=["#111111", "#222222"],
+        filament_retraction_length=["1a", "1b", "1c", "2a"],
+        filament_self_index=["1", "1", "1", "2"],
+        filament_extruder_variant=[*VARIANTS, VARIANTS[0]], different_settings_to_system=diffs)
+    out = fab_slice.retarget(project, "P2S", "0.20mm Standard @BBL P2S")
+    assert out["filaments"][i - 1]["filament_retraction_length"] == wanted
+
+
 def test_a_project_cannot_change_the_variants_of_a_preset(profiles, tmp_path):
     with_variants(profiles)
     project = make_project(
