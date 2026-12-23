@@ -299,6 +299,17 @@ def painted_slots(path: Path) -> dict[int, int]:
     return counts
 
 
+def assigned_filaments(path: Path) -> list[str]:
+    """Each `extruder` value in a 3MF's model_settings.config, as written."""
+    with zipfile.ZipFile(path) as zf:
+        info = _check_archive(zf).get("Metadata/model_settings.config")
+        if info is None:
+            return []
+        config = _parse_xml("model_settings.config", _read_entry(zf, info, True))
+    return [meta.get("value", "").strip() for meta in config.iter("metadata")
+            if meta.get("key") == "extruder"]
+
+
 def _has_control(text: str) -> bool:
     return any(unicodedata.category(c) in _CONTROL_CATEGORIES for c in text)
 
