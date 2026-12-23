@@ -1,6 +1,7 @@
 import json
 import warnings
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -123,6 +124,61 @@ def test_project_triangle_limit():
 
 
 # --- presets -------------------------------------------------------------------------------
+
+def test_resolve_reads_include_files_over_the_parent_and_under_its_own_keys(profiles):
+    write_json(profiles / "machine" / "start.json", {
+        "name": "P2S template start", "instantiation": "false",
+        "machine_start_gcode": "; the real start", "nozzle_diameter": ["9"]})
+    write_json(profiles / "machine" / "pause.json", {
+        "name": "P2S template pause", "machine_pause_gcode": "M400 U2"})
+    write_json(profiles / "machine" / "P2S.json", {
+        "name": "Bambu Lab P2S 0.4 nozzle", "inherits": "fdm_bbl_3dp_001_common",
+        "include": ["P2S template start", "P2S template pause"], "nozzle_diameter": ["0.4"]})
+    machine = fab_slice.resolve_preset("machine", "Bambu Lab P2S 0.4 nozzle")
+    assert machine["machine_start_gcode"] == "; the real start"
+    assert machine["machine_pause_gcode"] == "M400 U2"
+    assert machine["nozzle_diameter"] == ["0.4"] and machine["retraction_length"] == ["0.8"]
+    assert machine["name"] == "Bambu Lab P2S 0.4 nozzle"
+    assert "include" not in machine and "instantiation" not in machine
+
+
+def test_resolve_reads_the_include_files_of_a_parent(profiles):
+    write_json(profiles / "machine" / "start.json", {
+        "name": "template start", "machine_start_gcode": "; from the parent's include"})
+    write_json(profiles / "machine" / "fdm_bbl_3dp_001_common.json", {
+        "name": "fdm_bbl_3dp_001_common", "inherits": "fdm_machine_common",
+        "include": ["template start"]})
+    machine = fab_slice.resolve_preset("machine", "Bambu Lab P2S 0.4 nozzle")
+    assert machine["machine_start_gcode"] == "; from the parent's include"
+
+
+@pytest.mark.parametrize("include", [["not there"], "not a list", [7], ["../x"]])
+def test_an_include_that_cannot_be_read_is_an_error(profiles, include):
+    write_json(profiles / "machine" / "P2S.json", {
+        "name": "Bambu Lab P2S 0.4 nozzle", "inherits": "fdm_bbl_3dp_001_common",
+        "include": include})
+    with pytest.raises(SliceError, match="no machine preset named|not a preset name|include"):
+        fab_slice.resolve_preset("machine", "Bambu Lab P2S 0.4 nozzle")
+
+
+@pytest.mark.parametrize("include", ["template", "Bambu Lab P2S 0.4 nozzle"])
+def test_an_include_with_a_parent_or_include_of_its_own_is_an_error(profiles, include):
+    write_json(profiles / "machine" / "t.json", {"name": "template", "inherits": "fdm_machine_common"})
+    write_json(profiles / "machine" / "P2S.json", {
+        "name": "Bambu Lab P2S 0.4 nozzle", "include": [include]})
+    with pytest.raises(SliceError, match="include"):
+        fab_slice.resolve_preset("machine", "Bambu Lab P2S 0.4 nozzle")
+
+
+@pytest.mark.skipif(not (Path(fab_slice.DEFAULT_APP) / "Contents/Resources/profiles/BBL").is_dir(),
+                    reason="needs the presets of an installed Bambu Studio; it is never started")
+@pytest.mark.parametrize("printer", ["P2S", "H3C"])
+def test_the_installed_printer_presets_load_their_real_start_gcode(monkeypatch, printer):
+    monkeypatch.setenv("CTA_BAMBU_PROFILES",
+                       str(Path(fab_slice.DEFAULT_APP) / "Contents/Resources/profiles/BBL"))
+    machine = fab_slice.resolve_preset("machine", f"Bambu Lab {printer} 0.4 nozzle")
+    assert "M620" in machine["machine_start_gcode"]  # loads the first filament from the AMS
+
 
 def test_resolve_follows_inherits(profiles):
     machine = fab_slice.resolve_preset("machine", "Bambu Lab P2S 0.4 nozzle")

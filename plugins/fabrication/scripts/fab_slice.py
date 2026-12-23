@@ -99,8 +99,40 @@ def _check_name(name: object) -> str:
     return name
 
 
+def _read_preset(kind: str, name: str, index: dict[str, Path]) -> dict:
+    file = index.get(name)
+    if file is None:
+        raise SliceError(f"no {kind} preset named {clean_text(name)}")
+    try:
+        data = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise SliceError(f"cannot read {kind} preset {clean_text(name)}") from e
+    if not isinstance(data, dict):
+        raise SliceError(f"cannot read {kind} preset {clean_text(name)}")
+    return data
+
+
+def _included(kind: str, preset: dict, index: dict[str, Path]) -> dict:
+    """The values of the files a preset lists in `include`; the printers keep their G-code there."""
+    names = preset.get("include") or []
+    if not isinstance(names, list):
+        raise SliceError(f"the include list of a {kind} preset is not a list")
+    out: dict = {}
+    for name in names:
+        data = _read_preset(kind, _check_name(name), index)
+        if data.get("inherits") or data.get("include"):
+            raise SliceError(f"the include {clean_text(name)} has a parent or an include")
+        out.update({k: v for k, v in data.items()
+                    if k not in ("name", "type", "from", "instantiation", "setting_id")})
+    return out
+
+
 def resolve_preset(kind: Literal["machine", "process", "filament"], name: str) -> dict:
-    """The preset flattened through its `inherits` chain: no `inherits`, `name` set."""
+    """The preset flattened through its `inherits` chain: no `inherits`, `name` set.
+
+    As in Bambu Studio, a preset's `include` files replace its parent's values, and its own
+    values replace those.
+    """
     if kind not in KINDS:
         raise SliceError(f"unknown preset kind {kind}")
     index = _index(kind)
@@ -111,13 +143,7 @@ def resolve_preset(kind: Literal["machine", "process", "filament"], name: str) -
         if current in seen:
             raise SliceError(f"preset inherit loop at {clean_text(current)}")
         seen.add(current)
-        file = index.get(current)
-        if file is None:
-            raise SliceError(f"no {kind} preset named {clean_text(current)}")
-        try:
-            data = json.loads(file.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as e:
-            raise SliceError(f"cannot read {kind} preset {clean_text(current)}") from e
+        data = _read_preset(kind, current, index)
         chain.append(data)
         parent = data.get("inherits")
         if not parent:
@@ -125,8 +151,10 @@ def resolve_preset(kind: Literal["machine", "process", "filament"], name: str) -
         current = _check_name(parent)
     flat: dict = {}
     for data in reversed(chain):
+        flat.update(_included(kind, data, index))
         flat.update(data)
     flat.pop("inherits", None)
+    flat.pop("include", None)
     flat["name"] = name
     return flat
 
