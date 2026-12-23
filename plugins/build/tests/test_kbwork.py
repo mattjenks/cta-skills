@@ -367,7 +367,7 @@ def test_pointer_installs_and_clears_the_commit_gate(tmp_path, kb):
     b = kbwork.open_build(kb, "projects", "app", "login", TODAY, tmp_path / "wt")
     kbwork.write_pointer(repo, b)
     assert gitgate.gate_installed(repo)
-    assert _hooks_path(repo) == str(gitgate.hooks_dir())
+    assert _hooks_path(repo) == str(gitgate.launcher_dir())
     assert git(repo, "status", "--porcelain") == ""
     kbwork.clear_pointer(repo)
     assert not gitgate.gate_installed(repo)
@@ -454,26 +454,244 @@ def test_ensure_gate_repairs_a_stale_hooks_path(tmp_path, kb):
     kbwork.write_pointer(repo, b)
     git(repo, "config", "--local", "core.hooksPath", "/old/plugin/version/hooks/git")
     assert not gitgate.gate_installed(repo)
-    assert kbwork.ensure_gate(repo) is True
+    assert kbwork.ensure_gate(repo) == "reinstalled"
     assert gitgate.gate_installed(repo)
-    assert kbwork.ensure_gate(repo) is False  # already fine
+    assert kbwork.ensure_gate(repo) == "ok"  # already fine
 
 
-def test_ensure_gate_does_nothing_without_a_pointer(tmp_path):
+def test_ensure_gate_does_nothing_without_a_gate(tmp_path):
     import gitgate
 
     repo = make_repo(tmp_path / "repo")
-    assert kbwork.ensure_gate(repo) is False
+    assert kbwork.ensure_gate(repo) == "not gated"
     assert not gitgate.gate_installed(repo)
+    assert not gitgate.launcher_dir().exists()
 
 
-def test_gate_cli_reports_repair(tmp_path, kb, capsys):
+def _gated_repo(tmp_path, kb):
     repo = make_repo(tmp_path / "repo")
     b = kbwork.open_build(kb, "projects", "app", "login", TODAY, tmp_path / "wt")
     kbwork.write_pointer(repo, b)
-    git(repo, "config", "--local", "core.hooksPath", "/old")
-    assert kbwork.main(["gate", "--repo", str(repo)]) == 0
-    assert json.loads(capsys.readouterr().out) == {"gate": "reinstalled"}
+    return repo
+
+
+def test_ensure_gate_reports_a_refreshed_launcher(tmp_path, kb):
+    import gitgate
+
+    repo = _gated_repo(tmp_path, kb)
+    (gitgate.launcher_dir() / "pre-commit").write_text("changed\n", encoding="utf-8")
+    assert kbwork.ensure_gate(repo) == "reinstalled"
+    assert kbwork.ensure_gate(repo) == "ok"
+
+
+def test_ensure_gate_checks_the_top_level_from_a_subfolder(tmp_path, kb):
+    repo = _gated_repo(tmp_path, kb)
+    (repo / "sub").mkdir()
+    assert kbwork.ensure_gate(repo / "sub") == "ok"
+
+
+# --- kbwork gate and gate --status --------------------------------------------
+
+
+def _pin(repo, path):
+    git(repo, "config", "--local", "core.hooksPath", str(path))
+
+
+def _plugin_copy(dest, version):
+    """A second plugin folder holding only what names a gate folder and its version."""
+    (dest / "hooks" / "git").mkdir(parents=True)
+    (dest / "hooks" / "git" / "_gate.py").write_text("\n", encoding="utf-8")
+    (dest / ".claude-plugin").mkdir()
+    (dest / ".claude-plugin" / "plugin.json").write_text(
+        json.dumps({"name": "build", "version": version}), encoding="utf-8")
+    return dest / "hooks" / "git"
+
+
+def _save_root(version, folder):
+    import gitgate
+
+    (gitgate.launcher_dir() / "plugin-root").write_text(f"{version}\n{folder.as_posix()}\n", encoding="utf-8")
+
+
+def _gate_cli(capsys, repo, *flags):
+    capsys.readouterr()
+    code = kbwork.main(["gate", *flags, "--repo", str(repo)])
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_gate_cli_ok(tmp_path, kb, capsys):
+    import gitgate
+
+    repo = _gated_repo(tmp_path, kb)
+    assert _gate_cli(capsys, repo) == (
+        0, {"gate": "ok", "installed": True, "version": gitgate.plugin_version()})
+
+
+def test_gate_cli_reports_repair(tmp_path, kb, capsys):
+    import gitgate
+
+    repo = _gated_repo(tmp_path, kb)
+    _pin(repo, "/old")
+    assert _gate_cli(capsys, repo) == (
+        0, {"gate": "reinstalled", "installed": True, "version": gitgate.plugin_version()})
+
+
+def test_gate_cli_not_gated(tmp_path, capsys):
+    repo = make_repo(tmp_path / "repo")
+    assert _gate_cli(capsys, repo) == (0, {"gate": "not gated", "installed": False, "version": None})
+
+
+def test_gate_cli_repairs_from_a_linked_worktree_without_a_pointer(tmp_path, kb, capsys):
+    import gitgate
+
+    repo = _gated_repo(tmp_path, kb)
+    other = tmp_path / "other"
+    git(repo, "worktree", "add", "-q", "-b", "side", str(other))
+    _pin(repo, tmp_path / "gone" / "hooks" / "git")
+    code, out = _gate_cli(capsys, other)
+    assert code == 0 and out["gate"] == "reinstalled"
+    assert gitgate.gate_installed(repo)
+
+
+def _snapshot(repo):
+    import gitgate
+
+    files = [repo / ".git" / "config", repo / ".git" / "cta" / "gate.json"]
+    files += sorted(gitgate.launcher_dir().iterdir())
+    return {str(f): f.read_bytes() for f in files}
+
+
+def test_gate_status_changes_nothing(tmp_path, kb, capsys):
+    import gitgate
+
+    repo = _gated_repo(tmp_path, kb)
+    old = tmp_path / "gone" / "hooks" / "git"
+    _pin(repo, old)
+    (gitgate.launcher_dir() / "pre-commit").write_text("changed\n", encoding="utf-8")
+    before = _snapshot(repo)
+    assert _gate_cli(capsys, repo, "--status") == (0, {
+        "gated": True, "installed": False, "hooks_path": str(old), "exists": False,
+        "version": None, "current": gitgate.plugin_version(), "stale": True})
+    assert _snapshot(repo) == before
+
+
+def test_gate_status_reads_a_pinned_version(tmp_path, kb, capsys):
+    repo = _gated_repo(tmp_path, kb)
+    _pin(repo, _plugin_copy(tmp_path / "old", "0.0.1"))
+    _, out = _gate_cli(capsys, repo, "--status")
+    assert (out["version"], out["exists"], out["stale"]) == ("0.0.1", True, True)
+
+
+def test_gate_status_reads_the_saved_version_and_marks_an_older_one_stale(tmp_path, kb, capsys):
+    import gitgate
+
+    repo = _gated_repo(tmp_path, kb)
+    _, out = _gate_cli(capsys, repo, "--status")
+    assert (out["installed"], out["version"], out["stale"]) == (True, gitgate.plugin_version(), False)
+    _save_root("0.0.1", _plugin_copy(tmp_path / "old", "0.0.1").parent.parent)
+    _, out = _gate_cli(capsys, repo, "--status")
+    assert (out["installed"], out["version"], out["stale"]) == (True, "0.0.1", True)
+
+
+def test_gate_status_marks_a_current_but_broken_gate_stale(tmp_path, kb, capsys):
+    import gitgate
+
+    repo = _gated_repo(tmp_path, kb)
+    (gitgate.launcher_dir() / "pre-commit").unlink()
+    _, out = _gate_cli(capsys, repo, "--status")
+    assert (out["installed"], out["version"], out["stale"]) == (False, out["current"], True)
+
+
+def test_gate_status_has_no_version_when_the_saved_gate_is_missing(tmp_path, kb, capsys):
+    repo = _gated_repo(tmp_path, kb)
+    _save_root("9.0.0", tmp_path / "gone")
+    _, out = _gate_cli(capsys, repo, "--status")
+    assert (out["installed"], out["exists"], out["version"], out["stale"]) == (False, True, None, True)
+
+
+def test_gate_status_has_no_version_for_a_repo_hook_folder(tmp_path, capsys):
+    repo = make_repo(tmp_path / "repo")
+    (repo / ".husky").mkdir()
+    _pin(repo, ".husky")
+    _, out = _gate_cli(capsys, repo, "--status")
+    assert (out["gated"], out["hooks_path"], out["exists"], out["version"], out["stale"]) == (
+        False, ".husky", True, None, False)
+
+
+@pytest.mark.parametrize("flags", [(), ("--status",)], ids=["gate", "status"])
+def test_gate_cli_outside_git(flags, tmp_path, capsys):
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    code, out = _gate_cli(capsys, plain, *flags)
+    assert code == 1 and list(out) == ["error"]
+
+
+def test_gate_cli_reports_an_unwritable_launcher_folder(tmp_path, kb, capsys, monkeypatch):
+    import gitgate
+
+    repo = _gated_repo(tmp_path, kb)
+
+    def boom(create=False):
+        raise PermissionError("no")
+
+    monkeypatch.setattr(gitgate, "refresh", boom)
+    code, out = _gate_cli(capsys, repo)
+    assert code == 1 and list(out) == ["error"]
+
+
+@pytest.mark.parametrize("earlier", [None, b'{"slug": "earlier"}\n'], ids=["none", "earlier"])
+def test_open_without_a_working_gate_is_not_active(earlier, tmp_path, kb, capsys, monkeypatch):
+    repo = make_repo(tmp_path / "repo")
+    pointer = repo / ".cta" / "active-build"
+    if earlier:
+        pointer.parent.mkdir()
+        pointer.write_bytes(earlier)
+    (tmp_path / "plain-file").write_text("x\n", encoding="utf-8")
+    monkeypatch.setenv("CTA_GATE_DIR", str(tmp_path / "plain-file" / "git"))
+    code = kbwork.main(["open", "--kb", str(kb), "--slug", "app", "--topic", "login",
+                        "--root", str(tmp_path / "wt"), "--repo", str(repo)])
+    assert code == 1
+    assert list(json.loads(capsys.readouterr().out)) == ["error"]
+    assert (pointer.read_bytes() if pointer.exists() else None) == earlier
+
+
+@pytest.mark.parametrize("command", ["gate", "open"])
+def test_a_record_that_cannot_be_written_is_a_json_error(command, tmp_path, kb, capsys):
+    repo = make_repo(tmp_path / "repo")
+    (repo / ".git" / "cta").write_text("x\n", encoding="utf-8")  # a file where the record folder goes
+    args = ["gate"]
+    if command == "gate":
+        (repo / ".cta").mkdir()
+        (repo / ".cta" / "active-build").write_text("{}\n", encoding="utf-8")
+    else:
+        args = ["open", "--kb", str(kb), "--slug", "app", "--topic", "login", "--root", str(tmp_path / "wt")]
+    assert kbwork.main([*args, "--repo", str(repo)]) == 1
+    assert list(json.loads(capsys.readouterr().out)) == ["error"]
+    assert _hooks_path(repo) is None
+
+
+@pytest.mark.parametrize("failure", ["launchers", "refresh", "record", "not working"])
+def test_gate_errors_start_with_the_label(failure, tmp_path, kb, capsys, monkeypatch):
+    import gitgate
+
+    repo = _gated_repo(tmp_path, kb)
+    _pin(repo, "/old")
+
+    def boom(create=False):
+        raise PermissionError("no")
+
+    if failure == "launchers":  # the refresh inside install_gate
+        monkeypatch.setattr(gitgate, "refresh", lambda create=False: boom() if create else False)
+    elif failure == "refresh":  # the refresh inside ensure_gate
+        monkeypatch.setattr(gitgate, "refresh", boom)
+    elif failure == "record":
+        monkeypatch.setattr(gitgate, "_write_record", lambda path, record: boom())
+    else:
+        monkeypatch.setattr(gitgate, "gate_installed", lambda repo: False)
+    code, out = _gate_cli(capsys, repo)
+    assert code == 1
+    assert out["error"].startswith(f"{gitgate.label()}: ")
+    assert out["error"].count("commit gate") == 1
 
 
 def test_clear_cli_removes_pointer_and_gate(tmp_path, kb, capsys):

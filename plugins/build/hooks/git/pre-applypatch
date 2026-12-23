@@ -1,5 +1,6 @@
 #!/bin/sh
-# CTA commit gate launcher (see scripts/gitgate.py). Finds uv, then runs _gate.py.
+# CTA commit gate launcher (see scripts/gitgate.py). Finds the plugin and uv, then runs _gate.py:
+# the one beside this file, else the one in the plugin folder that plugin-root names.
 dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 name=$(basename -- "$0")
 clean=
@@ -17,5 +18,25 @@ if [ -n "$USERPROFILE" ] && command -v cygpath >/dev/null 2>&1; then
   [ -d "$d" ] && PATH="${PATH:+$PATH:}$d"
 fi
 export PATH
-command -v uv >/dev/null 2>&1 || { echo "cta commit gate: uv not found (run /build:doctor)" >&2; exit 1; }
+version=unknown
+gate=
+if [ ! -f "$dir/_gate.py" ]; then
+  version=
+  root=
+  if [ -r "$dir/plugin-root" ]; then
+    { IFS= read -r version; IFS= read -r root; } < "$dir/plugin-root"
+  fi
+  cr=$(printf '\r')
+  version=${version%"$cr"}
+  version=${version:-unknown}
+  root=${root%"$cr"}
+  # absolute only: a relative folder would run a file from the repository
+  case "$root" in /*|[A-Za-z]:/*) gate=$root/hooks/git/_gate.py ;; esac
+  [ -f "$gate" ] || {
+    printf '%s\n' "cta commit gate (build $version): the build plugin folder is missing: $root. Open a Claude Code session with the build plugin to repair it. If you removed the plugin, run: git config --local --unset core.hooksPath" >&2
+    exit 1
+  }
+fi
+command -v uv >/dev/null 2>&1 || { echo "cta commit gate (build $version): uv not found (run /build:doctor)" >&2; exit 1; }
+[ -n "$gate" ] && exec uv run --script "$gate" "$name" "$@"
 exec uv run --script "$dir/_gate.py" "$name" "$@"
