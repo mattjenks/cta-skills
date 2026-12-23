@@ -23,7 +23,7 @@ Rules:
 - Touch only the files the brief lists. If you need another, say why in your report.
 - Use the exact names, signatures and values from the brief.
 - Do not add a dependency. If you think you need one, stop and report NEEDS_CONTEXT.
-- Commit your finished work locally when the suite is green: the tests first, then the code, with a
+- Commit your finished work locally when those tests are green: the tests first, then the code, with a
   conventional message naming the task. Do not push and never rewrite history; a fix round adds
   new commits.
 - No personal data, no real names in tests; use neutral names.
@@ -31,7 +31,8 @@ Rules:
   report BLOCKED with the proposed entry that the gate printed, plus your reason. Fix a defect yourself.
 - If the brief is unclear, or the code contradicts it, stop and report NEEDS_CONTEXT with the question.
 
-Run the full test suite before you report.
+Run only these tests: the ones the brief (or the findings file) names, and the tests for the files you
+changed. Run them once more at the end, before you report. Leave the full suite to the controller.
 
 Report, in this shape:
 Status: DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED

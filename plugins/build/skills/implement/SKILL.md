@@ -60,14 +60,17 @@ Repeat for each task in order, never in parallel.
    compacted session at the ledger.
 2. **Branch.** Before the builder commits anything, run `git branch --show-current` in the code repo. If it is
    the default branch, stop and tell the owner; never build there.
-3. **Brief.** `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.py" brief PLAN TASK` writes the task brief;
-   for a Small change write the brief by hand from the design (`brief` needs `### Task N:` headings, which a
-   design file lacks; `workspace` and `package` accept the design file as PLAN). Record `base` = current HEAD in the ledger before the builder runs.
+3. **Brief.** `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.py" brief PLAN TASK` writes the task
+   brief; for a Small change write the brief by hand from the design (`brief` needs `### Task N:` headings,
+   which a design file lacks; `workspace` and `package` accept the design file as PLAN). The brief names the
+   task's tests. For a Small change, or a task with no `Test:` or no `Also run:` line, add what is missing:
+   the tests beside the changed files and any repo-wide test the change can break. Record `base` = current
+   HEAD in the ledger before the builder runs.
 4. **Build.** Dispatch a builder subagent on the model the map in `references/models.md` names (haiku when
    the plan gives exact code, sonnet by default) with `references/implementer-prompt.md`, passing the brief
    path, the repo path and the Global Constraints path. The builder writes tests first and sees them
-   fail, implements, runs the suite, commits its task work locally (a conventional message, never pushed),
-   and reports `DONE`, `DONE_WITH_CONCERNS`,
+   fail, implements, runs the named tests, commits its task work locally (a conventional message, never
+   pushed), and reports `DONE`, `DONE_WITH_CONCERNS`,
    `NEEDS_CONTEXT` or `BLOCKED`. Right after its commit, record the ledger `head` (that commit's sha). Answer `NEEDS_CONTEXT` from the design; escalate `BLOCKED` to the owner.
    A `BLOCKED` with a proposed waiver entry is yours: handle it through the `/build:commit` waiver flow.
 5. **Review.** Small change: no per-task review; go to validate. The one code review happens in
@@ -79,7 +82,9 @@ Repeat for each task in order, never in parallel.
    re-review with `references/re-review-prompt.md` on sonnet. After round 2 the build does not stop: what
    is still open is recorded as `open at PR` in the ledger and goes into the PR description for the owner
    to decide before merge (`references/fix-loop.md`, `references/models.md`).
-7. **Validate.** Run `/build:validate`. A FAIL goes back to the builder as a fix round.
+7. **Validate.** Run `/build:validate` with the task's test paths: the brief's tests and the tests for the
+   files the task changed. For a task with no tests, run `/build:validate types` and `/build:validate lint`.
+   A FAIL goes back to the builder as a fix round.
 8. **Dependency check.** Before the push, after the fix loop and validate (a fix can add one), read the
    whole task range `BASE..HEAD` (the builder's commit and every fix commit) for a new production dependency: any manifest or lockfile change
    (`pyproject.toml`, `package.json`, `requirements*.txt`, `go.mod`, `Cargo.toml`, `Gemfile` and similar)
@@ -96,8 +101,11 @@ Repeat for each task in order, never in parallel.
 
 ## 3. Finish
 
-When every task is `done`: run `/build:validate` once over the whole branch, then tell the owner the build is
-ready for `/build:secure` (scanners) and `/build:review` (the one code review). Do not start them uninvited.
+When every task is `done`: run `/build:validate` with no argument over the whole branch. This is the build's
+one full run. A FAIL goes to a builder as a fix, then do the full run again. Check and push each fix commit as
+in section 2 steps 8 and 9, over the range since the last task's head. The build is ready for `/build:secure`
+(scanners) and `/build:review` (the one code review) only on a PASS. After two failed fixes, stop and tell the
+owner. Commit the ledger as in step 9, then tell the owner. Do not start them uninvited.
 
 ## Resources
 
