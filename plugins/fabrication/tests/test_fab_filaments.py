@@ -154,12 +154,16 @@ def test_add_dev_value_count_gains_one_number(profiles):
 
 
 def test_add_takes_m_from_the_length_not_the_count_text(profiles):
+    write_json(profiles / "filament" / "dry.json", {
+        "name": "Dry @BBL P2S", "inherits": "fdm_filament_common",
+        "filament_dev_drying_time": ["1"]})
+    dry = {"preset": "Dry @BBL P2S", "colour": "#00FF00"}
     out, _ = add(settings(6, filament_dev_drying_time=["9"] * 24,
-                          filament_dev_value_count=["filament_dev_drying_time:4,4"]))
-    assert len(out["filament_dev_drying_time"]) == 28
+                          filament_dev_value_count=["filament_dev_drying_time:4,4"]), dry)
+    assert out["filament_dev_drying_time"] == ["9"] * 24 + ["1"] * 4
     with pytest.raises(FabError, match="does not fit"):
         add(settings(3, filament_dev_drying_time=["9"] * 4,
-                     filament_dev_value_count=["filament_dev_drying_time:2,2"]))
+                     filament_dev_value_count=["filament_dev_drying_time:2,2"]), dry)
 
 
 def test_add_colour_lists_and_ids(profiles):
