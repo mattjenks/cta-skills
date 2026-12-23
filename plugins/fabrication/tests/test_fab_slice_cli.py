@@ -5,6 +5,7 @@ import json
 import math
 import os
 import plistlib
+import shlex
 import subprocess
 import sys
 import zipfile
@@ -1530,3 +1531,21 @@ def test_project_without_ids_filament_limits(env, capsys, monkeypatch, own, stdi
     code, out, err = painted_run(capsys, monkeypatch, **stdin)
     assert code == 2 and message in err
     assert rows() == []
+
+
+def test_the_documented_colours_example_runs(env, capsys, monkeypatch, stub):
+    ref = (Path(__file__).resolve().parent.parent
+           / "skills" / "slice" / "references" / "commands.md").read_text()
+    lines = ref.split("### Colors\n", 1)[1].splitlines()
+    at = next(n for n, line in enumerate(lines) if line.startswith("uv run"))
+    command = lines[at].split('/scripts/fab.py" ', 1)[1].replace("<<'FAB_EOF'", "")
+    request = json.loads(lines[at + 1])
+    argv = shlex.split(command)
+    design = argv[argv.index("--design") + 1]
+    assert fab.main(["design", "add", "--id", design, "--title", "D", "--kind", "toy"]) == 0
+    capsys.readouterr()
+    (env / "exports").mkdir()
+    painted_file(env, None, "8", "0C", name="../exports/painted.3mf")
+    code, out, err = cli(capsys, monkeypatch, *argv, stdin=request)
+    assert code == 0, err
+    assert [c[0] for c in flat_colours(stub)] == request["colours"]

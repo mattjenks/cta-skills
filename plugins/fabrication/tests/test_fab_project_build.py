@@ -571,3 +571,86 @@ def test_every_plate_has_a_picture(env):
     answer = env.preview(_two_plates(env))
     assert len(answer["pictures"]) == len(answer["plates"]) == 2
     assert len(set(answer["pictures"])) == 2
+
+
+# --- colours in a build ---------------------------------------------------------------------
+
+GREEN = "#00AE42"
+MIXED = [1] * 30 + [2] * 6
+
+
+def _painted(env, settings=None, **keys):
+    """A request for one painted part."""
+    env.new(box(20, 20, 20, slots=MIXED), "paint.3mf", settings=settings)
+    return request([plate(obj(part(env, None, file="exports/paint.3mf", **keys)))])
+
+
+def _used(env, answer):
+    """(the part's filament, the filament of each face) of the first part written."""
+    project = fab_project.load(env.ws / answer["output"])
+    piece = project.parts[0]
+    mesh = fab_project.read_meshes(project.path, {(piece.entry, piece.mesh_id)})[
+        (piece.entry, piece.mesh_id)]
+    return piece.filament, [s or piece.filament for s in mesh.slots]
+
+
+def _table(answer):
+    return answer["plates"][0]["objects"][0]["parts"][0]["colours"]
+
+
+def test_colours_map_a_painted_file_that_has_none(env):
+    answer = env.write(_painted(env, colours={"1": WHITE, "2": BLACK}))
+    assert [(r["paint"], r["wanted"], r["filament"], r["choice"]) for r in _table(answer)] == [
+        (1, WHITE, 2, "proposed"), (2, BLACK, 1, "proposed")]
+    assert _used(env, answer)[1] == [2] * 30 + [1] * 6
+
+
+def test_colours_beat_the_files_own_colors(env):
+    req = _painted(env, settings_for((BLACK, WHITE)), colours={"1": WHITE, "2": BLACK})
+    assert _used(env, env.write(req))[1] == [2] * 30 + [1] * 6
+
+
+def test_filaments_beat_colours(env):
+    req = _painted(env, colours={"1": BLACK, "2": WHITE}, filaments={"2": 1})
+    assert [(r["filament"], r["choice"]) for r in _table(env.preview(req))] == [
+        (1, "proposed"), (1, "chosen")]
+
+
+def test_a_color_with_no_close_filament_stops_the_write(env):
+    req = _painted(env, colours={"1": BLACK, "2": GREEN}, filament=1)
+    answer = env.preview(req)
+    assert answer["problems"] == [
+        "paint number 2 of part shell has no filament; give it in filaments"]
+    assert _table(answer)[1]["filament"] is None
+    env.refused(req, "paint number 2 ", approved=answer["digest"])
+    assert env.slices() == [] and env.outputs() == []
+
+
+def test_colours_keep_mapping_beside_the_parts_own_filament(env):
+    answer = env.write(_painted(env, colours={"1": BLACK, "2": WHITE}, filament=2))
+    assert _used(env, answer) == (2, MIXED)
+
+
+def test_colours_map_a_plain_file_on_a_chosen_filament(env):
+    req = request([plate(obj(part(env, box(20, 20, 20), colours={"1": BLACK}, filament=2)))])
+    assert _used(env, env.write(req)) == (2, [1] * 36)
+
+
+def test_changed_colours_need_a_new_preview(env):
+    req = _painted(env, colours={"1": BLACK, "2": WHITE})
+    digest = env.preview(req)["digest"]
+    req["plates"][0]["objects"][0]["parts"][0]["colours"]["2"] = BLACK
+    env.refused(req, "changed since the preview", approved=digest)
+
+
+def test_colours_are_only_for_a_printable_part(env):
+    zone = part(env, box(5, 5, 5), "zone", "modifier", colours={"1": BLACK})
+    env.refused(request([plate(obj(part(env, box(20, 20, 20)), zone))]),
+                "only for a printable part")
+
+
+@pytest.mark.parametrize("colours, words", [
+    ({"3": BLACK}, "no paint number 3"), ([BLACK], "keyed by paint number"),
+    ({"1": "black"}, "not a color")])
+def test_bad_colours_are_refused(env, colours, words):
+    env.refused(_painted(env, colours=colours), words)
