@@ -30,6 +30,16 @@ _SOURCES = {
 # The others are copied from a filament the project has.
 _FIXED = (*_SOURCES, "filament_diameter_map", "filament_idle_travel_cooling_enabled",
           "fins_extrude_safe_temp")
+# Copied too, but only when they hold whole blocks: some exports keep one value or an old count.
+_LOOSE = (
+    "default_filament_colour", "enable_overhang_bridge_fan", "enable_pressure_advance",
+    "pressure_advance", "filament_is_mixed", "filament_mixed_components",
+    "filament_mixed_gradient", "filament_mixed_gradient_curve",
+    "filament_mixed_gradient_per_part", "filament_mixed_gradient_range",
+    "filament_mixed_sublayer_ratios", "filament_retract_length_toolchange",
+    "filament_retract_restart_extra_toolchange", "first_x_layer_part_fan_speed",
+    "ironing_fan_speed", "min_temperature_when_ec",
+    "overhang_threshold_participating_cooling", "pre_start_fan_time")
 _MARKERS = {"filament_colour_type": "1", "filament_volume_map": "0", "filament_nozzle_map": "0",
             "filament_map": "1"}
 # Keys with their own rule, and the lists in a filament preset that belong to the printer.
@@ -161,10 +171,18 @@ def _grown_matrix(matrix: list, count: int, total: int) -> list:
     return out
 
 
-def add_filaments(settings: dict, new: list[dict]) -> tuple[dict, list[str]]:
-    """A changed copy with the new filaments, and the keys copied from a project filament.
+def _grown_count(entry: str, count: int, twins: list) -> str:
+    """One more number per new filament: its twin's when there is one each, else the last."""
+    numbers = entry.rpartition(":")[2].split(",")
+    more = [numbers[t] if t is not None and len(numbers) == count else numbers[-1] for t in twins]
+    return ",".join([entry, *more])
 
-    `new` holds {"preset": name, "colour": "#RRGGBB"} entries, in filament order.
+
+def add_filaments(settings: dict, new: list[dict]) -> tuple[dict, list[str]]:
+    """A changed copy with the new filaments, and the keys a preset did not fill.
+
+    `new` holds {"preset": name, "colour": "#RRGGBB"} entries, in filament order. A preset the
+    project already uses is copied from its last filament, as the app saved it.
     """
     ids, colours = settings.get("filament_settings_id"), settings.get("filament_colour")
     if not (isinstance(ids, list) and isinstance(colours, list) and ids
@@ -183,6 +201,10 @@ def add_filaments(settings: dict, new: list[dict]) -> tuple[dict, list[str]]:
             raise FabError(f"not a color: {clean_text(colour, 40)}")
         presets.append((item["preset"], colour.upper(), _preset_for(item["preset"], settings)))
 
+    # For each new filament, the last project filament with the same preset (from 0), else None.
+    twins = [next((i for i in reversed(range(count)) if ids[i] == name), None)
+             for name, _, _ in presets]
+
     def has(key: str) -> bool:
         return isinstance(out.get(key), list) and bool(out[key])
 
@@ -193,6 +215,8 @@ def add_filaments(settings: dict, new: list[dict]) -> tuple[dict, list[str]]:
     for key, values in own.items():
         if has(key):
             _per_filament(key, out[key], count)
+            if key == "filament_ids":
+                values = [v if t is None else out[key][t] for v, t in zip(values, twins)]
             out[key] += values
 
     for key, marker in _MARKERS.items():
@@ -204,7 +228,7 @@ def add_filaments(settings: dict, new: list[dict]) -> tuple[dict, list[str]]:
                 out[key] = [marker] * total
             continue
         _per_filament(key, out[key], count)
-        out[key] += [marker] * len(new)
+        out[key] += [marker if t is None else out[key][t] for t in twins]
 
     listed = {k for _, _, p in presets for k, v in p.items() if isinstance(v, list)}
     wanted: list = []
@@ -213,20 +237,26 @@ def add_filaments(settings: dict, new: list[dict]) -> tuple[dict, list[str]]:
     copied: list[str] = []
     types = settings.get("filament_type")
     types = types if isinstance(types, list) else []
-    for key in [k for k in out if (k in listed or k in _FIXED) and k not in _NOT_GENERIC]:
-        if not has(key) or (key == "fins_extrude_safe_temp" and len(out[key]) != count):
+    grown = listed.union(_FIXED, _LOOSE, [VARIANTS]) - _NOT_GENERIC
+    for key in [k for k in out if k in grown]:
+        if (not has(key) or (key == "fins_extrude_safe_temp" and len(out[key]) != count)
+                or (key in _LOOSE and len(out[key]) % count)):
             continue
         m = _per_filament(key, out[key], count)
         old = out[key][:]
-        for _, _, flat in presets:
-            source = _SOURCES.get(key) if key in _FIXED else key
-            # G-code and file-name keys never take text from a preset.
-            values = (None if source is None or fab_slice.FORBIDDEN_KEY(key)
-                      else _preset_values(flat, source, m, wanted))
+        for (_, _, flat), twin in zip(presets, twins):
+            source = _SOURCES.get(key) if key in (*_FIXED, *_LOOSE) else key
+            values = None
+            if twin is not None:
+                values = old[twin * m:(twin + 1) * m]
+            # The variants are the same list for every filament. G-code and file-name keys never
+            # take text from a preset.
+            elif not (source is None or key == VARIANTS or fab_slice.FORBIDDEN_KEY(key)):
+                values = _preset_values(flat, source, m, wanted)
             if values is None:
                 if key not in copied:
                     copied.append(key)
-                end = (_like(types, flat, count) + 1) * m
+                end = count * m if key == VARIANTS else (_like(types, flat, count) + 1) * m
                 values = old[end - m:end]
             out[key] += values
 
@@ -245,11 +275,10 @@ def add_filaments(settings: dict, new: list[dict]) -> tuple[dict, list[str]]:
         vector += [VECTOR] * (2 * total - len(vector))
     for key in ("different_settings_to_system", "inherits_group"):
         if has(key):
-            out[key][-1:-1] = [""] * len(new)
+            whole = len(out[key]) == count + 2   # process, one per filament, machine
+            out[key][-1:-1] = [out[key][1 + t] if whole and t is not None else "" for t in twins]
     if has(DEV_COUNT):
-        out[DEV_COUNT] = [
-            f"{entry}{(',' + str(entry).rpartition(':')[2].rpartition(',')[2]) * len(new)}"
-            for entry in out[DEV_COUNT]]
+        out[DEV_COUNT] = [_grown_count(str(entry), count, twins) for entry in out[DEV_COUNT]]
     return out, copied
 
 
