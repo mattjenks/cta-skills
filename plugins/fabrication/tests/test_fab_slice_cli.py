@@ -13,6 +13,7 @@ import pytest
 import fab
 import fab_db
 import fab_slice
+from fab_printer import TEXT_LIMIT
 from test_fab_slice_presets import (MODEL_SETTINGS, build_3mf, custom_xml, layer,  # noqa: F401
                                     profiles, project_settings, write_json)
 from test_fab_slice_run import STUB, TESTED, write_part
@@ -1429,7 +1430,7 @@ def test_part_settings_text_is_cleaned(env, capsys, monkeypatch):
     code, out, err = go(capsys, monkeypatch, input="models/clips.3mf")
     assert code == 0, err
     (entry,) = json.loads(out)["part_settings"]
-    assert len(entry["part"]) == 200 and len(entry["value"]) == 200
+    assert len(entry["part"]) == TEXT_LIMIT and len(entry["value"]) == TEXT_LIMIT
     assert "\u202e" not in entry["value"]
 
 
