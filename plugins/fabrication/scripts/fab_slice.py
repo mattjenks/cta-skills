@@ -473,6 +473,96 @@ def read_project(path: Path) -> dict | None:
     }
 
 
+def _build_order(zf: zipfile.ZipFile, by_name: dict[str, zipfile.ZipInfo]) -> list[int]:
+    """The distinct object ids of `3D/3dmodel.model`'s build items, in order of first appearance.
+
+    Bambu Studio numbers height ranges by an object's position in this list, from 1.
+    """
+    name = "3D/3dmodel.model"
+    info = by_name.get(name)
+    if info is None:
+        return []
+    if info.file_size > MAX_MODEL_BYTES:
+        raise _too_large(name)
+    ids: dict[int, None] = {}
+    in_build = False
+    with zf.open(info) as fh:
+        reader = _GuardedReader(fh, name, MAX_MODEL_BYTES, [MAX_MODELS_TOTAL])
+        try:
+            for event, elem in ET.iterparse(reader, events=("start", "end")):
+                tag = elem.tag.rsplit("}", 1)[-1]
+                if tag == "build":
+                    in_build = event == "start"
+                elif event == "start":
+                    continue
+                elif tag == "item" and in_build:
+                    ids[int(elem.get("objectid", ""))] = None
+                elif tag in ("vertex", "triangle", "object"):
+                    elem.clear()
+        except ET.ParseError as e:
+            raise SliceError(f"{name} is not valid XML") from e
+        except ValueError as e:
+            raise SliceError(f"{name} has a build item without a numeric objectid") from e
+    return list(ids)
+
+
+def _file_settings(path: Path, include_ranges: bool) -> list[tuple[str, str, str]]:
+    """`(part, key, value)` for each setting an object, a part or a height range carries."""
+    out: list[tuple[str, str, str]] = []
+    try:
+        zf = zipfile.ZipFile(path)
+    except (OSError, zipfile.BadZipFile) as e:
+        raise UnreadableProject(f"{clean_text(Path(path).name, 80)} is not a readable 3MF") from e
+    with zf:
+        by_name = _check_archive(zf)
+
+        def root_of(name: str) -> ET.Element | None:
+            info = by_name.get("Metadata/" + name)
+            return None if info is None else _parse_xml(name, _read_entry(zf, info, True))
+
+        labels: dict[str, str] = {}  # by object id
+        root = root_of("model_settings.config")
+        for index, obj in enumerate([] if root is None else root.findall("object"), 1):
+            own = {m.get("key"): m.get("value") for m in obj.findall("metadata")}
+            label = own.get("name") or f"object {index}"
+            labels[obj.get("id", "")] = label
+            out += [(label, k, v) for k, v in own.items() if k and v is not None]
+            for part in obj.findall("part"):
+                meta = {m.get("key"): m.get("value") for m in part.findall("metadata")}
+                out += [(meta.get("name") or label, k, v)
+                        for k, v in meta.items() if k and v is not None]
+        root = root_of("layer_config_ranges.xml") if include_ranges else None
+        order = [] if root is None else _build_order(zf, by_name)
+        for obj in [] if root is None else root.findall("object"):
+            # ranges are numbered by the object's position in the build list, from 1
+            text = obj.get("id", "")
+            n = int(text) if text.isascii() and text.isdigit() and len(text) < 10 else 0
+            label = labels.get(str(order[n - 1])) if 1 <= n <= len(order) else None
+            label = label or f"object {clean_text(text, 20)}"
+            out += [(label, o.get("opt_key"), o.text or "")
+                    for o in obj.iter("option") if o.get("opt_key")]
+    return out
+
+
+def part_settings(path: Path, applied: list[dict], *, include_ranges: bool) -> list[dict]:
+    """The file's own object, part and range settings that replace a value in `applied`."""
+    if Path(path).suffix.lower() != ".3mf":
+        return []
+    ours = {e["key"]: e for e in applied}
+    out: list[dict] = []
+    seen = set()
+    for part, key, value in _file_settings(path, include_ranges):
+        entry = ours.get(key)
+        if entry is None or _same_setting(entry["value"], value):
+            continue
+        found = {"part": clean_text(part), "key": key, "value": clean_text(value),
+                 "replaces": entry["value"], "source": entry["source"]}
+        if (found["part"], key, found["value"]) not in seen:
+            seen.add((found["part"], key, found["value"]))
+            out.append(found)
+    return out
+
+
 def _z_text(z: float) -> str:
     return f"{z:g}"
 
@@ -499,7 +589,6 @@ def refuse_custom_gcode(project: dict, machine: dict) -> None:
 
 _RESERVED_KEYS = frozenset({"name", "inherits"})
 _FILAMENT_TYPES = ("PETG", "PLA", "ABS", "ASA", "TPU", "PVA", "PET", "PC", "PA")
-DEFAULT_FILAMENT = "Bambu PLA Basic @BBL {printer}"
 
 
 def baseline_printer(project: dict | None, chosen: str) -> str:
@@ -507,23 +596,73 @@ def baseline_printer(project: dict | None, chosen: str) -> str:
     return (project or {}).get("printer") or chosen
 
 
-def _filament_preset(name: str, printer: str, kind: str | None) -> tuple[dict, bool]:
-    """Resolve a filament for the printer. Returns the preset and whether it was substituted."""
-    index = _index("filament")
+def _exact_filament(index: dict, name: str, printer: str) -> str | None:
+    """The preset `name` means on this printer, or None."""
     base = name.split(" @BBL ")[0].strip()
     bases = [f"{base} @BBL {printer}", f"{base} @BBL {printer} 0.4 nozzle"]
     if " @BBL " not in name:
         bases.append(name)
-    for candidate in bases:
-        if candidate in index and not candidate.startswith("."):
-            return resolve_preset("filament", candidate), False
+    return next((c for c in bases if c in index and not c.startswith(".")), None)
+
+
+def _generic_filament(index: dict, kind: str, printer: str) -> str | None:
+    names = (f"Generic {kind} @BBL {printer}", f"Generic {kind} @BBL {printer} 0.4 nozzle")
+    return next((c for c in names if c in index), None)
+
+
+def _filament_preset(name: str, printer: str, kind: str | None) -> tuple[dict, bool]:
+    """Resolve a filament for the printer. Returns the preset and whether it was substituted."""
+    index = _index("filament")
+    found = _exact_filament(index, name, printer)
+    if found:
+        return resolve_preset("filament", found), False
     if kind is None:
+        base = name.split(" @BBL ")[0]
         kind = next((t for t in _FILAMENT_TYPES if t in base.upper().split()), None)
-    for candidate in ([f"Generic {kind} @BBL {printer}",
-                       f"Generic {kind} @BBL {printer} 0.4 nozzle"] if kind else []):
-        if candidate in index:
-            return resolve_preset("filament", candidate), True
+    found = _generic_filament(index, kind, printer) if kind else None
+    if found:
+        return resolve_preset("filament", found), True
     raise SliceError(f"no filament preset for {clean_text(name)} on {printer}")
+
+
+# a fibre-filled filament, however it is written
+_FIBRE_RE = re.compile(r"\b(CF|GF)\d*\b|CARBON|GLASS|FIBER|FIBRE")
+
+
+def stated_material(name: str, printer: str) -> dict:
+    """A material the owner stated, as `{"preset", "type", "substituted"}` for this printer.
+
+    The exact preset wins, else `Generic <TYPE>` for the one known type the name holds as a word.
+    """
+    index = _index("filament")
+    found, kind, swapped = _exact_filament(index, name, printer), None, False
+    if not found:
+        # "PLA CF" is PLA-CF: a fibre filament must never slice as the plain type
+        base = re.sub(r"\s+(CF|GF)\b", r"-\1", name.split(" @BBL ")[0].upper())
+        words = base.split()
+        kinds = {w for w in words if w in KNOWN_MATERIALS}
+        fibre = _FIBRE_RE.search(base) and not any("-CF" in k for k in kinds)
+        if len(kinds) == 1 and not fibre:
+            kind = kinds.pop()
+            found, swapped = _generic_filament(index, kind, printer), len(words) > 1
+    if not found:
+        raise SliceError(f"no filament preset for {clean_text(name, 80)} on {printer}")
+    preset = resolve_preset("filament", found)
+    if kind is None:
+        value = preset.get("filament_type")
+        value = value[0] if isinstance(value, list) and value else value
+        if not isinstance(value, str) or not value:
+            raise SliceError(f"the preset {clean_text(found, 80)} has no filament type")
+        kind = clean_text(value, 40)
+    return {"preset": preset, "type": kind, "substituted": swapped}
+
+
+def find_material(name: str) -> dict:
+    """`stated_material` before the printer is chosen: the first of P2S, H3C that has it."""
+    try:
+        return stated_material(name, "P2S")
+    except SliceError:
+        return stated_material(name, "H3C")
 
 
 def _diff_entries(settings: dict) -> tuple[list[str], list[list[str]], list[str]]:
@@ -549,7 +688,8 @@ def retarget(project: dict | None, printer: str, process: str,
              filaments: list[str] | None = None, colours: list[str] | None = None) -> dict:
     """The system presets for `printer` plus the project's safe changes (see Global Constraints).
 
-    `colours`, in filament order, replaces the project's own filament colors.
+    `filaments` is needed when the project names none; there is no default material. `colours`,
+    in filament order, replaces the project's own filament colors.
     """
     if printer not in ("P2S", "H3C"):
         raise SliceError(f"unknown printer preset {clean_text(printer)}")
@@ -558,8 +698,9 @@ def retarget(project: dict | None, printer: str, process: str,
     settings = project["settings"] if project else {}
     ids = settings.get("filament_settings_id")
     ids = ids if isinstance(ids, list) and ids else None
-    names = list(filaments) if filaments else (
-        [str(i) for i in ids] if ids else [DEFAULT_FILAMENT.format(printer=printer)])
+    names = list(filaments) if filaments else [str(i) for i in ids or []]
+    if not names:
+        raise SliceError("no filament is named for this slice")
     types = settings.get("filament_type")
     types = types if isinstance(types, list) else []
     if colours is None:
@@ -1136,12 +1277,62 @@ def _read_result_json(outdir: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def has_core(settings: dict) -> bool:
+    """True when the settings name the printer and process and list the filaments alike."""
+    lists = [settings.get(k) for k in
+             ("filament_settings_id", "filament_colour", "filament_type")]
+    return (all(isinstance(settings.get(k), str) and settings[k]
+                for k in ("printer_settings_id", "print_settings_id", "printer_model"))
+            and all(isinstance(v, list) and v for v in lists)
+            and len({len(v) for v in lists}) == 1)
+
+
+def _refuse_crash(source: Path) -> None:
+    """Refuse a 3MF that says Bambu Studio made it but lacks its settings.
+
+    The slicer trusts the `Application` text, looks for the settings and crashes without them.
+    """
+    try:
+        zf = zipfile.ZipFile(source)
+    except (OSError, zipfile.BadZipFile) as e:
+        raise SliceError(f"{clean_text(source.name, 80)} is not a readable 3MF") from e
+    with zf:
+        by_name = _check_archive(zf)
+        info = by_name.get("3D/3dmodel.model")
+        maker = ""
+        if info is not None:
+            with zf.open(info) as fh:
+                reader = _GuardedReader(fh, info.filename, MAX_MODEL_BYTES)
+                try:
+                    for event, elem in ET.iterparse(reader, events=("start", "end")):
+                        tag = elem.tag.rsplit("}", 1)[-1]
+                        if tag in ("resources", "build"):
+                            break
+                        if (event == "end" and tag == "metadata"
+                                and elem.get("name") == "Application"):
+                            maker = (elem.text or "").strip()
+                except ET.ParseError as e:
+                    raise SliceError(f"{info.filename} is not valid XML") from e
+        if not maker.startswith("BambuStudio"):
+            return
+        info = by_name.get("Metadata/project_settings.config")
+        try:
+            settings = {} if info is None else json.loads(_read_entry(zf, info, False))
+        except ValueError as e:
+            raise SliceError("project_settings.config is not valid JSON") from e
+    if not (isinstance(settings, dict) and has_core(settings)):
+        raise SliceError(f"{clean_text(source.name, 80)} says Bambu Studio made it, but it does "
+                         "not hold full project settings; Bambu Studio would crash on it, so it "
+                         "was not started. Export the file again")
+
+
 def run_slicer(input_path: Path, outdir: Path, *, settings: list[Path], filaments: list[Path],
                bed: str | None, name: str) -> dict:
     """Slice every plate of `input_path` into `outdir` and return `parse_result(outdir, name)`.
 
     `settings` (machine, process) and `filaments` are always loaded: there is no settings-less
-    slice. The slicer gets a fresh `--datadir` beside `outdir`, removed when the run ends.
+    slice. The slicer gets a fresh `--datadir` and home folder beside `outdir`, both removed when
+    the run ends.
     """
     if not settings or not filaments:
         raise SliceError("settings and filaments are always needed to slice")
@@ -1152,6 +1343,8 @@ def run_slicer(input_path: Path, outdir: Path, *, settings: list[Path], filament
     source = Path(input_path).resolve()
     if not source.is_file():
         raise SliceError(f"{clean_text(source.name, 80)} is not a file")
+    if source.suffix.lower() == ".3mf":
+        _refuse_crash(source)
     outdir = Path(outdir).resolve()
     outdir.mkdir(parents=True, exist_ok=True)
     argv = [str(exe)]
@@ -1165,15 +1358,19 @@ def run_slicer(input_path: Path, outdir: Path, *, settings: list[Path], filament
              _argv_path(source)]
     for stale in (outdir / "result.json", outdir / name):
         stale.unlink(missing_ok=True)
-    if datadir.exists():
-        shutil.rmtree(datadir)
-    datadir.mkdir(mode=0o700)
-    datadir.chmod(0o700)
+    # after a crash, macOS asks "reopen windows?" and a headless run waits; an empty home avoids it
+    home = outdir.parent / "home"
+    for folder in (datadir, home):
+        if folder.exists():
+            shutil.rmtree(folder)
+        folder.mkdir(mode=0o700)
+        folder.chmod(0o700)
     log = outdir / "slicer.log"
     try:
         try:
             with open(log, "wb") as fh:
                 proc = subprocess.run(argv, stdout=fh, stderr=subprocess.STDOUT, shell=False,
+                                      env={**os.environ, "CFFIXED_USER_HOME": str(home)},
                                       timeout=TIMEOUT_S, check=False)
         except subprocess.TimeoutExpired:
             raise SliceError(f"slicer timed out after {TIMEOUT_S} s") from None
@@ -1181,6 +1378,7 @@ def run_slicer(input_path: Path, outdir: Path, *, settings: list[Path], filament
             raise SliceError(f"could not run Bambu Studio: {clean_text(e, 200)}") from None
     finally:
         shutil.rmtree(datadir, ignore_errors=True)
+        shutil.rmtree(home, ignore_errors=True)
     if proc.returncode != 0:
         data = _read_result_json(outdir)
         reason = clean_text((data or {}).get("error_string"), 200) or _log_tail(log)
@@ -1710,6 +1908,7 @@ def alternation(result: dict) -> list[dict]:
 
 MIN_BAND_MM = 1.0
 MIN_RANGE_LAYER, MAX_RANGE_LAYER, MAX_RANGE_Z = 0.04, 0.40, 1000.0
+MAX_RANGE_ENTRIES = 100_000  # objects times ranges in one file
 _RANGES_ENTRY = "Metadata/layer_config_ranges.xml"
 _FLAT = 0.9999
 
@@ -1894,8 +2093,9 @@ class _Budget:
 def write_ranges(src_3mf: Path, dst_3mf: Path, ranges: list[dict]) -> Path:
     """Copy `src_3mf` to `dst_3mf` with `layer_config_ranges.xml` set to `ranges`.
 
-    The new ranges apply to every object in `model_settings.config` and replace any ranges the
-    source had. The source is never changed and the destination is never overwritten.
+    The new ranges apply to every object in the build list, numbered by position from 1 as Bambu
+    Studio reads them, and replace any ranges the source had. The source is never changed and the
+    destination is never overwritten.
     """
     checked = [_check_range(r) for r in ranges or []]
     if not checked:
@@ -1914,12 +2114,15 @@ def write_ranges(src_3mf: Path, dst_3mf: Path, ranges: list[dict]) -> Path:
         if info is not None:
             objects, _ = _check_model_settings(
                 _parse_xml("model_settings.config", _read_entry(zf, info, True)))
-        if not objects:
+        count = len(_build_order(zf, by_name)) if objects else 0
+        if not count:
             raise SliceError("the 3MF has no objects to set ranges on")
         keep = [i for i in zf.infolist() if i.filename.casefold() != _RANGES_ENTRY.casefold()]
         if sum(i.file_size for i in keep) > MAX_COPY_BYTES:
             raise _too_large(src.name)
-        payload = _ranges_xml([o["id"] for o in objects], checked)
+        if count * len(checked) > MAX_RANGE_ENTRIES:
+            raise _too_large(_RANGES_ENTRY)
+        payload = _ranges_xml(list(range(1, count + 1)), checked)
         left = [MAX_COPY_BYTES]
         try:
             with open(dst, "xb") as raw, zipfile.ZipFile(raw, "w") as out:

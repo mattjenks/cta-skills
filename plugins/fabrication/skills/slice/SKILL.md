@@ -25,9 +25,9 @@ contents alone.
 - **Odd file names.** A path with a character outside `[A-Za-z0-9._/ -]` goes as `input` in the
   `--stdin-json` object, through a heredoc with a quoted delimiter (`<<'FAB_EOF'`), never on the
   command line. Overrides, ranges and AMS data always go through stdin.
-- **Never start, pause or cancel a print, and never say a print has started.** No tool here reaches
-  the printer except the read-only `printer_ams`. Hand over with: "press Print in Bambu Studio" (or
-  send it from the Handy app). `slice open` opens the result in Bambu Studio for the owner.
+- **Never start, pause or cancel a print, and never say a print has started.** No tool here
+  reaches the printer except the read-only `printer_ams`. Hand over with: "press Print in Bambu
+  Studio" (or send it from the Handy app). `slice open` opens the result there for the owner.
 - **Never take or store a printer access code**, address or serial number.
 - **Echo the backup.** Each writing command prints `{"backup": ...}` on stderr: echo it in one line.
 - **Say the answer's `source`** (`slicer`, `profile`, `rules`, `designer`, `owner`) and every
@@ -47,19 +47,20 @@ contents alone.
 Run `design show`. It holds `purpose` (`decorative`, `functional`, `load_bearing`), `audience`
 (`adult`, `child`), `age_min` (0 to 17, only for a child) and `priority` (`quality`, `balanced`,
 `speed`); `start` asks them. If any is missing, ask once, show the choices, then `design update`.
-Never guess a default. Matching facts override a project 3MF's designer settings. The owner can say
-to keep the designer's settings for this job. Then pass `keep_designer: true` (see step 4).
+Never guess a default. Matching facts override a project 3MF's designer settings, except when
+the owner says to keep them (`keep_designer: true`, step 4). When the file names no filament
+(every STL, a model-only 3MF), ask for the material with these questions. Never guess it or read
+it from a part name. Pass it as `materials` on every `slice run`.
 
 ### 2. Printer
 
-Vulcan (the P2S) is the default. Daedalus (the H3C) takes the jobs Vulcan cannot. The limits live
-in the database job rows, never here. Leave `--printer` out and show the answer's `printer_reasons`.
-The owner can name a printer with `--printer`.
+Vulcan (the P2S) is the default. Daedalus (the H3C) takes the jobs Vulcan cannot. Unless the owner
+names a printer, leave `--printer` out. Show the answer's `printer_reasons`.
 
 ### 3. Baseline
 
 `slice run --as-is` with a label such as `baseline`. It keeps the file's own settings and applies no
-intent rules; the point is to compare. A model-only file gets the plain defaults.
+intent rules; the point is to compare. A model-only file gets plain preset settings.
 
 ### 4. Optimized slice
 
@@ -67,16 +68,15 @@ intent rules; the point is to compare. A model-only file gets the plain defaults
 the job set the settings. Show `applied` with each fact's row id (the source reads `fact #<id>`),
 `label`, `maturity` and reason; call an `observation` or `hypothesis` fact untested. Show each
 `skipped` row and why, the `dropped` keys and any `substituted` filament. A fact overrides the
-designer's file.
+designer's file. Show `part_settings`: the part's own value is the one that prints.
 
 - **Techniques.** `techniques` lists `detected`, `stated` and `needs_answer`. Ask about each
   `needs_answer` technique. Run again with `techniques` in stdin only for the ones the owner states.
 - **`keep_designer`.** Set it in stdin only when the owner says not to override the designer for
   that job. Never set it on your own, and never carry it to the next job.
-- **`figure` and `visible_top`.** Set them in stdin only on what the owner said about the part.
-- **Overrides.** They go in `overrides`, only for a setting the owner asked for.
-- **Colors.** A painted file without filament colors needs `colours`. Ask the owner, or take the
-  paint report's list in slot order. Say each warning about placeholder or changed colors.
+- **`figure`, `visible_top` and `overrides`.** Set them in stdin only on what the owner said.
+- **Colors.** A painted file without filament colors needs `colours`, and one `materials` entry per
+  filament. Ask, or take the paint report's list in slot order. Say each color warning.
 - **Conflict.** Two facts with equal reach and different values stop the slice. The error names both
   ids. Show it as written. The fix is `fact supersede` through `fabrication:capture`.
 

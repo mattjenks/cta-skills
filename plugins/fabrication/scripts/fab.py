@@ -3703,7 +3703,7 @@ TOKEN_MAX = 40
 SLICE_STDIN_BYTES = 1 << 20
 SLICE_STDIN_KEYS = frozenset({"input", "overrides", "ranges", "count", "colours", "tokens",
                               "visible_top", "figure", "keep_designer", "ams", "nozzle_mm",
-                              "answers", "techniques"})
+                              "answers", "techniques", "materials"})
 OVERRIDE_KEY_RE = re.compile(r"[a-z0-9_]{1,80}")
 CLI_PATH_RE = re.compile(r"[A-Za-z0-9._/ -]+")
 MAX_OVERRIDES, MAX_RANGES, MAX_TOKENS, MAX_COUNT, MAX_LABELS = 50, 200, 8, 64, 50
@@ -3773,6 +3773,10 @@ def read_slice_stdin(args, allowed=SLICE_STDIN_KEYS) -> dict:
                 raise FabError(f"--stdin-json: colours must be a list of 1 to "
                                f"{fab_project.MAX_FILAMENTS} #RRGGBB strings")
             out[key] = [c.upper() for c in value]
+        elif key == "materials":
+            if not isinstance(value, list) or not 1 <= len(value) <= MAX_COUNT:
+                raise FabError(f"--stdin-json: materials must be a list of 1 to {MAX_COUNT}")
+            out[key] = [_plain_text("--stdin-json: each material", m, 80) for m in value]
         elif key == "tokens":
             if not isinstance(value, list) or len(value) > MAX_TOKENS:
                 raise FabError(f"--stdin-json: tokens must be a list of at most {MAX_TOKENS}")
@@ -4226,14 +4230,15 @@ def _context(project: dict | None, printer: str, tokens: set[str], techniques: s
     """`fab_slice.job_context` for a run: the project, with the machine and filaments it will use.
 
     `flats` (the retargeted filament presets) or `names` and `types` replace the project's own
-    filament lists. A model with no project reads as one object on slot 1.
+    filament lists. `types` with `flats` are the owner's stated types. A model with no project
+    reads as one object on slot 1.
     """
     base = dict(settings if settings is not None else (project["settings"] if project else {}))
     if machine is not None:
         base["nozzle_diameter"] = machine.get("nozzle_diameter")
     if flats is not None:
         names = [f.get("name", "") for f in flats]
-        types = [_filament_type(f) for f in flats]
+        types = types or [_filament_type(f) for f in flats]
         base["filament_vendor"] = [_first_text(f.get("filament_vendor")) or "" for f in flats]
     if names is not None:
         base["filament_settings_id"] = list(names)
@@ -4250,6 +4255,9 @@ def _techniques(techs: list[dict], tconds: dict, ctx: dict, stated: list[str]) -
               if any(c["key"] != "technique" for c in tconds.get(t["id"], ()))]
     unproven = [t["name"] for t in candidates if t["name"] not in proven and t["name"] not in stated]
     return {"detected": proven, "stated": list(stated), "needs_answer": unproven}
+
+
+_UNREAD_PAINT = "the paint could not be read; sliced as if it were unpainted"
 
 
 def _filament_count(source: Path, notes: list[str]) -> int:
@@ -4278,7 +4286,7 @@ def _filament_count(source: Path, notes: list[str]) -> int:
         raise
     except fab_slice.SliceError:
         # fixed wording: the reason quotes text from the file
-        notes.append("the paint could not be read; sliced as if it were unpainted")
+        notes.append(_UNREAD_PAINT)
         return highest
 
 
@@ -4300,7 +4308,7 @@ def _given_colours(given: list[str] | None, count: int, highest: int,
         fixed, moved = fab_filaments.distinct(given)
         notes += _shades(moved)
         return fixed
-    if highest == 1:
+    if highest == 1 and not (_UNREAD_PAINT in notes and 1 < count <= fab_project.MAX_FILAMENTS):
         return None
     colours = list(DEFAULT_COLOURS[:count])
     notes.append("no colours given; these are placeholders: "
@@ -4350,20 +4358,32 @@ def _plan_slice(a, data: dict, design: dict, project: dict | None, book: tuple,
     if project is not None and data.get("colours") and (ids or any(map(fab_slice._rgb, listed))):
         raise FabError("--stdin-json: colours is not for a project with filaments of its own; "
                        "this project's own colors hold")
+    materials = data.get("materials") or []
+    if ids and materials:
+        raise FabError("this file names its own filaments; leave materials out")
     notes: list[str] = []
     # without filament ids, the colors, paint and assignments say how many filaments there are
     highest = 1 if ids else max(_filament_count(source, notes), len(listed))
     if highest > fab_project.MAX_FILAMENTS:
         raise FabError(f"the project lists {highest} filament colors; at most "
                        f"{fab_project.MAX_FILAMENTS} filaments can be sliced")
-    asked = data.get("count")
-    if highest > 1 and asked is not None and not highest <= asked <= fab_project.MAX_FILAMENTS:
-        raise FabError(f"--stdin-json: the model uses filament number {highest}, so count must "
-                       f"be at least {highest} and at most {fab_project.MAX_FILAMENTS}")
-    count = len(ids) if ids else asked or highest
+    if not ids and not materials:
+        uses = f" and uses {highest} filaments" if highest > 1 else ""
+        raise FabError(f'this file names no filament{uses}; ask the owner for the material and '
+                       'pass it in --stdin-json as {"materials": ["<type or preset name>"]}, one '
+                       'per filament in slot order')
+    if materials and data.get("count") not in (None, len(materials)):
+        raise FabError("count and materials disagree; materials alone sets the count")
+    if highest > 1 and not highest <= len(materials) <= fab_project.MAX_FILAMENTS:
+        raise FabError(f"--stdin-json: the model uses filament number {highest}, so materials must "
+                       f"name at least {highest} and at most {fab_project.MAX_FILAMENTS} filaments")
+    early = [fab_slice.find_material(m) for m in materials]
+    count = len(ids or materials)
     colours = (_given_colours(data.get("colours"), count, highest, notes)
                if project is None or data.get("colours") else None)
     types = settings.get("filament_type") if isinstance(settings.get("filament_type"), list) else []
+    if early:
+        types = [m["type"] for m in early]
     tokens = _slice_tokens(design, data, as_is)
     known = {t["name"].lower(): t["name"] for t in techs}
     unknown = [n for n in data.get("techniques") or [] if n.lower() not in known]
@@ -4376,7 +4396,9 @@ def _plan_slice(a, data: dict, design: dict, project: dict | None, book: tuple,
             raise FabError(f"--printer must be one of {', '.join(fab_slice.PRINTERS)}")
         name, reasons = a.printer, ["chosen by the owner"]
     else:
-        job, _, _ = _job_for(facts, conds, _context(project, "", tokens, set(stated)), [])
+        before = _context(project, "", tokens, set(stated),
+                          names=[m["preset"]["name"] for m in early] or None, types=types)
+        job, _, _ = _job_for(facts, conds, before, [])
         choice = fab_slice.choose_printer(
             {"filaments": count, "types": types,
              "size_mm": fab_slice.model_size(source)}, job)
@@ -4389,12 +4411,13 @@ def _plan_slice(a, data: dict, design: dict, project: dict | None, book: tuple,
             reasons = ["as-is: project's own printer"]
         name = own
     model = fab_slice.PRINTERS[name]["model"]
-    names = None if ids or count == 1 else [
-        fab_slice.DEFAULT_FILAMENT.format(printer=preset)] * count
+    chosen_materials = [fab_slice.stated_material(m, preset) for m in materials]
+    names = [m["preset"]["name"] for m in chosen_materials] or None
+    if chosen_materials:
+        types = [m["type"] for m in chosen_materials]
     machine = fab_slice.resolve_preset("machine", f"Bambu Lab {preset} 0.4 nozzle")
     ctx = _context(project, name, tokens, set(stated), machine=machine,
-                   names=ids or names or [fab_slice.DEFAULT_FILAMENT.format(printer=preset)],
-                   types=types)
+                   names=ids or names, types=types)
     job, job_facts, _ = _job_for(facts, conds, ctx, notes)
     priority = design["priority"] or "balanced"
     if as_is and project and project["printer"] == preset and project["process"]:
@@ -4413,6 +4436,9 @@ def _plan_slice(a, data: dict, design: dict, project: dict | None, book: tuple,
     plan = fab_slice.retarget(project, preset, process_name, names, colours)
     if project:
         _separate_colours(plan["filaments"], settings.get("filament_colour"), notes)
+    plan["substituted"] += [
+        {"from": fab_slice.clean_text(given), "to": m["preset"]["name"]}
+        for given, m in zip(materials, chosen_materials) if m["substituted"]]
     if project:
         fab_slice.refuse_custom_gcode(project, plan["machine"])
     process, applied, dropped = plan["process"], [], list(plan["dropped"])
@@ -4420,7 +4446,7 @@ def _plan_slice(a, data: dict, design: dict, project: dict | None, book: tuple,
     matched_ids: list[int] = []
     computed: dict[str, str] = {}
     full = _context(project, name, tokens, set(stated), machine=plan["machine"],
-                    flats=plan["filaments"])
+                    flats=plan["filaments"], types=types if materials else None)
     found = _techniques(techs, tconds, full, stated)
     full["techniques"] = set(stated) | set(found["detected"])
     if not as_is:
@@ -4459,7 +4485,10 @@ def _plan_slice(a, data: dict, design: dict, project: dict | None, book: tuple,
             "priority": priority, "as_is": as_is, "plan": plan, "process": process,
             "applied": applied, "dropped": dropped, "notes": notes, "skipped": skipped,
             "matched": matched_ids, "computed": computed, "tokens": sorted(tokens),
-            "techniques": found, "active_techniques": sorted(full["techniques"])}
+            "techniques": found, "active_techniques": sorted(full["techniques"]),
+            "materials": [{"stated": fab_slice.clean_text(given, 80),
+                           "preset": m["preset"]["name"], "type": m["type"]}
+                          for given, m in zip(materials, chosen_materials)]}
 
 
 def cmd_slice_run(conn, a) -> dict:
@@ -4474,6 +4503,7 @@ def cmd_slice_run(conn, a) -> dict:
     run = _plan_slice(a, data, design, project, book, source)
     plan, name, preset = run["plan"], run["name"], run["preset"]
     model = run["model"]
+    own = fab_slice.part_settings(source, run["applied"], include_ranges=not data.get("ranges"))
     flat = {"machine": plan["machine"], "process": run["process"], "filaments": plan["filaments"]}
     beds = [e["value"] for e in run["applied"] if e["key"] == "curr_bed_type"]
     bed = beds[-1] if beds else flat["process"].get("curr_bed_type")
@@ -4483,7 +4513,8 @@ def cmd_slice_run(conn, a) -> dict:
                             f"the slicer's default is used")
         flat["process"].pop("curr_bed_type", None)
         bed = None
-    kinds = [_filament_type(f) for f in flat["filaments"]]
+    kinds = [m["type"] for m in run["materials"]] or [
+        _filament_type(f) for f in flat["filaments"]]
     supports = True if data.get("figure") and not run["as_is"] else (
         False if str(flat["process"].get("enable_support")) == "0" else None)
 
@@ -4536,6 +4567,10 @@ def cmd_slice_run(conn, a) -> dict:
         replaced = bool(data.get("ranges")) and had_ranges
         if replaced:
             warnings.append("the input's existing height ranges were replaced by the new ranges")
+        if own:
+            said = "part setting replaces" if len(own) == 1 else "part settings replace"
+            warnings.append(f"{len(own)} {said} an applied value; "
+                            "the part's own value is the one that prints")
         layers = [p["layers"] for p in plates if isinstance(p.get("layers"), int)]
         cur = conn.execute(
             "INSERT INTO slice (design_id, label, source_path, source_sha256, printer, model, "
@@ -4556,7 +4591,9 @@ def cmd_slice_run(conn, a) -> dict:
                "checks": checked["checks"], "verdict": checked["verdict"],
                "applied": run["applied"], "skipped": run["skipped"], "techniques": run["techniques"],
                "kept": plan["kept"],
-               "dropped": run["dropped"], "substituted": plan["substituted"], "warnings": warnings, "source": "slicer"}
+               "dropped": run["dropped"], "substituted": plan["substituted"],
+               "materials": run["materials"], "part_settings": own,
+               "warnings": warnings, "source": "slicer"}
         if data.get("ranges"):
             out["ranges_replaced"] = replaced
         if run["as_is"] and data.get("overrides"):

@@ -42,21 +42,40 @@ given, `techniques`, `ranges_replaced` when `ranges` was given (true means the f
 were replaced, and a warning says so), and `source`. An existing file is never overwritten; a
 second run gets a numbered name.
 
-Stdin keys for `slice run`, all optional:
+`materials` in the answer holds one `{"stated", "preset", "type"}` per filament; it is empty when
+the file names its own. `part_settings` lists each setting of an object, part or height range that
+replaces an applied value: `{"part", "key", "value", "replaces", "source"}`. The part's `value` is
+the one that prints.
+
+Stdin keys for `slice run`, all optional except `materials` for a file that names no filament:
 
 | Key | Holds |
 |---|---|
 | `input` | The path, when it has odd characters. Not together with `--input`. |
 | `overrides` | An object of setting keys and values the owner asked for, such as the key `sparse_infill_density` with a value. Keys the printer's preset lacks, or that carry G-code, are dropped and listed. `curr_bed_type` names the plate: `Textured PEI Plate`, `Cool Plate`, `Engineering Plate`, `High Temp Plate` or `Supertack Plate`. |
 | `ranges` | A list of `{"min_z": 0, "max_z": 12.5, "layer_height": 0.12}`, mm, as approved by the owner. |
-| `count` | The number of filaments for a model-only file. |
-| `colours` | A list of `#RRGGBB`, one for each filament, in slot order. See below. |
+| `materials` | A list of 1 to 64 names, one per filament in slot order: a type (`PETG`) or a Bambu preset name (`Bambu PETG HF`), as the owner stated it. A brand name with a known type uses the generic preset and is listed in `substituted`. |
+| `count` | The number of filaments for a model-only file. `materials` sets it; a different `count` is refused. |
+| `colours` | A list of `#RRGGBB`, one for each filament, in slot order. See Colors below. |
 | `tokens` | Up to eight short words added to the file name, such as `["pla", "0.12"]`. |
 | `visible_top` | `true` when a top surface shows, which turns on ironing rules. |
 | `figure` | `true` for a figurine, which turns supports on. |
 | `keep_designer` | `true` only when the owner said not to override the designer for this job. |
 | `ams` | A printer's `printer_ams` record, to get `ams_match` in the same answer. |
 | `techniques` | A list of technique names (from `technique list`) the owner states for this job. An unknown name is refused. |
+
+A file that names no filament (every STL, a model-only 3MF) needs `materials`, on `--as-is` too.
+Without it the run exits 2 and says to ask the owner. A file that names its own filaments exits 2
+when `materials` is given. Never guess a material or read one from a part name.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" slice run --design '2026-12-08-small-dragon' --input 'models/clips.stl' --label 'baseline' --as-is --stdin-json <<'FAB_EOF'
+{"materials": ["PETG"]}
+FAB_EOF
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" slice run --design '2026-12-08-small-dragon' --input 'models/clips.stl' --label 'optimized' --stdin-json <<'FAB_EOF'
+{"materials": ["PETG"]}
+FAB_EOF
+```
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" slice run --design '2026-12-08-small-dragon' --label 'quality' --stdin-json <<'FAB_EOF'
@@ -68,13 +87,14 @@ FAB_EOF
 
 A file from `blender export` holds paint numbers and no colors. Ask the owner for the colors, or
 take them from the paint report's `colors` list, in slot order. Show each hex value before you use
-it. `colours` needs exactly one value per filament. The count is the highest paint number used, so
-also give `count` with the length of the list. A project with filaments or colors of its own refuses
+it. `materials` and `colours` each need exactly one value per filament. Repeat the material when
+every color is the same one. The model needs as many filaments as its highest paint number, and
+fewer `materials` than that is refused. A project with filaments or colors of its own refuses
 `colours`.
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" slice run --design '2026-12-08-small-dragon' --input 'exports/painted.3mf' --label 'optimized' --stdin-json <<'FAB_EOF'
-{"colours": ["#FFFFFF", "#000000", "#C12E1F"], "count": 3}
+{"materials": ["PLA", "PLA", "PLA"], "colours": ["#FFFFFF", "#000000", "#C12E1F"]}
 FAB_EOF
 ```
 
