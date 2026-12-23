@@ -705,11 +705,34 @@ def _diff_entries(settings: dict) -> tuple[list[str], list[list[str]], list[str]
     return process, filaments, machine
 
 
+VARIANTS = "filament_extruder_variant"
 # Process keys the system presets leave out, kept from a designer only with one of these values.
 _PRESET_OPTIONAL = {
     "brim_type": frozenset({"auto_brim", "brim_ears", "painted", "outer_only", "inner_only",
                             "outer_and_inner", "no_brim"}),
 }
+
+
+def _own_values(settings: dict, key: str, i: int, count: int, flat: dict) -> list:
+    """Filament `i`'s values of a project setting, in the shape its new preset `flat` uses.
+
+    A project holds one value, or one for each extruder variant, for each filament in turn. The
+    values are matched by variant name, and the first one fills a variant the project lacks.
+    """
+    def block(values: object) -> list:
+        if not isinstance(values, list) or not count or i >= count or len(values) % count:
+            return []
+        m = len(values) // count
+        return values[i * m:(i + 1) * m]
+
+    own = block(settings[key]) or settings[key][:1]
+    preset, variants = flat[key], flat.get(VARIANTS)
+    size = len(preset) if isinstance(preset, list) else 1
+    have = block(settings.get(VARIANTS))
+    if (own and isinstance(variants, list) and len(variants) == size
+            and len(have) == len(own)):
+        return [own[have.index(v)] if v in have else own[0] for v in variants]
+    return own if len(own) == size else own[:1] * size
 
 
 def retarget(project: dict | None, printer: str, process: str,
@@ -772,12 +795,12 @@ def retarget(project: dict | None, printer: str, process: str,
             substituted.append({"from": clean_text(name), "to": flat["name"]})
         for key in fil_keys[i] if i < len(fil_keys) else []:
             value = settings.get(key)
-            if (FORBIDDEN_KEY(key) or key in _RESERVED_KEYS or key not in flat
-                    or key not in settings):
+            if (FORBIDDEN_KEY(key) or key in _RESERVED_KEYS or key == VARIANTS
+                    or key not in flat or key not in settings):
                 drop(key)
                 continue
             if isinstance(value, list):
-                value = [value[i]] if i < len(value) else value[:1]
+                value = _own_values(settings, key, i, len(ids or []), flat)
             flat[key] = value
             kept[clean_text(key if i == 0 else f"{key}@{i + 1}", 80)] = show(value)
         colour = colours[i] if i < len(colours) else None
@@ -1315,8 +1338,40 @@ def has_core(settings: dict) -> bool:
             and len({len(v) for v in lists}) == 1)
 
 
+def is_full(settings: object) -> bool:
+    """True when the settings are the whole set that Bambu Studio writes into a project."""
+    if not isinstance(settings, dict) or not has_core(settings):
+        return False
+    matrix = settings.get("flush_volumes_matrix")
+    return (isinstance(settings.get("printable_area"), list) and isinstance(matrix, list)
+            and bool(matrix) and len(matrix) % len(settings["filament_colour"]) ** 2 == 0)
+
+
+def _says_bambu(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
+    """True when a model file names Bambu Studio as its `Application`, wherever it says so."""
+    found = False
+    path: list = []
+    with zf.open(info) as fh:
+        reader = _GuardedReader(fh, info.filename, MAX_MODEL_BYTES)
+        try:
+            for event, elem in ET.iterparse(reader, events=("start", "end")):
+                if event == "start":
+                    path.append(elem)
+                    continue
+                path.pop()
+                if (elem.tag.rsplit("}", 1)[-1] == "metadata"
+                        and elem.get("name") == "Application"
+                        and (elem.text or "").strip().startswith("BambuStudio")):
+                    found = True
+                if path:
+                    path[-1].remove(elem)  # a big mesh must not pile up in memory
+        except ET.ParseError as e:
+            raise SliceError(f"{clean_text(info.filename, 80)} is not valid XML") from e
+    return found
+
+
 def _refuse_crash(source: Path) -> None:
-    """Refuse a 3MF that says Bambu Studio made it but lacks its settings.
+    """Refuse a 3MF that says Bambu Studio made it but lacks its full settings.
 
     The slicer trusts the `Application` text, looks for the settings and crashes without them.
     """
@@ -1326,29 +1381,16 @@ def _refuse_crash(source: Path) -> None:
         raise SliceError(f"{clean_text(source.name, 80)} is not a readable 3MF") from e
     with zf:
         by_name = _check_archive(zf)
-        info = by_name.get("3D/3dmodel.model")
-        maker = ""
-        if info is not None:
-            with zf.open(info) as fh:
-                reader = _GuardedReader(fh, info.filename, MAX_MODEL_BYTES)
-                try:
-                    for event, elem in ET.iterparse(reader, events=("start", "end")):
-                        tag = elem.tag.rsplit("}", 1)[-1]
-                        if tag in ("resources", "build"):
-                            break
-                        if (event == "end" and tag == "metadata"
-                                and elem.get("name") == "Application"):
-                            maker = (elem.text or "").strip()
-                except ET.ParseError as e:
-                    raise SliceError(f"{info.filename} is not valid XML") from e
-        if not maker.startswith("BambuStudio"):
-            return
         info = by_name.get("Metadata/project_settings.config")
         try:
             settings = {} if info is None else json.loads(_read_entry(zf, info, False))
         except ValueError as e:
             raise SliceError("project_settings.config is not valid JSON") from e
-    if not (isinstance(settings, dict) and has_core(settings)):
+        if is_full(settings):
+            return
+        marked = any(_says_bambu(zf, info) for name, info in by_name.items()
+                     if name.lower().endswith(".model"))
+    if marked:
         raise SliceError(f"{clean_text(source.name, 80)} says Bambu Studio made it, but it does "
                          "not hold full project settings; Bambu Studio would crash on it, so it "
                          "was not started. Export the file again")

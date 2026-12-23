@@ -199,18 +199,49 @@ MARKED = (b'<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015
           b"<resources/><build/></model>")
 
 
+def full_settings(**over):
+    return {**project_settings(), "printable_area": ["0x0", "256x256"],
+            "flush_volumes_matrix": ["0"], **over}
+
+
 @pytest.mark.parametrize("change", ["missing", {}, {"printer_settings_id": ""},
                                     {"filament_colour": []}, {"filament_type": ["PLA", "PLA"]}])
 def test_a_file_that_would_crash_the_slicer_never_reaches_it(slicer, run, change):
-    settings = None if change == "missing" else change and {**project_settings(), **change}
+    settings = None if change == "missing" else change and full_settings(**change)
     build_3mf(run["model"], settings=settings, model=MARKED)
     with pytest.raises(SliceError, match="says Bambu Studio made it"):
         go(run)
     assert not slicer.argv_file.exists()
 
 
+@pytest.mark.parametrize("change", [{"printable_area": None}, {"flush_volumes_matrix": None},
+                                    {"flush_volumes_matrix": []},
+                                    {"filament_colour": ["#111111", "#222222"],
+                                     "filament_type": ["PLA"] * 2,
+                                     "filament_settings_id": ["a", "b"],
+                                     "flush_volumes_matrix": ["0"] * 3}])
+def test_a_marked_file_without_the_bed_or_purge_table_is_refused(slicer, run, change):
+    build_3mf(run["model"], settings=full_settings(**change), model=MARKED)
+    with pytest.raises(SliceError, match="says Bambu Studio made it"):
+        go(run)
+    assert not slicer.argv_file.exists()
+
+
+@pytest.mark.parametrize("entry, model", [
+    ("3D/3dmodel.model", b'<model><resources/><build/>'
+                         b'<metadata name="Application">BambuStudio-02.09</metadata></model>'),
+    ("3D/other.model", MARKED)])
+def test_the_mark_is_found_anywhere_in_any_model_file(slicer, run, entry, model):
+    with zipfile.ZipFile(run["model"], "w") as zf:
+        zf.writestr("3D/3dmodel.model", b"<model/>") if entry != "3D/3dmodel.model" else None
+        zf.writestr(entry, model)
+    with pytest.raises(SliceError, match="says Bambu Studio made it"):
+        go(run)
+    assert not slicer.argv_file.exists()
+
+
 @pytest.mark.parametrize("settings, model", [
-    (project_settings(), MARKED), (None, MARKED.replace(b"BambuStudio-", b"Other-")),
+    (full_settings(), MARKED), (None, MARKED.replace(b"BambuStudio-", b"Other-")),
     ({"filament_colour": ["#112233"]}, b"<model/>")])
 def test_a_file_the_slicer_can_read_is_sliced(slicer, run, settings, model):
     build_3mf(run["model"], settings=settings, model=model)

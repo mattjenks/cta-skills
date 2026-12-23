@@ -2499,14 +2499,6 @@ def prepare_build(spec: dict) -> dict:
             "tower": tower, "problems": problems, "answer": answer, "pictures": pictures}
 
 
-def _are_full(settings: dict, count: int) -> bool:
-    """True when the slicer wrote every setting that a project of `count` filaments needs."""
-    matrix = settings.get("flush_volumes_matrix")
-    return (fab_slice.has_core(settings) and len(settings["filament_colour"]) == count
-            and isinstance(settings.get("printable_area"), list)
-            and isinstance(matrix, list) and bool(matrix) and len(matrix) % (count * count) == 0)
-
-
 def full_settings(printer: str, process: str, bed: str, filaments: list[dict],
                   scratch: Path) -> dict:
     """The full project settings for these presets, from one slice of a 10 mm cube.
@@ -2533,7 +2525,8 @@ def full_settings(printer: str, process: str, bed: str, filaments: list[dict],
     except fab_slice.SliceError as exc:
         raise FabError(f"the cube slice failed, {_NO_SETTINGS}: {exc}") from exc
     count = len(filaments)
-    if not _are_full(settings, count) or fab_slice._post_process_set(settings.get("post_process")):
+    if (not fab_slice.is_full(settings) or len(settings["filament_colour"]) != count
+            or fab_slice._post_process_set(settings.get("post_process"))):
         raise FabError(f"the slicer did not give full project settings, {_NO_SETTINGS}")
     settings["curr_bed_type"] = bed
     settings["filament_map"] = ["1"] * count

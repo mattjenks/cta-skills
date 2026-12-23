@@ -163,7 +163,8 @@ def test_an_include_that_cannot_be_read_is_an_error(profiles, include):
 
 @pytest.mark.parametrize("include", ["template", "Bambu Lab P2S 0.4 nozzle"])
 def test_an_include_with_a_parent_or_include_of_its_own_is_an_error(profiles, include):
-    write_json(profiles / "machine" / "t.json", {"name": "template", "inherits": "fdm_machine_common"})
+    write_json(profiles / "machine" / "t.json", {
+        "name": "template", "inherits": "fdm_machine_common"})
     write_json(profiles / "machine" / "P2S.json", {
         "name": "Bambu Lab P2S 0.4 nozzle", "include": [include]})
     with pytest.raises(SliceError, match="include"):
@@ -439,6 +440,57 @@ def test_retarget_keeps_designer_changes(profiles, tmp_path):
     assert out["kept"] == {"sparse_infill_density": "8%", "sparse_infill_pattern": "gyroid"}
     assert out["machine"]["name"] == "Bambu Lab P2S 0.4 nozzle"
     assert out["dropped"] == [] and out["substituted"] == []
+
+
+VARIANTS = ["Direct Drive Standard", "Direct Drive High Flow", "Direct Drive TPU High Flow"]
+
+
+def with_variants(profiles):
+    """Give the P2S filament three values per setting through an include, as the real ones do."""
+    write_json(profiles / "filament" / "template.json", {
+        "name": "template", "filament_extruder_variant": VARIANTS,
+        "filament_retraction_length": ["nil"] * 3, "nozzle_temperature": ["1", "1", "1"]})
+    write_json(profiles / "filament" / "basic-P2S.json", {
+        "name": "Bambu PLA Basic @BBL P2S", "inherits": "fdm_filament_common",
+        "include": ["template"], "nozzle_temperature": ["220", "220", "220"]})
+
+
+def test_a_filament_include_gives_its_values_under_the_presets_own(profiles):
+    with_variants(profiles)
+    flat = fab_slice.resolve_preset("filament", "Bambu PLA Basic @BBL P2S")
+    assert flat["filament_retraction_length"] == ["nil"] * 3
+    assert flat["nozzle_temperature"] == ["220"] * 3 and flat["filament_type"] == ["PLA"]
+
+
+@pytest.mark.parametrize("values, variants, wanted", [
+    (["1.1", "1.2", "1.3", "2.1", "2.2", "2.3"], VARIANTS * 2, ["2.1", "2.2", "2.3"]),
+    (["1.1", "1.2", "2.1", "2.2"], [VARIANTS[1], VARIANTS[0]] * 2, ["2.2", "2.1", "2.1"]),
+    (["1", "2"], ["Direct Drive Standard"] * 2, ["2", "2", "2"]),
+    (["1", "2"], None, ["2", "2", "2"])])
+def test_a_kept_filament_setting_is_the_filaments_own(profiles, tmp_path, values, variants,
+                                                      wanted):
+    with_variants(profiles)
+    over = {} if variants is None else {"filament_extruder_variant": variants}
+    project = make_project(
+        tmp_path, filament_settings_id=["Bambu PLA Basic @BBL P2S"] * 2,
+        filament_type=["PLA"] * 2, filament_colour=["#111111", "#222222"],
+        filament_retraction_length=values,
+        different_settings_to_system=["", "", "filament_retraction_length", ""], **over)
+    out = fab_slice.retarget(project, "P2S", "0.20mm Standard @BBL P2S")
+    assert out["filaments"][0]["filament_retraction_length"] == ["nil"] * 3
+    assert out["filaments"][1]["filament_retraction_length"] == wanted
+    assert out["kept"] == {"filament_retraction_length@2": wanted}
+
+
+def test_a_project_cannot_change_the_variants_of_a_preset(profiles, tmp_path):
+    with_variants(profiles)
+    project = make_project(
+        tmp_path, filament_settings_id=["Bambu PLA Basic @BBL P2S"], filament_type=["PLA"],
+        filament_colour=["#111111"], filament_extruder_variant=["x"],
+        different_settings_to_system=["", "filament_extruder_variant", ""])
+    out = fab_slice.retarget(project, "P2S", "0.20mm Standard @BBL P2S")
+    assert out["filaments"][0]["filament_extruder_variant"] == VARIANTS
+    assert out["dropped"] == ["filament_extruder_variant"]
 
 
 def test_retarget_drops_gcode_keys(profiles, tmp_path):

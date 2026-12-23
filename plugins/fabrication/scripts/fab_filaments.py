@@ -17,7 +17,7 @@ from fab_project import MAX_FILAMENTS
 
 PURGE = "280"                        # a new pair in a purge matrix
 VECTOR = "140"                       # a new filament has two of these in the purge vector
-VARIANTS = "filament_extruder_variant"
+VARIANTS = fab_slice.VARIANTS
 DEV_COUNT = "filament_dev_value_count"
 
 # Per-filament keys no preset lists. The optional fan keys take the preset's value of another key.
