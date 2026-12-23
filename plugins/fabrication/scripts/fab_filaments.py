@@ -20,10 +20,16 @@ VECTOR = "140"                       # a new filament has two of these in the pu
 VARIANTS = "filament_extruder_variant"
 DEV_COUNT = "filament_dev_value_count"
 
-# Per-filament keys no preset lists; a new filament takes the last filament's values.
-_FIXED = ("close_optional_fan_first_x_layers", "filament_diameter_map",
-          "filament_idle_travel_cooling_enabled", "first_x_layer_optional_fan_speed",
-          "optional_cooling_fan_speed", "optional_fan_full_speed_layer", "fins_extrude_safe_temp")
+# Per-filament keys no preset lists. The optional fan keys take the preset's value of another key.
+_SOURCES = {
+    "optional_cooling_fan_speed": "additional_cooling_fan_speed",
+    "first_x_layer_optional_fan_speed": "first_x_layer_fan_speed",
+    "close_optional_fan_first_x_layers": "close_additional_fan_first_x_layers",
+    "optional_fan_full_speed_layer": "additional_fan_full_speed_layer",
+}
+# The others are copied from a filament the project has.
+_FIXED = (*_SOURCES, "filament_diameter_map", "filament_idle_travel_cooling_enabled",
+          "fins_extrude_safe_temp")
 _MARKERS = {"filament_colour_type": "1", "filament_volume_map": "0", "filament_nozzle_map": "0",
             "filament_map": "1"}
 # Keys with their own rule, and the lists in a filament preset that belong to the printer.
@@ -129,6 +135,14 @@ def _preset_values(flat: dict, key: str, m: int, wanted: list) -> list | None:
     return value[:m] if len(value) >= m else None
 
 
+def _like(types: list, flat: dict, count: int) -> int:
+    """The last project filament of the preset's type, else the last filament (from 0)."""
+    kind = flat.get("filament_type")
+    kind = kind[0] if isinstance(kind, list) and kind else None
+    return next((i for i in reversed(range(min(count, len(types)))) if types[i] == kind),
+                count - 1)
+
+
 def _counted(settings: dict) -> dict[str, int]:
     """key -> the last number of its `filament_dev_value_count` entry."""
     out = {}
@@ -158,7 +172,7 @@ def _grown_matrix(matrix: list, count: int, total: int) -> list:
 
 
 def add_filaments(settings: dict, new: list[dict]) -> tuple[dict, list[str]]:
-    """A changed copy with the new filaments, and the keys copied from the last filament.
+    """A changed copy with the new filaments, and the keys copied from a project filament.
 
     `new` holds {"preset": name, "colour": "#RRGGBB"} entries, in filament order.
     """
@@ -207,18 +221,25 @@ def add_filaments(settings: dict, new: list[dict]) -> tuple[dict, list[str]]:
     if has(VARIANTS):
         wanted = out[VARIANTS][-_per_filament(VARIANTS, out[VARIANTS], count):]
     counted, copied = _counted(settings), []
+    types = settings.get("filament_type")
+    types = types if isinstance(types, list) else []
     for key in [k for k in out if (k in listed or k in _FIXED) and k not in _NOT_GENERIC]:
         if not has(key) or (key == "fins_extrude_safe_temp" and len(out[key]) % count):
             continue
         m = counted.get(key) or _per_filament(key, out[key], count)
-        last = out[key][-m:]
+        old = out[key][:]
         for _, _, flat in presets:
+            source = _SOURCES.get(key) if key in _FIXED else key
             # G-code and file-name keys never take text from a preset.
-            values = (None if key in _FIXED or fab_slice.FORBIDDEN_KEY(key)
-                      else _preset_values(flat, key, m, wanted))
-            if values is None and key not in copied:
-                copied.append(key)
-            out[key] += last if values is None else values
+            values = (None if source is None or fab_slice.FORBIDDEN_KEY(key)
+                      else _preset_values(flat, source, m, wanted))
+            if values is None:
+                if key not in copied:
+                    copied.append(key)
+                # A short value count gives no block per filament; then only the end is known.
+                end = (_like(types, flat, count) + 1) * m if len(old) == count * m else len(old)
+                values = old[end - m:end]
+            out[key] += values
 
     if has("filament_self_index"):
         m = _per_filament("filament_self_index", out["filament_self_index"], count)
