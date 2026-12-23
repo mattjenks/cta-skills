@@ -120,19 +120,21 @@ def _preset_for(name: str, settings: dict) -> dict:
 def _preset_values(flat: dict, key: str, m: int, wanted: list) -> list | None:
     """The m values a preset gives one filament, or None when it cannot.
 
-    `wanted` names the variants of the project's last filament, to pick a preset's per-variant
-    values when the project holds fewer variants than the preset.
+    A preset with one value or m values is used as it is. With more, `wanted`, the variants of the
+    project's last filament, picks the per-variant values.
     """
     value = flat.get(key)
     if not isinstance(value, list) or not value:
         return None
     if len(value) == 1:
         return value * m
+    if len(value) <= m:
+        return value if len(value) == m else None
     variants = flat.get(VARIANTS)
     if (not key.startswith("filament_dev_") and isinstance(variants, list)
             and len(variants) == len(value) and len(wanted) == m):
         return [value[variants.index(w)] if w in variants else value[0] for w in wanted]
-    return value[:m] if len(value) >= m else None
+    return value[:m]
 
 
 def _like(types: list, flat: dict, count: int) -> int:
@@ -141,18 +143,6 @@ def _like(types: list, flat: dict, count: int) -> int:
     kind = kind[0] if isinstance(kind, list) and kind else None
     return next((i for i in reversed(range(min(count, len(types)))) if types[i] == kind),
                 count - 1)
-
-
-def _counted(settings: dict) -> dict[str, int]:
-    """key -> the last number of its `filament_dev_value_count` entry."""
-    out = {}
-    entries = settings.get(DEV_COUNT)
-    for entry in entries if isinstance(entries, list) else []:
-        key, _, numbers = str(entry).partition(":")
-        last = numbers.rpartition(",")[2].strip()
-        if last.isdigit():
-            out[key] = int(last)
-    return out
 
 
 def _grown_matrix(matrix: list, count: int, total: int) -> list:
@@ -220,13 +210,13 @@ def add_filaments(settings: dict, new: list[dict]) -> tuple[dict, list[str]]:
     wanted: list = []
     if has(VARIANTS):
         wanted = out[VARIANTS][-_per_filament(VARIANTS, out[VARIANTS], count):]
-    counted, copied = _counted(settings), []
+    copied: list[str] = []
     types = settings.get("filament_type")
     types = types if isinstance(types, list) else []
     for key in [k for k in out if (k in listed or k in _FIXED) and k not in _NOT_GENERIC]:
-        if not has(key) or (key == "fins_extrude_safe_temp" and len(out[key]) % count):
+        if not has(key) or (key == "fins_extrude_safe_temp" and len(out[key]) != count):
             continue
-        m = counted.get(key) or _per_filament(key, out[key], count)
+        m = _per_filament(key, out[key], count)
         old = out[key][:]
         for _, _, flat in presets:
             source = _SOURCES.get(key) if key in _FIXED else key
@@ -236,8 +226,7 @@ def add_filaments(settings: dict, new: list[dict]) -> tuple[dict, list[str]]:
             if values is None:
                 if key not in copied:
                     copied.append(key)
-                # A short value count gives no block per filament; then only the end is known.
-                end = (_like(types, flat, count) + 1) * m if len(old) == count * m else len(old)
+                end = (_like(types, flat, count) + 1) * m
                 values = old[end - m:end]
             out[key] += values
 
@@ -250,6 +239,9 @@ def add_filaments(settings: dict, new: list[dict]) -> tuple[dict, list[str]]:
     if has("flush_volumes_vector"):
         # The slicer may already hold more than two per filament; those are enough.
         vector = out["flush_volumes_vector"]
+        if len(vector) < 2 * count:
+            raise FabError(f"flush_volumes_vector has {len(vector)} values, which does not fit "
+                           f"{count} filaments")
         vector += [VECTOR] * (2 * total - len(vector))
     for key in ("different_settings_to_system", "inherits_group"):
         if has(key):
