@@ -167,6 +167,7 @@ def test_preview_writes_no_project(env):
     part = answer["parts"][0]
     assert part["old_size_mm"] == part["new_size_mm"] == [40, 40, 40]
     assert part["placement"]["align"] == "same_size" and part["copies"] == 1
+    assert answer["problems"] == []
 
 
 def test_approved_digest_writes(env):
@@ -240,6 +241,7 @@ def test_other_size_needs_align(env):
     assert part["old_size_mm"] == [40, 40, 40] and part["new_size_mm"] == [40, 40, 50]
     code, _, err = env.swap(req, answer["digest"])
     assert code == 2 and "align" in err and "40 x 40 x 50" in err and "40 x 40 x 40" in err
+    assert answer["problems"] and json.loads(err)["error"] == "; ".join(answer["problems"])
     assert env.outputs() == []
 
 
@@ -448,6 +450,8 @@ def test_color_without_a_filament_is_refused_when_approved(env):
     answer = env.preview(req)
     assert answer["parts"][0]["colours"][0]["filament"] is None
     env.refused(req, "paint number 1", answer["digest"])
+    assert answer["problems"] == [
+        "paint number 1 of part 1 has no filament; give one in filaments"]
     assert env.outputs() == []
 
 
@@ -980,6 +984,9 @@ def test_added_color_without_a_filament_is_refused_when_approved(env):
     answer = add_preview(env, req)
     assert answer["part"]["colours"][0]["filament"] is None
     add_refused(env, req, "has no filament", answer["digest"])
+    assert answer["problems"] == ["paint number 1 has no filament; give one in filaments"]
+    code, _, err = add(env, req, answer["digest"])
+    assert json.loads(err)["error"] == "; ".join(answer["problems"])
 
 
 def test_add_reports_the_lift_of_the_object(env):
@@ -1104,3 +1111,7 @@ def test_add_counts_the_components_of_unprinted_objects(env, monkeypatch):
     req = extra(env, src)
     monkeypatch.setattr(fab_project, "MAX_PARTS", 4)
     add_refused(env, req, "more than 4 parts")
+
+
+def test_an_added_part_with_nothing_open_has_no_problems(env):
+    assert add_preview(env, extra(env))["problems"] == []

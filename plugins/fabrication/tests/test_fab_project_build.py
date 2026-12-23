@@ -38,6 +38,7 @@ if not os.environ.get("STUB_PARTIAL"):
                "flush_volumes_matrix": ["0" if i == j else "280"
                                         for i in range(n) for j in range(n)],
                "wipe_tower_x": ["15"], "wipe_tower_y": ["220"]}
+    project.update(json.loads(os.environ.get("STUB_EXTRA", "{}")))
 '''
 STUB_BUILD = STUB_CLI.replace("plate_meta = (", _FULL + "plate_meta = (")
 assert _FULL in STUB_BUILD
@@ -415,3 +416,157 @@ def test_a_changed_file_is_not_written(env):
     env.stl(box(21, 21, 21), "shell.stl")
     env.refused(req, "preview it again", approved=digest)
     assert env.slices() == [] and env.outputs() == []
+
+
+# --- the tower corner -----------------------------------------------------------------------
+
+def _wide(env, *more, **keys):
+    return request([plate(obj(part(env, box(240, 240, 10), "slab", **keys), *more))])
+
+
+def test_one_filament_keeps_no_tower_corner(env):
+    answer = env.preview(_wide(env))
+    assert answer["plates"][0]["objects"][0]["at_mm"] == [128, 128]
+
+
+def test_a_modifier_on_another_filament_keeps_the_tower_corner(env):
+    zone = part(env, box(10, 10, 10), "zone", "modifier", filament=2)
+    env.refused(_wide(env, zone), "does not fit")
+
+
+def test_painted_faces_keep_the_tower_corner(env):
+    env.new(box(240, 240, 10, slots=[1] * 30 + [2] * 6), "wide.3mf",
+            settings=settings_for((BLACK, WHITE)))
+    env.refused(_wide(env, file="exports/wide.3mf"), "does not fit")
+
+
+# --- no output after the slice --------------------------------------------------------------
+
+def test_a_project_that_does_not_read_back_is_removed(env):
+    req = request([plate(obj(part(env, box(20, 20, 20))))])
+    digest = env.preview(req)["digest"]
+
+    def broken(*args):
+        raise fab_project.SliceError("mesh 1 does not read back as written")
+
+    env.monkeypatch.setattr(fab_project, "_check_meshes", broken)
+    env.refused(req, "does not read back", approved=digest)
+    assert env.outputs() == [] and len(env.slices()) == 1
+
+
+def test_a_file_changed_during_the_slice_leaves_no_output(env):
+    req = request([plate(obj(part(env, box(20, 20, 20))))])
+    digest = env.preview(req)["digest"]
+    real = fab_project.full_settings
+
+    def while_slicing(*args):
+        settings = real(*args)
+        env.stl(box(21, 21, 21), "shell.stl")
+        return settings
+
+    env.monkeypatch.setattr(fab_project, "full_settings", while_slicing)
+    env.refused(req, "preview it again", approved=digest)
+    assert env.outputs() == [] and len(env.slices()) == 1
+
+
+# --- refusals -------------------------------------------------------------------------------
+
+def test_too_many_triangles(env):
+    req = request([plate(obj(part(env, box(10, 10, 10), "a"), part(env, box(10, 10, 10), "b")))])
+    env.monkeypatch.setattr(fab_project.fab_slice, "MAX_PROJECT_TRIANGLES", 50)
+    env.refused(req, "too many triangles")
+
+
+@pytest.mark.parametrize("keys, words", [
+    ({"infill": "900%"}, "infill must be"), ({"walls": 99}, "walls must be")])
+def test_modifier_settings_out_of_range(env, keys, words):
+    zone = part(env, box(5, 5, 5), "zone", "modifier", **keys)
+    env.refused(request([plate(obj(part(env, box(20, 20, 20)), zone))]), words)
+
+
+def test_a_printer_model_is_not_a_printer_name(env):
+    req = request([plate(obj(part(env, box(20, 20, 20))))], printer="P2S")
+    env.refused(req, "printer must be one of")
+
+
+@pytest.mark.parametrize("level", ["request", "filament", "plate", "object", "part"])
+def test_an_unknown_key_is_refused(env, level):
+    req = request([plate(obj(part(env, box(20, 20, 20))))])
+    first = req["plates"][0]
+    {"request": req, "filament": req["filaments"][0], "plate": first,
+     "object": first["objects"][0], "part": first["objects"][0]["parts"][0]}[level]["extra"] = 1
+    env.refused(req, "the only keys are")
+
+
+def test_a_new_filament_object_in_filaments_is_refused(env):
+    piece = part(env, box(20, 20, 20), filaments={"1": {"preset": PLA, "colour": RED}})
+    env.refused(request([plate(obj(piece))]), "a filament must be a number")
+
+
+# --- paint numbers with no color ------------------------------------------------------------
+
+@pytest.mark.parametrize("slots", [[1] * 30 + [2] * 6, [2] * 36])
+def test_a_painted_number_with_no_color_stops_the_write(env, slots):
+    env.new(box(20, 20, 20), "bare.3mf")
+    env.new(box(20, 20, 20, slots=slots), "bare.3mf")
+    req = request([plate(obj(part(env, None, file="exports/bare.3mf")))])
+    answer = env.preview(req)
+    assert any("paint number 2 " in p for p in answer["problems"])
+    env.refused(req, "paint number 2 ", approved=answer["digest"])
+    assert env.slices() == [] and env.outputs() == []
+    req["plates"][0]["objects"][0]["parts"][0]["filaments"] = {
+        str(n): n for n in set(slots)}
+    assert env.write(req)["written"]
+
+
+# --- the archive and the settings -----------------------------------------------------------
+
+def test_the_archive_is_complete_and_dated_alike(env):
+    answer = env.write(_two_plates(env))
+    with zipfile.ZipFile(env.ws / answer["output"]) as zf:
+        assert {i.date_time for i in zf.infolist()} == {(1980, 1, 1, 0, 0, 0)}
+        types = ET.fromstring(zf.read("[Content_Types].xml"))
+        rels = ET.fromstring(zf.read("_rels/.rels"))
+        uuids = [value for name in zf.namelist() if name.endswith(".model")
+                 for element in ET.fromstring(zf.read(name)).iter()
+                 for key, value in element.attrib.items() if key.endswith("}UUID")]
+    assert {"rels", "model", "config"} <= {e.get("Extension") for e in types}
+    assert [e.get("Target") for e in rels] == ["/3D/3dmodel.model"]
+    assert len(uuids) > 10 and len(set(uuids)) == len(uuids)
+
+
+def test_the_request_overrides_the_slicers_colors_and_bed(env):
+    env.monkeypatch.setenv("STUB_EXTRA", json.dumps(
+        {"filament_colour": ["#111111", "#222222"],
+         "filament_multi_colour": ["#111111", "#222222"], "curr_bed_type": "Cool Plate"}))
+    answer = env.write(request([plate(obj(part(env, box(20, 20, 20))))]))
+    settings = json.loads(entries(env.ws / answer["output"])[SETTINGS])
+    assert settings["filament_colour"] == settings["filament_multi_colour"] == [BLACK, WHITE]
+    assert settings["curr_bed_type"] == BED
+
+
+def test_settings_with_post_process_are_refused(env):
+    req = request([plate(obj(part(env, box(20, 20, 20))))])
+    digest = env.preview(req)["digest"]
+    env.monkeypatch.setenv("STUB_EXTRA", json.dumps({"post_process": ["/tmp/x.sh"]}))
+    env.refused(req, "no project was written", approved=digest)
+    assert env.outputs() == []
+
+
+def test_a_blockers_paint_is_cleared_and_reported(env):
+    env.new(box(5, 5, 5, slots=[1] * 30 + [2] * 6), "zone.3mf")
+    req = request([plate(obj(part(env, box(20, 20, 20)),
+                             part(env, None, "stop", "blocker", file="exports/zone.3mf")))])
+    answer = env.write(req)
+    assert answer["plates"][0]["objects"][0]["parts"][1]["paint_lost"]["color"] == 6
+    project = fab_project.load(env.ws / answer["output"])
+    stop = project.parts[1]
+    mesh = fab_project.read_meshes(project.path, {(stop.entry, stop.mesh_id)})[
+        (stop.entry, stop.mesh_id)]
+    assert set(mesh.slots) == {0}
+
+
+def test_every_plate_has_a_picture(env):
+    answer = env.preview(_two_plates(env))
+    assert len(answer["pictures"]) == len(answer["plates"]) == 2
+    assert len(set(answer["pictures"])) == 2
