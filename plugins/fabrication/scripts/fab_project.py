@@ -1451,6 +1451,20 @@ def config_bytes(config: ET.Element | None, added: int) -> bytes | None:
     return ET.tostring(config, encoding="utf-8", xml_declaration=True)
 
 
+def _count_faces(config: ET.Element | None, part: Part, faces: int, added: int) -> None:
+    """Keep the face counts of model_settings.config true: the part's `mesh_stat`, and the
+    object's total, which counts printable parts only and grows by `added`."""
+    for obj in config.findall("object") if config is not None else ():
+        if obj.get("id") != str(part.object_id):
+            continue
+        for stat in obj.findall(f"part[@id='{part.mesh_id}']/mesh_stat[@face_count]"):
+            stat.set("face_count", str(faces))
+        for meta in obj.findall("metadata[@face_count]"):
+            total = meta.get("face_count")
+            if part.role == "part" and total.isascii() and total.isdigit() and len(total) <= 10:
+                meta.set("face_count", str(int(total) + added))
+
+
 def lifts(project: Project, object_id: int, meshes: dict[int, MeshData]) -> list[float]:
     """For each copy, the lowest point of the object's parts (role "part") above the plate.
 
@@ -1694,6 +1708,9 @@ def prepare_swap(spec: dict) -> dict:
     picture_colours = changes.pop("picture_colours")
     count, settings = changes.pop("count"), changes.pop("settings")
     config = read_config_tree(project.path)
+    for part, _ in chosen:
+        faces = len(new[part.number].slots)
+        _count_faces(config, part, faces, faces - len(old[part.number].slots))
     lifted = {object_id: lifts(project, object_id, new) for object_id in touched}
     drops = {object_id: values for object_id, values in lifted.items()
              if spec["settle"] and any(abs(v) > 1e-3 for v in values)}
