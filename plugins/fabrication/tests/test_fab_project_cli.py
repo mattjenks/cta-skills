@@ -706,3 +706,332 @@ def test_swap_updates_the_face_counts(env):
     mesh.triangles, mesh.slots = mesh.triangles[:-3], mesh.slots[:-1]
     answer = env.write(request(src, env.new(mesh)))
     assert face_counts(config_object(env.ws / answer["output"])) == (["35"], ["35", "36"])
+
+
+# --- add ------------------------------------------------------------------------------------
+
+P_NS = "http://schemas.microsoft.com/3dmanufacturing/production/2015/06"
+
+
+def add(env, req, approved=None):
+    extra = ["--approved", approved] if approved else []
+    return env.run("project", "add", "--design", DID, "--stdin-json", *extra, stdin=req)
+
+
+def add_preview(env, req):
+    code, out, err = add(env, req)
+    assert code == 0, err
+    return json.loads(out)
+
+
+def add_write(env, req):
+    digest = add_preview(env, req)["digest"]
+    code, out, err = add(env, req, digest)
+    assert code == 0, err
+    return json.loads(out)
+
+
+def add_refused(env, req, words, approved=None):
+    code, out, err = add(env, req, approved)
+    assert code == 2, out + err
+    assert words in json.loads(err)["error"], err
+
+
+def extra(env, src=None, mesh=None, **keys):
+    """A request that adds `mesh` to object 1 of `src`, centered on it."""
+    out = {"input": src or env.project(), "object": 1,
+           "file": env.new(mesh or box(4, 4, 4), "add.3mf"), "name": "thin finger",
+           "role": "modifier", "align": "same_center"}
+    out.update(keys)
+    return out
+
+
+def added(env, answer):
+    return written(env, answer, answer["part"]["part"])
+
+
+def new_entry(env, answer, name="Body"):
+    return config_object(env.ws / answer["output"], name).findall("part")[-1]
+
+
+def part_meta(elem):
+    return {m.get("key"): m.get("value") for m in elem.findall("metadata")}
+
+
+def with_uuids(path):
+    """UUIDs on the root components and the mesh objects, as Bambu Studio writes them."""
+    data = entries(path)
+    changed = {}
+    for name, raw in data.items():
+        if not name.endswith(".model"):
+            continue
+        tag = "<component " if name == ROOT else "<object "
+        first, *rest = raw.decode().split(tag)
+        changed[name] = (first + "".join(
+            f'{tag}p:UUID="0000000{n}-0000-0000-0000-000000000000" {piece}'
+            for n, piece in enumerate(rest, 1))).encode()
+    config = data[CONFIG].decode().replace("<part ", '<part uuid="1-2" ')
+    update(path, {**changed, CONFIG: config.encode()})
+
+
+def every_part(path):
+    project = fab_project.load(path)
+    meshes = fab_project.read_meshes(path, {(p.entry, p.mesh_id) for p in project.parts})
+    return {(p.object_id, p.mesh_id): (p.entry, p.local, p.world, p.role, p.filament, p.name,
+                                       meshes[(p.entry, p.mesh_id)].vertices,
+                                       meshes[(p.entry, p.mesh_id)].triangles,
+                                       meshes[(p.entry, p.mesh_id)].slots)
+            for p in project.parts}
+
+
+def test_added_modifier_reads_back(env):
+    src = env.project()
+    with_stats(env.ws / src)
+    with_uuids(env.ws / src)
+    req = extra(env, src, infill="100%", walls=3)
+    shown = add_preview(env, req)
+    assert shown["written"] is False and env.outputs() == []
+    assert shown["pictures"] and all((env.ws / p).is_file() for p in shown["pictures"])
+    answer = add_write(env, req)
+    part = added(env, answer)[0]
+    assert (part.role, part.name, part.filament) == ("modifier", "thin finger", 1)
+    assert answer["part"] == shown["part"] and answer["part"]["part"] == 3
+    entry = new_entry(env, answer)
+    meta = part_meta(entry)
+    assert meta["sparse_infill_density"] == "100%" and meta["wall_loops"] == "3"
+    assert meta["matrix"] == "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1" and "extruder" not in meta
+    assert entry.find("mesh_stat").get("face_count") == "36"
+    assert face_counts(config_object(env.ws / answer["output"]))[0] == ["36"]
+    root = ET.fromstring(entries(env.ws / answer["output"])[ROOT])
+    component = [e for e in root.iter() if e.tag.endswith("}component")][2]
+    mesh_root = ET.fromstring(entries(env.ws / answer["output"])[part.entry])
+    mesh = next(e for e in mesh_root.iter()
+                if e.tag.endswith("}object") and e.get("id") == str(part.mesh_id))
+    uuids = {entry.get("uuid"), component.get(f"{{{P_NS}}}UUID"), mesh.get(f"{{{P_NS}}}UUID")}
+    assert len(uuids) == 3 and None not in uuids
+    again = add_write(env, req)
+    assert (env.ws / again["output"]).read_bytes() == (env.ws / answer["output"]).read_bytes()
+
+
+def test_add_leaves_every_other_part_alone(env):
+    src = env.project()
+    before, raw = every_part(env.ws / src), (env.ws / src).read_bytes()
+    answer = add_write(env, extra(env, src))
+    after = every_part(env.ws / answer["output"])
+    new = after.pop(next(k for k in after if k not in before))
+    assert after == before and new[3] == "modifier"
+    assert (env.ws / src).read_bytes() == raw
+
+
+def test_new_id_is_unused_everywhere(env):
+    src = env.project()
+    spare = entries(env.ws / src)["3D/Objects/object_2.model"].replace(b'id="4"', b'id="500"')
+    update(env.ws / src, {"3D/Objects/spare.model": spare})
+    assert added(env, add_write(env, extra(env, src)))[0].mesh_id == 501
+    config = entries(env.ws / src)[CONFIG].replace(b"</config>",
+                                                   b'<object id="900"/></config>')
+    update(env.ws / src, {CONFIG: config})
+    assert added(env, add_write(env, extra(env, src)))[0].mesh_id == 901
+
+
+@pytest.mark.parametrize("turn", ["1 0 0 0 1 0 0 0 1 0 0 0", "1 0 0 0 0 1 0 -1 0 5 0 0"])
+def test_align_file_places_by_the_reference_part(env, turn):
+    src = env.one(box(20, 30, 40), transform=turn)
+    reference = env.new(box(20, 30, 40), "old.3mf", at=(7, 0, 0))
+    req = extra(env, src, box(2, 4, 6, at=(7, 0, 0)), align="file",
+                reference={"part": 1, "file": reference})
+    answer = add_write(env, req)
+    mid = [(a + b) / 2 for a, b in zip(*world(env, src))]
+    size = [2, 4, 6] if turn.startswith("1 0 0 0 1") else [2, 6, 4]
+    part, _, got = added(env, answer)
+    near(got, ([m - s / 2 for m, s in zip(mid, size)], [m + s / 2 for m, s in zip(mid, size)]))
+    assert part.local == written(env, {"output": src})[0].local
+    assert answer["part"]["placement"] == {"align": "file", "reference_part": 1}
+
+
+def test_align_same_center_uses_the_object(env):
+    src = env.project([{"name": "Body", "parts": [
+        {"mesh": box(10, 10, 10), "name": "a"},
+        {"mesh": box(10, 20, 30, at=(20, 0, 5)), "name": "b",
+         "transform": "1 0 0 0 0 1 0 -1 0 0 0 0"},
+        {"mesh": box(5, 5, 5, at=(90, 90, -90)), "name": "m", "subtype": "modifier_part"}]}])
+    (a_low, a_high), (b_low, b_high) = world(env, src, 1), world(env, src, 2)
+    low = [min(p) for p in zip(a_low, b_low)]
+    high = [max(p) for p in zip(a_high, b_high)]
+    _, _, got = added(env, add_write(env, extra(env, src)))
+    x, y = (low[0] + high[0]) / 2, (low[1] + high[1]) / 2
+    near(got, ([x - 2, y - 2, low[2]], [x + 2, y + 2, low[2] + 4]))
+
+
+@pytest.mark.parametrize("role", ["blocker", "part", "enforcer", "negative"])
+def test_settings_only_on_a_modifier(env, role):
+    src = env.project()
+    for key, value in (("infill", "50%"), ("walls", 3)):
+        add_refused(env, extra(env, src, role=role, **{key: value}), "only a modifier")
+    assert added(env, add_write(env, extra(env, src, role=role)))[0].role == role
+
+
+@pytest.mark.parametrize("key, value", [
+    ("infill", "101%"), ("infill", "100"), ("infill", "-1%"), ("infill", "5.5%"),
+    ("infill", 100), ("infill", "\u0665%"), ("walls", 21), ("walls", -1), ("walls", True),
+    ("walls", 1.5), ("walls", "3")])
+def test_infill_and_walls_ranges(env, key, value):
+    add_refused(env, extra(env, **{key: value}), key)
+
+
+def test_infill_and_walls_at_the_ends(env):
+    meta = part_meta(new_entry(env, add_write(env, extra(env, infill="0%", walls=0))))
+    assert meta["sparse_infill_density"] == "0%" and meta["wall_loops"] == "0"
+
+
+def test_name_with_markup_is_escaped(env):
+    name = 'a"<b>&\'c'
+    answer = add_write(env, extra(env, name=name))
+    assert added(env, answer)[0].name == name
+    assert part_meta(new_entry(env, answer))["name"] == name
+
+
+@pytest.mark.parametrize("name", ["a\nb", "a\u0007", "a\u202eb", "a\ud800", "a\ufffe", "", "  ",
+                                  "x" * 65, 7])
+def test_name_with_control_character_is_refused(env, name):
+    add_refused(env, extra(env, name=name), "name must be")
+
+
+def test_add_to_an_object_printed_twice_says_so(env):
+    src = env.project([{"name": "Body", "copies": 2,
+                        "parts": [{"mesh": box(10, 10, 10)}]}])
+    answer = add_preview(env, extra(env, src))
+    assert answer["part"]["copies"] == 2 and answer["part"]["object"] == 1
+
+
+def test_add_refuses_custom_layer_gcode(env):
+    src = env.project()
+    req = extra(env, src)
+    add_layer(env.ws / src, "4", "M104 S300")
+    add_refused(env, req, "custom G-code")
+
+
+def test_add_reports_paint_the_new_file_loses(env):
+    painted = box(4, 4, 4, [0] + [2] * 4 + [1] * 31)
+    env.new(painted, "p.3mf", settings=settings_for(),
+            attrs={0: 'paint_color="4444"', 1: 'paint_supports="4"'})
+    req = extra(env, file="exports/p.3mf")
+    lost_paint = add_preview(env, req)["part"]["paint_lost"]
+    assert lost_paint["split"] == 1 and lost_paint["paint_supports"] == 1
+    assert lost_paint["color"] == 4   # face 0 is split, so it has no whole-face color
+    assert set(added(env, add_write(env, req))[1].slots) == {0}
+    req["role"] = "part"
+    got = add_preview(env, req)["part"]["paint_lost"]
+    assert got["color"] == 0 and got["split"] == 1
+
+
+def meshes_in_root(path):
+    """Move the mesh objects into the root model, before the objects that use them."""
+    data = entries(path)
+    root = data[ROOT].decode()
+    meshes = ""
+    for name, raw in data.items():
+        if name.startswith("3D/Objects/"):
+            meshes += raw.decode().split("<resources>")[1].split("</resources>")[0]
+            root = root.replace(f'p:path="/{name}" ', "")
+    update(path, {ROOT: root.replace("<resources>", "<resources>" + meshes).encode()})
+
+
+def test_add_to_a_mesh_inside_the_root_model(env):
+    src = env.project()
+    meshes_in_root(env.ws / src)
+    with_uuids(env.ws / src)
+    answer = add_write(env, extra(env, src))
+    part = added(env, answer)[0]
+    assert part.entry == ROOT and ROOT in answer["check"]["changed"]
+    root = ET.fromstring(entries(env.ws / answer["output"])[ROOT])
+    order = [e.get("id") for e in root.iter() if e.tag.endswith("}object")]
+    assert order.index(str(part.mesh_id)) < order.index(str(part.object_id))
+
+
+def test_added_part_with_a_new_color_adds_a_filament(env):
+    req = extra(env, role="part", filaments={"1": {"preset": PLA, "colour": "#123456"}})
+    answer = add_write(env, req)
+    assert answer["filaments_added"][0]["number"] == 5
+    assert set(added(env, answer)[1].slots) == {5}
+    assert settings_of(env, answer)["filament_colour"][4] == "#123456"
+    assert answer["part"]["colours"][0]["filament"] == 5
+
+
+def test_added_part_on_a_given_filament(env):
+    env.new(box(4, 4, 4), "c.3mf", settings=settings_for())
+    req = extra(env, role="part", file="exports/c.3mf", filament=3)
+    answer = add_write(env, req)
+    part, mesh, _ = added(env, answer)
+    assert part.filament == 3 and set(mesh.slots) == {0}
+    assert part_meta(new_entry(env, answer))["extruder"] == "3"
+
+
+def test_added_color_without_a_filament_is_refused_when_approved(env):
+    env.new(box(4, 4, 4), "c.3mf", settings=settings_for(("#FF00FF",)))
+    req = extra(env, role="part", file="exports/c.3mf")
+    answer = add_preview(env, req)
+    assert answer["part"]["colours"][0]["filament"] is None
+    add_refused(env, req, "has no filament", answer["digest"])
+
+
+def test_add_reports_the_lift_of_the_object(env):
+    src = env.project()
+    assert add_preview(env, extra(env, src, role="part"))["part"]["lift_mm"] == 0
+    reference = env.new(box(40, 40, 40), "old.3mf")
+    req = extra(env, src, box(4, 4, 4, at=(0, 0, -30)), role="part", align="file",
+                reference={"part": 1, "file": reference})
+    assert add_preview(env, req)["part"]["lift_mm"] == -12
+
+
+def test_changed_reference_after_preview_is_refused(env):
+    src = env.project()
+    reference = env.new(box(40, 40, 40), "old.3mf")
+    req = extra(env, src, align="file", reference={"part": 1, "file": reference})
+    digest = add_preview(env, req)["digest"]
+    env.new(box(40, 40, 40), "old.3mf", at=(1, 0, 0))
+    add_refused(env, req, "changed since the preview", digest)
+    assert env.outputs() == []
+
+
+@pytest.mark.parametrize("change, words", [
+    ({"object": 3}, "no object 3"), ({"object": True}, "object must be"),
+    ({"role": "modifier_part"}, "role must be"), ({"align": None}, "align must be"),
+    ({"align": "file"}, "reference"),
+    ({"reference": {"part": 1, "file": "exports/x.3mf"}}, "reference"),
+    ({"align": "file", "reference": {"part": 3, "file": "exports/x.3mf"}}, "not a part of"),
+    ({"align": "file", "reference": {"part": 9, "file": "exports/x.3mf"}}, "not a part of"),
+    ({"filament": 9}, "no filament 9"), ({"filament": "1"}, "filament"),
+    ({"role": "blocker", "filament": 2}, "filament"),
+    ({"role": "blocker", "colours": {"1": "#000000"}}, "colours"),
+    ({"settle": True}, "only keys")])
+def test_bad_add_request_is_refused(env, change, words):
+    req = extra(env)
+    req.update(change)
+    add_refused(env, req, words)
+
+
+def test_add_to_an_object_with_its_own_mesh_is_refused(env):
+    src = env.project()
+    data = entries(env.ws / src)
+    root = data[ROOT].decode()
+    mesh = data["3D/Objects/object_2.model"].decode()
+    mesh = mesh.split("<resources>")[1].split("</resources>")[0]
+    start = root.index('<object id="5"')
+    end = root.index("</object>", start) + len("</object>")
+    own = mesh.replace('id="4"', 'id="5"')
+    config = data[CONFIG].replace(b'<part id="4"', b'<part id="5"')
+    update(env.ws / src, {ROOT: (root[:start] + own + root[end:]).encode(), CONFIG: config})
+    add_refused(env, extra(env, src, object=2), "holds its mesh itself")
+
+
+def test_add_that_passes_the_part_limit_is_refused(env, monkeypatch):
+    req = extra(env)
+    monkeypatch.setattr(fab_project, "MAX_PARTS", 3)
+    add_refused(env, req, "more than 3 parts")
+
+
+def test_add_that_passes_the_triangle_limit_is_refused(env, monkeypatch):
+    req = extra(env)
+    monkeypatch.setattr(fab_project.fab_slice, "MAX_PROJECT_TRIANGLES", 120)
+    add_refused(env, req, "triangles")
