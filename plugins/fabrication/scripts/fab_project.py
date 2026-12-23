@@ -1724,6 +1724,9 @@ def prepare_swap(spec: dict) -> dict:
         if part.uses > 1:
             raise FabError(f"the mesh of part {part.number} is used by {part.uses} parts, so it "
                            "cannot be swapped alone")
+        if part.filament > len(project.colours):
+            raise FabError(f"the project has no filament {part.filament}, which part "
+                           f"{part.number} uses")
         chosen.append((part, entry))
     swapped = {part.number for part, _ in chosen}
     touched = {part.object_id for part, _ in chosen}

@@ -487,6 +487,11 @@ def test_existing_duplicate_colors_are_made_distinct(env):
     assert settings_of(env, answer)["filament_colour"] == ["#000000", "#010101"]
 
 
+def test_a_part_on_a_filament_the_project_lacks_is_refused(env):
+    src = env.one(box(20, 20, 20), extruder=7)
+    env.refused(request(src, env.stl(box(20, 20, 20))), "the project has no filament 7")
+
+
 def test_mesh_used_by_two_parts_is_refused(env):
     shared = box(10, 10, 10)
     src = env.project([{"name": "A", "parts": [{"mesh": shared}]},
