@@ -1,0 +1,249 @@
+"""Filaments and colors of a Bambu Studio project: keep colors apart and add filaments.
+
+A per-filament setting holds n x m values, m per filament in filament order, and m differs by key.
+So m is always read from the project, never from a preset.
+"""
+
+from __future__ import annotations
+
+import copy
+import math
+import xml.etree.ElementTree as ET
+
+import fab_slice
+from fab_db import FabError
+from fab_printer import clean_text
+from fab_project import MAX_FILAMENTS
+
+PURGE = "280"                        # a new pair in a purge matrix
+VECTOR = "140"                       # a new filament has two of these in the purge vector
+VARIANTS = "filament_extruder_variant"
+DEV_COUNT = "filament_dev_value_count"
+
+# Per-filament keys no preset lists; a new filament takes the last filament's values.
+_FIXED = ("close_optional_fan_first_x_layers", "filament_diameter_map",
+          "filament_idle_travel_cooling_enabled", "first_x_layer_optional_fan_speed",
+          "optional_cooling_fan_speed", "optional_fan_full_speed_layer", "fins_extrude_safe_temp")
+_MARKERS = {"filament_colour_type": "1", "filament_volume_map": "0", "filament_nozzle_map": "0",
+            "filament_map": "1"}
+# Keys with their own rule, and the lists in a filament preset that belong to the printer.
+_NOT_GENERIC = frozenset({
+    "filament_colour", "filament_multi_colour", "filament_settings_id", "filament_ids",
+    "filament_self_index", "flush_volumes_matrix", "flush_volumes_vector", "inherits_group",
+    "different_settings_to_system", DEV_COUNT, "compatible_printers", "compatible_prints",
+    *_MARKERS})
+
+
+# --- colors --------------------------------------------------------------------------------
+
+def _shifted(colour: str, step: int) -> str:
+    """The color with every channel moved by `step`, down where up would pass 255."""
+    channels = fab_slice._rgb(colour)
+    moved = "".join(f"{c + step if c + step <= 255 else c - step:02X}" for c in channels)
+    return f"#{moved}{colour[7:]}"
+
+
+def distinct(colours: list[str]) -> tuple[list[str], list[dict]]:
+    """The colors with later duplicates moved a shade, and what moved (filament numbers from 1)."""
+    taken = {fab_slice._rgb(c) for c in colours}
+    seen: set = set()
+    out, moved = [], []
+    for number, colour in enumerate(colours, 1):
+        key = fab_slice._rgb(colour)
+        if key is not None and key in seen:
+            step = 1
+            while fab_slice._rgb(_shifted(colour, step)) in taken:
+                step += 1
+            new = _shifted(colour, step)
+            key = fab_slice._rgb(new)
+            taken.add(key)
+            moved.append({"filament": number, "from": colour, "to": new})
+            colour = new
+        seen.add(key)
+        out.append(colour)
+    return out, moved
+
+
+def propose(wanted: dict[int, str], colours: list[str]) -> dict[int, int | None]:
+    """A filament for each paint slot: the nearest close one, each used once, else None."""
+    pairs = []
+    for slot, colour in wanted.items():
+        for number, have in enumerate(colours, 1):
+            a, b = fab_slice._rgb(colour), fab_slice._rgb(have)
+            if a and b and math.dist(a, b) < fab_slice.COLOUR_MATCH_DISTANCE:
+                pairs.append((math.dist(a, b), slot, number))
+    out: dict[int, int | None] = dict.fromkeys(wanted)
+    used: set[int] = set()
+    for _distance, slot, number in sorted(pairs):
+        if out[slot] is None and number not in used:
+            out[slot] = number
+            used.add(number)
+    return out
+
+
+# --- filaments -----------------------------------------------------------------------------
+
+def _per_filament(key: str, value: list, count: int) -> int:
+    if len(value) % count:
+        raise FabError(f"{clean_text(key, 80)} has {len(value)} values, which does not fit "
+                       f"{count} filaments")
+    return len(value) // count
+
+
+def _preset_for(name: str, settings: dict) -> dict:
+    """The resolved filament preset, refused when it is not for the project's printer."""
+    try:
+        flat = fab_slice.resolve_preset("filament", name)
+    except fab_slice.SliceError as exc:
+        raise FabError(str(exc)) from exc
+    model = str(settings.get("printer_model") or "")
+    nozzle = settings.get("nozzle_diameter")
+    nozzle = nozzle[0] if isinstance(nozzle, list) and nozzle else "0.4"
+    printers = {settings.get("printer_settings_id"), f"{model} {nozzle} nozzle"}
+    allowed = flat.get("compatible_printers")
+    if isinstance(allowed, list) and allowed:
+        fits = any(p in allowed for p in printers)
+    else:
+        suffix = name.partition(" @BBL ")[2].split()
+        fits = not suffix or suffix[0] == model.removeprefix("Bambu Lab ")
+    if not fits:
+        raise FabError(f"{clean_text(name)} is not a preset for the project's printer")
+    return flat
+
+
+def _preset_values(flat: dict, key: str, m: int, wanted: list) -> list | None:
+    """The m values a preset gives one filament, or None when it cannot.
+
+    `wanted` names the variants of the project's last filament, to pick a preset's per-variant
+    values when the project holds fewer variants than the preset.
+    """
+    value = flat.get(key)
+    if not isinstance(value, list) or not value:
+        return None
+    if len(value) == 1:
+        return value * m
+    variants = flat.get(VARIANTS)
+    if (not key.startswith("filament_dev_") and isinstance(variants, list)
+            and len(variants) == len(value) and len(wanted) == m):
+        return [value[variants.index(w)] if w in variants else value[0] for w in wanted]
+    return value[:m] if len(value) >= m else None
+
+
+def _counted(settings: dict) -> dict[str, int]:
+    """key -> the last number of its `filament_dev_value_count` entry."""
+    out = {}
+    entries = settings.get(DEV_COUNT)
+    for entry in entries if isinstance(entries, list) else []:
+        key, _, numbers = str(entry).partition(":")
+        last = numbers.rpartition(",")[2].strip()
+        if last.isdigit():
+            out[key] = int(last)
+    return out
+
+
+def _grown_matrix(matrix: list, count: int, total: int) -> list:
+    """One table per nozzle; new pairs purge `PURGE`, a filament with itself purges nothing."""
+    if not matrix or len(matrix) % (count * count):
+        raise FabError(f"flush_volumes_matrix has {len(matrix)} values, which does not fit "
+                       f"{count} filaments")
+    out: list = []
+    for start in range(0, len(matrix), count * count):
+        for row in range(total):
+            for column in range(total):
+                if row < count and column < count:
+                    out.append(matrix[start + row * count + column])
+                else:
+                    out.append("0" if row == column else PURGE)
+    return out
+
+
+def add_filaments(settings: dict, new: list[dict]) -> tuple[dict, list[str]]:
+    """A changed copy with the new filaments, and the keys copied from the last filament.
+
+    `new` holds {"preset": name, "colour": "#RRGGBB"} entries, in filament order.
+    """
+    ids, colours = settings.get("filament_settings_id"), settings.get("filament_colour")
+    if not (isinstance(ids, list) and isinstance(colours, list) and ids
+            and len(ids) == len(colours)):
+        raise FabError("the project's filament lists are empty or do not agree")
+    count, total = len(ids), len(ids) + len(new)
+    if total > MAX_FILAMENTS:
+        raise FabError(f"{total} filaments is more than {MAX_FILAMENTS}")
+    out = copy.deepcopy(settings)
+    if not new:
+        return out, []
+    presets = []
+    for item in new:
+        colour = item.get("colour")
+        if not isinstance(colour, str) or not fab_slice._COLOUR_RE.fullmatch(colour):
+            raise FabError(f"not a color: {clean_text(colour, 40)}")
+        presets.append((item["preset"], colour.upper(), _preset_for(item["preset"], settings)))
+
+    def has(key: str) -> bool:
+        return isinstance(out.get(key), list) and bool(out[key])
+
+    own = {"filament_colour": [c for _, c, _ in presets],
+           "filament_multi_colour": [c for _, c, _ in presets],
+           "filament_settings_id": [n for n, _, _ in presets],
+           "filament_ids": [str(p.get("filament_id") or "") for _, _, p in presets]}
+    for key, values in own.items():
+        if has(key):
+            _per_filament(key, out[key], count)
+            out[key] += values
+
+    for key, marker in _MARKERS.items():
+        if not has(key):
+            continue
+        if len(out[key]) == 1 and count > 1:
+            # The slicer writes one value here for several filaments; only the map is widened.
+            if key == "filament_map":
+                out[key] = [marker] * total
+            continue
+        _per_filament(key, out[key], count)
+        out[key] += [marker] * len(new)
+
+    listed = {k for _, _, p in presets for k, v in p.items() if isinstance(v, list)}
+    wanted: list = []
+    if has(VARIANTS):
+        wanted = out[VARIANTS][-_per_filament(VARIANTS, out[VARIANTS], count):]
+    counted, copied = _counted(settings), []
+    for key in [k for k in out if (k in listed or k in _FIXED) and k not in _NOT_GENERIC]:
+        if not has(key) or (key == "fins_extrude_safe_temp" and len(out[key]) % count):
+            continue
+        m = counted.get(key) or _per_filament(key, out[key], count)
+        last = out[key][-m:]
+        for _, _, flat in presets:
+            # G-code and file-name keys never take text from a preset.
+            values = (None if key in _FIXED or fab_slice.FORBIDDEN_KEY(key)
+                      else _preset_values(flat, key, m, wanted))
+            if values is None and key not in copied:
+                copied.append(key)
+            out[key] += last if values is None else values
+
+    if has("filament_self_index"):
+        m = _per_filament("filament_self_index", out["filament_self_index"], count)
+        out["filament_self_index"] += [str(n) for n in range(count + 1, total + 1)
+                                       for _ in range(m)]
+    if has("flush_volumes_matrix"):
+        out["flush_volumes_matrix"] = _grown_matrix(out["flush_volumes_matrix"], count, total)
+    if has("flush_volumes_vector"):
+        # The slicer may already hold more than two per filament; those are enough.
+        vector = out["flush_volumes_vector"]
+        vector += [VECTOR] * (2 * total - len(vector))
+    for key in ("different_settings_to_system", "inherits_group"):
+        if has(key):
+            out[key][-1:-1] = [""] * len(new)
+    if has(DEV_COUNT):
+        out[DEV_COUNT] = [
+            f"{entry}{(',' + str(entry).rpartition(':')[2].rpartition(',')[2]) * len(new)}"
+            for entry in out[DEV_COUNT]]
+    return out, copied
+
+
+def grow_plate_maps(config: ET.Element, count: int) -> None:
+    """Give `count` more filaments an entry in each plate's maps in model_settings.config."""
+    for plate in config.findall("plate"):
+        for meta in plate.findall("metadata"):
+            entry = {"filament_maps": "1", "filament_volume_maps": "0"}.get(meta.get("key"))
+            if entry:
+                meta.set("value", " ".join(meta.get("value", "").split() + [entry] * count))
