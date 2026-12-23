@@ -5,6 +5,7 @@ import plistlib
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -24,8 +25,12 @@ def after(flag):
 
 outdir = after("--outputdir")
 datadir = after("--datadir")
+home = os.environ.get("CFFIXED_USER_HOME", "")
 with open(os.environ["STUB_ARGV_FILE"], "w") as fh:
-    json.dump({"argv": sys.argv, "datadir_exists": os.path.isdir(datadir),
+    json.dump({"home": home, "home_exists": os.path.isdir(home),
+               "home_mode": os.stat(home).st_mode & 0o777 if os.path.isdir(home) else None,
+               "home_entries": sorted(os.listdir(home)) if os.path.isdir(home) else [],
+               "argv": sys.argv, "datadir_exists": os.path.isdir(datadir),
                "datadir_mode": os.stat(datadir).st_mode & 0o777 if os.path.isdir(datadir) else None,
                "datadir_entries": sorted(os.listdir(datadir)) if os.path.isdir(datadir) else []},
               fh)
@@ -73,6 +78,8 @@ project = {"printer_settings_id": "Bambu Lab P2S 0.4 nozzle" + os.environ.get("S
 plate_meta = ('<config><plate><metadata key="plater_id" value="1"/>'
               '<metadata key="gcode_file" value="Metadata/plate_1.gcode"/></plate></config>')
 with zipfile.ZipFile(os.path.join(outdir, bare), "w") as zf:
+    zf.writestr("3D/3dmodel.model", '<model><resources><object id="1"/></resources>'
+                '<build><item objectid="1"/></build></model>')
     zf.writestr("Metadata/slice_info.config", slice_info)
     zf.writestr("Metadata/project_settings.config", json.dumps(project))
     zf.writestr("Metadata/plate_1.gcode", "G1 X1\\n")
@@ -304,6 +311,27 @@ def test_warning_and_ids_cleaned(slicer, run, monkeypatch):
     assert result["printer_settings_id"] == "Bambu Lab P2S 0.4 nozzle!"
 
 
+@pytest.mark.parametrize("mode", ["ok", "fail", "sleep"])
+def test_each_run_gets_its_own_home(slicer, run, monkeypatch, mode):
+    stale = run["folder"] / "home"
+    stale.mkdir()
+    (stale / "old.txt").write_text("left over")
+    monkeypatch.setenv("STUB_MODE", mode)
+    if mode == "sleep":
+        monkeypatch.setattr(fab_slice, "TIMEOUT_S", 1)
+    if mode == "ok":
+        go(run)
+    else:
+        with pytest.raises(SliceError):
+            go(run)
+    rec = slicer.recorded()
+    assert rec["home"] == str((run["folder"] / "home").resolve())
+    assert not Path(rec["home"]).is_relative_to(Path.home())
+    assert rec["home_exists"] and rec["home_mode"] == 0o700
+    assert rec["home_entries"] == []  # fresh
+    assert not os.path.exists(rec["home"])  # removed with the run
+
+
 # --- propose_ranges -------------------------------------------------------------------------
 
 def frustum(radius=10.0, slope_deg=20.0, steps=16):
@@ -399,6 +427,17 @@ TWO_OBJECTS = (
     '<config><object id="1"><metadata key="name" value="A"/></object>'
     '<object id="7"><metadata key="name" value="B"/></object>'
     '<plate><metadata key="plater_name" value="P"/></plate></config>')
+
+
+def model_xml(build, resources=None):
+    """A `3D/3dmodel.model` listing `resources` (default: `build`) and then the `build` items."""
+    objects = "".join(f'<object id="{i}"/>' for i in resources or build)
+    items = "".join(f'<item objectid="{i}"/>' for i in build)
+    return (f'<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+            f'<resources>{objects}</resources><build>{items}</build></model>').encode()
+
+
+TWO_MODEL = model_xml([1, 7])
 BANDS = [{"min_z": 0.0, "max_z": 3.0, "layer_height": 0.12, "reason": "slope"},
          {"min_z": 5.0, "max_z": 9.5, "layer_height": 0.12, "reason": "slope"}]
 
@@ -409,7 +448,7 @@ def entry_names(path):
 
 
 def test_write_ranges_copy_only(tmp_path):
-    src = build_3mf(tmp_path / "src.3mf", model_settings=TWO_OBJECTS)
+    src = build_3mf(tmp_path / "src.3mf", model_settings=TWO_OBJECTS, model=TWO_MODEL)
     before = src.read_bytes()
     dst = fab_slice.write_ranges(src, tmp_path / "dst.3mf", BANDS)
     assert dst == tmp_path / "dst.3mf"
@@ -419,7 +458,7 @@ def test_write_ranges_copy_only(tmp_path):
         for name in orig.namelist():
             assert zf.read(name) == orig.read(name)
     objects = root.findall("object")
-    assert [o.get("id") for o in objects] == ["1", "7"]
+    assert [o.get("id") for o in objects] == ["1", "2"]
     for obj in objects:
         found = obj.findall("range")
         assert len(found) == 2
@@ -433,7 +472,8 @@ def test_write_ranges_replaces_not_duplicates(tmp_path):
     old = ('<?xml version="1.0" encoding="utf-8"?><objects><object id="1">'
            '<range min_z="0" max_z="2"><option opt_key="layer_height">0.3</option></range>'
            '</object></objects>')
-    src = build_3mf(tmp_path / "src.3mf", model_settings=TWO_OBJECTS, ranges=old)
+    src = build_3mf(tmp_path / "src.3mf", model_settings=TWO_OBJECTS, ranges=old,
+                    model=TWO_MODEL)
     dst = fab_slice.write_ranges(src, tmp_path / "dst.3mf", BANDS)
     names = entry_names(dst)
     assert names.count("Metadata/layer_config_ranges.xml") == 1
@@ -446,7 +486,7 @@ def test_write_ranges_replaces_not_duplicates(tmp_path):
 
 
 def test_write_ranges_never_overwrites(tmp_path):
-    src = build_3mf(tmp_path / "src.3mf", model_settings=TWO_OBJECTS)
+    src = build_3mf(tmp_path / "src.3mf", model_settings=TWO_OBJECTS, model=TWO_MODEL)
     dst = tmp_path / "dst.3mf"
     dst.write_bytes(b"mine")
     with pytest.raises(SliceError, match="already exists"):
@@ -458,7 +498,7 @@ def test_write_ranges_never_overwrites(tmp_path):
 
 def test_write_ranges_declared_size_cap(tmp_path, monkeypatch):
     src = build_3mf(tmp_path / "src.3mf", model_settings=TWO_OBJECTS,
-                    extra=[("3D/Objects/big.bin", b"0" * 5000)])
+                    model=TWO_MODEL, extra=[("3D/Objects/big.bin", b"0" * 5000)])
     monkeypatch.setattr(fab_slice, "MAX_COPY_BYTES", 1000)
     dst = tmp_path / "dst.3mf"
     with pytest.raises(SliceError, match="too large"):
@@ -470,6 +510,94 @@ def test_write_ranges_needs_objects(tmp_path):
     src = build_3mf(tmp_path / "src.3mf", model_settings=None)
     with pytest.raises(SliceError, match="no objects"):
         fab_slice.write_ranges(src, tmp_path / "dst.3mf", BANDS)
+
+
+def range_ids(tmp_path, model, model_settings):
+    src = build_3mf(tmp_path / "src.3mf", model_settings=model_settings, model=model)
+    dst = fab_slice.write_ranges(src, tmp_path / "dst.3mf", BANDS)
+    with zipfile.ZipFile(dst) as zf:
+        root = ET.fromstring(zf.read("Metadata/layer_config_ranges.xml"))
+    return [o.get("id") for o in root.findall("object")]
+
+
+def settings_xml(*ids):
+    return "<config>" + "".join(f'<object id="{i}"/>' for i in ids) + "</config>"
+
+
+def test_write_ranges_numbers_objects_by_position(tmp_path):
+    model = model_xml([5, 9, 12], resources=[12, 5, 9])
+    assert range_ids(tmp_path, model, settings_xml(9, 12, 5)) == ["1", "2", "3"]
+
+
+def test_write_ranges_single_object_is_number_one(tmp_path):
+    assert range_ids(tmp_path, model_xml([2]), settings_xml(2)) == ["1"]
+
+
+def test_write_ranges_counts_copies_once(tmp_path):
+    model = model_xml([4, 4, 2], resources=[2, 4])
+    assert range_ids(tmp_path, model, settings_xml(2, 4)) == ["1", "2"]
+
+
+def test_write_ranges_count_comes_from_the_build_list(tmp_path):
+    assert range_ids(tmp_path, model_xml([2, 4, 6]), settings_xml(2)) == ["1", "2", "3"]
+
+
+def test_write_ranges_caps_objects_times_ranges(tmp_path, monkeypatch):
+    src = build_3mf(tmp_path / "src.3mf", model_settings=TWO_OBJECTS, model=TWO_MODEL)
+    dst = tmp_path / "dst.3mf"
+    monkeypatch.setattr(fab_slice, "MAX_RANGE_ENTRIES", 3)
+    with pytest.raises(SliceError, match="too large"):
+        fab_slice.write_ranges(src, dst, BANDS)
+    assert not dst.exists()
+    monkeypatch.setattr(fab_slice, "MAX_RANGE_ENTRIES", 4)
+    assert fab_slice.write_ranges(src, dst, BANDS) == dst
+
+
+def test_write_ranges_needs_build_items(tmp_path):
+    src = build_3mf(tmp_path / "src.3mf", model_settings=TWO_OBJECTS,
+                    model=model_xml([], resources=[1, 7]))
+    dst = tmp_path / "dst.3mf"
+    with pytest.raises(SliceError, match="no objects"):
+        fab_slice.write_ranges(src, dst, BANDS)
+    assert not dst.exists()
+
+
+def build_order(path):
+    with zipfile.ZipFile(path) as zf:
+        return fab_slice._build_order(zf, fab_slice._check_archive(zf))
+
+
+@pytest.mark.parametrize("model, message", [
+    (b"<model><build>", "not valid XML"),
+    (b'<model><build><item objectid="two"/></build></model>', "without a numeric objectid"),
+    (b'<model><build><item/></build></model>', "without a numeric objectid"),
+    (b"<!DOCTYPE model><model/>", "DOCTYPE"),
+])
+def test_build_order_refuses_a_bad_model(tmp_path, model, message):
+    path = build_3mf(tmp_path / "bad.3mf", model=model)
+    with pytest.raises(SliceError, match=message):
+        build_order(path)
+
+
+def test_build_order_ignores_items_outside_the_build(tmp_path):
+    model = (b'<model><resources><item objectid="9"/></resources>'
+             b'<build><item objectid="2"/></build></model>')
+    assert build_order(build_3mf(tmp_path / "m.3mf", model=model)) == [2]
+
+
+def test_build_order_refuses_a_large_model_before_reading(tmp_path, monkeypatch):
+    path = build_3mf(tmp_path / "m.3mf", model=TWO_MODEL)
+    monkeypatch.setattr(fab_slice, "MAX_MODEL_BYTES", 10)
+    monkeypatch.setattr(fab_slice, "_GuardedReader", None)
+    with pytest.raises(SliceError, match="too large"):
+        build_order(path)
+
+
+def test_build_order_is_empty_without_a_model(tmp_path):
+    path = tmp_path / "bare.3mf"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("Metadata/model_settings.config", TWO_OBJECTS)
+    assert build_order(path) == []
 
 
 @pytest.mark.parametrize("band", [
