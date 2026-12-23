@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.17.1](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.17.0...fabrication-v0.17.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **fabrication:** apply height ranges to every object and avoid the crash-alert hang ([8621cbe](https://github.com/mattjenks/cta-skills/commit/8621cbe82861f1b69234251305bda76a6d4c9851))
+* **fabrication:** ask for the material instead of slicing as PLA ([4e36273](https://github.com/mattjenks/cta-skills/commit/4e36273fe750f72d2c6e1b34428bf350e894b873))
+* **fabrication:** ask for the material instead of slicing as PLA ([c3a8250](https://github.com/mattjenks/cta-skills/commit/c3a8250ae917fa9c82a0c753fba2ee0b5a3016c0))
+* **fabrication:** cap the ranges written to one file ([56d2221](https://github.com/mattjenks/cta-skills/commit/56d22210f7300aac5b455600b080037b156d7a8a))
+* **fabrication:** number ranges by build position and give each slice its own home ([34d5b0a](https://github.com/mattjenks/cta-skills/commit/34d5b0a9c68e9ec03443556bb54497cbc0d819ad))
+* **fabrication:** read a spaced fibre name as the fibre filament ([9c524cc](https://github.com/mattjenks/cta-skills/commit/9c524cc8dbd33ae7fff56081c53e8f51a6108faf))
+* **fabrication:** refuse unclear fibre names and long range ids ([5c187f5](https://github.com/mattjenks/cta-skills/commit/5c187f5a334723584b1dcce4ad756cf392f7c688))
+
 ## [0.17.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.16.0...fabrication-v0.17.0) (2026-12-22)
 
 
