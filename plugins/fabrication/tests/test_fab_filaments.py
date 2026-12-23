@@ -153,14 +153,13 @@ def test_add_dev_value_count_gains_one_number(profiles):
     assert out["filament_dev_value_count"] == ["k:4,4,4"]
 
 
-def test_add_counted_key_takes_the_count_when_the_length_does_not_fit(profiles):
-    write_json(profiles / "filament" / "dry.json", {
-        "name": "Dry @BBL P2S", "inherits": "fdm_filament_common",
-        "filament_dev_drying_time": ["1", "2", "3"]})
-    out, _ = add(settings(3, filament_dev_drying_time=["9"] * 4,
-                          filament_dev_value_count=["filament_dev_drying_time:2,2"]),
-                 {"preset": "Dry @BBL P2S", "colour": "#00FF00"})
-    assert out["filament_dev_drying_time"] == ["9"] * 4 + ["1", "2"]
+def test_add_takes_m_from_the_length_not_the_count_text(profiles):
+    out, _ = add(settings(6, filament_dev_drying_time=["9"] * 24,
+                          filament_dev_value_count=["filament_dev_drying_time:4,4"]))
+    assert len(out["filament_dev_drying_time"]) == 28
+    with pytest.raises(FabError, match="does not fit"):
+        add(settings(3, filament_dev_drying_time=["9"] * 4,
+                     filament_dev_value_count=["filament_dev_drying_time:2,2"]))
 
 
 def test_add_colour_lists_and_ids(profiles):
@@ -202,9 +201,10 @@ def test_add_copies_fixed_and_gcode_keys_from_the_last_filament(profiles):
     assert sorted(copied) == sorted(keys)
 
 
-def test_add_fins_grows_only_with_n_values(profiles):
-    out, _ = add(settings(fins_extrude_safe_temp=["57"]))
-    assert out["fins_extrude_safe_temp"] == ["57"]
+@pytest.mark.parametrize("size", [1, 4])
+def test_add_fins_grows_only_with_n_values(profiles, size):
+    out, _ = add(settings(fins_extrude_safe_temp=["57"] * size))
+    assert out["fins_extrude_safe_temp"] == ["57"] * size
 
 
 def test_add_never_grows_printer_lists(profiles):
@@ -284,3 +284,34 @@ def test_add_copies_from_the_last_filament_of_the_same_type(profiles):
 def test_add_copies_from_the_last_filament_without_a_type_match(profiles):
     out, _ = add(settings(filament_diameter_map=["a", "a2", "b", "b2"]))
     assert out["filament_diameter_map"][4:] == ["b", "b2"]
+
+
+@pytest.mark.parametrize("held, m, added", [
+    (["1", "2", "3"], 1, ["2"]),             # more than m: the project's variant
+    (["1", "2", "3"], 3, ["1", "2", "3"]),   # exactly m: as is, whatever the variant order
+    (["1", "2"], 3, ["a", "b", "c"]),        # between 1 and m: the copy rule
+])
+def test_add_picks_by_variant_only_from_more_than_m_values(profiles, held, m, added):
+    names = ["Standard", "High Flow", "E3D"]
+    write_json(profiles / "filament" / "var.json", {
+        "name": "Var @BBL P2S", "inherits": "fdm_filament_common",
+        "filament_extruder_variant": names[:len(held)], "nozzle_temperature": held})
+    wanted = ["High Flow"] if m == 1 else ["E3D", "High Flow", "Standard"]
+    old = ["a", "b", "c"][:m]
+    out, _ = add(settings(nozzle_temperature=old * 2, filament_extruder_variant=wanted * 2),
+                 {"preset": "Var @BBL P2S", "colour": "#00FF00"})
+    assert out["nozzle_temperature"][2 * m:] == added
+
+
+def test_add_never_grows_compatible_prints(profiles):
+    write_json(profiles / "filament" / "prints.json", {
+        "name": "Prints @BBL P2S", "inherits": "fdm_filament_common",
+        "compatible_prints": ["x"]})
+    out, _ = add(settings(compatible_prints=["a", "b"]),
+                 {"preset": "Prints @BBL P2S", "colour": "#00FF00"})
+    assert out["compatible_prints"] == ["a", "b"]
+
+
+def test_add_short_purge_vector_is_refused(profiles):
+    with pytest.raises(FabError, match="flush_volumes_vector"):
+        add(settings(flush_volumes_vector=["140"] * 3))
