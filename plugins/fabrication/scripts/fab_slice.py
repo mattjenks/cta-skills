@@ -1826,6 +1826,7 @@ def alternation(result: dict) -> list[dict]:
 
 MIN_BAND_MM = 1.0
 MIN_RANGE_LAYER, MAX_RANGE_LAYER, MAX_RANGE_Z = 0.04, 0.40, 1000.0
+MAX_RANGE_ENTRIES = 100_000  # objects times ranges in one file
 _RANGES_ENTRY = "Metadata/layer_config_ranges.xml"
 _FLAT = 0.9999
 
@@ -2037,6 +2038,8 @@ def write_ranges(src_3mf: Path, dst_3mf: Path, ranges: list[dict]) -> Path:
         keep = [i for i in zf.infolist() if i.filename.casefold() != _RANGES_ENTRY.casefold()]
         if sum(i.file_size for i in keep) > MAX_COPY_BYTES:
             raise _too_large(src.name)
+        if count * len(checked) > MAX_RANGE_ENTRIES:
+            raise _too_large(_RANGES_ENTRY)
         payload = _ranges_xml(list(range(1, count + 1)), checked)
         left = [MAX_COPY_BYTES]
         try:

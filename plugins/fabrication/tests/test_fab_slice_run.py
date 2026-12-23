@@ -427,6 +427,8 @@ TWO_OBJECTS = (
     '<config><object id="1"><metadata key="name" value="A"/></object>'
     '<object id="7"><metadata key="name" value="B"/></object>'
     '<plate><metadata key="plater_name" value="P"/></plate></config>')
+
+
 def model_xml(build, resources=None):
     """A `3D/3dmodel.model` listing `resources` (default: `build`) and then the `build` items."""
     objects = "".join(f'<object id="{i}"/>' for i in resources or build)
@@ -536,6 +538,21 @@ def test_write_ranges_counts_copies_once(tmp_path):
     assert range_ids(tmp_path, model, settings_xml(2, 4)) == ["1", "2"]
 
 
+def test_write_ranges_count_comes_from_the_build_list(tmp_path):
+    assert range_ids(tmp_path, model_xml([2, 4, 6]), settings_xml(2)) == ["1", "2", "3"]
+
+
+def test_write_ranges_caps_objects_times_ranges(tmp_path, monkeypatch):
+    src = build_3mf(tmp_path / "src.3mf", model_settings=TWO_OBJECTS, model=TWO_MODEL)
+    dst = tmp_path / "dst.3mf"
+    monkeypatch.setattr(fab_slice, "MAX_RANGE_ENTRIES", 3)
+    with pytest.raises(SliceError, match="too large"):
+        fab_slice.write_ranges(src, dst, BANDS)
+    assert not dst.exists()
+    monkeypatch.setattr(fab_slice, "MAX_RANGE_ENTRIES", 4)
+    assert fab_slice.write_ranges(src, dst, BANDS) == dst
+
+
 def test_write_ranges_needs_build_items(tmp_path):
     src = build_3mf(tmp_path / "src.3mf", model_settings=TWO_OBJECTS,
                     model=model_xml([], resources=[1, 7]))
@@ -559,6 +576,20 @@ def build_order(path):
 def test_build_order_refuses_a_bad_model(tmp_path, model, message):
     path = build_3mf(tmp_path / "bad.3mf", model=model)
     with pytest.raises(SliceError, match=message):
+        build_order(path)
+
+
+def test_build_order_ignores_items_outside_the_build(tmp_path):
+    model = (b'<model><resources><item objectid="9"/></resources>'
+             b'<build><item objectid="2"/></build></model>')
+    assert build_order(build_3mf(tmp_path / "m.3mf", model=model)) == [2]
+
+
+def test_build_order_refuses_a_large_model_before_reading(tmp_path, monkeypatch):
+    path = build_3mf(tmp_path / "m.3mf", model=TWO_MODEL)
+    monkeypatch.setattr(fab_slice, "MAX_MODEL_BYTES", 10)
+    monkeypatch.setattr(fab_slice, "_GuardedReader", None)
+    with pytest.raises(SliceError, match="too large"):
         build_order(path)
 
 
