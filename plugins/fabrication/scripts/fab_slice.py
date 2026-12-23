@@ -2011,7 +2011,8 @@ def write_ranges(src_3mf: Path, dst_3mf: Path, ranges: list[dict]) -> Path:
     """Copy `src_3mf` to `dst_3mf` with `layer_config_ranges.xml` set to `ranges`.
 
     The new ranges apply to every object in the build list, numbered by position from 1 as Bambu
-    Studio reads them, and replace any ranges the source had. The source is never changed and the destination is never overwritten.
+    Studio reads them, and replace any ranges the source had. The source is never changed and the
+    destination is never overwritten.
     """
     checked = [_check_range(r) for r in ranges or []]
     if not checked:
