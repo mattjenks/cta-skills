@@ -3871,6 +3871,7 @@ def _project_finish(conn, a, request: dict, files: list[Path], prepared: dict) -
     digest = prepared["digest"]
     _project_unchanged(a, request, files, digest)
     if a.approved is None:
+        fab_project.check_rewrite(prepared["source"], prepared["edits"])
         pictures = []
         for stem, draw in prepared["pictures"]():
             path = _project_path("preview", a.design, stem, "png")

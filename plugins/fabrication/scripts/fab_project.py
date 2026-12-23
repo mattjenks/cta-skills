@@ -793,6 +793,12 @@ def rewrite(src: Path, dst: Path, edits: Edits) -> None:
             raise
 
 
+def check_rewrite(src: Path, edits: Edits) -> None:
+    """Refuse now what `rewrite` would refuse in the source. Writes nothing."""
+    with _source(Path(src)) as (zf, by_name):
+        _plan(zf, by_name, edits)
+
+
 # The check below states its own rules and reads the files its own way. It shares no code with
 # the writer above, so a mistake there cannot hide itself here.
 
@@ -1319,12 +1325,24 @@ class Filaments:
         self.new: list[dict] = []          # {"preset", "colour"}, in filament order
         self.open: dict[int, str] = {}     # virtual paint number -> wanted color or ""
 
-    def _add(self, choice: dict) -> int:
-        if choice not in self.new:
+    def _add(self, choice: dict) -> tuple[int, bool]:
+        """The filament with this preset and color (alpha aside), and whether it is a new one."""
+        def key(preset: object, colour: str) -> tuple:
+            return preset, fab_slice._rgb(colour)
+
+        wanted = key(choice["preset"], choice["colour"])
+        presets = self.project.settings.get("filament_settings_id")
+        presets = presets if isinstance(presets, list) else []
+        for number, have in enumerate(zip(presets, self.project.colours), 1):
+            if key(*have) == wanted:
+                return number, False
+        keys = [key(f["preset"], f["colour"]) for f in self.new]
+        if wanted not in keys:
             if self.count + len(self.new) >= MAX_FILAMENTS:
                 raise FabError(f"the request needs more than {MAX_FILAMENTS} filaments")
+            keys.append(wanted)
             self.new.append(choice)
-        return self.count + self.new.index(choice) + 1
+        return self.count + keys.index(wanted) + 1, True
 
     def map(self, mesh: MeshData, file_colours: list, colours: dict[int, str],
             filaments: dict, own: int) -> tuple[MeshData, list[dict]]:
@@ -1351,7 +1369,10 @@ class Filaments:
                     raise FabError(f"the project has no filament {choice}")
                 row.update(filament=choice, choice="chosen")
             elif choice:
-                row.update(filament=self._add(choice), choice="chosen", new=choice)
+                filament, added = self._add(choice)
+                row.update(filament=filament, choice="chosen")
+                if added:
+                    row["new"] = choice
             elif wanted:
                 waiting[number] = wanted
             elif len(numbers) == 1:  # a plain file keeps the part's filament
@@ -1538,14 +1559,24 @@ def plate_shapes(project: Project, plate: dict, meshes: dict[int, MeshData],
     """The shapes of one plate, in plate coordinates. `meshes` is by part number."""
     bed = bed_size(project.settings)
     columns = math.ceil(math.sqrt(len(project.plates)))
-    row, column = divmod(plate["number"] - 1, columns)
-    offset = (column * 1.2 * bed[0], -row * 1.2 * bed[1])
+
+    def corner(number: int) -> tuple[float, float]:
+        row, column = divmod(number - 1, columns)
+        return column * 1.2 * bed[0], -row * 1.2 * bed[1]
+
+    def nearest(item: tuple, object_number: int) -> int:
+        """The plate, of those that list the object, whose middle is nearest to this copy."""
+        listed = [p["number"] for p in project.plates if object_number in p["objects"]]
+        return min(listed, key=lambda n: math.dist(
+            item[9:11], [c + size / 2 for c, size in zip(corner(n), bed)]))
+
+    offset = corner(plate["number"])
     out = []
     for number in plate["objects"]:
         obj = project.objects[number - 1]
-        here = [m for m in obj["items"] if all(
-            -0.1 * size <= m[9 + k] - offset[k] <= 1.1 * size for k, size in enumerate(bed))]
-        for item in here or obj["items"]:
+        for item in obj["items"]:
+            if nearest(item, number) != plate["number"]:
+                continue
             for part in project.parts:
                 if part.object_id == obj["id"]:
                     m = _compose(part.local, item)
@@ -1667,7 +1698,10 @@ def prepare_swap(spec: dict) -> dict:
     drops = {object_id: values for object_id, values in lifted.items()
              if spec["settle"] and any(abs(v) > 1e-3 for v in values)}
     for (part, _), row in zip(chosen, rows):
-        row["lift_mm"] = _round(lifted[part.object_id][0])
+        values = [_round(v) for v in lifted[part.object_id]]
+        row["lift_mm"] = max(values, key=abs)
+        if len(set(values)) > 1:
+            row["lifts_mm"] = values
     root = settle(project, drops, config)
     result = Edits(meshes=edits, new_meshes={}, root=root,
                    config=config_bytes(config, len(changes["filaments_added"])),
