@@ -3862,6 +3862,17 @@ def _project_unchanged(a, request: dict, files: list[Path], expected: str) -> No
         raise FabError(PROJECT_CHANGED)
 
 
+def _project_preview(a, request: dict, files: list[Path], digest: str, prepared: dict) -> dict:
+    """Draw the pictures and answer with the digest the owner approves."""
+    pictures = []
+    for stem, draw in prepared["pictures"]():
+        path = _project_path("preview", a.design, stem, "png")
+        draw(path)
+        pictures.append(_relative(path))
+    _project_unchanged(a, request, files, digest)
+    return {"written": False, "digest": digest, "pictures": pictures, **prepared["answer"]}
+
+
 def _project_finish(conn, a, request: dict, files: list[Path], prepared: dict) -> dict:
     """Preview, or check the approved digest, write and verify.
 
@@ -3872,13 +3883,7 @@ def _project_finish(conn, a, request: dict, files: list[Path], prepared: dict) -
     _project_unchanged(a, request, files, digest)
     if a.approved is None:
         fab_project.check_rewrite(prepared["source"], prepared["edits"])
-        pictures = []
-        for stem, draw in prepared["pictures"]():
-            path = _project_path("preview", a.design, stem, "png")
-            draw(path)
-            pictures.append(_relative(path))
-        _project_unchanged(a, request, files, digest)
-        return {"written": False, "digest": digest, "pictures": pictures, **prepared["answer"]}
+        return _project_preview(a, request, files, digest, prepared)
     if a.approved != digest:
         raise FabError(PROJECT_CHANGED)
     if prepared["problems"]:
@@ -3917,6 +3922,45 @@ def cmd_project_add(conn, a) -> dict:
         raise FabError(PROJECT_CHANGED)
     prepared = fab_project.prepare_add(spec)
     return _project_finish(conn, a, request, files, {**prepared, "digest": digest})
+
+
+def cmd_project_build(conn, a) -> dict:
+    """Preview a project built from part files, or with --approved DIGEST write it.
+
+    Only the approved run starts the slicer, once, to get the project settings from a cube.
+    """
+    _project_design(conn, a)
+    request = _read_nested_stdin(fab_project.BUILD_KEYS)
+    spec, files = fab_project.build_request(request)
+    digest = fab_project.digest(a.sub, a.design, request, files)
+    if a.approved not in (None, digest):  # before the files are read, so a change says so
+        raise FabError(PROJECT_CHANGED)
+    prepared = fab_project.prepare_build(spec)
+    _project_unchanged(a, request, files, digest)
+    if a.approved is None:
+        return _project_preview(a, request, files, digest, prepared)
+    if prepared["problems"]:
+        raise FabError("; ".join(prepared["problems"]))
+    scratch = fab_db.fab_dir() / "slice-runs" / secrets.token_hex(8)
+    scratch.mkdir(parents=True, mode=0o700)
+    try:
+        settings = fab_project.full_settings(spec["printer"], spec["process"], spec["bed"],
+                                             prepared["filaments"], scratch)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    settings = fab_project.tower_settings(settings, len(prepared["plates"]), prepared["bed_size"],
+                                          prepared["tower"])
+    target = _project_path("model_3mf", a.design, "project", "3mf")
+    fab_project.write_project(target, prepared["objects"], prepared["plates"], settings)
+    try:
+        _project_unchanged(a, request, files, digest)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+    check = {"objects": len(prepared["objects"]),
+             "parts": sum(len(o["parts"]) for o in prepared["objects"])}
+    return {"written": True, "digest": digest, "output": _relative(target), "check": check,
+            **prepared["answer"]}
 
 
 def _relative(path: Path) -> str:
@@ -5144,6 +5188,9 @@ def build_parser() -> argparse.ArgumentParser:
     d = project.add_parser("add")
     _opts(d, "design", "approved", flags=("stdin_json",))
     d.set_defaults(fn=cmd_project_add)
+    d = project.add_parser("build")
+    _opts(d, "design", "approved", flags=("stdin_json",))
+    d.set_defaults(fn=cmd_project_build)
 
     sl = top.add_parser("slice").add_subparsers(dest="sub", required=True)
     d = sl.add_parser("run")

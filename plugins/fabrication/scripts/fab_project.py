@@ -2095,3 +2095,550 @@ def prepare_add(spec: dict) -> dict:
 
     return {"source": project.path, "edits": result, "count": count, "problems": problems,
             "answer": {"gcode_changed": notes, **changes, "part": row}, "pictures": pictures}
+
+
+# --- build ----------------------------------------------------------------------------------
+
+BUILD_KEYS = {"printer", "process", "bed", "filaments", "plates"}
+_BUILD_PART_KEYS = {"file", "name", "role", "filament", "filaments", "infill", "walls"}
+GAP_MM = 10.0            # between two objects
+EDGE_MM = 5.0            # between an object and the edge of the plate
+TOWER_EXTRA_MM = 16      # added to the prime tower width
+TOWER_DEPTH_MM = 60
+_TOWER_INSET_MM = 8      # from the corner of the kept box to the tower
+# The bed temperature key of each plate type; 0 there means the filament refuses the plate.
+_BED_TEMPERATURE = {
+    "Textured PEI Plate": "textured_plate_temp", "Cool Plate": "cool_plate_temp",
+    "Engineering Plate": "eng_plate_temp", "High Temp Plate": "hot_plate_temp",
+    "Supertack Plate": "supertack_plate_temp"}
+_SLICER_NOTE = ("approving this runs Bambu Studio once in the background, to slice a small cube "
+                "for the project settings")
+_NO_SETTINGS = "so no project was written"
+_CONTENT_TYPES = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+    '<Default Extension="rels" '
+    'ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+    '<Default Extension="model" '
+    'ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>')
+_MODEL_HEAD = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<model unit="millimeter" xml:lang="en-US" '
+    'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
+    'xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" '
+    'xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" '
+    'requiredextensions="p">')
+
+
+def layout(sizes: list[tuple[float, float]], bed: tuple[float, float],
+           tower: tuple[float, float] | None) -> list[tuple[float, float]]:
+    """The center of each (width, depth) object on one plate, in the order given.
+
+    Objects keep `GAP_MM` apart and `EDGE_MM` from the edge. `tower` is the box kept free in the
+    back right corner.
+    """
+    slack = 1e-6
+
+    def clear(x: float, y: float, width: float, depth: float) -> bool:
+        return (x >= EDGE_MM - slack and y >= EDGE_MM - slack
+                and x + width <= bed[0] - EDGE_MM + slack
+                and y + depth <= bed[1] - EDGE_MM + slack
+                and (tower is None or x + width <= bed[0] - tower[0] + slack
+                     or y + depth <= bed[1] - tower[1] + slack))
+
+    def too_big(n: int) -> FabError:
+        return FabError(f"an object of {sizes[n][0]:.1f} x {sizes[n][1]:.1f} mm does not fit on "
+                        "its plate")
+
+    if len(sizes) == 1:
+        width, depth = sizes[0]
+        if clear((bed[0] - width) / 2, (bed[1] - depth) / 2, width, depth):
+            return [(bed[0] / 2, bed[1] / 2)]
+    # Rows from the front left, the deepest objects first.
+    corners: list = [None] * len(sizes)
+    x = y = EDGE_MM
+    row = 0.0
+    for n in sorted(range(len(sizes)), key=lambda i: -sizes[i][1]):
+        width, depth = sizes[n]
+        if not clear(x, y, width, depth) and x > EDGE_MM:
+            x, y, row = EDGE_MM, y + row + GAP_MM, 0.0
+        if not clear(x, y, width, depth):
+            raise too_big(n)
+        corners[n] = (x, y)
+        x, row = x + width + GAP_MM, max(row, depth)
+    # The whole group goes to the middle when that keeps the tower corner free.
+    shift = [(bed[k] - min(c[k] for c in corners)
+              - max(c[k] + s[k] for c, s in zip(corners, sizes))) / 2 for k in (0, 1)]
+    moved = [(c[0] + shift[0], c[1] + shift[1]) for c in corners]
+    if all(clear(*c, *s) for c, s in zip(moved, sizes)):
+        corners = moved
+    return [(c[0] + s[0] / 2, c[1] + s[1] / 2) for c, s in zip(corners, sizes)]
+
+
+def plate_origin(number: int, plates: int, bed: tuple[float, float]) -> tuple[float, float]:
+    """Where plate `number` (from 1) of `plates` starts."""
+    row, column = divmod(number - 1, math.ceil(math.sqrt(plates)))
+    return column * 1.2 * bed[0], -row * 1.2 * bed[1] + 0.0
+
+
+def _listed(value: object, limit: int, what: str) -> list:
+    if not isinstance(value, list) or not 1 <= len(value) <= limit:
+        raise FabError(f"{what} must be a list of 1 to {limit}")
+    return value
+
+
+def _filament_number(value: object, count: int) -> int:
+    if type(value) is not int or not 1 <= value <= count:
+        raise FabError(f"a filament must be a number from 1 to {count}")
+    return value
+
+
+def _build_part(entry: object, count: int) -> dict:
+    request_keys(entry, _BUILD_PART_KEYS, "a part")
+    role, filament = entry.get("role"), entry.get("filament")
+    if not isinstance(role, str) or role not in _SUBTYPES:
+        raise FabError(f"role must be one of {', '.join(sorted(_SUBTYPES))}")
+    if filament is not None:
+        _filament_number(filament, count)
+        if role not in ("part", "modifier"):
+            raise FabError("only a part or a modifier takes a filament")
+    filaments = filament_request(entry.get("filaments"))
+    if filaments and role != "part":
+        raise FabError("filaments is only for a printable part")
+    for choice in filaments.values():
+        _filament_number(choice, count)
+    infill, walls = entry.get("infill"), entry.get("walls")
+    if role != "modifier" and (infill is not None or walls is not None):
+        raise FabError("only a modifier takes infill and walls")
+    if infill is not None and not (isinstance(infill, str) and _INFILL.fullmatch(infill)):
+        raise FabError("infill must be 0% to 100%")
+    if walls is not None and not (type(walls) is int and 0 <= walls <= MAX_WALLS):
+        raise FabError(f"walls must be a whole number from 0 to {MAX_WALLS}")
+    return {"name": _part_name(entry.get("name")), "role": role, "filament": filament,
+            "filaments": filaments, "infill": infill, "walls": walls,
+            "file": workspace_file(entry.get("file"), (".3mf", ".stl"), "file")}
+
+
+def build_request(request: dict) -> tuple[dict, list[Path]]:
+    """The checked request with resolved paths, and every file it names."""
+    request_keys(request, BUILD_KEYS, "the request")
+    printer, bed = request.get("printer"), request.get("bed")
+    if not isinstance(printer, str) or printer not in fab_slice.PRINTERS:
+        raise FabError(f"printer must be one of {', '.join(fab_slice.PRINTERS)}")
+    if not isinstance(bed, str) or bed not in fab_slice.BEDS:
+        raise FabError(f"bed must be one of {', '.join(fab_slice.BEDS)}")
+    filaments = []
+    for entry in _listed(request.get("filaments"), MAX_FILAMENTS, "filaments"):
+        request_keys(entry, {"preset", "colour"}, "a filament")
+        if not isinstance(entry.get("preset"), str):
+            raise FabError("a filament needs a preset name")
+        filaments.append({"preset": entry["preset"],
+                          "colour": _colour(entry.get("colour"), "a filament's color")})
+    plates, total = [], 0
+    for plate in _listed(request.get("plates"), MAX_PLATES, "plates"):
+        request_keys(plate, {"name", "objects"}, "a plate")
+        objects = []
+        for obj in _listed(plate.get("objects"), MAX_PARTS, "the objects of a plate"):
+            request_keys(obj, {"name", "parts"}, "an object")
+            given = obj.get("parts")
+            total += len(given) if isinstance(given, list) else 0
+            if total > MAX_PARTS:
+                raise FabError(f"the request has more than {MAX_PARTS} parts")
+            parts = [_build_part(p, len(filaments))
+                     for p in _listed(given, MAX_PARTS, "the parts of an object")]
+            if not any(p["role"] == "part" for p in parts):
+                raise FabError("every object needs a printable part (role part)")
+            objects.append({"name": _part_name(obj.get("name")), "parts": parts})
+        plates.append({"name": _part_name(plate.get("name")), "objects": objects})
+    files = list(dict.fromkeys(part["file"] for plate in plates for obj in plate["objects"]
+                               for part in obj["parts"]))
+    spec = {"printer": printer, "bed": bed, "process": request.get("process"),
+            "filaments": filaments, "plates": plates}
+    return spec, files
+
+
+def _presets(printer: str, process: object, bed: str, filaments: list[dict]
+             ) -> tuple[dict, dict, list[dict]]:
+    """The machine, process and filament presets, each checked for this printer and plate."""
+    from fab_filaments import _preset_for  # fab_filaments imports this module
+    preset = fab_slice.PRINTERS[printer]["preset"]
+    name = f"Bambu Lab {preset} 0.4 nozzle"
+    try:
+        machine = fab_slice.resolve_preset("machine", name)
+        flat = fab_slice.resolve_preset("process", process)
+    except fab_slice.SliceError as exc:
+        raise FabError(str(exc)) from exc
+    allowed = flat.get("compatible_printers")
+    suffix = process.partition(" @BBL ")[2].split()
+    if not (name in allowed if isinstance(allowed, list) and allowed
+            else not suffix or suffix[0] == preset):
+        raise FabError(f"{clean_text(process)} is not a preset for {printer}")
+    target = {"printer_model": f"Bambu Lab {preset}", "printer_settings_id": name,
+              "nozzle_diameter": ["0.4"]}
+    out = []
+    for item in filaments:
+        found = _preset_for(item["preset"], target)
+        temperature = found.get(_BED_TEMPERATURE[bed])
+        if isinstance(temperature, list) and temperature and str(temperature[0]) == "0":
+            raise FabError(f"{clean_text(item['preset'])} cannot print on the {bed}")
+        out.append({**found, "filament_colour": [item["colour"]]})
+    return machine, flat, out
+
+
+def _setting(flat: dict, key: str, default: float) -> float:
+    value = flat.get(key)
+    value = value[0] if isinstance(value, list) and value else value
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return number if 1 <= number <= 10_000 else default
+
+
+def _moved(mesh: MeshData, move: list[float], slots: array) -> MeshData:
+    vertices = array("d", mesh.vertices)
+    for k in range(3):
+        vertices[k::3] = array("d", [v + move[k] for v in mesh.vertices[k::3]])
+    _check_coordinates(vertices)
+    return MeshData(vertices, mesh.triangles, slots, mesh.split, mesh.other_paint)
+
+
+def _build_object(spec: dict, read, filaments: Filaments, problems: list[str]) -> dict:
+    """The meshes of one object with their filaments, in coordinates around its middle."""
+    loaded = [(entry, *read(entry["file"])) for entry in spec["parts"]]
+    mapped: list = [None] * len(loaded)
+    extruder = None
+    # The printable parts first: the object's filament is the first one's.
+    for n, (entry, mesh, info) in sorted(enumerate(loaded),
+                                         key=lambda e: e[1][0]["role"] != "part"):
+        choice = entry["filament"]
+        if entry["role"] == "part":
+            lost = _lost_paint(mesh, mesh, info["own"], True)["new"]
+            # A plain file on a chosen filament takes it, whatever color the file names.
+            plain = choice and not (info["painted"] or entry["filaments"])
+            mesh, table = filaments.map(mesh, [] if plain else info["colours"], {},
+                                        entry["filaments"], choice or 1)
+            problems += [f"paint number {r['paint']} of part {entry['name']} has no filament; "
+                         "give filament or filaments" for r in table if r["filament"] is None]
+            common = Counter(s for s in mesh.slots if s <= filaments.count).most_common(1)
+            own = choice or (common[0][0] if common else 1)
+            extruder = extruder or own
+        else:  # only a printable part is painted
+            lost = _lost_paint(mesh, mesh, info["own"], False)["old"]
+            own, table = choice or extruder, []
+            mesh = replace(mesh, slots=array("B", bytes([own]) * len(mesh.slots)))
+        mapped[n] = (entry, mesh, own, table, lost)
+
+    corners = [bounds(mesh) for entry, mesh, *_ in mapped if entry["role"] == "part"]
+    low = [min(c[0][k] for c in corners) for k in range(3)]
+    high = [max(c[1][k] for c in corners) for k in range(3)]
+    size = _sizes(low, high)
+    move = [-(low[k] + high[k]) / 2 for k in range(3)]
+    parts, rows, used = [], [], set()
+    for entry, mesh, own, table, lost in mapped:
+        mesh = _moved(mesh, move, mesh.slots)
+        if entry["role"] in ("part", "modifier"):
+            used.add(own)
+        if entry["role"] == "part":
+            used |= set(mesh.slots)
+        parts.append({"name": entry["name"], "role": entry["role"], "filament": own,
+                      "shown": entry["filament"] if entry["role"] != "part" else own,
+                      "mesh": mesh, "infill": entry["infill"], "walls": entry["walls"]})
+        rows.append({"name": entry["name"], "role": entry["role"], "filament": own,
+                     "size_mm": [_round(v) for v in _sizes(*bounds(mesh))], "colours": table,
+                     "paint_lost": lost, "infill": entry["infill"], "walls": entry["walls"]})
+    return {"name": spec["name"], "extruder": extruder, "parts": parts, "rows": rows,
+            "size": size, "used": used}
+
+
+def prepare_build(spec: dict) -> dict:
+    """Everything the new project holds, for the preview and for the write. Writes nothing.
+
+    `spec` comes from `build_request`. Returns {"objects", "plates", "filaments", "bed_size",
+    "tower", "problems", "answer", "pictures"}: `problems` stop a write, and `pictures()` gives
+    (stem, draw) pairs.
+    """
+    from fab_filaments import distinct  # fab_filaments imports this module
+    machine, process, _ = _presets(spec["printer"], spec["process"], spec["bed"],
+                                   spec["filaments"])
+    bed = bed_size(machine)
+    height = _setting(machine, "printable_height", 256.0)
+    tower = (_setting(process, "prime_tower_width", 35.0) + TOWER_EXTRA_MM, TOWER_DEPTH_MM)
+    colours, moved = distinct([f["colour"] for f in spec["filaments"]])
+    chosen = [{"preset": f["preset"], "colour": c} for f, c in zip(spec["filaments"], colours)]
+    filaments = Filaments(Project(Path(), {
+        "filament_settings_id": [f["preset"] for f in chosen], "filament_colour": colours},
+        [], [], [], colours, False))
+
+    files: dict[Path, tuple] = {}
+    triangles = [0]
+
+    def read(path: Path) -> tuple:
+        if path not in files:
+            files[path] = _read_new(path)
+        triangles[0] += len(files[path][0].slots)
+        if triangles[0] > fab_slice.MAX_PROJECT_TRIANGLES:
+            raise FabError("the request has too many triangles (more than "
+                           f"{fab_slice.MAX_PROJECT_TRIANGLES})")
+        return files[path]
+
+    objects, plates, rows, problems = [], [], [], []
+    count = 0
+    for number, plate in enumerate(spec["plates"], 1):
+        built = [_build_object(o, read, filaments, problems) for o in plate["objects"]]
+        for obj in built:
+            if obj["size"][2] > height + SAME_SIZE_MM:
+                raise FabError(f"object {obj['name']} is {obj['size'][2]:.1f} mm tall; "
+                               f"{spec['printer']} prints up to {height:g} mm")
+        several = len(set().union(*(o["used"] for o in built))) > 1
+        centres = layout([tuple(o["size"][:2]) for o in built], bed, tower if several else None)
+        origin = plate_origin(number, len(spec["plates"]), bed)
+        shown = []
+        for obj, centre in zip(built, centres):
+            obj["at"] = (origin[0] + centre[0], origin[1] + centre[1], obj["size"][2] / 2)
+            obj["on_plate"] = centre
+            shown.append({"name": obj["name"], "size_mm": [_round(v) for v in obj["size"]],
+                          "at_mm": [_round(v) for v in centre], "parts": obj["rows"]})
+            for row in obj["rows"]:
+                count += 1
+                row["part"] = count
+        plates.append({"name": plate["name"], "objects": list(
+            range(len(objects) + 1, len(objects) + len(built) + 1))})
+        rows.append({"number": number, "name": plate["name"], "objects": shown})
+        objects += built
+    picture_colours = filaments.finish()["picture_colours"]
+
+    def pictures() -> list[tuple]:
+        import fab_plates  # fab_plates imports this module
+        out = []
+        for plate in plates:
+            def draw(path, plate=plate):
+                shapes = []
+                for n in plate["objects"]:
+                    obj = objects[n - 1]
+                    at = IDENTITY[:9] + (*obj["on_plate"], obj["at"][2])
+                    shapes += [{"mesh": p["mesh"], "transform": at, "role": p["role"],
+                                "own": p["filament"], "colours": picture_colours}
+                               for p in obj["parts"]]
+                fab_plates.plate_picture(shapes, bed, path)
+
+            out.append(("project-plate", draw))
+        return out
+
+    answer = {"printer": spec["printer"], "process": clean_text(spec["process"], 120),
+              "bed": spec["bed"], "slicer": _SLICER_NOTE,
+              "filaments": [{"number": n, "preset": clean_text(f["preset"], 120),
+                             "colour": f["colour"]} for n, f in enumerate(chosen, 1)],
+              "recoloured": moved, "plates": rows, "problems": problems}
+    return {"objects": objects, "plates": plates, "filaments": chosen, "bed_size": bed,
+            "tower": tower, "problems": problems, "answer": answer, "pictures": pictures}
+
+
+def _are_full(settings: dict, count: int) -> bool:
+    """True when the slicer wrote every setting that a project of `count` filaments needs."""
+    def listed(key: str, size: int) -> bool:
+        return isinstance(settings.get(key), list) and len(settings[key]) == size
+
+    matrix = settings.get("flush_volumes_matrix")
+    return (all(isinstance(settings.get(k), str) and settings[k]
+                for k in ("printer_settings_id", "print_settings_id", "printer_model"))
+            and all(listed(k, count) for k in
+                    ("filament_settings_id", "filament_colour", "filament_type"))
+            and isinstance(settings.get("printable_area"), list)
+            and isinstance(matrix, list) and bool(matrix) and len(matrix) % (count * count) == 0)
+
+
+def full_settings(printer: str, process: str, bed: str, filaments: list[dict],
+                  scratch: Path) -> dict:
+    """The full project settings for these presets, from one slice of a 10 mm cube.
+
+    The cube is a plain model with no `Application` text and no settings, which the slicer reads
+    without trouble. A slice that fails is reported and never tried again.
+    """
+    machine, flat, flats = _presets(printer, process, bed, filaments)
+    paths = []
+    for name, value in [("machine", machine), ("process", flat),
+                        *((f"filament-{n}", f) for n, f in enumerate(flats, 1))]:
+        paths.append(scratch / f"{name}.json")
+        paths[-1].write_text(json.dumps(value), encoding="utf-8")
+    size = bed_size(machine)
+    cube = scratch / "cube.3mf"
+    part = {"name": "Cube", "role": "part", "filament": 1, "shown": None, "mesh": _cube(10),
+            "infill": None, "walls": None}
+    _package(cube, [{"name": "Cube", "extruder": 1, "at": (size[0] / 2, size[1] / 2, 5),
+                     "parts": [part]}], [{"name": "Plate 1", "objects": [1]}], None, None)
+    try:
+        result = fab_slice.run_slicer(cube, scratch / "out", settings=paths[:2],
+                                      filaments=paths[2:], bed=bed, name="sliced.3mf")
+        settings = fab_slice._export_entries(Path(result["output"]))[1]
+    except fab_slice.SliceError as exc:
+        raise FabError(f"the cube slice failed, {_NO_SETTINGS}: {exc}") from exc
+    count = len(filaments)
+    if not _are_full(settings, count) or fab_slice._post_process_set(settings.get("post_process")):
+        raise FabError(f"the slicer did not give full project settings, {_NO_SETTINGS}")
+    settings["curr_bed_type"] = bed
+    settings["filament_map"] = ["1"] * count
+    for key in ("filament_colour", "filament_multi_colour"):
+        if key == "filament_colour" or key in settings:
+            settings[key] = [f["colour"] for f in filaments]
+    return settings
+
+
+def _cube(side: float) -> MeshData:
+    """A cube of `side` mm around the origin."""
+    half = side / 2
+    corners = [(x, y, z) for x in (-half, half) for y in (-half, half) for z in (-half, half)]
+    quads = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    faces = [f for a, b, c, d in quads for f in ((a, b, c), (a, c, d))]
+    return MeshData(array("d", chain.from_iterable(corners)),
+                    array("i", chain.from_iterable(faces)), array("B", [1] * len(faces)), 0, {})
+
+
+def tower_settings(settings: dict, plates: int, bed: tuple[float, float],
+                   tower: tuple[float, float]) -> dict:
+    """`settings` with the prime tower in the kept corner of every plate."""
+    spot = (bed[0] - tower[0] + _TOWER_INSET_MM, bed[1] - tower[1] + _TOWER_INSET_MM)
+    return {**settings, "wipe_tower_x": [f"{spot[0]:g}"] * plates,
+            "wipe_tower_y": [f"{spot[1]:g}"] * plates}
+
+
+def _made_uuid(kind: str, number: int) -> str:
+    """The same for the same place in a file, so one request gives one file."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"cta-project:{kind}:{number}"))
+
+
+def _relationships(targets: list[str]) -> str:
+    links = "".join(
+        f'<Relationship Target="/{target}" Id="rel-{n}" '
+        'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
+        for n, target in enumerate(targets, 1))
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<Relationships '
+            'xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            f"{links}</Relationships>")
+
+
+def _add_entry(zf: zipfile.ZipFile, name: str, pieces) -> None:
+    info = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+    info.compress_type = zipfile.ZIP_DEFLATED
+    with zf.open(info, "w") as out:
+        for piece in pieces:
+            out.write(piece.encode() if isinstance(piece, str) else piece)
+
+
+def write_project(dst: Path, objects: list[dict], plates: list[dict], settings: dict) -> None:
+    """Write a new project to `dst`, then read it back.
+
+    An object is {"name", "extruder", "at": (x, y, z), "parts": [{"name", "role", "filament",
+    "shown", "mesh", "infill", "walls"}]}; a mesh is in the object's coordinates. A plate is
+    {"name", "objects": [1-based]}. `settings` must be full: the marker written here makes the
+    slicer expect them. An existing file is never overwritten; a failed write leaves none.
+    """
+    version = str(settings.get("version") or "")
+    if not re.fullmatch(r"[0-9]{1,4}(\.[0-9]{1,4}){1,3}", version):
+        version = fab_slice.TESTED_VERSION
+    text = json.dumps(settings, indent=4, ensure_ascii=False)
+    written = _package(Path(dst), objects, plates, version, text)
+    try:
+        _check_meshes(Path(dst), Edits(written, {}, [], None, None),
+                      len(settings["filament_colour"]))
+    except BaseException:
+        Path(dst).unlink(missing_ok=True)
+        raise
+
+
+def _package(dst: Path, objects: list[dict], plates: list[dict], version: str | None,
+             settings: str | None) -> dict:
+    """Write the archive and return its meshes as `Edits.meshes` holds them.
+
+    Without `version` there is no `Application` text, and without `settings` no settings entry:
+    that is a plain model file.
+    """
+    config = ET.Element("config")
+    assemble: list[tuple[int, str]] = []
+    ids, entries, written, root, build = [], {}, {}, [], []
+    next_id = 1
+    for number, obj in enumerate(objects, 1):
+        entry = f"3D/Objects/object_{number}.model"
+        element = ET.SubElement(config, "object", id=str(next_id + len(obj["parts"])))
+        ET.SubElement(element, "metadata", key="name", value=obj["name"])
+        ET.SubElement(element, "metadata", key="extruder", value=str(obj["extruder"]))
+        total = ET.SubElement(element, "metadata", face_count="0")
+        meshes, components = [], []
+        for part in obj["parts"]:
+            mesh_id, next_id = next_id, next_id + 1
+            mesh, own = part["mesh"], part["filament"]
+            meshes.append((mesh_id, mesh, own))
+            written[(entry, mesh_id)] = (mesh, own)
+            components.append(
+                f'<component p:path="/{entry}" objectid="{mesh_id}" '
+                f'p:UUID="{_made_uuid("component", mesh_id)}" transform="{_NO_MOVE}"/>')
+            faces = len(mesh.slots)
+            _config_part(element, {**part, "filament": part["shown"]}, mesh_id, IDENTITY, faces,
+                         "")
+            if part["role"] == "part":
+                total.set("face_count", str(int(total.get("face_count")) + faces))
+        entries[entry] = meshes
+        oid, next_id = next_id, next_id + 1
+        ids.append(oid)
+        at = " ".join(f"{v:.9g}" for v in obj["at"])
+        transform = f"1 0 0 0 1 0 0 0 1 {at}"
+        root.append(f'<object id="{oid}" p:UUID="{_made_uuid("object", oid)}" type="model">'
+                    f'<components>{"".join(components)}</components></object>')
+        build.append(f'<item objectid="{oid}" p:UUID="{_made_uuid("item", oid)}" '
+                     f'transform="{transform}" printable="1"/>')
+        assemble.append((oid, transform))
+
+    for number, plate in enumerate(plates, 1):
+        element = ET.SubElement(config, "plate")
+        for key, value in (("plater_id", str(number)), ("plater_name", plate["name"]),
+                           ("locked", "false")):
+            ET.SubElement(element, "metadata", key=key, value=value)
+        for n in plate["objects"]:
+            instance = ET.SubElement(element, "model_instance")
+            for key, value in (("object_id", ids[n - 1]), ("instance_id", 0),
+                               ("identify_id", 100 + n)):
+                ET.SubElement(instance, "metadata", key=key, value=str(value))
+    listing = ET.SubElement(config, "assemble")
+    for oid, transform in assemble:
+        ET.SubElement(listing, "assemble_item", object_id=str(oid), instance_id="0",
+                      transform=transform, offset="0 0 0")
+
+    marker = (f'<metadata name="Application">BambuStudio-{version}</metadata>' if version
+              else "")
+    model = (f'{_MODEL_HEAD}{marker}<metadata name="BambuStudio:3mfVersion">1</metadata>'
+             f'<resources>{"".join(root)}</resources>'
+             f'<build p:UUID="{_made_uuid("build", 0)}">{"".join(build)}</build></model>')
+
+    def mesh_entry(meshes: list) -> Iterator:
+        yield (f'{_MODEL_HEAD}<metadata name="BambuStudio:3mfVersion">1</metadata>'
+               "<resources>")
+        for mesh_id, mesh, own in meshes:
+            yield from _object_xml("", mesh_id, mesh, own,
+                                   f' p:UUID="{_made_uuid("mesh", mesh_id)}"')
+        yield "</resources><build/></model>"
+
+    try:
+        raw = open(dst, "xb")
+    except FileExistsError:
+        raise FabError(f"{clean_text(dst.name, 80)} already exists") from None
+    except OSError as exc:
+        raise FabDbError(f"cannot write {clean_text(dst.name, 80)}") from exc
+    try:
+        with raw, zipfile.ZipFile(raw, "w") as zf:
+            _add_entry(zf, "[Content_Types].xml", [_CONTENT_TYPES])
+            _add_entry(zf, "_rels/.rels", [_relationships([ROOT_MODEL])])
+            _add_entry(zf, ROOT_MODEL, [model])
+            _add_entry(zf, "3D/_rels/3dmodel.model.rels", [_relationships(list(entries))])
+            for name, meshes in entries.items():
+                _add_entry(zf, name, mesh_entry(meshes))
+            _add_entry(zf, CONFIG_ENTRY,
+                       [ET.tostring(config, encoding="utf-8", xml_declaration=True)])
+            if settings is not None:
+                _add_entry(zf, SETTINGS_ENTRY, [settings])
+    except OSError as exc:
+        dst.unlink(missing_ok=True)
+        raise FabDbError(f"cannot write {clean_text(dst.name, 80)}") from exc
+    except BaseException:
+        dst.unlink(missing_ok=True)
+        raise
+    return written
