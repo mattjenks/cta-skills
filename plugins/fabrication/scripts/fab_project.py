@@ -1651,6 +1651,7 @@ def _misses(shape_box: tuple, boxes: list[tuple]) -> bool:
 # --- swap -----------------------------------------------------------------------------------
 
 _SWAP_KEYS = {"part", "file", "align", "previous", "colours", "filaments"}
+_PRINTABLE_ONLY = "colours and filaments are only for a printable part"
 
 
 def swap_request(request: dict) -> tuple[dict, list[Path]]:
@@ -1746,6 +1747,8 @@ def prepare_swap(spec: dict) -> dict:
         if part.filament > len(project.colours):
             raise FabError(f"the project has no filament {part.filament}, which part "
                            f"{part.number} uses")
+        if part.role != "part" and (entry["colours"] or entry["filaments"]):
+            raise FabError(_PRINTABLE_ONLY)
         chosen.append((part, entry))
     swapped = {part.number for part, _ in chosen}
     touched = {part.object_id for part, _ in chosen}
@@ -1763,9 +1766,18 @@ def prepare_swap(spec: dict) -> dict:
         mesh, info = files[entry["file"]]
         reference = files[entry["previous"]][0] if entry["previous"] else None
         mesh, placement = place(mesh, old[part.number], part.world, entry["align"], reference)
-        # A lone painted number is not the part's own.
-        mesh, table = filaments.map(mesh, info["colours"], entry["colours"], entry["filaments"],
-                                    None if info["painted"] else part.filament)
+        if part.role == "part":
+            # A lone painted number is not the part's own.
+            mesh, table = filaments.map(mesh, info["colours"], entry["colours"],
+                                        entry["filaments"],
+                                        None if info["painted"] else part.filament)
+            lost = _lost_paint(old[part.number], mesh, part.filament, info["painted"])
+        else:  # only a printable part is painted
+            lost = {"old": _lost_paint(old[part.number], old[part.number], part.filament,
+                                       False)["old"],
+                    "new": _lost_paint(mesh, mesh, info["own"], False)["old"]}
+            table = []
+            mesh = replace(mesh, slots=array("B", [part.filament]) * len(mesh.slots))
         new[part.number] = mesh
         edits[(part.entry, part.mesh_id)] = (mesh, part.filament)
 
@@ -1780,9 +1792,7 @@ def prepare_swap(spec: dict) -> dict:
         rows.append({"part": part.number, "name": part.name, "role": part.role,
                      "object": obj["number"], "filament": part.filament, "copies": obj["copies"],
                      "old_size_mm": old_size, "new_size_mm": new_size, "placement": placement,
-                     "colours": table,
-                     "paint_lost": _lost_paint(old[part.number], mesh, part.filament,
-                                               info["painted"])})
+                     "colours": table, "paint_lost": lost})
 
     changes = filaments.finish()
     picture_colours = changes.pop("picture_colours")
@@ -1872,7 +1882,7 @@ def add_request(request: dict) -> tuple[dict, list[Path]]:
     colours = colour_request(request.get("colours"))
     filaments = filament_request(request.get("filaments"))
     if role != "part" and (colours or filaments):
-        raise FabError("colours and filaments are only for a printable part")
+        raise FabError(_PRINTABLE_ONLY)
     infill, walls = request.get("infill"), request.get("walls")
     if role != "modifier" and (infill is not None or walls is not None):
         raise FabError("only a modifier takes infill and walls")
@@ -2250,7 +2260,7 @@ def _build_part(entry: object, count: int) -> dict:
     colours = colour_request(entry.get("colours"))
     filaments = filament_request(entry.get("filaments"))
     if role != "part" and (colours or filaments):
-        raise FabError("colours and filaments are only for a printable part")
+        raise FabError(_PRINTABLE_ONLY)
     for choice in filaments.values():
         _filament_number(choice, count)
     infill, walls = entry.get("infill"), entry.get("walls")

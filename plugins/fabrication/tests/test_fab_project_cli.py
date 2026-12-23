@@ -369,6 +369,25 @@ def test_support_paint_in_both_files_is_still_reported(env):
     assert got["old"]["paint_supports"] == 1 and got["new"]["paint_supports"] == 2
 
 
+@pytest.mark.parametrize("subtype", ["modifier_part", "support_blocker", "support_enforcer",
+                                     "negative_part"])
+def test_a_shape_that_does_not_print_is_swapped_without_paint(env, subtype):
+    src = env.project([{"name": "Body", "extruder": 3, "parts": [
+        {"mesh": box(20, 20, 20), "name": "shell"},
+        {"mesh": box(10, 10, 10, [2] * 4 + [0] * 32), "name": "zone", "subtype": subtype}]}])
+    new = env.new(box(10, 10, 10, [2] * 5 + [1] * 31), settings=settings_for())
+    req = request(src, new, number=2)
+    answer = env.write(req)
+    row = answer["parts"][0]
+    assert row["colours"] == [] and row["filament"] == 3 and answer["problems"] == []
+    assert row["paint_lost"]["old"]["color"] == 4 and row["paint_lost"]["new"]["color"] == 5
+    assert set(written(env, answer, 2)[1].slots) == {0}
+    for key, value in (("colours", {"1": "#000000"}), ("filaments", {"1": 1})):
+        req["parts"][0].pop("colours", None)
+        req["parts"][0][key] = value
+        env.refused(req, "only for a printable part")
+
+
 # --- G-code ---------------------------------------------------------------------------------
 
 def add_layer(path, kind, gcode=""):

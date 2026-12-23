@@ -93,6 +93,9 @@ digest. The line then reads `project swap --design '<id>' --approved '<digest>' 
 
 A paint number that the new file does not have is refused. An unpainted file keeps the part's filament.
 
+`colours` and `filaments` are for a `part` only. Any other role takes no paint, and `paint_lost` counts the
+paint dropped from the old part and the new file.
+
 `swap` and `add` refuse a project without full settings. `show` still reads it. The owner opens it in Bambu
 Studio and saves it.
 
