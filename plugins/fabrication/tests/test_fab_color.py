@@ -2,6 +2,7 @@
 import base64
 import io
 import json
+import os
 import math
 import struct
 import subprocess
@@ -946,7 +947,9 @@ def _bambu_app():
     return exe.is_file()
 
 
-@pytest.mark.skipif(not _bambu_app(), reason="Bambu Studio is not installed")
+# Opt-in: this starts the real app, which shows on the screen of whoever is using the computer.
+@pytest.mark.skipif(os.environ.get("CTA_TEST_REAL_BAMBU") != "1" or not _bambu_app(),
+                    reason="set CTA_TEST_REAL_BAMBU=1 to run the real Bambu Studio")
 def test_bambu_reads_paint(capsys, design, monkeypatch, tmp_path):
     """The real Bambu Studio CLI slices our painted 3MF on temp files and uses every slot's filament."""
     import fab_slice
