@@ -1009,13 +1009,14 @@ def test_builder_prompt_runs_named_tests_and_leaves_the_full_suite():
     assert re.search(r"brief \(or the findings file\) names", body, re.I)
     assert re.search(r"tests for the files you changed", body, re.I)
     assert re.search(r"leave the full suite to the controller", body, re.I)
+    assert re.search(r"once more at the end", body, re.I)
     assert re.search(r"when those tests are green", body, re.I)
 
 
 def test_implement_brief_and_builder_use_named_tests():
     brief = _implement_part("**Brief.**", "**Build.**")
     assert re.search(r"names the task's tests", brief)
-    assert re.search(r"Small change[^.]*names none", brief)
+    assert "no `Test:` or no `Also run:` line" in brief
     assert re.search(r"beside the changed files", brief)
     assert re.search(r"repo-wide test the change can break", brief)
     build = _implement_part("**Build.**", "**Review.**")
@@ -1031,6 +1032,9 @@ def test_implement_validates_the_task_tests_and_finishes_with_the_full_run():
     assert re.search(r"one full run", finish)
     assert re.search(r"FAIL[^.]*builder[^.]*fix[^.]*full run again", finish)
     assert re.search(r"only on a `?PASS", finish)
+    assert "`/build:validate` with no argument" in finish
+    assert "After two failed fixes, stop and tell the owner" in finish
+    assert "section 2 steps 8 and 9" in finish
 
 
 def test_validate_takes_test_paths():
@@ -1055,7 +1059,9 @@ def test_validate_reuses_the_full_run_only_on_the_same_clean_commit():
     body = one_line("validate")
     assert "PASS (reused: full run on <sha>)" in body
     assert re.search(r"git status --porcelain` prints nothing", body)
-    assert re.search(r"run nothing", body)
+    assert "run nothing when both hold" in body
+    assert "The line's sha equals what `git rev-parse HEAD` prints" in body
+    assert "When the owner asks for a run directly, not through another build skill, run it for real" in body
     for case in (r"different commit", r"dirty tree", r"missing line", r"owner asks"):
         assert re.search(case, body, re.I), case
     assert re.search(r"no active build[^.]*never (reuse|write)", body, re.I)
@@ -1067,10 +1073,19 @@ def test_validate_full_fail_removes_the_recorded_run():
 
 def test_validate_known_failures_are_proved_at_the_base_commit():
     body = one_line("validate", "SKILL.md")
-    assert re.search(r"known failure[^.]*fails? the same way at the base commit", body, re.I)
+    assert re.search(r"known failure[^.]*test, type or lint failure[^.]*same way at the base commit", body, re.I)
+    assert "failing test that the branch changed is never known" in body
+    assert "in an active build only" in body
+    assert "name them again on reuse" in body
+    assert re.search(r"`open at PR`[^.]*ledger", body)
     assert "`PASS (known failures: <test ids>)`" in body
     assert "`Full run: PASS <sha> (known failures: <test ids>)`" in body
     assert re.search(r"never from memory", body)
+
+
+def test_secure_commits_a_fix_before_the_full_run():
+    body = one_line("secure")
+    assert body.index("Commit (`fix(<scope>): ...`)") < body.index("run the suite (`/build:validate`)")
 
 
 def test_implement_task_without_tests_skips_the_test_kind():
@@ -1096,6 +1111,7 @@ def test_plan_task_shape_names_also_run():
 @pytest.mark.parametrize("case", [
     "implement/evals/named-tests-then-one-full-run",
     "validate/evals/reuses-full-run-on-same-commit",
+    "validate/evals/known-failure-proved-at-base",
 ])
 def test_named_test_run_evals_exist(case):
     root = SKILLS / case

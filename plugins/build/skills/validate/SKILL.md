@@ -42,13 +42,13 @@ Its ledger is `<folder>/progress.md`. With no active build (`null`), never reuse
 - The line's sha equals what `git rev-parse HEAD` prints.
 - `git status --porcelain` prints nothing.
 
-A different commit, a dirty tree or a missing line means a real run. When the owner asks for a run, run it
-for real.
+A different commit, a dirty tree or a missing line means a real run. When the owner asks for a run directly,
+not through another build skill, run it for real.
 
 **Record.** After a full `PASS` (no argument) on a clean tree, write `Full run: PASS <sha>` in the ledger
-header, replacing an older line. With known failures (section 4) write
-`Full run: PASS <sha> (known failures: <test ids>)`, and name them again on reuse. `<sha>` is the full one
-that `git rev-parse HEAD` prints. With no ledger file, write nothing. After a full `FAIL`, remove the line, so an older PASS is never reused.
+header, replacing an older line. With known failures (section 4) write `Full run: PASS <sha> (known failures:
+<test ids>)`, and name them again on reuse. `<sha>` is the full one that `git rev-parse HEAD` prints. With no
+ledger file, write nothing. After a full `FAIL`, remove the line, so an older PASS is never reused.
 
 ## 3. Run
 
@@ -61,17 +61,18 @@ config to make a command pass. Do not set quiet or "ignore failures" flags the r
 One verdict, `PASS` or `FAIL`, as the first line:
 
 - `PASS` only when every command that ran exited 0 and at least one ran.
-- `PASS (known failures: <test ids>)` when the only failures in a full run are known failures, proved this turn.
-- `FAIL` when any other command exited non-zero, timed out or could not start.
+- `PASS (known failures: <test ids>)` when every failure is a known failure, proved this turn.
+- `FAIL` in every other case: a failure that is not known, a timeout, or a command that could not start.
 
 Then a table: kind, the exact command, exit code, and a one-line result (counts for tests). For each failing
 command give the failing output: the relevant lines of its output, trimmed to the failures (the assertion,
 the error, file and line), not the whole log. Say what was skipped and why.
 
-**Known failures** (full run in an active build only). A known failure is a test that fails the same way at the
-base commit, the merge base with the default branch. Prove it this turn, never from memory: run just the failing
-tests in a temporary detached worktree of that commit, then remove the worktree. A failing test that the branch
-changed is never known. List each one with its error, so the PR can name it.
+**Known failures** (in an active build only). A known failure is a test, type or lint failure that appears the
+same way at the base commit, the merge base with the default branch. Prove it this turn, never from memory: run
+just what failed in a temporary detached worktree of that commit, then remove the worktree. A failing test that
+the branch changed is never known. After a full run, write each one as an `open at PR` line in the ledger, once,
+with its error and "fails at the base too", so the PR lists it.
 
 With test paths, call it a named-test run and list the paths, so nobody reads it as a full PASS.
 

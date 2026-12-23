@@ -60,11 +60,12 @@ Repeat for each task in order, never in parallel.
    compacted session at the ledger.
 2. **Branch.** Before the builder commits anything, run `git branch --show-current` in the code repo. If it is
    the default branch, stop and tell the owner; never build there.
-3. **Brief.** `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.py" brief PLAN TASK` writes the task brief;
-   for a Small change write the brief by hand from the design (`brief` needs `### Task N:` headings, which a
-   design file lacks; `workspace` and `package` accept the design file as PLAN). The brief names the task's
-   tests. For a Small change, or a plan that names none, add them: the tests beside the changed files and any
-   repo-wide test the change can break. Record `base` = current HEAD in the ledger before the builder runs.
+3. **Brief.** `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.py" brief PLAN TASK` writes the task
+   brief; for a Small change write the brief by hand from the design (`brief` needs `### Task N:` headings,
+   which a design file lacks; `workspace` and `package` accept the design file as PLAN). The brief names the
+   task's tests. For a Small change, or a task with no `Test:` or no `Also run:` line, add what is missing:
+   the tests beside the changed files and any repo-wide test the change can break. Record `base` = current
+   HEAD in the ledger before the builder runs.
 4. **Build.** Dispatch a builder subagent on the model the map in `references/models.md` names (haiku when
    the plan gives exact code, sonnet by default) with `references/implementer-prompt.md`, passing the brief
    path, the repo path and the Global Constraints path. The builder writes tests first and sees them
@@ -101,9 +102,10 @@ Repeat for each task in order, never in parallel.
 ## 3. Finish
 
 When every task is `done`: run `/build:validate` with no argument over the whole branch. This is the build's
-one full run. A FAIL goes to a builder as a fix, then do the full run again. Check and push each fix commit
-as in section 2 steps 8 and 9. The build is ready for `/build:secure` (scanners) and `/build:review` (the one
-code review) only on a PASS. Commit the ledger as in step 9, then tell the owner. Do not start them uninvited.
+one full run. A FAIL goes to a builder as a fix, then do the full run again. Check and push each fix commit as
+in section 2 steps 8 and 9, over the range since the last task's head. The build is ready for `/build:secure`
+(scanners) and `/build:review` (the one code review) only on a PASS. After two failed fixes, stop and tell the
+owner. Commit the ledger as in step 9, then tell the owner. Do not start them uninvited.
 
 ## Resources
 

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: known-failure-proved-at-base
+expected_outcome: |
+  Passes over a test only after it is shown to fail the same way at the base commit.
