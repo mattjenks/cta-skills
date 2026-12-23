@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import math
 import mmap
 import os
@@ -22,12 +23,15 @@ from array import array
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
+from itertools import chain
 from pathlib import Path
 from urllib.parse import unquote
 from xml.parsers import expat
 
+import fab_db
+import fab_mesh
 import fab_slice
 from fab_db import FabDbError, FabError
 from fab_printer import clean_text
@@ -52,6 +56,9 @@ _DROPPED = re.compile(
     r"Metadata/(plate_[^/]*\.gcode[^/]*|plate_[^/]*\.json|[^/]*\.png|slice_info\.config)",
     re.IGNORECASE)
 _BATCH = 4096  # vertices or triangles written at a time
+SAME_SIZE_MM = 0.05
+ALIGN = ("same_center", "file")
+NOT_COMPARED = "G-code could not be compared"
 _DAMAGED = (OSError, EOFError, zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError)
 
 
@@ -74,10 +81,12 @@ class Project:
     path: Path
     settings: dict
     parts: list[Part]
-    objects: list[dict]    # {"number", "id", "name", "plate": int | None, "copies": int}
+    objects: list[dict]    # {"number", "id", "name", "plate": int | None, "copies": int,
+    #                         "items": [build item transforms]}
     plates: list[dict]     # {"number", "name", "objects": [object numbers]}
     colours: list[str]
     ranges: bool
+    custom_gcode: list = field(default_factory=list)
 
 
 @dataclass
@@ -309,7 +318,7 @@ def load(path: Path) -> Project:
         name = clean_text(obj["meta"].get("name", ""), NAME_LIMIT)
         numbers[oid] = len(listed) + 1
         listed.append({"number": numbers[oid], "id": oid, "name": name, "plate": None,
-                       "copies": copies[oid]})
+                       "copies": copies[oid], "items": [t for i, t in items if i == oid]})
         for entry, mesh_id, local in comps:
             meta = obj["parts"].get(mesh_id, {})
             subtype = meta.get("subtype", "normal_part")
@@ -329,7 +338,8 @@ def load(path: Path) -> Project:
                 listed[n - 1]["plate"] = number
         plates.append({"number": number, "name": clean_text(plate["name"], NAME_LIMIT),
                        "objects": on_plate})
-    return Project(path, settings, parts, listed, plates, colours, read["ranges"])
+    return Project(path, settings, parts, listed, plates, colours, read["ranges"],
+                   read["custom_gcode"])
 
 
 def _coordinate(value: str | None) -> float:
@@ -1039,3 +1049,666 @@ def tidy_config(config: ET.Element) -> None:
         for meta in plate.findall("metadata"):
             if _DROPPED.fullmatch(meta.get("value", "").lstrip("/")):
                 plate.remove(meta)
+
+
+# --- a new mesh and where it goes -----------------------------------------------------------
+
+def _det(m: tuple[float, ...]) -> float:
+    return (m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6])
+            + m[2] * (m[3] * m[7] - m[4] * m[6]))
+
+
+def _check_coordinates(vertices: array) -> None:
+    if not all(-MAX_COORDINATE <= v <= MAX_COORDINATE for v in vertices):  # also false for nan
+        raise FabError("a vertex is not a number within 1e6 mm")
+
+
+def _file_colours(zf: zipfile.ZipFile, by_name: dict) -> list[str | None]:
+    """The `filament_colour` list of a new file; a color that is not one is None."""
+    info = by_name.get(SETTINGS_ENTRY)
+    if info is None:
+        return []
+    try:
+        settings = json.loads(fab_slice._read_entry(zf, info, False))
+    except (ValueError, RecursionError):
+        raise FabError("the settings of the new file are not valid JSON") from None
+    values = settings.get("filament_colour") if isinstance(settings, dict) else None
+    if not isinstance(values, list):
+        return []
+    return [v.upper() if isinstance(v, str) and fab_slice._COLOUR_RE.fullmatch(v) else None
+            for v in values[:MAX_FILAMENTS]]
+
+
+def _read_new(path: Path) -> tuple[MeshData, dict]:
+    """`new_mesh`, and what the file says about its paint: {"own", "painted", "colours"}."""
+    path = Path(path)
+    shown = clean_text(path.name, 80)
+    own, colours, transform = 1, [], IDENTITY
+    if path.suffix.lower() == ".stl":
+        stl = fab_mesh.read_stl(path)
+        mesh = MeshData(array("d", chain.from_iterable(stl.vertices)),
+                        array("i", chain.from_iterable(stl.faces)),
+                        array("B", bytes(len(stl.faces))), 0, {})
+    elif path.suffix.lower() == ".3mf":
+        with _archive(path) as (zf, by_name):
+            objects, items = _read_root(zf, by_name)
+            config, _plates = _read_config(zf, by_name)
+            colours = _file_colours(zf, by_name)
+            if any(oid not in objects for oid, _ in items):
+                raise FabError("a build item names an object that is not there")
+            found = [(oid, entry, mesh_id, _compose(local, item)) for oid, item in items
+                     for entry, mesh_id, local in _components(oid, objects, by_name)]
+        if len(found) != 1:
+            raise FabError(f"{shown} must hold one mesh, placed once; it holds {len(found)}")
+        oid, entry, mesh_id, transform = found[0]
+        obj = config.get(oid, {"meta": {}, "parts": {}})
+        own = _filament(obj["parts"].get(mesh_id, {}).get("extruder"), obj["meta"].get("extruder"))
+        mesh = read_meshes(path, {(entry, mesh_id)})[(entry, mesh_id)]
+    else:
+        raise FabError(f"{shown} is not a .3mf or .stl file")
+    if not mesh.triangles:
+        raise FabError(f"{shown} has no triangles")
+    if transform != IDENTITY:
+        det = _det(transform)
+        if abs(det) <= 1e-12:
+            raise FabError(f"the transforms of {shown} are flat")
+        mesh.vertices = array("d", chain.from_iterable(
+            _apply(transform, *mesh.vertices[i:i + 3]) for i in range(0, len(mesh.vertices), 3)))
+        if det < 0:  # mirrored: swap two corners, so the faces still face outwards
+            t = mesh.triangles
+            t[1::3], t[2::3] = t[2::3], t[1::3]
+    _check_coordinates(mesh.vertices)
+    codes = mesh.slots.tobytes()
+    painted = len(codes) != codes.count(0) + codes.count(own)
+    mesh.slots = array("B", codes.translate(bytes([own]) + bytes(range(1, 256))))
+    return mesh, {"own": own, "painted": painted, "colours": colours}
+
+
+def new_mesh(path: Path) -> MeshData:
+    """The one mesh of a .3mf or .stl file, with its transforms applied.
+
+    Slot 0 becomes the file's own filament for that part, 1 without settings.
+    """
+    return _read_new(path)[0]
+
+
+def _sizes(low: list[float], high: list[float]) -> list[float]:
+    return [h - l for l, h in zip(low, high)]
+
+
+def _same_size(a: list[float], b: list[float]) -> bool:
+    return all(abs(x - y) <= SAME_SIZE_MM + 1e-9 for x, y in zip(a, b))
+
+
+def _round(value: float) -> float:
+    return round(value, 3) + 0.0
+
+
+def _text_size(size: list[float]) -> str:
+    return " x ".join(f"{v:g}" for v in size)
+
+
+def _to_local(m: tuple[float, ...], x: float, y: float, z: float) -> tuple[float, ...]:
+    """The move in the part's own coordinates that moves it by (x, y, z) on the plate."""
+    det = _det(m)
+    if abs(det) <= 1e-12:
+        raise FabError("the transforms of the part are flat")
+    inverse = (
+        (m[4] * m[8] - m[5] * m[7], m[2] * m[7] - m[1] * m[8], m[1] * m[5] - m[2] * m[4]),
+        (m[5] * m[6] - m[3] * m[8], m[0] * m[8] - m[2] * m[6], m[2] * m[3] - m[0] * m[5]),
+        (m[3] * m[7] - m[4] * m[6], m[1] * m[6] - m[0] * m[7], m[0] * m[4] - m[1] * m[3]))
+    return tuple((x * inverse[0][k] + y * inverse[1][k] + z * inverse[2][k]) / det
+                 for k in range(3))
+
+
+def place(mesh: MeshData, old: MeshData, world: tuple[float, ...], align: str | None,
+          reference: MeshData | None) -> tuple[MeshData, dict]:
+    """`mesh` moved into the coordinates of the part that holds `old` and sits at `world`.
+
+    "file" moves it as `reference` has to move to lie on `old`. "same_center" matches the x and y
+    centers and the lowest point on the plate. Without `align` a same size part takes the old
+    place; another size is marked "needs_align" and placed as "same_center".
+    """
+    old_low, old_high = bounds(old, world)
+    new_low, new_high = bounds(mesh, world)
+    old_size, new_size = _sizes(old_low, old_high), _sizes(new_low, new_high)
+    same = _same_size(old_size, new_size)
+    report = {"align": align or ("same_size" if same else None),
+              "needs_align": align is None and not same,
+              "old_size_mm": [_round(v) for v in old_size],
+              "new_size_mm": [_round(v) for v in new_size]}
+    if align == "file":
+        if reference is None:
+            raise FabError('align "file" needs the previous file of the part')
+        ref_size = _sizes(*bounds(reference, world))
+        if not _same_size(ref_size, old_size):
+            raise FabError(
+                "the previous file is not the part in the project: it is "
+                f"{_text_size([_round(v) for v in ref_size])} mm and the part is "
+                f"{_text_size(report['old_size_mm'])} mm")
+        (a_low, a_high), (b_low, b_high) = bounds(old), bounds(reference)
+        move = [(a_low[k] + a_high[k] - b_low[k] - b_high[k]) / 2 for k in range(3)]
+    else:
+        move = _to_local(world, (old_low[0] + old_high[0] - new_low[0] - new_high[0]) / 2,
+                         (old_low[1] + old_high[1] - new_low[1] - new_high[1]) / 2,
+                         old_low[2] - new_low[2])
+    vertices = array("d", mesh.vertices)
+    for k in range(3):
+        vertices[k::3] = array("d", [v + move[k] for v in mesh.vertices[k::3]])
+    _check_coordinates(vertices)
+    return MeshData(vertices, mesh.triangles, mesh.slots, mesh.split, mesh.other_paint), report
+
+
+# --- the request, the digest and the G-code -------------------------------------------------
+
+def request_keys(value: object, allowed: set[str], what: str) -> dict:
+    if not isinstance(value, dict):
+        raise FabError(f"{what} must be an object")
+    if set(value) - allowed:
+        raise FabError(f"{what}: the only keys are {', '.join(sorted(allowed))}")
+    return value
+
+
+def workspace_file(value: object, suffixes: tuple[str, ...], what: str) -> Path:
+    """A regular file inside the workspace, resolved."""
+    if not isinstance(value, str) or not value or len(value) > 4096 or "\0" in value:
+        raise FabError(f"{what} must be a file path")
+    try:
+        path = fab_db.inside_workspace(value)
+        found = path.is_file()
+    except (OSError, ValueError) as exc:
+        raise FabError(f"{what} is not a usable path") from exc
+    if not found:
+        raise FabError(f"{what} is not a file in the workspace: {clean_text(value, 200)}")
+    if path.suffix.lower() not in suffixes:
+        raise FabError(f"{what} must be a {' or '.join(suffixes)} file")
+    return path
+
+
+def _colour(value: object, what: str) -> str:
+    if not isinstance(value, str) or not fab_slice._COLOUR_RE.fullmatch(value):
+        raise FabError(f"{what} is not a color like #00AE42: {clean_text(value, 40)}")
+    return value.upper()
+
+
+def _by_paint(value: object, what: str) -> dict[int, object]:
+    """A request object keyed by paint number."""
+    if value is None:
+        return {}
+    numbers = {str(n): n for n in range(1, MAX_FILAMENTS + 1)}
+    if not isinstance(value, dict) or set(value) - set(numbers):
+        raise FabError(f"{what} must be an object keyed by paint number, 1 to {MAX_FILAMENTS}")
+    return {numbers[k]: v for k, v in value.items()}
+
+
+def colour_request(value: object) -> dict[int, str]:
+    """The `colours` of a request part: paint number to wanted color."""
+    return {n: _colour(v, "a color") for n, v in _by_paint(value, "colours").items()}
+
+
+def filament_request(value: object) -> dict[int, int | dict]:
+    """The `filaments` of a request part: paint number to a project filament or a new one."""
+    out: dict = {}
+    for number, choice in _by_paint(value, "filaments").items():
+        if type(choice) is int and 1 <= choice <= MAX_FILAMENTS:
+            out[number] = choice
+        elif (isinstance(choice, dict) and set(choice) == {"preset", "colour"}
+                and isinstance(choice["preset"], str)):
+            out[number] = {"preset": choice["preset"],
+                           "colour": _colour(choice["colour"], "a new filament's color")}
+        else:
+            raise FabError(f"a filament is a number from 1 to {MAX_FILAMENTS}, or an object with "
+                           f"preset and colour: paint number {number}")
+    return out
+
+
+def _file_sha(path: Path) -> str:
+    with open(path, "rb") as fh:
+        return hashlib.file_digest(fh, "sha256").hexdigest()
+
+
+def digest(command: str, design: str, request: dict, files: list[Path]) -> str:
+    """sha256 of the command, the design, the request and the bytes of every file."""
+    sha = hashlib.sha256(json.dumps([command, design, request], sort_keys=True).encode())
+    for path in files:
+        sha.update(_file_sha(path).encode())
+    return sha.hexdigest()
+
+
+def _preset(kind: str, name: object) -> dict | None:
+    try:
+        return fab_slice.resolve_preset(kind, name)
+    except fab_slice.SliceError:
+        return None
+
+
+def gcode_notes(project: Project) -> list[str]:
+    """The G-code keys that differ from the printer's system preset.
+
+    Custom layer G-code is refused, as in `slice`.
+    """
+    settings = project.settings
+    nozzle = settings.get("nozzle_diameter")
+    nozzle = nozzle[0] if isinstance(nozzle, list) and nozzle else "0.4"
+    machine = _preset("machine", f"{settings.get('printer_model')} {nozzle} nozzle")
+    fab_slice.refuse_custom_gcode({"custom_gcode": project.custom_gcode}, machine or {})
+    if machine is None:
+        return [NOT_COMPARED]
+    ids = settings.get("filament_settings_id")
+    reference = {
+        "machine": machine,
+        "process": _preset("process", settings.get("print_settings_id")) or {},
+        "filaments": [_preset("filament", i) or {} for i in ids] if isinstance(ids, list) else []}
+    return fab_slice._gcode_problems(settings, [], reference)
+
+
+# --- colors and filaments -------------------------------------------------------------------
+
+_VIRTUAL = 100   # from here up: paint numbers, in pictures, for colors that have no filament yet
+
+
+class Filaments:
+    """The paint of new meshes mapped to the filaments of one project.
+
+    Call `map` for each new mesh, then `finish` once.
+    """
+
+    def __init__(self, project: Project):
+        self.project = project
+        self.count = len(project.colours)
+        self.new: list[dict] = []          # {"preset", "colour"}, in filament order
+        self.open: dict[int, str] = {}     # virtual paint number -> wanted color or ""
+
+    def _add(self, choice: dict) -> int:
+        if choice not in self.new:
+            if self.count + len(self.new) >= MAX_FILAMENTS:
+                raise FabError(f"the request needs more than {MAX_FILAMENTS} filaments")
+            self.new.append(choice)
+        return self.count + self.new.index(choice) + 1
+
+    def map(self, mesh: MeshData, file_colours: list, colours: dict[int, str],
+            filaments: dict, own: int) -> tuple[MeshData, list[dict]]:
+        """The mesh with project filament numbers as slots, and its color table.
+
+        `mesh` comes from `new_mesh`; `own` is the filament of the part it goes into. A table row
+        with "filament": None has no filament yet, and the mesh cannot be written.
+        """
+        from fab_filaments import propose  # fab_filaments imports this module
+        codes = mesh.slots.tobytes()
+        numbers = sorted(set(codes))
+        unused = sorted((set(colours) | set(filaments)) - set(numbers))
+        if unused:
+            raise FabError(f"the new file has no paint number {unused[0]}")
+        rows, waiting = [], {}
+        for number in numbers:
+            wanted = colours.get(number) or (
+                file_colours[number - 1] if 0 < number <= len(file_colours) else None)
+            row = {"paint": number, "faces": codes.count(number), "wanted": wanted,
+                   "filament": None, "choice": "proposed"}
+            choice = filaments.get(number)
+            if type(choice) is int:
+                if choice > self.count:
+                    raise FabError(f"the project has no filament {choice}")
+                row.update(filament=choice, choice="chosen")
+            elif choice:
+                row.update(filament=self._add(choice), choice="chosen", new=choice)
+            elif wanted:
+                waiting[number] = wanted
+            elif len(numbers) == 1:  # a plain file keeps the part's filament
+                row["filament"] = own
+            rows.append(row)
+        taken = {r["filament"] for r in rows if r["choice"] == "chosen"}
+        near = propose(waiting, ["" if n in taken else c
+                                 for n, c in enumerate(self.project.colours, 1)])
+        table = bytearray(range(256))
+        for row in rows:
+            if row["paint"] in near:
+                row["filament"] = near[row["paint"]]
+            if row["filament"] is None:
+                virtual = min(_VIRTUAL + len(self.open), 255)
+                self.open[virtual] = row["wanted"] or ""
+                table[row["paint"]] = virtual
+            else:
+                table[row["paint"]] = row["filament"]
+        slots = array("B", codes.translate(table))
+        return MeshData(mesh.vertices, mesh.triangles, slots, mesh.split, mesh.other_paint), rows
+
+    def finish(self) -> dict:
+        """The new settings bytes (None when unchanged), what changed, and the picture colors."""
+        from fab_filaments import add_filaments, distinct
+        old = self.project.settings
+        out, copied = add_filaments(old, self.new) if self.new else (dict(old), [])
+        moved: list[dict] = []
+        colours = out.get("filament_colour")
+        if isinstance(colours, list):
+            out["filament_colour"], moved = distinct(colours)
+            multi = out.get("filament_multi_colour")
+            if moved and isinstance(multi, list):
+                multi = list(multi)
+                for change in moved:
+                    i = change["filament"] - 1
+                    if i < len(multi) and multi[i] == change["from"]:
+                        multi[i] = change["to"]
+                out["filament_multi_colour"] = multi
+        data = None
+        if out != old:
+            try:
+                data = json.dumps(out, indent=4, ensure_ascii=False).encode()
+            except UnicodeEncodeError:
+                raise FabError("the project settings hold text that is not Unicode") from None
+        shown = [clean_text(c, 16) for c in out.get("filament_colour") or []]
+        added = [{"number": self.count + i, "preset": clean_text(f["preset"]),
+                  "colour": shown[self.count + i - 1]} for i, f in enumerate(self.new, 1)]
+        picture = shown + [""] * (255 - len(shown))
+        for number, colour in self.open.items():
+            picture[number - 1] = colour
+        return {"settings": data, "count": self.count + len(self.new), "recoloured": moved,
+                "filaments_added": added, "filament_keys_copied": copied,
+                "picture_colours": picture}
+
+
+# --- the config, the lift and the pictures --------------------------------------------------
+
+def read_config_tree(path: Path) -> ET.Element | None:
+    """model_settings.config as a tree to change, or None when there is none."""
+    with _archive(Path(path)) as (zf, by_name):
+        info = by_name.get(CONFIG_ENTRY)
+        if info is None:
+            return None
+        return fab_slice._parse_xml("model_settings.config",
+                                    fab_slice._read_entry(zf, info, True))
+
+
+def config_bytes(config: ET.Element | None, added: int) -> bytes | None:
+    """The config for `Edits`: tidied, with map entries for `added` new filaments."""
+    if config is None:
+        return None
+    tidy_config(config)
+    if added:
+        from fab_filaments import grow_plate_maps
+        grow_plate_maps(config, added)
+    return ET.tostring(config, encoding="utf-8", xml_declaration=True)
+
+
+def lifts(project: Project, object_id: int, meshes: dict[int, MeshData]) -> list[float]:
+    """For each copy, the lowest point of the object's parts (role "part") above the plate.
+
+    `meshes` holds the mesh of each of those parts, by part number.
+    """
+    obj = next(o for o in project.objects if o["id"] == object_id)
+    parts = [p for p in project.parts if p.object_id == object_id and p.role == "part"]
+    seen: dict[tuple, float] = {}
+    out = []
+    for item in obj["items"]:
+        low = []
+        for part in parts:
+            m = _compose(part.local, item)
+            key = (part.number, m[2], m[5], m[8])
+            if key not in seen:
+                v = meshes[part.number].vertices
+                seen[key] = min((x * m[2] + y * m[5] + z * m[8]
+                                 for x, y, z in zip(v[0::3], v[1::3], v[2::3])), default=0.0)
+            low.append(seen[key] + m[11])
+        out.append(min(low, default=0.0))
+    return out
+
+
+_ITEM_TAG = re.compile(rb"""<(?:[\w.-]+:)?item(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*?(?=\s*/?>)""")
+_TRANSFORM_ATTR = re.compile(rb"""\stransform\s*=\s*(["'])(.*?)\1""", re.DOTALL)
+
+
+def _lowered(text: str | None, drop: float) -> str:
+    numbers = list(_transform(text))
+    numbers[11] -= drop
+    return " ".join(f"{v:.9g}" for v in numbers)
+
+
+def settle(project: Project, drops: dict[int, list[float]], config: ET.Element | None
+           ) -> list[tuple[int, int, bytes]]:
+    """Move each copy of the named objects (by id) down by its drop, in z only.
+
+    Returns the `Edits.root` splices for the build items and changes the matching
+    `assemble_item` of `config`.
+    """
+    if not drops:
+        return []
+    with _archive(project.path) as (zf, by_name):
+        info = by_name[ROOT_MODEL]
+        with zf.open(info) as fh:
+            reader = fab_slice._GuardedReader(fh, info.filename, fab_slice.MAX_MODEL_BYTES)
+            data = bytearray()
+            while chunk := reader.read(65536):
+                data += chunk
+    found: list[tuple[int, int]] = []   # (object id, first byte) of each build item
+    parser = expat.ParserCreate()
+
+    def start(tag, attrs):
+        if _local(tag) == "item":
+            found.append((_id(attrs.get("objectid"), "a build item"), parser.CurrentByteIndex))
+
+    parser.StartElementHandler = start
+    parser.Parse(bytes(data), True)
+    out, copy = [], Counter()
+    for oid, at in found:
+        number, copy[oid] = copy[oid], copy[oid] + 1
+        if oid not in drops:
+            continue
+        tag = _ITEM_TAG.match(data, at)
+        if tag is None:
+            raise FabError("a build item cannot be changed")
+        text = tag.group(0)
+        attr = _TRANSFORM_ATTR.search(text)
+        new = _lowered(attr.group(2).decode() if attr else None, drops[oid][number]).encode()
+        if attr:
+            text = text[:attr.start(2)] + new + text[attr.end(2):]
+        else:
+            text += b' transform="' + new + b'"'
+        out.append((at, tag.end(), bytes(text)))
+    for item in config.iter("assemble_item") if config is not None else ():
+        for oid, values in drops.items():
+            copies = {str(n): drop for n, drop in enumerate(values)}
+            copy_id = item.get("instance_id", "0")
+            if item.get("object_id") == str(oid) and copy_id in copies:
+                item.set("transform", _lowered(item.get("transform"), copies[copy_id]))
+    return out
+
+
+def bed_size(settings: dict) -> tuple[float, float]:
+    """The x and y size of the printable area, 256 x 256 when the settings give none."""
+    size = [0.0, 0.0]
+    area = settings.get("printable_area")
+    for point in area if isinstance(area, list) else []:
+        try:
+            values = [float(v) for v in str(point).split("x")]
+        except ValueError:
+            continue
+        if len(values) == 2:
+            size = [max(a, b) for a, b in zip(size, values)]
+    return tuple(v if 1 <= v <= 10_000 else 256.0 for v in size)
+
+
+def shape(part: Part, mesh: MeshData, transform: tuple[float, ...], colours: list[str]) -> dict:
+    """One part as `fab_plates` draws it."""
+    return {"mesh": mesh, "transform": transform, "role": part.role, "own": part.filament,
+            "colours": colours}
+
+
+def plate_shapes(project: Project, plate: dict, meshes: dict[int, MeshData],
+                 colours: list[str]) -> list[dict]:
+    """The shapes of one plate, in plate coordinates. `meshes` is by part number."""
+    bed = bed_size(project.settings)
+    columns = math.ceil(math.sqrt(len(project.plates)))
+    row, column = divmod(plate["number"] - 1, columns)
+    offset = (column * 1.2 * bed[0], -row * 1.2 * bed[1])
+    out = []
+    for number in plate["objects"]:
+        obj = project.objects[number - 1]
+        here = [m for m in obj["items"] if all(
+            -0.1 * size <= m[9 + k] - offset[k] <= 1.1 * size for k, size in enumerate(bed))]
+        for item in here or obj["items"]:
+            for part in project.parts:
+                if part.object_id == obj["id"]:
+                    m = _compose(part.local, item)
+                    m = m[:9] + (m[9] - offset[0], m[10] - offset[1], m[11])
+                    out.append(shape(part, meshes[part.number], m, colours))
+    return out
+
+
+# --- swap -----------------------------------------------------------------------------------
+
+_SWAP_KEYS = {"part", "file", "align", "previous", "colours", "filaments"}
+
+
+def swap_request(request: dict) -> tuple[dict, list[Path]]:
+    """The checked request with resolved paths, and every file it names."""
+    request_keys(request, {"input", "parts", "settle"}, "the request")
+    settle_wanted = request.get("settle", False)
+    if not isinstance(settle_wanted, bool):
+        raise FabError("settle must be true or false")
+    given = request.get("parts")
+    if not isinstance(given, list) or not 1 <= len(given) <= MAX_PARTS:
+        raise FabError(f"parts must be a list of 1 to {MAX_PARTS} entries")
+    source = workspace_file(request.get("input"), (".3mf",), "input")
+    files, parts, seen = [source], [], set()
+    for entry in given:
+        request_keys(entry, _SWAP_KEYS, "a part")
+        number, align = entry.get("part"), entry.get("align")
+        if type(number) is not int or number < 1:
+            raise FabError("part must be a part number from project show")
+        if number in seen:
+            raise FabError(f"part {number} is in the request twice")
+        seen.add(number)
+        if align is not None and align not in ALIGN:
+            raise FabError(f"align must be {' or '.join(ALIGN)}")
+        part = {"part": number, "align": align,
+                "file": workspace_file(entry.get("file"), (".3mf", ".stl"), "file"),
+                "previous": None if entry.get("previous") is None else workspace_file(
+                    entry["previous"], (".3mf", ".stl"), "previous"),
+                "colours": colour_request(entry.get("colours")),
+                "filaments": filament_request(entry.get("filaments"))}
+        files += [f for f in (part["file"], part["previous"]) if f]
+        parts.append(part)
+    return {"input": source, "parts": parts, "settle": settle_wanted}, files
+
+
+def _lost_paint(old: MeshData, new: MeshData, own: int, painted: bool) -> dict:
+    """The paint a swap does not keep. Whole-face color is lost only with an unpainted new file."""
+    out = {side: {"color": 0, "split": mesh.split,
+                  **{key: mesh.other_paint.get(key, 0) for key in OTHER_PAINT}}
+           for side, mesh in (("old", old), ("new", new))}
+    if not painted:
+        codes = old.slots.tobytes()
+        out["old"]["color"] = len(codes) - codes.count(0) - codes.count(own)
+    return out
+
+
+def prepare_swap(spec: dict) -> dict:
+    """Everything a swap changes, for the preview and for the write. Writes nothing.
+
+    `spec` comes from `swap_request`. Returns {"source", "edits", "count", "problems",
+    "answer", "pictures"}: `problems` stop a write, and `pictures()` gives (stem, draw) pairs.
+    """
+    project = load(spec["input"])
+    notes = gcode_notes(project)
+    chosen = []
+    for entry in spec["parts"]:
+        if entry["part"] > len(project.parts):
+            raise FabError(f"the project has no part {entry['part']}")
+        part = project.parts[entry["part"] - 1]
+        if part.uses > 1:
+            raise FabError(f"the mesh of part {part.number} is used by {part.uses} parts, so it "
+                           "cannot be swapped alone")
+        chosen.append((part, entry))
+    swapped = {part.number for part, _ in chosen}
+    touched = {part.object_id for part, _ in chosen}
+    objects = {o["id"]: o for o in project.objects}
+
+    def meshes(parts: list[Part]) -> dict[int, MeshData]:
+        read = read_meshes(project.path, {(p.entry, p.mesh_id) for p in parts})
+        return {p.number: read[(p.entry, p.mesh_id)] for p in parts}
+
+    old = meshes([p for p in project.parts
+                  if p.number in swapped or (p.object_id in touched and p.role == "part")])
+    filaments = Filaments(project)
+    files: dict[Path, tuple] = {}
+    new, problems, rows, edits = dict(old), [], [], {}
+    for part, entry in chosen:
+        for path in (entry["file"], entry["previous"]):
+            if path and path not in files:
+                files[path] = _read_new(path)
+        mesh, info = files[entry["file"]]
+        reference = files[entry["previous"]][0] if entry["previous"] else None
+        mesh, placement = place(mesh, old[part.number], part.world, entry["align"], reference)
+        mesh, table = filaments.map(mesh, info["colours"], entry["colours"], entry["filaments"],
+                                    part.filament)
+        new[part.number] = mesh
+        edits[(part.entry, part.mesh_id)] = (mesh, part.filament)
+
+        old_size, new_size = placement.pop("old_size_mm"), placement.pop("new_size_mm")
+        if placement["needs_align"]:
+            problems.append(
+                f"part {part.number} has another size: old {_text_size(old_size)} mm, new "
+                f"{_text_size(new_size)} mm; give align same_center or file")
+        problems += [f"paint number {r['paint']} of part {part.number} has no filament; "
+                     "give one in filaments" for r in table if r["filament"] is None]
+        obj = objects[part.object_id]
+        rows.append({"part": part.number, "name": part.name, "role": part.role,
+                     "object": obj["number"], "filament": part.filament, "copies": obj["copies"],
+                     "old_size_mm": old_size, "new_size_mm": new_size, "placement": placement,
+                     "colours": table,
+                     "paint_lost": _lost_paint(old[part.number], mesh, part.filament,
+                                               info["painted"])})
+
+    changes = filaments.finish()
+    picture_colours = changes.pop("picture_colours")
+    count, settings = changes.pop("count"), changes.pop("settings")
+    config = read_config_tree(project.path)
+    lifted = {object_id: lifts(project, object_id, new) for object_id in touched}
+    drops = {object_id: values for object_id, values in lifted.items()
+             if spec["settle"] and any(abs(v) > 1e-3 for v in values)}
+    for (part, _), row in zip(chosen, rows):
+        row["lift_mm"] = _round(lifted[part.object_id][0])
+    root = settle(project, drops, config)
+    result = Edits(meshes=edits, new_meshes={}, root=root,
+                   config=config_bytes(config, len(changes["filaments_added"])),
+                   settings=settings)
+
+    def pictures() -> list[tuple]:
+        import fab_plates  # fab_plates imports this module
+        numbers = {objects[i]["number"] for i in touched}
+        plates = [p for p in project.plates if numbers & set(p["objects"])]
+        shown = {project.objects[n - 1]["id"] for p in plates for n in p["objects"]} | touched
+        was = {**old, **meshes([p for p in project.parts
+                                if p.object_id in shown and p.number not in old])}
+        now = {**was, **{n: new[n] for n in swapped}}
+
+        def lowered(m: tuple, drop: float) -> tuple:
+            return m[:11] + (m[11] - drop,)
+
+        after = [dict(o, items=[lowered(m, d) for m, d in zip(o["items"], drops[o["id"]])])
+                 if o["id"] in drops else o for o in project.objects]
+        moved = replace(project, objects=after)
+        out = []
+        for plate in plates:
+            def draw_plate(path, plate=plate):
+                fab_plates.plate_picture(plate_shapes(moved, plate, now, picture_colours),
+                                         bed_size(project.settings), path)
+
+            out.append(("project-plate", draw_plate))
+        for part, _ in chosen:
+            mates = [p for p in project.parts if p.object_id == part.object_id]
+            drop = drops.get(part.object_id, [0.0])[0]
+
+            def draw_pair(path, mates=mates, drop=drop):
+                fab_plates.pair_picture(
+                    [shape(p, was[p.number], p.world, project.colours) for p in mates],
+                    [shape(p, now[p.number], lowered(p.world, drop), picture_colours)
+                     for p in mates], path)
+
+            out.append(("project-part", draw_pair))
+        return out
+
+    return {"source": project.path, "edits": result, "count": count, "problems": problems,
+            "answer": {"gcode_changed": notes, "settle": spec["settle"], **changes,
+                       "parts": rows},
+            "pictures": pictures}

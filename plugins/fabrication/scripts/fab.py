@@ -536,6 +536,7 @@ VIEW_CLOSEUPS_REPORT = 24
 VIEW_REPORT_MAX = 8 * 1024 * 1024
 VIEW_NUMBER_MAX = 1e7  # mm; a larger camera number is not from feature-views
 NESTED_STDIN_MAX = 2_000_000
+PROJECT_CHANGED = "a file or the request changed since the preview; preview it again"
 DIGEST_RE = re.compile(r"[0-9a-f]{64}")
 CAMERA_KEYS = {"target", "right", "up", "look", "scale", "size"}
 VIEWS_AGAIN = "not a usable views report for this file; run feature-views again"
@@ -3839,6 +3840,72 @@ def cmd_project_show(conn, a) -> dict:
     return fab_project.show(path)
 
 
+def _project_design(conn, a) -> None:
+    _need(a, "design")
+    _check_design_id(a.design)
+    _design_row(conn, a.design)
+    if not a.stdin_json:
+        raise FabError("--stdin-json is required")
+
+
+def _project_path(kind: str, design_id: str, stem: str, ext: str) -> Path:
+    """The next free `<design>-<stem>-<n>.<ext>` of the design's folder, as `workspace` names it."""
+    folder = _stage_folder(kind, design_id)
+    n = 1
+    while os.path.lexists(folder / f"{design_id}-{stem}-{n}.{ext}"):
+        n += 1
+    return folder / f"{design_id}-{stem}-{n}.{ext}"
+
+
+def _project_unchanged(a, request: dict, files: list[Path], expected: str) -> None:
+    if fab_project.digest(a.sub, a.design, request, files) != expected:
+        raise FabError(PROJECT_CHANGED)
+
+
+def _project_finish(conn, a, request: dict, files: list[Path], prepared: dict) -> dict:
+    """Preview, or check the approved digest, write and verify.
+
+    `prepared` holds "digest" (taken before any file was read), "source", "edits", "count",
+    "problems", "answer" and "pictures".
+    """
+    digest = prepared["digest"]
+    _project_unchanged(a, request, files, digest)
+    if a.approved is None:
+        pictures = []
+        for stem, draw in prepared["pictures"]():
+            path = _project_path("preview", a.design, stem, "png")
+            draw(path)
+            pictures.append(_relative(path))
+        _project_unchanged(a, request, files, digest)
+        return {"written": False, "digest": digest, "pictures": pictures, **prepared["answer"]}
+    if a.approved != digest:
+        raise FabError(PROJECT_CHANGED)
+    if prepared["problems"]:
+        raise FabError("; ".join(prepared["problems"]))
+    target = _project_path("model_3mf", a.design, "project", "3mf")
+    fab_project.rewrite(prepared["source"], target, prepared["edits"])
+    check = fab_project.verify(prepared["source"], target, prepared["edits"], prepared["count"])
+    try:
+        _project_unchanged(a, request, files, digest)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+    return {"written": True, "digest": digest, "output": _relative(target), "check": check,
+            **prepared["answer"]}
+
+
+def cmd_project_swap(conn, a) -> dict:
+    """Preview a part swap, or with --approved DIGEST write the new project."""
+    _project_design(conn, a)
+    request = _read_nested_stdin({"input", "parts", "settle"})
+    spec, files = fab_project.swap_request(request)
+    digest = fab_project.digest(a.sub, a.design, request, files)
+    if a.approved not in (None, digest):  # before the files are read, so a change says so
+        raise FabError(PROJECT_CHANGED)
+    prepared = fab_project.prepare_swap(spec)
+    return _project_finish(conn, a, request, files, {**prepared, "digest": digest})
+
+
 def _relative(path: Path) -> str:
     return path.relative_to(fab_db.workspace().resolve()).as_posix()
 
@@ -5058,6 +5125,9 @@ def build_parser() -> argparse.ArgumentParser:
     d = project.add_parser("show")
     _opts(d, "input", flags=("stdin_json",))
     d.set_defaults(fn=cmd_project_show)
+    d = project.add_parser("swap")
+    _opts(d, "design", "approved", flags=("stdin_json",))
+    d.set_defaults(fn=cmd_project_swap)
 
     sl = top.add_parser("slice").add_subparsers(dest="sub", required=True)
     d = sl.add_parser("run")
