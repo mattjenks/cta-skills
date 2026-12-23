@@ -1614,6 +1614,20 @@ def plate_shapes(project: Project, plate: dict, meshes: dict[int, MeshData],
     return out
 
 
+_CUTS_IN = ("modifier", "negative")   # roles that do nothing away from their object
+_OFF_OBJECT = "the shape does not touch the object; check its position or align"
+
+
+def _misses(shape_box: tuple, boxes: list[tuple]) -> bool:
+    """True when the box `shape_box` stays clear of the box around all of `boxes`.
+
+    A box is (low, high) as `bounds` gives it, all in the object's coordinates. Touching is fine.
+    """
+    low, high = shape_box
+    return any(low[k] > max(b[1][k] for b in boxes) + 1e-3
+               or high[k] < min(b[0][k] for b in boxes) - 1e-3 for k in range(3))
+
+
 # --- swap -----------------------------------------------------------------------------------
 
 _SWAP_KEYS = {"part", "file", "align", "previous", "colours", "filaments"}
@@ -2040,6 +2054,9 @@ def prepare_add(spec: dict) -> dict:
         mesh.slots = array("B", bytes([own]) * new_faces)
     problems = [f"paint number {r['paint']} has no filament; give one in filaments"
                 for r in table if r["filament"] is None]
+    if spec["role"] in _CUTS_IN and printable and _misses(
+            bounds(mesh, local), [bounds(old[p.number], p.local) for p in printable]):
+        problems.append(f"part {spec['name']}: {_OFF_OBJECT}")
     changes = filaments.finish()
     picture_colours = changes.pop("picture_colours")
     count, new_settings = changes.pop("count"), changes.pop("settings")
@@ -2342,6 +2359,8 @@ def _build_object(spec: dict, read, filaments: Filaments, problems: list[str]) -
     low = [min(c[0][k] for c in corners) for k in range(3)]
     high = [max(c[1][k] for c in corners) for k in range(3)]
     size = _sizes(low, high)
+    problems += [f"part {entry['name']}: {_OFF_OBJECT}" for entry, mesh, *_ in mapped
+                 if entry["role"] in _CUTS_IN and _misses(bounds(mesh), corners)]
     move = [-(low[k] + high[k]) / 2 for k in range(3)]
     parts, rows, used = [], [], set()
     for entry, mesh, own, table, lost in mapped:

@@ -46,8 +46,14 @@ FAB_EOF
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender export --design '2026-12-08-small-dragon' --input 'blender-projects/2026-12-08-small-dragon/2026-12-08-small-dragon-paint-1.blend' --format '3mf'
 ```
 
+An unpainted `.blend` takes `--format 'stl'`, because the 3mf export refuses it.
 Use the path under `outputs` in the next request. The file holds paint numbers and no colors. So give the
 colors from the paint report's `colors` list: paint number 1 is its first color.
+
+## Filament proposals
+
+Each filament is proposed once per part. Name a second paint number that should use it in `filaments`.
+In `add` and `build`, a `modifier` or `negative` that does not touch the object's printable parts is a problem.
 
 ## Swap
 
