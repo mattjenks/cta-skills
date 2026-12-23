@@ -671,3 +671,38 @@ def test_painted_file_from_the_color_skill_is_read(env):
                                filaments={"1": 1, "2": 4}))
     got = written(env, answer)[1]
     assert list(got.slots).count(4) == 5 and list(got.slots).count(0) == 31
+
+
+# --- face counts ----------------------------------------------------------------------------
+
+def config_object(path, name="Body"):
+    root = ET.fromstring(entries(path)[CONFIG])
+    return next(o for o in root.findall("object")
+                if o.find("metadata[@key='name']").get("value") == name)
+
+
+def with_stats(path, faces=36):
+    """Face counts as Bambu Studio writes them, on each object and part."""
+    root = ET.fromstring(entries(path)[CONFIG])
+    for obj in root.findall("object"):
+        parts = obj.findall("part")
+        normal = sum(p.get("subtype") == "normal_part" for p in parts)
+        ET.SubElement(obj, "metadata", face_count=str(faces * normal))
+        for part in parts:
+            ET.SubElement(part, "mesh_stat", face_count=str(faces), edges_fixed="0")
+    update(path, {CONFIG: ET.tostring(root)})
+
+
+def face_counts(obj):
+    """([the object's count], [the count of each part])."""
+    return ([m.get("face_count") for m in obj.findall("metadata") if m.get("face_count")],
+            [p.find("mesh_stat").get("face_count") for p in obj.findall("part")])
+
+
+def test_swap_updates_the_face_counts(env):
+    src = env.project()
+    with_stats(env.ws / src)
+    mesh = box(40, 40, 40)
+    mesh.triangles, mesh.slots = mesh.triangles[:-3], mesh.slots[:-1]
+    answer = env.write(request(src, env.new(mesh)))
+    assert face_counts(config_object(env.ws / answer["output"])) == (["35"], ["35", "36"])
