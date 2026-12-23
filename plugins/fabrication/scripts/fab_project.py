@@ -139,6 +139,11 @@ def _id(value: object, what: str) -> int:
     return int(text)
 
 
+def _det(m: tuple[float, ...]) -> float:
+    return (m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6])
+            + m[2] * (m[3] * m[7] - m[4] * m[6]))
+
+
 def _transform(text: str | None) -> tuple[float, ...]:
     if text is None:
         return IDENTITY
@@ -148,9 +153,7 @@ def _transform(text: str | None) -> tuple[float, ...]:
         m = ()
     if len(m) != 12 or not all(math.isfinite(v) and abs(v) <= MAX_COORDINATE for v in m):
         raise FabError(f"a transform is not 12 usable numbers: {clean_text(text, 80)}")
-    det = (m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6])
-           + m[2] * (m[3] * m[7] - m[4] * m[6]))
-    if abs(det) <= 1e-12:
+    if abs(_det(m)) <= 1e-12:
         raise FabError(f"a transform is flat: {clean_text(text, 80)}")
     return m
 
@@ -1074,11 +1077,6 @@ def tidy_config(config: ET.Element) -> None:
 
 # --- a new mesh and where it goes -----------------------------------------------------------
 
-def _det(m: tuple[float, ...]) -> float:
-    return (m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6])
-            + m[2] * (m[3] * m[7] - m[4] * m[6]))
-
-
 def _check_coordinates(vertices: array) -> None:
     if not all(-MAX_COORDINATE <= v <= MAX_COORDINATE for v in vertices):  # also false for nan
         raise FabError("a vertex is not a number within 1e6 mm")
@@ -1607,11 +1605,9 @@ def plate_shapes(project: Project, plate: dict, meshes: dict[int, MeshData],
                  colours: list[str]) -> list[dict]:
     """The shapes of one plate, in plate coordinates. `meshes` is by part number."""
     bed = bed_size(project.settings)
-    columns = math.ceil(math.sqrt(len(project.plates)))
 
     def corner(number: int) -> tuple[float, float]:
-        row, column = divmod(number - 1, columns)
-        return column * 1.2 * bed[0], -row * 1.2 * bed[1]
+        return plate_origin(number, len(project.plates), bed)
 
     def nearest(item: tuple, object_number: int) -> int:
         """The plate, of those that list the object, whose middle is nearest to this copy."""
@@ -1863,12 +1859,43 @@ def _part_name(value: object) -> str:
     return value
 
 
+def _role(value: object) -> str:
+    if not isinstance(value, str) or value not in _SUBTYPES:
+        raise FabError(f"role must be one of {', '.join(sorted(_SUBTYPES))}")
+    return value
+
+
+def _takes_filament(role: str) -> None:
+    if role not in ("part", "modifier"):
+        raise FabError("only a part or a modifier takes a filament")
+
+
+def _paint_request(entry: dict, role: str) -> tuple[dict, dict]:
+    """The checked `colours` and `filaments` of a new part."""
+    colours = colour_request(entry.get("colours"))
+    filaments = filament_request(entry.get("filaments"))
+    if role != "part" and (colours or filaments):
+        raise FabError(_PRINTABLE_ONLY)
+    return colours, filaments
+
+
+def _modifier_request(entry: dict, role: str) -> tuple[str | None, int | None]:
+    """The checked `infill` and `walls` of a new part."""
+    infill, walls = entry.get("infill"), entry.get("walls")
+    if role != "modifier" and (infill is not None or walls is not None):
+        raise FabError("only a modifier takes infill and walls")
+    if infill is not None and not (isinstance(infill, str) and _INFILL.fullmatch(infill)):
+        raise FabError("infill must be 0% to 100%")
+    if walls is not None and not (type(walls) is int and 0 <= walls <= MAX_WALLS):
+        raise FabError(f"walls must be a whole number from 0 to {MAX_WALLS}")
+    return infill, walls
+
+
 def add_request(request: dict) -> tuple[dict, list[Path]]:
     """The checked request with resolved paths, and every file it names."""
     request_keys(request, ADD_KEYS, "the request")
-    role, align, number = request.get("role"), request.get("align"), request.get("object")
-    if not isinstance(role, str) or role not in _SUBTYPES:
-        raise FabError(f"role must be one of {', '.join(sorted(_SUBTYPES))}")
+    role = _role(request.get("role"))
+    align, number = request.get("align"), request.get("object")
     if type(number) is not int or number < 1:
         raise FabError("object must be an object number from project show")
     if align not in ALIGN:
@@ -1877,19 +1904,9 @@ def add_request(request: dict) -> tuple[dict, list[Path]]:
     if filament is not None:
         if type(filament) is not int or not 1 <= filament <= MAX_FILAMENTS:
             raise FabError(f"filament must be a number from 1 to {MAX_FILAMENTS}")
-        if role not in ("part", "modifier"):
-            raise FabError("only a part or a modifier takes a filament")
-    colours = colour_request(request.get("colours"))
-    filaments = filament_request(request.get("filaments"))
-    if role != "part" and (colours or filaments):
-        raise FabError(_PRINTABLE_ONLY)
-    infill, walls = request.get("infill"), request.get("walls")
-    if role != "modifier" and (infill is not None or walls is not None):
-        raise FabError("only a modifier takes infill and walls")
-    if infill is not None and not (isinstance(infill, str) and _INFILL.fullmatch(infill)):
-        raise FabError("infill must be 0% to 100%")
-    if walls is not None and not (type(walls) is int and 0 <= walls <= MAX_WALLS):
-        raise FabError(f"walls must be a whole number from 0 to {MAX_WALLS}")
+        _takes_filament(role)
+    colours, filaments = _paint_request(request, role)
+    infill, walls = _modifier_request(request, role)
     spec = {"object": number, "role": role, "align": align, "filament": filament,
             "infill": infill, "walls": walls, "name": _part_name(request.get("name")),
             "colours": colours, "filaments": filaments,
@@ -2250,26 +2267,14 @@ def _filament_number(value: object, count: int) -> int:
 
 def _build_part(entry: object, count: int) -> dict:
     request_keys(entry, _BUILD_PART_KEYS, "a part")
-    role, filament = entry.get("role"), entry.get("filament")
-    if not isinstance(role, str) or role not in _SUBTYPES:
-        raise FabError(f"role must be one of {', '.join(sorted(_SUBTYPES))}")
+    role, filament = _role(entry.get("role")), entry.get("filament")
     if filament is not None:
         _filament_number(filament, count)
-        if role not in ("part", "modifier"):
-            raise FabError("only a part or a modifier takes a filament")
-    colours = colour_request(entry.get("colours"))
-    filaments = filament_request(entry.get("filaments"))
-    if role != "part" and (colours or filaments):
-        raise FabError(_PRINTABLE_ONLY)
+        _takes_filament(role)
+    colours, filaments = _paint_request(entry, role)
     for choice in filaments.values():
         _filament_number(choice, count)
-    infill, walls = entry.get("infill"), entry.get("walls")
-    if role != "modifier" and (infill is not None or walls is not None):
-        raise FabError("only a modifier takes infill and walls")
-    if infill is not None and not (isinstance(infill, str) and _INFILL.fullmatch(infill)):
-        raise FabError("infill must be 0% to 100%")
-    if walls is not None and not (type(walls) is int and 0 <= walls <= MAX_WALLS):
-        raise FabError(f"walls must be a whole number from 0 to {MAX_WALLS}")
+    infill, walls = _modifier_request(entry, role)
     return {"name": _part_name(entry.get("name")), "role": role, "filament": filament,
             "colours": colours, "filaments": filaments, "infill": infill, "walls": walls,
             "file": workspace_file(entry.get("file"), (".3mf", ".stl"), "file")}
