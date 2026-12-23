@@ -1065,6 +1065,14 @@ def test_validate_full_fail_removes_the_recorded_run():
     assert re.search(r"full `FAIL`[^.]*removes? (the|that) line|full `FAIL`, remove (the|that) line", one_line("validate", "SKILL.md"))
 
 
+def test_validate_known_failures_are_proved_at_the_base_commit():
+    body = one_line("validate", "SKILL.md")
+    assert re.search(r"known failure[^.]*fails? the same way at the base commit", body, re.I)
+    assert "`PASS (known failures: <test ids>)`" in body
+    assert "`Full run: PASS <sha> (known failures: <test ids>)`" in body
+    assert re.search(r"never from memory", body)
+
+
 def test_implement_task_without_tests_skips_the_test_kind():
     assert re.search(r"no tests[^.]*`/build:validate types`[^.]*`/build:validate lint`", one_line("implement", "SKILL.md"))
 
