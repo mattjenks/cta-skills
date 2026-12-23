@@ -255,3 +255,32 @@ def test_grow_plate_maps():
     grow_plate_maps(config, 2)
     values = [m.get("value") for m in config.iter("metadata")]
     assert values == ["1 1 1 1", "0 0 0 0", "B"]
+
+
+@pytest.mark.parametrize("target, source", [
+    ("optional_cooling_fan_speed", "additional_cooling_fan_speed"),
+    ("first_x_layer_optional_fan_speed", "first_x_layer_fan_speed"),
+    ("close_optional_fan_first_x_layers", "close_additional_fan_first_x_layers"),
+    ("optional_fan_full_speed_layer", "additional_fan_full_speed_layer"),
+])
+def test_add_takes_an_optional_fan_key_from_the_presets_source_key(profiles, target, source):
+    write_json(profiles / "filament" / "fan.json", {
+        "name": "Fan @BBL P2S", "inherits": "fdm_filament_common", source: ["3"]})
+    out, copied = add(settings(**{target: ["70", "70"]}),
+                      {"preset": "Fan @BBL P2S", "colour": "#00FF00"})
+    assert out[target] == ["70", "70", "3"] and target not in copied
+
+
+def test_add_copies_from_the_last_filament_of_the_same_type(profiles):
+    # the PETG preset has no source key for the fan, so that key follows the copy rule too
+    keys = ["filament_diameter_map", "fins_extrude_safe_temp",
+            "filament_idle_travel_cooling_enabled", "optional_cooling_fan_speed",
+            "filament_end_gcode"]
+    out, _ = add(settings(3, filament_type=["PETG", "PETG", "PLA"],
+                          **{k: ["a", "b", "c"] for k in keys}))
+    assert [out[k] for k in keys] == [["a", "b", "c", "b"]] * len(keys)
+
+
+def test_add_copies_from_the_last_filament_without_a_type_match(profiles):
+    out, _ = add(settings(filament_diameter_map=["a", "a2", "b", "b2"]))
+    assert out["filament_diameter_map"][4:] == ["b", "b2"]
