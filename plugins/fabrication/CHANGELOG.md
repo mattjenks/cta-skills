@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.18.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.17.1...fabrication-v0.18.0) (2026-12-24)
+
+
+### Features
+
+* **fabrication:** build and edit painted multi-plate projects ([6bcac6f](https://github.com/mattjenks/cta-skills/commit/6bcac6faf642b7a29b8ea3ecd89000ac62c6058b))
+
+
+### Bug Fixes
+
+* **fabrication:** keep a filament's own values and widen the crash check ([67bbff4](https://github.com/mattjenks/cta-skills/commit/67bbff438e63b8bd5a3193a713658b55e4a3e18d))
+* **fabrication:** match kept filament values by their owner ([01bdcec](https://github.com/mattjenks/cta-skills/commit/01bdcec09a798374aa07c391ca9f8176300670c3))
+* **fabrication:** merge main and refuse a file that would crash the slicer ([30e5357](https://github.com/mattjenks/cta-skills/commit/30e535721478dba3ef39ae2a9268ae372ecd1f0f))
+* **fabrication:** read the include files of a Bambu preset ([05e7e6e](https://github.com/mattjenks/cta-skills/commit/05e7e6e2457d1113370c2933eb539592c2312837))
+
 ## [0.17.1](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.17.0...fabrication-v0.17.1) (2026-12-23)
 
 
