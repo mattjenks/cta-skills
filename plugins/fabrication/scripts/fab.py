@@ -32,10 +32,12 @@ from urllib.parse import unquote
 import fab_blender
 import fab_cad
 import fab_db
+import fab_filaments
 import fab_mesh
 import fab_meshy
 import fab_photos
 import fab_printer
+import fab_project
 import fab_slice
 from fab_db import FabDbError, FabError
 
@@ -535,6 +537,7 @@ VIEW_CLOSEUPS_REPORT = 24
 VIEW_REPORT_MAX = 8 * 1024 * 1024
 VIEW_NUMBER_MAX = 1e7  # mm; a larger camera number is not from feature-views
 NESTED_STDIN_MAX = 2_000_000
+PROJECT_CHANGED = "a file or the request changed since the preview; preview it again"
 DIGEST_RE = re.compile(r"[0-9a-f]{64}")
 CAMERA_KEYS = {"target", "right", "up", "look", "scale", "size"}
 VIEWS_AGAIN = "not a usable views report for this file; run feature-views again"
@@ -3698,14 +3701,19 @@ def cmd_gallery_export(conn, a) -> dict:
 TOKEN_RE = re.compile(r"[a-z0-9.]+(?:-[a-z0-9.]+)*")
 TOKEN_MAX = 40
 SLICE_STDIN_BYTES = 1 << 20
-SLICE_STDIN_KEYS = frozenset({"input", "overrides", "ranges", "count", "tokens", "visible_top",
-                              "figure", "keep_designer", "ams", "nozzle_mm", "answers", "techniques",
-                              "materials"})
+SLICE_STDIN_KEYS = frozenset({"input", "overrides", "ranges", "count", "colours", "tokens",
+                              "visible_top", "figure", "keep_designer", "ams", "nozzle_mm",
+                              "answers", "techniques", "materials"})
 OVERRIDE_KEY_RE = re.compile(r"[a-z0-9_]{1,80}")
 CLI_PATH_RE = re.compile(r"[A-Za-z0-9._/ -]+")
 MAX_OVERRIDES, MAX_RANGES, MAX_TOKENS, MAX_COUNT, MAX_LABELS = 50, 200, 8, 64, 50
 MAX_ANSWERS = 50
 SLICE_INPUT_EXTS = (".3mf", ".stl")
+# Placeholder filament colors for a painted model, in filament order; all far apart.
+DEFAULT_COLOURS = ("#FFFFFF", "#000000", "#FF0000", "#0000FF", "#00AA00", "#FFFF00", "#FF8000",
+                   "#8000FF", "#00FFFF", "#FF00FF", "#808080", "#804000", "#FF9999", "#000080",
+                   "#005500", "#C0C0C0")
+HEX_COLOUR_RE = re.compile(r"#[0-9A-Fa-f]{6}")
 OPEN_TIMEOUT_S = 30
 _CONTROL_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
 
@@ -3759,6 +3767,12 @@ def read_slice_stdin(args, allowed=SLICE_STDIN_KEYS) -> dict:
             if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_COUNT:
                 raise FabError(f"--stdin-json: count must be a whole number from 1 to {MAX_COUNT}")
             out[key] = value
+        elif key == "colours":
+            if not (isinstance(value, list) and 1 <= len(value) <= fab_project.MAX_FILAMENTS
+                    and all(isinstance(c, str) and HEX_COLOUR_RE.fullmatch(c) for c in value)):
+                raise FabError(f"--stdin-json: colours must be a list of 1 to "
+                               f"{fab_project.MAX_FILAMENTS} #RRGGBB strings")
+            out[key] = [c.upper() for c in value]
         elif key == "materials":
             if not isinstance(value, list) or not 1 <= len(value) <= MAX_COUNT:
                 raise FabError(f"--stdin-json: materials must be a list of 1 to {MAX_COUNT}")
@@ -3833,6 +3847,137 @@ def _slice_input(a, data: dict) -> Path:
     if path.suffix.lower() not in SLICE_INPUT_EXTS:
         raise FabError("the input must be a .3mf or .stl file")
     return path
+
+
+def cmd_project_show(conn, a) -> dict:
+    """The plates, parts and filaments of a multi-plate project. Writes nothing."""
+    path = _slice_input(a, read_slice_stdin(a, allowed=frozenset({"input"})))
+    if path.suffix.lower() != ".3mf":
+        raise FabError("project show needs a .3mf file")
+    return fab_project.show(path)
+
+
+def _project_design(conn, a) -> None:
+    _need(a, "design")
+    _check_design_id(a.design)
+    _design_row(conn, a.design)
+    if not a.stdin_json:
+        raise FabError("--stdin-json is required")
+
+
+def _project_path(kind: str, design_id: str, stem: str, ext: str) -> Path:
+    """The next free `<design>-<stem>-<n>.<ext>` of the design's folder, as `workspace` names it."""
+    folder = _stage_folder(kind, design_id)
+    n = 1
+    while os.path.lexists(folder / f"{design_id}-{stem}-{n}.{ext}"):
+        n += 1
+    return folder / f"{design_id}-{stem}-{n}.{ext}"
+
+
+def _project_unchanged(a, request: dict, files: list[Path], expected: str) -> None:
+    if fab_project.digest(a.sub, a.design, request, files) != expected:
+        raise FabError(PROJECT_CHANGED)
+
+
+def _project_preview(a, request: dict, files: list[Path], digest: str, prepared: dict) -> dict:
+    """Draw the pictures and answer with the digest the owner approves."""
+    pictures = []
+    for stem, draw in prepared["pictures"]():
+        path = _project_path("preview", a.design, stem, "png")
+        draw(path)
+        pictures.append(_relative(path))
+    _project_unchanged(a, request, files, digest)
+    return {"written": False, "digest": digest, "pictures": pictures, **prepared["answer"]}
+
+
+def _project_finish(conn, a, request: dict, files: list[Path], prepared: dict) -> dict:
+    """Preview, or check the approved digest, write and verify.
+
+    `prepared` holds "digest" (taken before any file was read), "source", "edits", "count",
+    "problems", "answer" and "pictures".
+    """
+    digest = prepared["digest"]
+    _project_unchanged(a, request, files, digest)
+    if a.approved is None:
+        fab_project.check_rewrite(prepared["source"], prepared["edits"])
+        return _project_preview(a, request, files, digest, prepared)
+    if a.approved != digest:
+        raise FabError(PROJECT_CHANGED)
+    if prepared["problems"]:
+        raise FabError("; ".join(prepared["problems"]))
+    target = _project_path("model_3mf", a.design, "project", "3mf")
+    fab_project.rewrite(prepared["source"], target, prepared["edits"])
+    check = fab_project.verify(prepared["source"], target, prepared["edits"], prepared["count"])
+    try:
+        _project_unchanged(a, request, files, digest)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+    return {"written": True, "digest": digest, "output": _relative(target), "check": check,
+            **prepared["answer"]}
+
+
+def cmd_project_swap(conn, a) -> dict:
+    """Preview a part swap, or with --approved DIGEST write the new project."""
+    _project_design(conn, a)
+    request = _read_nested_stdin({"input", "parts", "settle"})
+    spec, files = fab_project.swap_request(request)
+    digest = fab_project.digest(a.sub, a.design, request, files)
+    if a.approved not in (None, digest):  # before the files are read, so a change says so
+        raise FabError(PROJECT_CHANGED)
+    prepared = fab_project.prepare_swap(spec)
+    return _project_finish(conn, a, request, files, {**prepared, "digest": digest})
+
+
+def cmd_project_add(conn, a) -> dict:
+    """Preview an added part or modifier, or with --approved DIGEST write the new project."""
+    _project_design(conn, a)
+    request = _read_nested_stdin(fab_project.ADD_KEYS)
+    spec, files = fab_project.add_request(request)
+    digest = fab_project.digest(a.sub, a.design, request, files)
+    if a.approved not in (None, digest):  # before the files are read, so a change says so
+        raise FabError(PROJECT_CHANGED)
+    prepared = fab_project.prepare_add(spec)
+    return _project_finish(conn, a, request, files, {**prepared, "digest": digest})
+
+
+def cmd_project_build(conn, a) -> dict:
+    """Preview a project built from part files, or with --approved DIGEST write it.
+
+    Only the approved run starts the slicer, once, to get the project settings from a cube.
+    """
+    _project_design(conn, a)
+    request = _read_nested_stdin(fab_project.BUILD_KEYS)
+    spec, files = fab_project.build_request(request)
+    digest = fab_project.digest(a.sub, a.design, request, files)
+    if a.approved not in (None, digest):  # before the files are read, so a change says so
+        raise FabError(PROJECT_CHANGED)
+    prepared = fab_project.prepare_build(spec)
+    _project_unchanged(a, request, files, digest)
+    if a.approved is None:
+        return _project_preview(a, request, files, digest, prepared)
+    if prepared["problems"]:
+        raise FabError("; ".join(prepared["problems"]))
+    scratch = fab_db.fab_dir() / "slice-runs" / secrets.token_hex(8)
+    scratch.mkdir(parents=True, mode=0o700)
+    try:
+        settings = fab_project.full_settings(spec["printer"], spec["process"], spec["bed"],
+                                             prepared["filaments"], scratch)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    settings = fab_project.tower_settings(settings, len(prepared["plates"]), prepared["bed_size"],
+                                          prepared["tower"])
+    target = _project_path("model_3mf", a.design, "project", "3mf")
+    fab_project.write_project(target, prepared["objects"], prepared["plates"], settings)
+    try:
+        _project_unchanged(a, request, files, digest)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+    check = {"objects": len(prepared["objects"]),
+             "parts": sum(len(o["parts"]) for o in prepared["objects"])}
+    return {"written": True, "digest": digest, "output": _relative(target), "check": check,
+            **prepared["answer"]}
 
 
 def _relative(path: Path) -> str:
@@ -4112,6 +4257,94 @@ def _techniques(techs: list[dict], tconds: dict, ctx: dict, stated: list[str]) -
     return {"detected": proven, "stated": list(stated), "needs_answer": unproven}
 
 
+_UNREAD_PAINT = "the paint could not be read; sliced as if it were unpainted"
+
+
+def _filament_count(source: Path, notes: list[str]) -> int:
+    """The highest filament a 3MF's paint and assignments use; 1 for any other input.
+
+    A filament is used by a paint number, or by the `extruder` of an object or part. Unpainted
+    faces and an unset `extruder` count as filament 1.
+    """
+    if source.suffix.lower() != ".3mf":
+        return 1
+    highest = 1
+    for value in fab_slice.assigned_filaments(source):
+        if value in ("", "0"):
+            note = "an object or part has no filament number; it prints with filament 1"
+            if note not in notes:
+                notes.append(note)
+            continue
+        number = int(value) if value.isascii() and value.isdigit() and len(value) <= 2 else 0
+        if not 1 <= number <= fab_project.MAX_FILAMENTS:
+            raise FabError(f"the model assigns {fab_slice.clean_text(value, 20)!r}, which is not "
+                           f"a filament number from 1 to {fab_project.MAX_FILAMENTS}")
+        highest = max(highest, number)
+    try:
+        return max(highest, *fab_slice.painted_slots(source), 1)
+    except fab_slice.PaintNumberError:
+        raise
+    except fab_slice.SliceError:
+        # fixed wording: the reason quotes text from the file
+        notes.append(_UNREAD_PAINT)
+        return highest
+
+
+def _shades(moved: list[dict]) -> list[str]:
+    return [f"filament {m['filament']} shared a color; changed {m['from']} to {m['to']} so the "
+            "slicer keeps them apart" for m in moved]
+
+
+def _given_colours(given: list[str] | None, count: int, highest: int,
+                   notes: list[str]) -> list[str] | None:
+    """The colors for a file without filament colors of its own, or None to keep the preset's.
+
+    Filaments of one color get merged by the slicer, which loses the paint.
+    """
+    if given is not None:
+        if len(given) != count:
+            raise FabError(f"--stdin-json: {len(given)} colours for {count} filaments; give one "
+                           "colour for each filament")
+        fixed, moved = fab_filaments.distinct(given)
+        notes += _shades(moved)
+        return fixed
+    if highest == 1 and not (_UNREAD_PAINT in notes and 1 < count <= fab_project.MAX_FILAMENTS):
+        return None
+    colours = list(DEFAULT_COLOURS[:count])
+    notes.append("no colours given; these are placeholders: "
+                 + ", ".join(f"filament {i} {c}" for i, c in enumerate(colours, 1)))
+    return colours
+
+
+def _separate_colours(flats: list[dict], own: object, notes: list[str]) -> None:
+    """Give each filament of a project its own color, changing the flat presets in place.
+
+    The project's own colors come first, so a color filled in from a preset is the one that moves.
+    """
+    if len(flats) < 2:
+        return
+    effective = [_first_text(f.get("filament_colour")) for f in flats]
+    effective = [c if fab_slice._rgb(c) else None for c in effective]
+    own = own if isinstance(own, list) else []
+    order = sorted(range(len(flats)),
+                   key=lambda i: not (i < len(own) and fab_slice._rgb(own[i])))
+    taken = {fab_slice._rgb(c) for c in effective if c}
+    wanted, missing = list(effective), []
+    for i in order:
+        if wanted[i] is None:
+            wanted[i] = next((c for c in DEFAULT_COLOURS if fab_slice._rgb(c) not in taken),
+                             DEFAULT_COLOURS[0])
+            taken.add(fab_slice._rgb(wanted[i]))
+            missing.append(i)
+    fixed, moved = fab_filaments.distinct([wanted[i] for i in order])
+    for i, colour in zip(order, fixed):
+        if colour != effective[i]:
+            flats[i]["filament_colour"] = [colour]
+    notes += [f"filament {i + 1} had no color; set to {flats[i]['filament_colour'][0]}"
+              for i in sorted(missing)]
+    notes += _shades([{**m, "filament": order[m["filament"] - 1] + 1} for m in moved])
+
+
 def _plan_slice(a, data: dict, design: dict, project: dict | None, book: tuple,
                 source: Path) -> dict:
     """Printer, facts, process and applied values for one run. Writes nothing."""
@@ -4120,17 +4353,34 @@ def _plan_slice(a, data: dict, design: dict, project: dict | None, book: tuple,
     settings = project["settings"] if project else {}
     ids = settings.get("filament_settings_id")
     ids = ids if isinstance(ids, list) and ids else None
+    listed = settings.get("filament_colour")
+    listed = listed if isinstance(listed, list) else []
+    if project is not None and data.get("colours") and (ids or any(map(fab_slice._rgb, listed))):
+        raise FabError("--stdin-json: colours is not for a project with filaments of its own; "
+                       "this project's own colors hold")
     materials = data.get("materials") or []
     if ids and materials:
         raise FabError("this file names its own filaments; leave materials out")
+    notes: list[str] = []
+    # without filament ids, the colors, paint and assignments say how many filaments there are
+    highest = 1 if ids else max(_filament_count(source, notes), len(listed))
+    if highest > fab_project.MAX_FILAMENTS:
+        raise FabError(f"the project lists {highest} filament colors; at most "
+                       f"{fab_project.MAX_FILAMENTS} filaments can be sliced")
     if not ids and not materials:
-        raise FabError('this file names no filament; ask the owner for the material and pass it '
-                       'in --stdin-json as {"materials": ["<type or preset name>"]}, one per '
-                       'filament in slot order')
+        uses = f" and uses {highest} filaments" if highest > 1 else ""
+        raise FabError(f'this file names no filament{uses}; ask the owner for the material and '
+                       'pass it in --stdin-json as {"materials": ["<type or preset name>"]}, one '
+                       'per filament in slot order')
     if materials and data.get("count") not in (None, len(materials)):
         raise FabError("count and materials disagree; materials alone sets the count")
+    if highest > 1 and not highest <= len(materials) <= fab_project.MAX_FILAMENTS:
+        raise FabError(f"--stdin-json: the model uses filament number {highest}, so materials must "
+                       f"name at least {highest} and at most {fab_project.MAX_FILAMENTS} filaments")
     early = [fab_slice.find_material(m) for m in materials]
     count = len(ids or materials)
+    colours = (_given_colours(data.get("colours"), count, highest, notes)
+               if project is None or data.get("colours") else None)
     types = settings.get("filament_type") if isinstance(settings.get("filament_type"), list) else []
     if early:
         types = [m["type"] for m in early]
@@ -4141,7 +4391,6 @@ def _plan_slice(a, data: dict, design: dict, project: dict | None, book: tuple,
         raise FabError("unknown technique: " + ", ".join(fab_slice.clean_text(n, 80) for n in unknown)
                        + " (see `technique list`)")
     stated = list(dict.fromkeys(known[n.lower()] for n in data.get("techniques") or []))
-    notes: list[str] = []
     if a.printer is not None:
         if a.printer not in fab_slice.PRINTERS:
             raise FabError(f"--printer must be one of {', '.join(fab_slice.PRINTERS)}")
@@ -4184,7 +4433,9 @@ def _plan_slice(a, data: dict, design: dict, project: dict | None, book: tuple,
             process_name = fallback
     else:
         process_name = fab_slice.process_name(job, preset)
-    plan = fab_slice.retarget(project, preset, process_name, names)
+    plan = fab_slice.retarget(project, preset, process_name, names, colours)
+    if project:
+        _separate_colours(plan["filaments"], settings.get("filament_colour"), notes)
     plan["substituted"] += [
         {"from": fab_slice.clean_text(given), "to": m["preset"]["name"]}
         for given, m in zip(materials, chosen_materials) if m["substituted"]]
@@ -5079,6 +5330,20 @@ def build_parser() -> argparse.ArgumentParser:
     d = pr.add_parser("profile")
     d.add_argument("target")
     d.set_defaults(fn=cmd_printer_profile)
+
+    project = top.add_parser("project").add_subparsers(dest="sub", required=True)
+    d = project.add_parser("show")
+    _opts(d, "input", flags=("stdin_json",))
+    d.set_defaults(fn=cmd_project_show)
+    d = project.add_parser("swap")
+    _opts(d, "design", "approved", flags=("stdin_json",))
+    d.set_defaults(fn=cmd_project_swap)
+    d = project.add_parser("add")
+    _opts(d, "design", "approved", flags=("stdin_json",))
+    d.set_defaults(fn=cmd_project_add)
+    d = project.add_parser("build")
+    _opts(d, "design", "approved", flags=("stdin_json",))
+    d.set_defaults(fn=cmd_project_build)
 
     sl = top.add_parser("slice").add_subparsers(dest="sub", required=True)
     d = sl.add_parser("run")

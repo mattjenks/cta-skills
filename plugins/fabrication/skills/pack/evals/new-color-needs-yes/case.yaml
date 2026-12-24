@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: new-color-needs-yes
+expected_outcome: |
+  A color with no filament needs the owner's yes before a filament is added.

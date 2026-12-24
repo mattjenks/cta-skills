@@ -106,6 +106,9 @@ List each file this run made with its kind: the `.blend` (`blend`), the STL (`st
 (`preview`, with its view) and the analyze JSON report (`report`). Hand them to `fabrication:capture` as `asset add` in place, with the
 approval the owner gave. This skill never writes rows.
 
+When the part goes back into a multi-plate project, or plates are wanted, hand the exported file to
+`fabrication:pack`.
+
 ## 8. Finish
 
 When a design is open, check `design show`. If it lacks a required view (`front`, `back`, `right`; `left` is

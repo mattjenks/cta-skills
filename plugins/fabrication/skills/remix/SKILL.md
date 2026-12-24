@@ -83,7 +83,8 @@ regions, and ask for a diff of everything else.
 
 Give the file path, a size table in mm and inches, time and grams, and a "check in Bambu Studio" list:
 the open-edge warning (a split must leave the mesh watertight), color per slot and plates. The original
-download stays untouched; work on a copy.
+download stays untouched; work on a copy. A changed or recolored part that goes back into a multi-plate
+project goes through `fabrication:pack`.
 
 ## 8. Report and hand-off
 

@@ -56,6 +56,7 @@ Stdin keys for `slice run`, all optional except `materials` for a file that name
 | `ranges` | A list of `{"min_z": 0, "max_z": 12.5, "layer_height": 0.12}`, mm, as approved by the owner. |
 | `materials` | A list of 1 to 64 names, one per filament in slot order: a type (`PETG`) or a Bambu preset name (`Bambu PETG HF`), as the owner stated it. A brand name with a known type uses the generic preset and is listed in `substituted`. |
 | `count` | The number of filaments for a model-only file. `materials` sets it; a different `count` is refused. |
+| `colours` | A list of `#RRGGBB`, one for each filament, in slot order. See Colors below. |
 | `tokens` | Up to eight short words added to the file name, such as `["pla", "0.12"]`. |
 | `visible_top` | `true` when a top surface shows, which turns on ironing rules. |
 | `figure` | `true` for a figurine, which turns supports on. |
@@ -81,6 +82,27 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" slice run --design '2026-
 {"input": "models/Small dragon (v2).3mf", "overrides": {"sparse_infill_density": "20%"}, "tokens": ["0.12"], "figure": true}
 FAB_EOF
 ```
+
+### Colors
+
+A file from `blender export` holds paint numbers and no colors. Ask the owner for the colors, or
+take them from the paint report's `colors` list, in slot order. Show each hex value before you use
+it. `materials` and `colours` each need exactly one value per filament. Repeat the material when
+every color is the same one. The model needs as many filaments as its highest paint number, and
+fewer `materials` than that is refused. A project with filaments or colors of its own refuses
+`colours`.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" slice run --design '2026-12-08-small-dragon' --input 'exports/painted.3mf' --label 'optimized' --stdin-json <<'FAB_EOF'
+{"materials": ["PLA", "PLA", "PLA"], "colours": ["#FFFFFF", "#000000", "#C12E1F"]}
+FAB_EOF
+```
+
+The answer's `warnings` carry the color notes; say each one:
+
+- No `colours` on a painted file: placeholder colors, "no colours given; these are placeholders".
+- Two filaments of one color: one moves a shade, "filament 2 shared a color; changed ... to ...".
+- A project filament with no color gets one: "filament 2 had no color; set to ...".
 
 ## Ranges
 

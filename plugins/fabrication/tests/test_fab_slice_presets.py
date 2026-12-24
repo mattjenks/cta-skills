@@ -1,6 +1,7 @@
 import json
 import warnings
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -118,7 +119,67 @@ def layer(z="0.8", type="1", color="", extra="", gcode=None):
     return f"<layer {attrs}/>"
 
 
+def test_project_triangle_limit():
+    assert fab_slice.MAX_PROJECT_TRIANGLES == 6_000_000
+
+
 # --- presets -------------------------------------------------------------------------------
+
+def test_resolve_reads_include_files_over_the_parent_and_under_its_own_keys(profiles):
+    write_json(profiles / "machine" / "start.json", {
+        "name": "P2S template start", "instantiation": "false",
+        "machine_start_gcode": "; the real start", "nozzle_diameter": ["9"]})
+    write_json(profiles / "machine" / "pause.json", {
+        "name": "P2S template pause", "machine_pause_gcode": "M400 U2"})
+    write_json(profiles / "machine" / "P2S.json", {
+        "name": "Bambu Lab P2S 0.4 nozzle", "inherits": "fdm_bbl_3dp_001_common",
+        "include": ["P2S template start", "P2S template pause"], "nozzle_diameter": ["0.4"]})
+    machine = fab_slice.resolve_preset("machine", "Bambu Lab P2S 0.4 nozzle")
+    assert machine["machine_start_gcode"] == "; the real start"
+    assert machine["machine_pause_gcode"] == "M400 U2"
+    assert machine["nozzle_diameter"] == ["0.4"] and machine["retraction_length"] == ["0.8"]
+    assert machine["name"] == "Bambu Lab P2S 0.4 nozzle"
+    assert "include" not in machine and "instantiation" not in machine
+
+
+def test_resolve_reads_the_include_files_of_a_parent(profiles):
+    write_json(profiles / "machine" / "start.json", {
+        "name": "template start", "machine_start_gcode": "; from the parent's include"})
+    write_json(profiles / "machine" / "fdm_bbl_3dp_001_common.json", {
+        "name": "fdm_bbl_3dp_001_common", "inherits": "fdm_machine_common",
+        "include": ["template start"]})
+    machine = fab_slice.resolve_preset("machine", "Bambu Lab P2S 0.4 nozzle")
+    assert machine["machine_start_gcode"] == "; from the parent's include"
+
+
+@pytest.mark.parametrize("include", [["not there"], "not a list", [7], ["../x"]])
+def test_an_include_that_cannot_be_read_is_an_error(profiles, include):
+    write_json(profiles / "machine" / "P2S.json", {
+        "name": "Bambu Lab P2S 0.4 nozzle", "inherits": "fdm_bbl_3dp_001_common",
+        "include": include})
+    with pytest.raises(SliceError, match="no machine preset named|not a preset name|include"):
+        fab_slice.resolve_preset("machine", "Bambu Lab P2S 0.4 nozzle")
+
+
+@pytest.mark.parametrize("include", ["template", "Bambu Lab P2S 0.4 nozzle"])
+def test_an_include_with_a_parent_or_include_of_its_own_is_an_error(profiles, include):
+    write_json(profiles / "machine" / "t.json", {
+        "name": "template", "inherits": "fdm_machine_common"})
+    write_json(profiles / "machine" / "P2S.json", {
+        "name": "Bambu Lab P2S 0.4 nozzle", "include": [include]})
+    with pytest.raises(SliceError, match="include"):
+        fab_slice.resolve_preset("machine", "Bambu Lab P2S 0.4 nozzle")
+
+
+@pytest.mark.skipif(not (Path(fab_slice.DEFAULT_APP) / "Contents/Resources/profiles/BBL").is_dir(),
+                    reason="needs the presets of an installed Bambu Studio; it is never started")
+@pytest.mark.parametrize("printer", ["P2S", "H3C"])
+def test_the_installed_printer_presets_load_their_real_start_gcode(monkeypatch, printer):
+    monkeypatch.setenv("CTA_BAMBU_PROFILES",
+                       str(Path(fab_slice.DEFAULT_APP) / "Contents/Resources/profiles/BBL"))
+    machine = fab_slice.resolve_preset("machine", f"Bambu Lab {printer} 0.4 nozzle")
+    assert "M620" in machine["machine_start_gcode"]  # loads the first filament from the AMS
+
 
 def test_resolve_follows_inherits(profiles):
     machine = fab_slice.resolve_preset("machine", "Bambu Lab P2S 0.4 nozzle")
@@ -207,7 +268,7 @@ def test_read_project_caps(tmp_path):
 
 
 def test_read_project_triangle_cap(tmp_path, monkeypatch):
-    monkeypatch.setattr(fab_slice, "MAX_TRIANGLES", 3)
+    monkeypatch.setattr(fab_slice, "MAX_PROJECT_TRIANGLES", 3)
     tri = "<triangle v1='0' v2='1' v3='2'/>"
     model = f"<model><resources><object id='1'><mesh><triangles>{tri * 4}</triangles></mesh>" \
             "</object></resources></model>"
@@ -379,6 +440,73 @@ def test_retarget_keeps_designer_changes(profiles, tmp_path):
     assert out["kept"] == {"sparse_infill_density": "8%", "sparse_infill_pattern": "gyroid"}
     assert out["machine"]["name"] == "Bambu Lab P2S 0.4 nozzle"
     assert out["dropped"] == [] and out["substituted"] == []
+
+
+VARIANTS = ["Direct Drive Standard", "Direct Drive High Flow", "Direct Drive TPU High Flow"]
+
+
+def with_variants(profiles):
+    """Give the P2S filament three values per setting through an include, as the real ones do."""
+    write_json(profiles / "filament" / "template.json", {
+        "name": "template", "filament_extruder_variant": VARIANTS,
+        "filament_retraction_length": ["nil"] * 3, "nozzle_temperature": ["1", "1", "1"]})
+    write_json(profiles / "filament" / "basic-P2S.json", {
+        "name": "Bambu PLA Basic @BBL P2S", "inherits": "fdm_filament_common",
+        "include": ["template"], "nozzle_temperature": ["220", "220", "220"]})
+
+
+def test_a_filament_include_gives_its_values_under_the_presets_own(profiles):
+    with_variants(profiles)
+    flat = fab_slice.resolve_preset("filament", "Bambu PLA Basic @BBL P2S")
+    assert flat["filament_retraction_length"] == ["nil"] * 3
+    assert flat["nozzle_temperature"] == ["220"] * 3 and flat["filament_type"] == ["PLA"]
+
+
+@pytest.mark.parametrize("values, variants, wanted", [
+    (["1.1", "1.2", "1.3", "2.1", "2.2", "2.3"], VARIANTS * 2, ["2.1", "2.2", "2.3"]),
+    (["1.1", "1.2", "2.1", "2.2"], [VARIANTS[1], VARIANTS[0]] * 2, ["2.2", "2.1", "2.1"]),
+    (["1", "2"], ["Direct Drive Standard"] * 2, ["2", "2", "2"]),
+    (["1", "2"], None, ["2", "2", "2"])])
+def test_a_kept_filament_setting_is_the_filaments_own(profiles, tmp_path, values, variants,
+                                                      wanted):
+    with_variants(profiles)
+    over = {} if variants is None else {"filament_extruder_variant": variants}
+    project = make_project(
+        tmp_path, filament_settings_id=["Bambu PLA Basic @BBL P2S"] * 2,
+        filament_type=["PLA"] * 2, filament_colour=["#111111", "#222222"],
+        filament_retraction_length=values,
+        different_settings_to_system=["", "", "filament_retraction_length", ""], **over)
+    out = fab_slice.retarget(project, "P2S", "0.20mm Standard @BBL P2S")
+    assert out["filaments"][0]["filament_retraction_length"] == ["nil"] * 3
+    assert out["filaments"][1]["filament_retraction_length"] == wanted
+    assert out["kept"] == {"filament_retraction_length@2": wanted}
+
+
+@pytest.mark.parametrize("i, wanted", [(1, ["1a", "1b", "1c"]), (2, ["2a", "2a", "2a"])])
+def test_filaments_with_unlike_variant_counts_keep_their_own_values(profiles, tmp_path, i,
+                                                                    wanted):
+    with_variants(profiles)
+    diffs = ["", "", "", ""]
+    diffs[i] = "filament_retraction_length"
+    project = make_project(
+        tmp_path, filament_settings_id=["Bambu PLA Basic @BBL P2S"] * 2,
+        filament_type=["PLA"] * 2, filament_colour=["#111111", "#222222"],
+        filament_retraction_length=["1a", "1b", "1c", "2a"],
+        filament_self_index=["1", "1", "1", "2"],
+        filament_extruder_variant=[*VARIANTS, VARIANTS[0]], different_settings_to_system=diffs)
+    out = fab_slice.retarget(project, "P2S", "0.20mm Standard @BBL P2S")
+    assert out["filaments"][i - 1]["filament_retraction_length"] == wanted
+
+
+def test_a_project_cannot_change_the_variants_of_a_preset(profiles, tmp_path):
+    with_variants(profiles)
+    project = make_project(
+        tmp_path, filament_settings_id=["Bambu PLA Basic @BBL P2S"], filament_type=["PLA"],
+        filament_colour=["#111111"], filament_extruder_variant=["x"],
+        different_settings_to_system=["", "filament_extruder_variant", ""])
+    out = fab_slice.retarget(project, "P2S", "0.20mm Standard @BBL P2S")
+    assert out["filaments"][0]["filament_extruder_variant"] == VARIANTS
+    assert out["dropped"] == ["filament_extruder_variant"]
 
 
 def test_retarget_drops_gcode_keys(profiles, tmp_path):

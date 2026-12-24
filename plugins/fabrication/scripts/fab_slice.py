@@ -37,6 +37,7 @@ MAX_ENTRIES = 20_000
 MAX_CONFIG_BYTES = 16 * 1024 * 1024
 MAX_MODEL_BYTES = 256 * 1024 * 1024
 MAX_MODELS_TOTAL = 512 * 1024 * 1024
+MAX_PROJECT_TRIANGLES = 6_000_000  # a multi-plate project; one STL keeps MAX_TRIANGLES
 _CONFIG_SUFFIXES = (".config", ".xml", ".json")
 _CONTROL_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
 _COLOUR_RE = re.compile(r"#(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})")
@@ -98,8 +99,40 @@ def _check_name(name: object) -> str:
     return name
 
 
+def _read_preset(kind: str, name: str, index: dict[str, Path]) -> dict:
+    file = index.get(name)
+    if file is None:
+        raise SliceError(f"no {kind} preset named {clean_text(name)}")
+    try:
+        data = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise SliceError(f"cannot read {kind} preset {clean_text(name)}") from e
+    if not isinstance(data, dict):
+        raise SliceError(f"cannot read {kind} preset {clean_text(name)}")
+    return data
+
+
+def _included(kind: str, preset: dict, index: dict[str, Path]) -> dict:
+    """The values of the files a preset lists in `include`; the printers keep their G-code there."""
+    names = preset.get("include") or []
+    if not isinstance(names, list):
+        raise SliceError(f"the include list of a {kind} preset is not a list")
+    out: dict = {}
+    for name in names:
+        data = _read_preset(kind, _check_name(name), index)
+        if data.get("inherits") or data.get("include"):
+            raise SliceError(f"the include {clean_text(name)} has a parent or an include")
+        out.update({k: v for k, v in data.items()
+                    if k not in ("name", "type", "from", "instantiation", "setting_id")})
+    return out
+
+
 def resolve_preset(kind: Literal["machine", "process", "filament"], name: str) -> dict:
-    """The preset flattened through its `inherits` chain: no `inherits`, `name` set."""
+    """The preset flattened through its `inherits` chain: no `inherits`, `name` set.
+
+    As in Bambu Studio, a preset's `include` files replace its parent's values, and its own
+    values replace those.
+    """
     if kind not in KINDS:
         raise SliceError(f"unknown preset kind {kind}")
     index = _index(kind)
@@ -110,13 +143,7 @@ def resolve_preset(kind: Literal["machine", "process", "filament"], name: str) -
         if current in seen:
             raise SliceError(f"preset inherit loop at {clean_text(current)}")
         seen.add(current)
-        file = index.get(current)
-        if file is None:
-            raise SliceError(f"no {kind} preset named {clean_text(current)}")
-        try:
-            data = json.loads(file.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as e:
-            raise SliceError(f"cannot read {kind} preset {clean_text(current)}") from e
+        data = _read_preset(kind, current, index)
         chain.append(data)
         parent = data.get("inherits")
         if not parent:
@@ -124,8 +151,10 @@ def resolve_preset(kind: Literal["machine", "process", "filament"], name: str) -
         current = _check_name(parent)
     flat: dict = {}
     for data in reversed(chain):
+        flat.update(_included(kind, data, index))
         flat.update(data)
     flat.pop("inherits", None)
+    flat.pop("include", None)
     flat["name"] = name
     return flat
 
@@ -246,11 +275,19 @@ def _count_triangles(zf: zipfile.ZipFile, info: zipfile.ZipInfo, budget: list[in
             for _event, elem in ET.iterparse(reader, events=("end",)):
                 if elem.tag.rsplit("}", 1)[-1] == "triangle":
                     total[0] += 1
-                    if total[0] > MAX_TRIANGLES:
+                    if total[0] > MAX_PROJECT_TRIANGLES:
                         raise _too_large(info.filename)
                     elem.clear()
         except ET.ParseError as e:
             raise SliceError(f"{info.filename} is not valid XML") from e
+
+
+class PaintNumberError(SliceError):
+    """A whole face is painted with a filament above 16."""
+
+
+# Filament 17 is "EC"; from 18 on the code carries one or more leading "F" digits.
+_PAINT_OVER_16 = re.compile(r"EC|[0-9A-E]F+C")
 
 
 def _paint_slot(code: str) -> int | None:
@@ -271,6 +308,7 @@ def painted_slots(path: Path) -> dict[int, int]:
     """Slot to triangle count for every triangle in the 3MF's model files."""
     counts: dict[int, int] = {}
     budget, total = [MAX_MODELS_TOTAL], [0]
+    unknown = None
     try:
         with zipfile.ZipFile(path) as zf:
             by_name = _check_archive(zf)
@@ -285,17 +323,36 @@ def painted_slots(path: Path) -> dict[int, int]:
                         if elem.tag.rsplit("}", 1)[-1] != "triangle":
                             continue
                         total[0] += 1
-                        if total[0] > MAX_TRIANGLES:
+                        if total[0] > MAX_PROJECT_TRIANGLES:
                             raise _too_large(name)
                         slot = _paint_slot(elem.get("paint_color", ""))
                         if slot is None:
-                            raise SliceError(f"{clean_text(name, 120)} has an unknown "
-                                             f"paint_color: {clean_text(elem.get('paint_color'), 20)}")
-                        counts[slot] = counts.get(slot, 0) + 1
+                            code = elem.get("paint_color", "")
+                            if _PAINT_OVER_16.fullmatch(code):
+                                raise PaintNumberError(f"{clean_text(name, 120)} has a paint "
+                                                       "number above 16")
+                            # read on: a number above 16 may follow a split code
+                            unknown = unknown or (f"{clean_text(name, 120)} has an unknown "
+                                                  f"paint_color: {clean_text(code, 20)}")
+                        else:
+                            counts[slot] = counts.get(slot, 0) + 1
                         elem.clear()
     except (zipfile.BadZipFile, ET.ParseError, OSError) as e:
         raise SliceError("not a readable 3MF archive") from e
+    if unknown:
+        raise SliceError(unknown)
     return counts
+
+
+def assigned_filaments(path: Path) -> list[str]:
+    """Each `extruder` value in a 3MF's model_settings.config, as written."""
+    with zipfile.ZipFile(path) as zf:
+        info = _check_archive(zf).get("Metadata/model_settings.config")
+        if info is None:
+            return []
+        config = _parse_xml("model_settings.config", _read_entry(zf, info, True))
+    return [meta.get("value", "").strip() for meta in config.iter("metadata")
+            if meta.get("key") == "extruder"]
 
 
 def _has_control(text: str) -> bool:
@@ -648,6 +705,7 @@ def _diff_entries(settings: dict) -> tuple[list[str], list[list[str]], list[str]
     return process, filaments, machine
 
 
+VARIANTS = "filament_extruder_variant"
 # Process keys the system presets leave out, kept from a designer only with one of these values.
 _PRESET_OPTIONAL = {
     "brim_type": frozenset({"auto_brim", "brim_ears", "painted", "outer_only", "inner_only",
@@ -655,11 +713,41 @@ _PRESET_OPTIONAL = {
 }
 
 
+def _own_values(settings: dict, key: str, i: int, count: int, flat: dict) -> list:
+    """Filament `i`'s values of a project setting, in the shape its new preset `flat` uses.
+
+    A project holds one value, or one for each extruder variant, for each filament in turn, and
+    `filament_self_index` names the filament of each. The values are matched by variant name, and
+    the first one fills a variant the project lacks.
+    """
+    owners = settings.get("filament_self_index")
+
+    def block(values: object) -> list:
+        if not isinstance(values, list) or not count or i >= count:
+            return []
+        if isinstance(owners, list) and len(owners) == len(values):
+            return [v for v, owner in zip(values, owners) if str(owner) == str(i + 1)]
+        if len(values) % count:
+            return []
+        m = len(values) // count
+        return values[i * m:(i + 1) * m]
+
+    own = block(settings[key]) or settings[key][:1]
+    preset, variants = flat[key], flat.get(VARIANTS)
+    size = len(preset) if isinstance(preset, list) else 1
+    have = block(settings.get(VARIANTS))
+    if (own and isinstance(variants, list) and len(variants) == size
+            and len(have) == len(own)):
+        return [own[have.index(v)] if v in have else own[0] for v in variants]
+    return own if len(own) == size else own[:1] * size
+
+
 def retarget(project: dict | None, printer: str, process: str,
-             filaments: list[str] | None = None) -> dict:
+             filaments: list[str] | None = None, colours: list[str] | None = None) -> dict:
     """The system presets for `printer` plus the project's safe changes (see Global Constraints).
 
-    `filaments` is needed when the project names none; there is no default material.
+    `filaments` is needed when the project names none; there is no default material. `colours`,
+    in filament order, replaces the project's own filament colors.
     """
     if printer not in ("P2S", "H3C"):
         raise SliceError(f"unknown printer preset {clean_text(printer)}")
@@ -673,8 +761,9 @@ def retarget(project: dict | None, printer: str, process: str,
         raise SliceError("no filament is named for this slice")
     types = settings.get("filament_type")
     types = types if isinstance(types, list) else []
-    colours = settings.get("filament_colour")
-    colours = colours if isinstance(colours, list) else []
+    if colours is None:
+        colours = settings.get("filament_colour")
+        colours = colours if isinstance(colours, list) else []
     proc_keys, fil_keys, machine_keys = _diff_entries(settings)
 
     kept: dict = {}
@@ -713,12 +802,12 @@ def retarget(project: dict | None, printer: str, process: str,
             substituted.append({"from": clean_text(name), "to": flat["name"]})
         for key in fil_keys[i] if i < len(fil_keys) else []:
             value = settings.get(key)
-            if (FORBIDDEN_KEY(key) or key in _RESERVED_KEYS or key not in flat
-                    or key not in settings):
+            if (FORBIDDEN_KEY(key) or key in _RESERVED_KEYS or key == VARIANTS
+                    or key not in flat or key not in settings):
                 drop(key)
                 continue
             if isinstance(value, list):
-                value = [value[i]] if i < len(value) else value[:1]
+                value = _own_values(settings, key, i, len(ids or []), flat)
             flat[key] = value
             kept[clean_text(key if i == 0 else f"{key}@{i + 1}", 80)] = show(value)
         colour = colours[i] if i < len(colours) else None
@@ -1246,6 +1335,75 @@ def _read_result_json(outdir: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def has_core(settings: dict) -> bool:
+    """True when the settings name the printer and process and list the filaments alike."""
+    lists = [settings.get(k) for k in
+             ("filament_settings_id", "filament_colour", "filament_type")]
+    return (all(isinstance(settings.get(k), str) and settings[k]
+                for k in ("printer_settings_id", "print_settings_id", "printer_model"))
+            and all(isinstance(v, list) and v for v in lists)
+            and len({len(v) for v in lists}) == 1)
+
+
+def is_full(settings: object) -> bool:
+    """True when the settings are the whole set that Bambu Studio writes into a project."""
+    if not isinstance(settings, dict) or not has_core(settings):
+        return False
+    matrix = settings.get("flush_volumes_matrix")
+    return (isinstance(settings.get("printable_area"), list) and isinstance(matrix, list)
+            and bool(matrix) and len(matrix) % len(settings["filament_colour"]) ** 2 == 0)
+
+
+def _says_bambu(zf: zipfile.ZipFile, info: zipfile.ZipInfo, budget: list[int]) -> bool:
+    """True when a model file names Bambu Studio as its `Application`, wherever it says so."""
+    found = False
+    path: list = []
+    with zf.open(info) as fh:
+        reader = _GuardedReader(fh, info.filename, MAX_MODEL_BYTES, budget)
+        try:
+            for event, elem in ET.iterparse(reader, events=("start", "end")):
+                if event == "start":
+                    path.append(elem)
+                    continue
+                path.pop()
+                if (elem.tag.rsplit("}", 1)[-1] == "metadata"
+                        and elem.get("name") == "Application"
+                        and (elem.text or "").strip().startswith("BambuStudio")):
+                    found = True
+                if path:
+                    path[-1].remove(elem)  # a big mesh must not pile up in memory
+        except ET.ParseError as e:
+            raise SliceError(f"{clean_text(info.filename, 80)} is not valid XML") from e
+    return found
+
+
+def _refuse_crash(source: Path) -> None:
+    """Refuse a 3MF that says Bambu Studio made it but lacks its full settings.
+
+    The slicer trusts the `Application` text, looks for the settings and crashes without them.
+    """
+    try:
+        zf = zipfile.ZipFile(source)
+    except (OSError, zipfile.BadZipFile) as e:
+        raise SliceError(f"{clean_text(source.name, 80)} is not a readable 3MF") from e
+    with zf:
+        by_name = _check_archive(zf)
+        info = by_name.get("Metadata/project_settings.config")
+        try:
+            settings = {} if info is None else json.loads(_read_entry(zf, info, False))
+        except ValueError as e:
+            raise SliceError("project_settings.config is not valid JSON") from e
+        if is_full(settings):
+            return
+        budget = [MAX_MODELS_TOTAL]
+        marked = any(_says_bambu(zf, info, budget) for name, info in by_name.items()
+                     if name.lower().endswith(".model"))
+    if marked:
+        raise SliceError(f"{clean_text(source.name, 80)} says Bambu Studio made it, but it does "
+                         "not hold full project settings; Bambu Studio would crash on it, so it "
+                         "was not started. Export the file again")
+
+
 def run_slicer(input_path: Path, outdir: Path, *, settings: list[Path], filaments: list[Path],
                bed: str | None, name: str) -> dict:
     """Slice every plate of `input_path` into `outdir` and return `parse_result(outdir, name)`.
@@ -1263,6 +1421,8 @@ def run_slicer(input_path: Path, outdir: Path, *, settings: list[Path], filament
     source = Path(input_path).resolve()
     if not source.is_file():
         raise SliceError(f"{clean_text(source.name, 80)} is not a file")
+    if source.suffix.lower() == ".3mf":
+        _refuse_crash(source)
     outdir = Path(outdir).resolve()
     outdir.mkdir(parents=True, exist_ok=True)
     argv = [str(exe)]

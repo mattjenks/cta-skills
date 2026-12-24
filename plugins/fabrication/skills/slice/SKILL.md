@@ -48,15 +48,14 @@ Run `design show`. It holds `purpose` (`decorative`, `functional`, `load_bearing
 (`adult`, `child`), `age_min` (0 to 17, only for a child) and `priority` (`quality`, `balanced`,
 `speed`); `start` asks them. If any is missing, ask once, show the choices, then `design update`.
 Never guess a default. Matching facts override a project 3MF's designer settings, except when
-the owner says to keep them (`keep_designer: true`, step 4).
-When the file names no filament (every STL, a model-only 3MF), ask for the material with these
-questions. Never guess it or read it from a part name. Pass it as `materials` on every `slice run`.
+the owner says to keep them (`keep_designer: true`, step 4). When the file names no filament
+(every STL, a model-only 3MF), ask for the material with these questions. Never guess it or read
+it from a part name. Pass it as `materials` on every `slice run`.
 
 ### 2. Printer
 
-Vulcan (the P2S) is the default. Daedalus (the H3C) takes the jobs Vulcan cannot. The limits live
-in the database job rows, never here. Unless the owner names a printer, leave `--printer` out.
-Show the answer's `printer_reasons`.
+Vulcan (the P2S) is the default. Daedalus (the H3C) takes the jobs Vulcan cannot. Unless the owner
+names a printer, leave `--printer` out. Show the answer's `printer_reasons`.
 
 ### 3. Baseline
 
@@ -75,8 +74,9 @@ designer's file. Show `part_settings`: the part's own value is the one that prin
   `needs_answer` technique. Run again with `techniques` in stdin only for the ones the owner states.
 - **`keep_designer`.** Set it in stdin only when the owner says not to override the designer for
   that job. Never set it on your own, and never carry it to the next job.
-- **`figure` and `visible_top`.** Set them in stdin only on what the owner said about the part.
-- **Overrides.** They go in `overrides`, only for a setting the owner asked for.
+- **`figure`, `visible_top` and `overrides`.** Set them in stdin only on what the owner said.
+- **Colors.** A painted file without filament colors needs `colours`, and one `materials` entry per
+  filament. Ask, or take the paint report's list in slot order. Say each color warning.
 - **Conflict.** Two facts with equal reach and different values stop the slice. The error names both
   ids. Show it as written. The fix is `fact supersede` through `fabrication:capture`.
 

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: swap-keeps-the-rest
+expected_outcome: |
+  A swap changes one part and leaves the source file as it was.
