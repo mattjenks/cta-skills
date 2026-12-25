@@ -170,10 +170,16 @@ def test_write_expands_home(tmp_path):
     assert out["dir"] == str((tmp_path / "home" / "p").resolve())
 
 
-def test_write_failure_deletes_only_the_file_it_just_created(tmp_path, monkeypatch, capsys):
+@pytest.fixture
+def script(monkeypatch):
+    """The script as a module, for the cases that need to reach inside it."""
     monkeypatch.syspath_prepend(str(SCRIPT.parent))
     import init_principles
 
+    return init_principles
+
+
+def test_write_failure_deletes_only_the_file_it_just_created(tmp_path, monkeypatch, capsys, script):
     src = source(tmp_path, {"architecture.md": GOOD, "security.md": GOOD})
     dest = tmp_path / "p"
     real_open = open
@@ -196,8 +202,8 @@ def test_write_failure_deletes_only_the_file_it_just_created(tmp_path, monkeypat
         fh = real_open(path, mode, *args, **kwargs)
         return Failing(fh) if mode == "xb" and Path(path).name == "security.md" else fh
 
-    monkeypatch.setattr(init_principles, "open", fake_open, raising=False)
-    assert init_principles.main(["write", "--from", str(src), "--dir", str(dest)]) == 2
+    monkeypatch.setattr(script, "open", fake_open, raising=False)
+    assert script.main(["write", "--from", str(src), "--dir", str(dest)]) == 2
     assert "security.md" in capsys.readouterr().err
     assert tree(dest) == ["architecture.md"]
     assert not Path(os.environ["CTA_CONFIG"]).exists()
@@ -422,3 +428,54 @@ def test_write_without_from_needs_a_topic_file(tmp_path, made):
         (dest / "README.md").write_text("x")
     refused("write", "--dir", dest)
     assert not config().exists() and dest.exists() == made
+
+
+def test_write_reads_a_setting_that_is_a_link_to_the_folder(tmp_path):
+    (tmp_path / "p").mkdir()
+    try:
+        (tmp_path / "link").symlink_to(tmp_path / "p", target_is_directory=True)
+    except OSError:
+        pytest.skip("this system cannot make links")
+    set_config(f"[principles]\ndir = {q(tmp_path / 'link')}\n")
+    out = ok("write", "--from", source(tmp_path), "--dir", tmp_path / "p")
+    assert out["setting"] == "unchanged"
+
+
+def test_six_files_under_kb_without_the_setting_can_be_recorded(tmp_path):
+    set_config(f"kb = {q(tmp_path / 'kb')}\n")
+    dest = tmp_path / "kb" / "principles"
+    dest.mkdir(parents=True)
+    for name in NAMES:
+        (dest / f"{name}.md").write_text("mine")
+    out = ok("check")
+    assert (out["from"], out["missing"], out["problem"]) == ("kb", [], None)
+    assert ok("write", "--dir", out["dir"])["setting"] == "written"
+
+
+def test_write_copies_the_bytes_it_checked(tmp_path, monkeypatch, script):
+    src = source(tmp_path)
+    real = script.files_in
+
+    def change_after_the_check(folder):
+        files = real(folder)
+        (src / "security.md").write_bytes(b"changed after the check")
+        return files
+
+    monkeypatch.setattr(script, "files_in", change_after_the_check)
+    assert script.main(["write", "--from", str(src), "--dir", str(tmp_path / "p")]) == 0
+    assert (tmp_path / "p" / "security.md").read_bytes() == GOOD.encode("utf-8")
+
+
+def test_write_keeps_the_old_config_when_the_move_fails(tmp_path, monkeypatch, script):
+    cfg = tmp_path / "cfg" / "config.toml"
+    cfg.parent.mkdir()
+    cfg.write_bytes(b'kb = "/k"\n')
+    monkeypatch.setenv("CTA_CONFIG", str(cfg))
+
+    def fail(*args):
+        raise OSError("no move")
+
+    monkeypatch.setattr(script.os, "replace", fail)
+    assert script.main(["write", "--from", str(source(tmp_path)), "--dir", str(tmp_path / "p")]) == 2
+    assert cfg.read_bytes() == b'kb = "/k"\n'
+    assert tree(cfg.parent) == ["config.toml"]
