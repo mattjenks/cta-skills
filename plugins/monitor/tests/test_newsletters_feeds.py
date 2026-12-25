@@ -209,6 +209,14 @@ def test_date_that_cannot_be_read_counts_as_undated(date):
     assert newsletters.parse_feed(atom, TWO) == ([], 1)
 
 
+def test_date_with_no_zone_is_utc():
+    atom = (b'<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>T</title>'
+            b'<link href="https://example.org/t"/><updated>2026-12-22T09:30:00</updated></entry></feed>')
+    entries, undated = newsletters.parse_feed(atom, TWO)
+    assert undated == 0
+    assert entries[0]["when"] == datetime(2026, 12, 22, 9, 30, tzinfo=timezone.utc)
+
+
 # the feeds command
 
 
@@ -291,9 +299,15 @@ def test_one_failed_feed_does_not_stop_the_other(tmp_path, capsys, monkeypatch, 
 
 
 def test_slow_feed_is_cut_off(tmp_path, capsys, monkeypatch):
+    assert newsletters.FEED_TOTAL_SECONDS == 30
     release = threading.Event()
     monkeypatch.setattr(newsletters, "FEED_TOTAL_SECONDS", 0.05)
-    serve(monkeypatch, {ONE: lambda: release.wait(10) and b"", TWO: good()})
+
+    def slow():  # a valid feed, late: only the limit can keep it out
+        release.wait(2)
+        return good("slow", "example.com")
+
+    serve(monkeypatch, {ONE: slow, TWO: good()})
     try:
         assert collect(tmp_path, capsys)["items"] == 1
         assert errors(tmp_path) == ["Example Weekly: feed could not be read"]
