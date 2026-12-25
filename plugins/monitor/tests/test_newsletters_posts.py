@@ -9,6 +9,7 @@ import urllib.error
 import urllib.request
 import urllib.response
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -1133,6 +1134,31 @@ def test_rerun_with_the_cap_reached_leaves_no_post_text(pipe):
     assert pipe.holding() == [] and report(pipe.tmp)["clean"] is True and errors(pipe.tmp) == [LIMIT]
 
 
+def test_failed_removal_in_the_own_folder_stops_the_read(pipe, monkeypatch):
+    [id_], _ = pipe.picked(post(1, text=MARK))
+    before = (pipe.out / "items.jsonl").read_text()
+    real = Path.unlink
+
+    def stuck(path, *args, **kwargs):
+        if path.name == f"read-{id_}.json":
+            raise OSError("not permitted")
+        real(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", stuck)
+    token_reads = answer_token(monkeypatch)
+    calls = serve(monkeypatch)
+    assert posts(pipe.tmp, pipe.capsys, pipe.config) == {"people": 1, "read": 0, "items": 0}
+    assert calls == [] and calls.lookups == [] and token_reads == []
+    assert report(pipe.tmp) == {"errors": [CLEAN_FAILED], "newest": None, "clean": False}
+    assert (pipe.out / "items.jsonl").read_text() == before
+
+    monkeypatch.setattr(Path, "unlink", real)
+    pipe.dedupe()
+    answer_token(monkeypatch)
+    pipe.posts()
+    assert pipe.holding() == [] and report(pipe.tmp)["clean"] is True
+
+
 def test_damaged_seen_file_with_only_mail_still_exits_0(pipe):
     pipe.posts()
     pipe.mail("Title mail", "https://example.org/mail")
@@ -1184,8 +1210,9 @@ def test_one_old_run_that_cannot_be_cleaned_does_not_stop_the_others(tmp_path, c
         (out / "read-aaaaaaaaaaaa.json").unlink()
         (out / "read-aaaaaaaaaaaa.json").mkdir()  # cannot be unlinked
     answer_token(monkeypatch)
-    serve(monkeypatch, found(post(1)))
+    calls = serve(monkeypatch, found(post(1)))
     assert posts(tmp_path, capsys)["items"] == 1
+    assert len(calls) == 1 and [r["post_id"] for r in rows(tmp_path)] == [post(1)["id"]]
     assert errors(tmp_path) == [CLEAN_FAILED]
     assert not holds(dead) and clean_of(stuck)["clean"] is False
 
