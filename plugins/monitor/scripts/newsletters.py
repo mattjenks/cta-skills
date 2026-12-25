@@ -7,6 +7,7 @@
 Usage:
   newsletters.py config [--config PATH]
   newsletters.py query [--config PATH]
+  newsletters.py feeds --run DIR --known PATH [--config PATH] [--now ISO]
   newsletters.py plan --run DIR --threads FILE
   newsletters.py extract --run DIR --meta META [--items FILE | --file BODY] [--config PATH]
   newsletters.py dedupe --run DIR [--config PATH]
@@ -20,7 +21,9 @@ Usage:
   newsletters.py done --run DIR --message-id ID --result filed|gone|failed
 
 `config` prints the `[monitor.newsletters]` settings, or `{"enabled": false}`. `query` prints the Gmail search
-for the configured senders. `plan` splits the thread ids in FILE (`{"thread_ids": [...]}`) into
+for the configured senders. `feeds` reads the configured RSS and Atom feeds and appends their new entries of the
+last 30 days (at most 40, newest first) to DIR/newsletters/items.jsonl; entries in the `--known` file or done in
+seen.json are left out, and each feed that failed is one line in DIR/newsletters/feeds.json. `plan` splits the thread ids in FILE (`{"thread_ids": [...]}`) into
 DIR/newsletters/fetch-<n>.json groups of 5, one per fetch agent, with no cap. `extract` without `--file`
 records a twin copy (same thread and sender, received within 10 minutes of a recorded message) or asks for
 the items. With `--items` it reads the article list a fetch agent wrote (`{"items": [{"title", "url",
@@ -54,10 +57,15 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import tomllib
+import urllib.request
+import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from xml.parsers import expat
 
 MESSAGE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 SENDER_RE = re.compile(r"^[^@\s<>]+@[^@\s<>]+$")
@@ -129,13 +137,35 @@ def string_list(table: dict, key: str, check, what: str) -> list[str]:
     return out
 
 
+def feed_list(table: dict) -> list[dict]:
+    values = table.get("feeds", [])
+    if not isinstance(values, list) or not all(isinstance(v, dict) for v in values):
+        raise MonitorError("[monitor.newsletters] feeds must be a list of tables")
+    feeds, names = [], set()
+    for value in values:
+        name, url = value.get("name"), value.get("url")
+        name = clean(name, 100).strip() if isinstance(name, str) else ""
+        if not name:
+            raise MonitorError("[monitor.newsletters] a feed has no name")
+        if name in names:
+            raise MonitorError(f"[monitor.newsletters] feed name is repeated: {name}")
+        if not isinstance(url, str) or not url.isprintable() or not plain_https(url):
+            raise MonitorError(f"[monitor.newsletters] feed url is not a plain https URL: {name}")
+        names.add(name)
+        feeds.append({"name": name, "url": url})
+    return feeds
+
+
 def load_settings(config_path: Path) -> dict:
     monitor = read_config(config_path).get("monitor", {})
     table = monitor.get("newsletters") if isinstance(monitor, dict) else None
     if not isinstance(table, dict) or table.get("enabled") is False:
         return {"enabled": False}
     senders = string_list(table, "senders", lambda s: bool(SENDER_RE.match(s)), "not an email address")
-    if not senders:
+    feeds = feed_list(table)
+    if not senders and not feeds:
+        if "senders" not in table:
+            return {"enabled": False}
         raise MonitorError("[monitor.newsletters] senders is empty")
     label = table.get("label", DEFAULT_LABEL)
     if not isinstance(label, str) or not LABEL_RE.match(label):
@@ -143,7 +173,7 @@ def load_settings(config_path: Path) -> dict:
     repos = table.get("repos", [])
     if not isinstance(repos, list) or not all(isinstance(r, str) for r in repos):
         raise MonitorError("[monitor.newsletters] repos must be a list of strings")
-    return {"enabled": True, "senders": senders, "label": label,
+    return {"enabled": True, "senders": senders, "feeds": feeds, "label": label,
             "repos": repos}
 
 
@@ -463,6 +493,8 @@ def cmd_query(args) -> int:
     settings = load_settings(config_path(args.config))
     if not settings["enabled"]:
         raise MonitorError("newsletters are not configured")
+    if not settings["senders"]:
+        raise MonitorError("[monitor.newsletters] has no senders")
     senders = " ".join(f"from:{s}" for s in settings["senders"])
     print(json.dumps({"query": "in:inbox {" + senders + "}"}))
     return 0
@@ -1383,6 +1415,197 @@ def cmd_done(args) -> int:
     return 0
 
 
+FEED_WINDOW = timedelta(days=30)
+FEED_FUTURE = timedelta(hours=24)
+FEED_CAP = 40
+FEED_URL_CAP = 2000
+FEED_MAX_BYTES = 5 * 1024 * 1024
+FEED_SOCKET_SECONDS = 20
+FEED_TOTAL_SECONDS = 30
+ATOM = "{http://www.w3.org/2005/Atom}"
+
+
+class HttpsRedirects(urllib.request.HTTPRedirectHandler):
+    """urllib follows an https-to-http redirect by default; refuse the target before it is opened."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not plain_https(newurl):
+            raise ValueError("refusing a redirect that is not plain https")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def fetch_feed(url: str) -> bytes:
+    if not plain_https(url):
+        raise ValueError("refusing a url that is not plain https")
+    request = urllib.request.Request(url, headers={"User-Agent": "cta-monitor"})
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler, HttpsRedirects)
+    with opener.open(request, timeout=FEED_SOCKET_SECONDS) as response:
+        if response.status != 200:
+            raise ValueError("unexpected status")
+        raw = response.read(FEED_MAX_BYTES + 1)
+    if len(raw) > FEED_MAX_BYTES:
+        raise ValueError("feed is over 5 MB")
+    return raw
+
+
+def fetch_within(url: str) -> bytes:
+    """`fetch_feed` with a total time limit: the socket timeout restarts on every byte a slow server sends."""
+    done: dict = {}
+
+    def work() -> None:
+        try:
+            done["raw"] = fetch_feed(url)
+        except Exception as exc:  # raised again in the caller's thread
+            done["error"] = exc
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    thread.join(FEED_TOTAL_SECONDS)
+    if thread.is_alive():
+        raise TimeoutError("feed took too long")
+    if "error" in done:
+        raise done["error"]
+    return done["raw"]
+
+
+def refuse_dtd(raw: bytes) -> None:
+    """A DTD can declare entities that expand without end; refuse it in any encoding expat reads."""
+
+    def doctype(*_args) -> None:
+        raise ValueError("feed has a DTD")
+
+    parser = expat.ParserCreate()
+    parser.StartDoctypeDeclHandler = doctype
+    parser.Parse(raw, True)
+
+
+def feed_link(raw, feed_url: str) -> str | None:
+    """The kept URL of an entry: plain https in canonical form, or None."""
+    link = (raw or "").strip()
+    if not link.isprintable():
+        return None
+    try:
+        parts = urlsplit(link)
+        if parts.scheme == "http" and parts.hostname == urlsplit(feed_url).hostname:
+            link = "https" + link[len("http"):]
+        if not plain_https(link):
+            return None
+        url = canonical_url(link)
+        if len(url) > FEED_URL_CAP or urlsplit(url).hostname == MAIL_HOST:
+            return None
+    except ValueError:
+        return None
+    return url
+
+
+def feed_date(text, parse) -> datetime | None:
+    """The date in UTC, or None when it cannot be parsed or converted. A date with no zone is UTC."""
+    try:
+        when = parse((text or "").strip())
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        return when.astimezone(timezone.utc)
+    except (TypeError, ValueError, OverflowError, IndexError):
+        return None
+
+
+def parse_feed(raw: bytes, feed_url: str) -> tuple[list[dict], int]:
+    """The dated entries (title, url, when) of an RSS or Atom feed, and the count of undated ones."""
+    refuse_dtd(raw)
+    root = ET.fromstring(raw)
+    found = []
+    if root.tag == "rss":
+        for item in root.findall("./channel/item"):
+            found.append((item.find("title"), item.findtext("link"),
+                          feed_date(item.findtext("pubDate"), parsedate_to_datetime)))
+    elif root.tag == f"{ATOM}feed":
+        for entry in root.findall(f"{ATOM}entry"):
+            link = next((ln.get("href") for ln in entry.findall(f"{ATOM}link")
+                         if ln.get("rel") in (None, "alternate")), None)
+            date = entry.findtext(f"{ATOM}published") or entry.findtext(f"{ATOM}updated")
+            found.append((entry.find(f"{ATOM}title"), link, feed_date(date, datetime.fromisoformat)))
+    else:
+        raise ValueError("not an RSS or Atom feed")
+    entries, undated = [], 0
+    for element, link, when in found:
+        text = "" if element is None else "".join(element.itertext())
+        title = clean(" ".join(text.split()), 300).strip()
+        url = feed_link(link, feed_url)
+        if not title or not url:
+            continue
+        if when is None:
+            undated += 1
+        else:
+            entries.append({"title": title, "url": url, "when": when})
+    return entries, undated
+
+
+def seen_path() -> Path:
+    return monitor_newsletters_dir() / "seen.json"
+
+
+def load_seen() -> dict[str, dict]:
+    """The entries of seen.json by article key, `{}` when there is no file. A file that cannot be read or has
+    the wrong shape raises, so it is never taken for empty and written over."""
+    try:
+        doc = json.loads(seen_path().read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, RecursionError) as exc:
+        raise MonitorError("cannot read seen.json") from exc
+    items = doc.get("items") if isinstance(doc, dict) and doc.get("version") == 1 else None
+    if not isinstance(items, dict) or not all(isinstance(v, dict) for v in items.values()):
+        raise MonitorError("seen.json has the wrong shape")
+    return items
+
+
+def new_entries(settings: dict, now: datetime, skip: set[str]) -> tuple[list[dict], list[str]]:
+    """The newest unskipped entries in the window over all feeds, and one error line per failed feed."""
+    found, errors = [], []
+    for feed in settings["feeds"]:
+        try:
+            entries, undated = parse_feed(fetch_within(feed["url"]), feed["url"])
+        except Exception:  # one failed feed never stops another; feed text stays out of the line
+            errors.append(f"{feed['name']}: feed could not be read")
+            continue
+        if undated and not entries:
+            errors.append(f"{feed['name']}: no entry has a date")
+        found += [{**entry, "source": feed["name"]} for entry in entries
+                  if now - FEED_WINDOW <= entry["when"] <= now + FEED_FUTURE]
+    kept: dict[str, dict] = {}
+    for entry in sorted(found, key=lambda e: e["when"], reverse=True):
+        if article_key(entry["url"], entry["title"]) not in skip:
+            kept.setdefault(entry["url"], entry)
+    return list(kept.values())[:FEED_CAP], errors
+
+
+def cmd_feeds(args) -> int:
+    settings = load_settings(config_path(args.config))
+    if not settings["enabled"]:
+        raise MonitorError("newsletters are not configured")
+    now = datetime.now(timezone.utc) if args.now is None else parse_received(args.now)
+    if now is None:
+        raise MonitorError("--now is not an ISO date")
+    known = read_known(args.known)
+    out = run_dir(args.run)
+    try:
+        seen = load_seen()
+    except MonitorError as exc:  # read no feed, so the mail is still processed
+        errors, rows = [f"feeds not read: {exc}"], []
+    else:
+        done = {key for key, row in seen.items() if row.get("done") is True}
+        entries, errors = new_entries(settings, now, known | done)
+        rows = [{"id": hashlib.sha256(e["url"].encode()).hexdigest()[:12], "url": e["url"], "title": e["title"],
+                 "blurb": "", "source": e["source"], "kind": "teaser", "source_type": "feed",
+                 "received": e["when"].isoformat()} for e in entries]
+        with run_lock(out):
+            mail = [r for r in read_json_lines(out / "items.jsonl") if r.get("source_type") != "feed"]
+            write_json_lines(out / "items.jsonl", mail + rows)
+    (out / "feeds.json").write_text(json.dumps({"errors": errors}) + "\n")
+    print(json.dumps({"feeds": len(settings["feeds"]), "items": len(rows)}))
+    return 0
+
+
 class JsonParser(argparse.ArgumentParser):
     def error(self, message):
         raise MonitorError(message)
@@ -1407,6 +1630,12 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--items")
             p.add_argument("--meta", required=True)
         p.set_defaults(func=func)
+    p = sub.add_parser("feeds")
+    p.add_argument("--run", required=True)
+    p.add_argument("--known", required=True)
+    p.add_argument("--config")
+    p.add_argument("--now")
+    p.set_defaults(func=cmd_feeds)
     p = sub.add_parser("teasers")
     p.add_argument("--run", required=True)
     p.set_defaults(func=cmd_teasers)
