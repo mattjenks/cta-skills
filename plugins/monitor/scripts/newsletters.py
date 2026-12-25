@@ -1429,15 +1429,15 @@ def cmd_seen(args) -> int:
     if now is None:
         raise MonitorError("--now is not an ISO date")
     today = now.astimezone(timezone.utc).date()
+    short = stored_json(out / "shortlist.json").get("shortlist")
+    if not isinstance(short, list):
+        raise MonitorError("cannot read shortlist.json")
     rows = [r for r in read_json_lines(out / "items.jsonl") if r.get("source_type") == "feed"]
     if not rows:  # nothing to record, so a damaged seen.json cannot stop the mail from being filed
         print(json.dumps({"done": 0, "retry": 0}))
         return 0
     seen = load_seen()
     kinds = {c.get("id"): c.get("kind") for c in load_candidates(out)}
-    short = stored_json(out / "shortlist.json").get("shortlist")
-    if not isinstance(short, list):
-        raise MonitorError("cannot read shortlist.json")
     shortlisted = {s.get("id") for s in short if isinstance(s, dict)}
     scored = {row["id"] for path in args.triage for row in triage_rows(path)[0]}
     fitted = set()

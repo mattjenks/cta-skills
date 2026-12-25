@@ -633,13 +633,13 @@ def test_same_article_in_mail_and_feed(pipe):
 
 
 def test_mail_items_never_enter_seen(pipe):
-    pipe.feeds()
+    pipe.feeds("feed")
     pipe.mail("Title mail", "https://example.org/mail")
     pipe.dedupe()
     pipe.shortlist(pipe.triage({}))
     pipe.merge()
-    assert pipe.seen_ok() == {"done": 0, "retry": 0}
-    assert seen_items() == {}
+    assert pipe.seen_ok() == {"done": 0, "retry": 1}
+    assert set(seen_items()) == {link("feed")}
 
 
 @pytest.mark.parametrize("missing", ["added.json", "articles.json"])
