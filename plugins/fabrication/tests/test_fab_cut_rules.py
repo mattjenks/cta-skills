@@ -12,7 +12,9 @@ CHECKS = ("aims_at_the_pick", "one_face", "two_faces", "three_faces", "random_cu
           "random_cuts_far_from_the_origin", "hollow", "gap", "keeps_attributes",
           "cuts_a_piece_again", "folded", "nudged", "overlapping_shells",
           "crossing_shells_are_not_nested", "a_face_that_does_not_touch_the_part",
-          "a_lump_in_a_cavity_goes_with_the_part", "winding", "refusals")
+          "a_lump_in_a_cavity_goes_with_the_part", "winding", "refusals",
+          "hole_pair", "hole_left_out", "hole_default_place", "hole_refused", "paint_strip",
+          "paint_kept", "paint_two_thin_strips", "cap_color")
 
 
 @pytest.fixture(scope="module")

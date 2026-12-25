@@ -7,6 +7,7 @@ Writes {check name: "ok" or the traceback}.
 """
 import functools
 import json
+import math
 import random
 import struct
 import sys
@@ -415,6 +416,218 @@ def refusals():
     open_box.faces.ensure_lookup_table()
     bmesh.ops.delete(open_box, geom=[open_box.faces[0]], context="FACES")
     refused("not closed", open_box, mid, top)
+
+
+# ------------------------------------------------------------------ holes and paint
+
+def subtract(bm, cutter_bm):
+    target, cutter = ops.temp_object("piece", bm), ops.temp_object("cutter", cutter_bm)
+    ops.boolean(target, cutter, "DIFFERENCE")
+    out = bmesh.new()
+    out.from_mesh(target.data)
+    ops.drop_object(cutter)
+    ops.drop_object(target)
+    return out
+
+
+def hole(at, diameter=(5, 5), depth=(6, 8), face=1):
+    return cuts.Hole(face, None if at is None else Vector(at), diameter, depth)
+
+
+def drill(cut, *holes, margin=1.2, cover=1.0):
+    return cuts.drill(cut, list(holes), margin, cover, subtract)
+
+
+def box_cut(normal=(0, 0, 1), size=20, pick=(0, 0, 10), **kwargs):
+    return cuts.split(box(size), [(Vector(), Vector(normal).normalized())], Vector(pick), **kwargs)
+
+
+def prism(diameter, depth):
+    """The volume of a 64-sided prism."""
+    return 32 * (diameter / 2) ** 2 * math.sin(2 * math.pi / 64) * depth
+
+
+@check
+def hole_pair():
+    for gap_mm in (0, .4):
+        normal = Vector((.2, .1, 1)).normalized()
+        cut = box_cut(normal, size=30, pick=(0, 0, 15), gap=gap_mm)
+        before = volume(cut.part), volume(cut.body)
+        at = Vector((2, 1, 0))
+        at -= normal * at.dot(normal)
+        found = drill(cut, hole(at))
+        assert [sorted(d) for d in found] == [["at", "depth", "diameter", "face"]], found
+        assert found[0]["face"] == 1 and (Vector(found[0]["at"]) - at).length < .05, found
+        json.dumps(found)
+        co = cut.faces[0][0]
+        for bm, side, deep, was in ((cut.part, 1, 6, before[0]), (cut.body, -1, 8, before[1])):
+            assert shut(bm), "a drilled piece is open"
+            drop = was - volume(bm)
+            assert abs(drop - prism(5, deep)) <= .01 * prism(5, deep), (gap_mm, deep, drop)
+            wall = []  # the hole's vertices: on the line through `at`, to this depth
+            for v in {v for f in cap_faces(bm, 1) for v in f.verts}:
+                along = (v.co - co).dot(normal)
+                radial = ((v.co - at) - normal * (v.co - at).dot(normal)).length
+                if abs(radial - 2.5) < 1e-3:
+                    wall.append(side * along - gap_mm / 2)
+            assert len(wall) >= 128, len(wall)
+            assert abs(min(wall)) < 1e-3 and abs(max(wall) - deep) < 1e-3, (min(wall), max(wall))
+
+
+@check
+def hole_left_out():
+    cut = box_cut()
+    before = volume(cut.part), volume(cut.body)
+    drill(cut, hole((0, 0, 0), depth=(0, 8)))
+    assert volume(cut.part) == before[0] and before[1] - volume(cut.body) > 100
+
+
+@check
+def hole_default_place():
+    cut = box_cut(pick=(10, 0, 5))
+    found = drill(cut, hole(None))
+    assert Vector(found[0]["at"]).length < 1e-4, found
+    ring = cuts.split(join(box(20), inward(box(16))), [(Vector(), Vector((0, 0, 1)))],
+                      Vector((0, 0, 10)))
+    try:
+        drill(ring, hole(None, (1, 1), (1, 1)))
+    except cuts.CutFailed as refusal:
+        assert "place" in str(refusal), refusal
+    else:
+        raise AssertionError("a hole over nothing was drilled")
+
+
+def hole_says(words, cut, *holes):
+    before = volume(cut.part), volume(cut.body)
+    try:
+        drill(cut, *holes)
+    except cuts.CutFailed as refusal:
+        assert all(word in str(refusal) for word in words), f"{words}: {refusal}"
+    else:
+        raise AssertionError(f"not refused: {words}")
+    assert (volume(cut.part), volume(cut.body)) == before, "a refused hole changed a piece"
+
+
+@check
+def hole_refused():
+    # to its side, then past its end; the wall is in the reason
+    hole_says(("part", "0.7 mm", "side"), box_cut(), hole((6.8, 0, 0), depth=(6, 0)))
+    hole_says(("body", "0.5 mm", "end"), box_cut(), hole((0, 0, 0), depth=(6, 9.5)))
+    drill(box_cut(), hole((0, 0, 0), depth=(8.9, 8.9)))  # 1.1 mm: over cover, under margin
+    drill(box_cut(), hole((6.2, 0, 0)))  # 1.3 mm to the side
+    # a part that tapers: sound at half the depth, out near the end
+    cone = bmesh.new()
+    bmesh.ops.create_cone(cone, cap_ends=True, cap_tris=True, segments=64, radius1=15,
+                          radius2=2, depth=30, matrix=Matrix.Translation((0, 0, 5)))
+    taper = cuts.split(cone, [(Vector(), Vector((0, 0, 1)))], Vector((0, 0, 20)))
+    drill(cuts.split(cone, taper.faces, Vector((0, 0, 20))), hole((0, 0, 0), depth=(8.75, 0)))
+    hole_says(("part", "side"), taper, hole((0, 0, 0), depth=(17.5, 0)))
+    # out through a second cut face
+    corner = cuts.split(box(20), [(Vector(), Vector((0, 0, 1))), (Vector(), Vector((1, 0, 0)))],
+                        Vector((10, 0, 5)))
+    hole_says(("part", "0.5 mm"), corner, hole((3, 0, 0), depth=(6, 0)))
+    hole_says(("another hole", "0.5 mm"), box_cut(), hole((-3, 0, 0)), hole((2.5, 0, 0)))
+    for place in ((0, 0, 3), (15, 0, 0)):
+        hole_says(("not on cut face 1",), box_cut(), hole(place))
+    hole_says(("cut face 2",), box_cut(), hole((0, 0, 0), face=2))
+
+
+PLANE = [(Vector((19, 0, 40)), Vector((1, 0, 0)))]
+
+
+def painted():
+    """The figure with slot 2 on the arm and slot 1 on the rest."""
+    model = figure()
+    layer = model.faces.layers.int.new("fab_slot")
+    for face in model.faces:
+        centre = face.calc_center_median()
+        face[layer] = 2 if centre.x > 19 and centre.z > 25 else 1
+    return model
+
+
+def painted_rod(*bands):
+    """A rod along x with its arm end at x > 0: slot 1 on the body and slot 2 on the arm.
+
+    `bands` are (x where a color starts, slot), rising; each has an edge loop of its own.
+    """
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=True, segments=64, radius1=5, radius2=5,
+                          depth=40, matrix=Matrix.Rotation(math.pi / 2, 4, "Y"))
+    for x, _ in bands:
+        bmesh.ops.bisect_plane(bm, geom=[*bm.verts, *bm.edges, *bm.faces], dist=1e-6,
+                               plane_co=(x, 0, 0), plane_no=(1, 0, 0))
+    bmesh.ops.triangulate(bm, faces=bm.faces[:])
+    bm.normal_update()
+    layer = bm.faces.layers.int.new("fab_slot")
+    for face in bm.faces:
+        face[layer] = 1
+        for x, slot in bands:
+            if face.calc_center_median().x > x:
+                face[layer] = slot
+    return bm
+
+
+def rod_cut(model, gap=0):
+    return cuts.split(model, [(Vector(), Vector((1, 0, 0)))], Vector((20, 0, 0)), gap=gap)
+
+
+def slotted(bm, slot, cap=False):
+    """The faces of the outside surface, or of the cut with `cap`, at `slot`."""
+    layer, caps = bm.faces.layers.int["fab_slot"], bm.faces.layers.int["fab_cap"]
+    return [f for f in bm.faces if f[layer] == slot and bool(f[caps]) == cap]
+
+
+@check
+def paint_strip():
+    for gap_mm in (0, 2):
+        cut = rod_cut(painted_rod((-.8 - gap_mm / 2, 2)), gap_mm)
+        strip = sum(f.calc_area() for f in slotted(cut.body, 2))
+        assert strip > 20, strip
+        found = cuts.settle_paint(cut)
+        assert not slotted(cut.body, 2), "the strip stayed on the body"
+        assert not slotted(cut.part, 1) and slotted(cut.part, 2)
+        assert abs(found["moved_mm2"] - strip) < 1e-3 and found["cap_slots"] == [2, 1], found
+
+
+@check
+def paint_kept():
+    model = figure()
+    layer = model.faces.layers.int.new("fab_slot")
+    for face in model.faces:
+        c = face.calc_center_median()
+        face[layer] = 3 if 19 < c.x < 29 and abs(c.y) < 1 and c.z > 40 else (2 if c.x > 19 else 1)
+    cut = cuts.split(model, PLANE, PICK)
+
+    def stripe():
+        return {tuple(f.calc_center_median()) for f in slotted(cut.part, 3)}
+
+    before = stripe()
+    assert len(before) > 20, len(before)
+    found = cuts.settle_paint(cut)
+    assert stripe() == before and found["cap_slots"] == [2, 1], (len(stripe()), found)
+
+
+@check
+def paint_two_thin_strips():
+    # two colors side by side at the edge: both take the body's color
+    cut = rod_cut(painted_rod((-.8, 3), (-.4, 2)))
+    assert slotted(cut.body, 2) and slotted(cut.body, 3)
+    cuts.settle_paint(cut)
+    assert not slotted(cut.body, 2) and not slotted(cut.body, 3)
+
+
+@check
+def cap_color():
+    cut = cuts.split(painted(), PLANE, PICK)
+    drill(cut, hole((19, 0, 40), (4, 4), (3, 3)))
+    found = cuts.settle_paint(cut)
+    assert found["cap_slots"] == [2, 1], found
+    for bm, slot in zip((cut.part, cut.body), found["cap_slots"]):
+        layer = bm.faces.layers.int["fab_slot"]
+        assert len(cap_faces(bm)) > 128  # the hole's faces are cut faces too
+        assert {f[layer] for f in cap_faces(bm)} == {slot}
+    plain = box_cut()
+    assert cuts.settle_paint(plain) == {}
 
 
 def main():

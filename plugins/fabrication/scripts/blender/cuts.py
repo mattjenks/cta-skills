@@ -1,7 +1,10 @@
 """Cut one part off a closed mesh with one to three flat faces. Runs inside Blender.
 
+The cut can then take matching round holes in both pieces, and settle the paint at its edge.
+
 1 Blender unit = 1 mm. A face is a point on it and its unit normal, pointing at the part.
 """
+import math
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -10,6 +13,7 @@ import bpy
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.geometry import delaunay_2d_cdt
+from mathutils.kdtree import KDTree
 
 NUDGES = (0, .01, -.01, .02, -.02, .04, -.04)
 PICK_MM = 2.0
@@ -17,6 +21,9 @@ PICK_MM = 2.0
 RAYS = tuple(Vector(v).normalized() for v in
              ((.3571, .4832, .7994), (-.7127, .2913, .6381), (.1933, -.8468, -.4956)))
 CAP = "fab_cap"  # per face: 0 is original surface, 1 to 3 is cut face n
+SLOT = "fab_slot"  # per face: the filament slot, on a painted mesh
+HOLE_STEP = .5  # between the wall samples along a hole's depth and across its end
+HOLE_ANGLES = 24
 
 Face = tuple[Vector, Vector]
 
@@ -34,6 +41,24 @@ class Cut:
     healed: bool
     cap_area_mm2: float
     rim: list[tuple[Vector, Vector]]  # the edges of the part's cut faces on the outside surface
+
+
+@dataclass
+class Hole:
+    """A round hole on a cut face. Each pair is (part, body); a depth of 0 leaves a piece alone."""
+    face: int  # 1 to 3
+    at: Vector | None  # None is the middle of the cut face
+    diameter: tuple[float, float]
+    depth: tuple[float, float]
+
+
+class _Bore(NamedTuple):
+    """One hole in one piece."""
+    face: int
+    start: Vector  # on the piece's own cut face
+    axis: Vector  # unit, into the piece
+    radius: float
+    depth: float
 
 
 class Solid(NamedTuple):
@@ -403,3 +428,257 @@ def _result(pieces, faces, pick, nudge, healed):
         piece.transform(Matrix.Translation(pick))
     faces = [(co + normal * nudge, normal) for co, normal in faces]
     return Cut(part, body, faces, nudge, healed, area, [(a + pick, b + pick) for a, b in rim])
+
+
+def _numbered(bm, number):
+    cap = bm.faces.layers.int[CAP]
+    return [f for f in bm.faces if f[cap] == number]
+
+
+def _face_offset(bm, number, co, normal):
+    """How far the piece's own cut face lies from the plane; a gap moves it off by half."""
+    heights = [(v.co - co).dot(normal) for f in _numbered(bm, number) for v in f.verts]
+    return sum(heights) / len(heights) if heights else 0
+
+
+def _middle(bm, number):
+    """The area centroid of a cut face."""
+    faces = _numbered(bm, number)
+    total = sum((f.calc_center_median() * f.calc_area() for f in faces), Vector())
+    return total / sum(f.calc_area() for f in faces)
+
+
+def _bores(cut, hole):
+    """(the hole's place on the planned plane, its bore in the part and in the body or None)."""
+    if not 1 <= hole.face <= len(cut.faces):
+        raise CutFailed(f"there is no cut face {hole.face} for a hole")
+    co, normal = cut.faces[hole.face - 1]
+    pieces = (cut.part, cut.body)
+    offsets = [_face_offset(bm, hole.face, co, normal) for bm in pieces]
+    wrong = f"the place for the hole is not on cut face {hole.face}"
+    if hole.at is None:
+        at = _middle(cut.part, hole.face)
+        wrong = f"the middle of cut face {hole.face} is not on the face; give the hole a place"
+    else:
+        at = hole.at
+        if abs((at - co).dot(normal)) > max(map(abs, offsets)) + .05:
+            raise CutFailed(wrong)
+    at = at - normal * (at - co).dot(normal)
+    bores = []
+    for bm, offset, side, diameter, depth in zip(pieces, offsets, (1, -1), hole.diameter,
+                                                 hole.depth):
+        if depth <= 0:
+            bores.append(None)
+            continue
+        start = at + normal * offset
+        nearest = _solid(_numbered(bm, hole.face)).tree.find_nearest(start)
+        if nearest[0] is None or nearest[3] > 1e-3:
+            raise CutFailed(wrong)
+        bores.append(_Bore(hole.face, start, normal * side, diameter / 2, depth))
+    return at, bores
+
+
+def _steps(length):
+    """0 to `length`, both ends included, no more than HOLE_STEP apart."""
+    count = max(1, math.ceil(length / HOLE_STEP))
+    return [length * i / count for i in range(count + 1)]
+
+
+def _samples(bore):
+    """(point, whether it is on the end) over the hole's side and end."""
+    u = bore.axis.orthogonal().normalized()
+    w = bore.axis.cross(u)
+    around = [u * math.cos(a) + w * math.sin(a)
+              for a in (math.tau * i / HOLE_ANGLES for i in range(HOLE_ANGLES))]
+    for along in _steps(bore.depth):
+        for out in around:
+            yield bore.start + bore.axis * along + out * bore.radius, False
+    for radius in _steps(bore.radius):
+        for out in around:
+            yield bore.start + bore.axis * bore.depth + out * radius, True
+
+
+def _to_bore(point, bore):
+    """The distance from `point` to the space another hole takes."""
+    along = (point - bore.start).dot(bore.axis)
+    radial = (point - bore.start - bore.axis * along).length
+    return math.hypot(max(-along, along - bore.depth, 0), max(radial - bore.radius, 0))
+
+
+def _walls(bore, whole, rest, others, margin, cover):
+    """(wall in mm, the wall needed, where) for every place where the hole's wall is too thin.
+
+    `whole` is the piece, `rest` is its surface without the hole's own cut face.
+    """
+    reach = max(margin, cover)
+    for point, end in _samples(bore):
+        # a sample on the mouth is read from just inside the piece
+        along = (point - bore.start).dot(bore.axis)
+        if is_outside(whole, point + bore.axis * max(1e-3 - along, 0)):
+            yield (0, cover, "past its end") if end else (0, margin, "to its side")
+        nearest = rest.tree.find_nearest(point)
+        if nearest[0] is not None and nearest[3] < reach:
+            for hit, _normal, _index, distance in rest.tree.find_nearest_range(point, reach):
+                ahead = (hit - point).dot(bore.axis) > distance * .7071
+                if ahead and (hit - bore.start).dot(bore.axis) > bore.depth + 1e-4:
+                    need, where = cover, "past its end"
+                else:
+                    need, where = margin, "to its side"
+                if distance < need - 1e-4:
+                    yield distance, need, where
+        for other in others:
+            distance = _to_bore(point, other)
+            if distance < margin - 1e-4:
+                yield distance, margin, "to another hole"
+
+
+def _refuse_thin(bm, name, bores, margin, cover):
+    """Refuse the first hole of a piece that leaves too thin a wall."""
+    if not bores:
+        return
+    whole = solid_of(bm)
+    cap = bm.faces.layers.int[CAP]
+    for i, bore in enumerate(bores):
+        rest = _solid([f for f in bm.faces if f[cap] != bore.face])
+        found = list(_walls(bore, whole, rest, bores[:i] + bores[i + 1:], margin, cover))
+        if found:
+            wall, need, where = min(found)
+            raise CutFailed(f"the hole on cut face {bore.face} leaves {wall:.1f} mm of wall "
+                            f"{where} in the {name}; it needs {need:g} mm")
+
+
+def _cutter(bore):
+    """A 64-sided prism of the hole, starting just outside the cut face."""
+    bm = bmesh.new()
+    cap = bm.faces.layers.int.new(CAP)
+    length = bore.depth + .1
+    place = (Matrix.Translation(bore.start)
+             @ bore.axis.to_track_quat("Z", "Y").to_matrix().to_4x4()
+             @ Matrix.Translation((0, 0, length / 2 - .1)))
+    bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=64, radius1=bore.radius,
+                          radius2=bore.radius, depth=length, matrix=place)
+    for face in bm.faces:
+        face[cap] = bore.face
+    bm.normal_update()
+    return bm
+
+
+def drill(cut, holes, margin, cover, subtract):
+    """Drill the holes into both pieces of `cut`; a refusal leaves both pieces as they were.
+
+    `subtract(bm, cutter_bm)` returns `bm` with the cutter taken out, as a new mesh.
+    """
+    found, places = [], []
+    for hole in holes:
+        at, bores = _bores(cut, hole)
+        places.append(bores)
+        found.append({"face": hole.face, "at": list(at), "diameter": list(hole.diameter),
+                      "depth": list(hole.depth)})
+    per_piece = [[bores[i] for bores in places if bores[i]] for i in (0, 1)]
+    for name, bm, bores in zip(("part", "body"), (cut.part, cut.body), per_piece):
+        _refuse_thin(bm, name, bores, margin, cover)
+    drilled = []
+    for name, bm, bores in zip(("part", "body"), (cut.part, cut.body), per_piece):
+        for bore in bores:
+            bm = subtract(bm, _cutter(bore))
+            bmesh.ops.triangulate(bm, faces=bm.faces[:])
+            bm.normal_update()
+            if not closed(bm):
+                raise CutFailed(f"a hole leaves the {name} open; move the hole a little")
+        drilled.append(bm)
+    cut.part, cut.body = drilled
+    return found
+
+
+def _near_rim(bm, band):
+    """The vertices of `bm` within `band` of the edge of its cut faces."""
+    points = [a.lerp(b, i / steps)
+              for a, b in _cut_faces(bm)[1]
+              for steps in (max(1, math.ceil((b - a).length / .1)),)
+              for i in range(steps + 1)]
+    tree = KDTree(len(points))
+    for i, point in enumerate(points):
+        tree.insert(point, i)
+    tree.balance()
+    return {v for v in bm.verts if points and tree.find(v.co)[2] <= band}
+
+
+def _group(seed, inside, slot):
+    """(faces of one color joined to `seed` within `inside`, whether the color stops there,
+    {other slot: shared border length})."""
+    found, stack, whole, border = {seed}, [seed], True, {}
+    cap = seed[slot[1]]
+    while stack:
+        face = stack.pop()
+        for edge in face.edges:
+            for other in edge.link_faces:
+                if other is face or other[slot[1]] != cap:
+                    continue
+                if other[slot[0]] != face[slot[0]]:
+                    border[other[slot[0]]] = border.get(other[slot[0]], 0) + edge.calc_length()
+                elif other not in inside:
+                    whole = False
+                elif other not in found:
+                    found.add(other)
+                    stack.append(other)
+    return found, whole, border
+
+
+def _move_patches(near, slot):
+    """Give each color patch that lies wholly in `near` its neighbor's color; True if one moved.
+
+    Every move joins two patches, so repeating until none moves ends.
+    """
+    inside, seen, moved = set(near), set(), False
+    for seed in near:
+        if seed in seen:
+            continue
+        found, whole, border = _group(seed, inside, slot)
+        seen |= found
+        if whole and border:
+            to = max(border, key=border.get)
+            for face in found:
+                face[slot[0]] = to
+            moved = True
+    return moved
+
+
+def _settle(bm, band):
+    """(area that changed color, the piece's main slot); the cut faces take the main slot."""
+    slot = (bm.faces.layers.int[SLOT], bm.faces.layers.int[CAP])
+    layer, cap = slot
+    surface = [f for f in bm.faces if not f[cap]]
+    before = [f[layer] for f in surface]
+    left, groups = set(surface), []
+    for face in surface:
+        if face in left:
+            found = _group(face, left, slot)[0]
+            left -= found
+            groups.append(found)
+    largest = max(groups, key=lambda g: sum(f.calc_area() for f in g))
+    verts = _near_rim(bm, band)
+    near = [f for f in surface if f not in largest and all(v in verts for v in f.verts)]
+    while _move_patches(near, slot):
+        pass
+    moved, areas = 0, {}
+    for face, was in zip(surface, before):
+        area = face.calc_area()
+        areas[face[layer]] = areas.get(face[layer], 0) + area
+        if face[layer] != was:
+            moved += area
+    main = max(areas, key=areas.get)
+    for face in bm.faces:
+        if face[cap]:
+            face[layer] = main
+    return moved, main
+
+
+def settle_paint(cut, band=1.5):
+    """Move small color patches at the cut's edge onto the edge, and color the cut faces.
+
+    Returns {} for a mesh with no paint.
+    """
+    if cut.part.faces.layers.int.get(SLOT) is None:
+        return {}
+    (moved_part, part), (moved_body, body) = (_settle(bm, band) for bm in (cut.part, cut.body))
+    return {"moved_mm2": moved_part + moved_body, "cap_slots": [part, body]}
