@@ -499,7 +499,7 @@ def test_newsletters_never_opens_a_feed_item_in_a_browser():
     teasers = score[score.index("**Teasers.**"):score.index("**Triage.**")]
     assert "Never open a feed item in a browser." in teasers
     assert "leave its `technique` empty" in teasers
-    assert "A newsletter page the fetch could not load" in teasers
+    assert "The page of a `newsletter` item the fetch could not load" in teasers
     assert "A page the fetch could not load" not in teasers
 
 
