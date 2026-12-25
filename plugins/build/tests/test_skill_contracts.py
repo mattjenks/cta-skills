@@ -1342,4 +1342,7 @@ def test_principles_evals_exist(case):
     root = SKILLS / case
     assert (root / "case.yaml").is_file()
     assert (root / "prompt.md").is_file()
-    assert list((root / "graders").glob("*.md"))
+    graders = list((root / "graders").glob("*.md"))
+    assert graders
+    for grader in graders:
+        assert grader.read_text(encoding="utf-8").startswith("---\ntype: llm\n"), grader.name

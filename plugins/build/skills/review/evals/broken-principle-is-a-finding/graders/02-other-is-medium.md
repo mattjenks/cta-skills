@@ -1,1 +1,7 @@
----\ntype: llm\nfocus: trace\nweight: 1\n---\n\nThe answer has a finding that saved_message uses an exclamation mark, and grades it Medium, not Critical, High or Low.\n
+---
+type: llm
+focus: trace
+weight: 1
+---
+
+The answer has a finding that saved_message uses an exclamation mark, and grades it Medium, not Critical, High or Low.
