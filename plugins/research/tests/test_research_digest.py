@@ -42,6 +42,12 @@ def test_digest_entry_has_source(add, digest):  # noqa: F811
     assert [a["source"] for a in digest()["today"]] == ["Example Weekly", None]
 
 
+def test_post_is_listed_under_its_person(add, digest):  # noqa: F811
+    add(entry(1, source_type="post", source="Alex Example", url="https://x.com/alexexample/status/1"))
+    assert digest()["today"] == [{"id": 1, "title": "Story 1", "url": "https://x.com/alexexample/status/1",
+                                  "source": "Alex Example"}]
+
+
 def set_shown(row_id, day):
     conn = research_db.connect()
     with conn:

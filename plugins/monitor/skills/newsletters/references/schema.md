@@ -36,7 +36,9 @@ JSON`. Stdout holds only `{"shortlist": [...]}`. `merge` puts these lines first 
 
 One reply per shortlisted item. `repo_url` is `null` unless the page links `https://github.com/<owner>/<repo>`.
 `merge` keeps `repo_url` only in that exact form. For an
-article linked to its email, `shortlist` writes this file itself, with the repo link the email gave.
+article linked to its email, `shortlist` writes this file itself, with the repo link the email gave. It also
+writes the file for a `post`, with the post's text as `technique`, so no X link is fetched. Its `repo_url` is
+`null`.
 
 ```json
 {"schema": "cta.monitor.newsletters.read", "version": 1, "id": "a1b2c3d4e5f6",
@@ -91,7 +93,8 @@ One reply per read reply. `effort` is `small`, `medium` or `large`. `bullets` ho
 ## Collector envelope: `cta.monitor.newsletters`
 
 Written by `merge --out PATH`. The keys are exactly `schema`, `version`, `ok`, `errors` and `items`. The
-envelope holds no counts. `errors` also holds the lines from `feeds.json`.
+envelope holds no counts. `errors` also holds the lines from `feeds.json` and `posts.json`. A post's `title` is
+the triage `reason`, or `Post by <name>` when the reason is empty.
 
 ```json
 {"schema": "cta.monitor.newsletters", "version": 1, "ok": true, "errors": [],
@@ -109,7 +112,8 @@ Written by `merge --articles PATH`, with an empty list when nothing was kept. `m
 `DIR/newsletters/added.json`. `/research:add` stores this file. An article whose link is not printable is left
 out, with one line in the envelope `errors`.
 
-`source_type` is `feed` for a feed item, else `newsletter`. For a feed item, `source` is the feed's `name`.
+`source_type` is `feed` for a feed item, `post` for an X post, else `newsletter`. For a feed item, `source` is
+the feed's `name`. For a post, `source` is the person's `name`.
 
 An article linked to its email also has `mail_from` (the sender's bare address) and `mail_subject`, from the
 thread's first message in `messages.jsonl`. It has both keys or neither. Other articles have neither.
@@ -145,9 +149,35 @@ in `feeds.json`.
 ```
 
 `seen --run DIR --triage FILE... --fit FILE...` runs after the articles are stored, and exits 2 before that. A
-feed item is done when it was scored and not shortlisted, or when it was shortlisted, read and got a fit reply.
-An item whose page failed is left for another try. Each day adds at most one try; the third marks it done. Keys
-older than 90 days are dropped. It prints `{"done", "retry"}`.
+feed item or post is done when it was scored and not shortlisted, or when it was shortlisted, read and got a fit
+reply. An item whose page or scoring failed is left for another try. Each day adds at most one try; the third
+marks it done. Keys older than 90 days are dropped. It then moves the saved place for posts and removes the
+run's post text. It prints `{"done", "retry"}`.
+
+## Post records
+
+`posts --run DIR --known PATH` replaces the post rows of `DIR/newsletters/items.jsonl`. Each row has `kind`
+`full`, `source_type` `post`, the `title` `Post by <name>`, the post's text as `blurb` (up to 1500
+characters), the person's name as `source`, and `post_id`. It prints `{"people", "read", "items"}`, never
+post text. When the folder's old post text cannot be removed, it reads nothing and leaves the rows as they are.
+
+It writes `DIR/newsletters/posts.json`. `errors` holds one line per problem. `newest` is the newest post id
+read, or `null`. `clean` is `false` while the run folder may hold post text.
+
+```json
+{"errors": ["X: account not found: Ada Example"], "newest": "1900000000000000000", "clean": false}
+```
+
+`seen` empties each post's `blurb`, deletes its `read-<id>.json` and sets `clean` to `true`. The next `posts`
+does the same for each run folder under `runs/` in the `monitor` folder that still has `clean` `false`.
+
+A second `posts.json`, beside `seen.json`, keeps the state between runs. `newest` is the saved place, `day` and
+`read` count the posts read per UTC day, and `ids` maps each lowercase handle to its account id.
+
+```json
+{"version": 1, "newest": "1900000000000000000", "day": "2030-01-15", "read": 12,
+ "ids": {"ada_example": "1000000001"}}
+```
 
 ## Filing records
 
