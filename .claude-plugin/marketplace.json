@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "core",
-      "version": "0.13.0",
+      "version": "0.14.0",
       "displayName": "CTA Core",
       "source": "./plugins/core",
       "description": "Chief Technology Assistant: a prescriptive, Claude Code-specific system of skills and hooks for the plan, build, deploy, monitor, learn loop.",
@@ -161,7 +161,7 @@
     },
     {
       "name": "monitor",
-      "version": "0.12.0",
+      "version": "0.13.0",
       "displayName": "CTA Monitor",
       "source": "./plugins/monitor",
       "description": "Chief Technology Assistant monitor stage: watch GitHub repos for new releases and report only what is new.",
