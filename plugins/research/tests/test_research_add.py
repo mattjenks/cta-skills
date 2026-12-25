@@ -82,7 +82,19 @@ def test_add_accepts_missing_optional_fields(add):
     assert add({"title": "A title", "url": "https://example.com/a", "source_type": "newsletter"})[0] == 0
     row = rows()[0]
     assert row["suggestions"] == "[]"
-    assert [row[k] for k in ("repo_url", "source", "score", "need_id", "need_text", "project", "reason")] == [None] * 7
+    assert [row[k] for k in ("repo_url", "source", "score", "need_id", "need_text", "project", "reason",
+                                "mail_from", "mail_subject")] == [None] * 9
+
+
+def test_add_stores_the_mail_fields(add):
+    assert add(article(mail_from="news@example.com", mail_subject="Jev explained"))[0] == 0
+    row = rows()[0]
+    assert (row["mail_from"], row["mail_subject"]) == ("news@example.com", "Jev explained")
+
+
+def test_add_rejects_a_mail_field_that_is_not_text(add):
+    assert add(article(mail_subject=5))[0] == 2
+    assert rows() == []
 
 
 def test_failed_add_removes_an_older_out_file(add, tmp_path):

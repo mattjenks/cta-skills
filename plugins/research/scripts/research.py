@@ -13,7 +13,8 @@ Usage:
   research.py match TEXT [--deleted]
   research.py mark read|unread ID...
   research.py delete ID...
-  research.py edit ID --field title|url|need_text|project|reason|score|source --value-file PATH
+  research.py edit ID --field title|url|need_text|project|reason|score|source|mail_from|mail_subject
+                   --value-file PATH
   research.py digest --out PATH [--now ISO]
   research.py shown --file PATH [--now ISO]
 
@@ -56,7 +57,7 @@ CONJUNCTIONS = frozenset(
     "whether while since after before once".split())
 MATCH_SHARE = 0.8
 FILLER = frozenset("the a an that this one article articles about".split())  # words people add around a title
-OPTIONAL_TEXT = ("source", "need_id", "need_text", "project", "reason")
+OPTIONAL_TEXT = ("source", "need_id", "need_text", "project", "reason", "mail_from", "mail_subject")
 SHOWN_SQL = "UPDATE article SET first_shown_on = ? WHERE id = ? AND first_shown_on IS NULL"
 ROW_SQL = "SELECT * FROM article WHERE id = ?"
 STATUS_SQL = "UPDATE article SET status = ?, status_at = ? WHERE id = ?"
@@ -68,12 +69,14 @@ EDIT_SQL = {
     "reason": "UPDATE article SET reason = ? WHERE id = ?",
     "score": "UPDATE article SET score = ? WHERE id = ?",
     "source": "UPDATE article SET source = ? WHERE id = ?",
+    "mail_from": "UPDATE article SET mail_from = ? WHERE id = ?",
+    "mail_subject": "UPDATE article SET mail_subject = ? WHERE id = ?",
 }
 INSERT_SQL = """
 INSERT INTO article(article_key, title, url, repo_url, source_type, source, score, need_id, need_text,
-                    project, reason, suggestions, added_at)
+                    project, reason, suggestions, added_at, mail_from, mail_subject)
 VALUES (:article_key, :title, :url, :repo_url, :source_type, :source, :score, :need_id, :need_text,
-        :project, :reason, :suggestions, :added_at)
+        :project, :reason, :suggestions, :added_at, :mail_from, :mail_subject)
 """
 
 
@@ -420,6 +423,15 @@ def cmd_show(args: argparse.Namespace) -> dict:
             conn.close()
 
 
+def digest_entry(row: sqlite3.Row) -> dict:
+    """The sender and subject go with a mail link only, and only as a pair: the digest builds a search from them."""
+    entry = {"id": row["id"], "title": row["title"], "url": row["url"]}
+    mail = {name: row[name] for name in ("mail_from", "mail_subject")}
+    if is_mail_link(row["url"]) and all((value or "").strip() for value in mail.values()):
+        entry.update(mail)
+    return entry
+
+
 def cmd_digest(args: argparse.Namespace) -> dict:
     remove_out(args.out)
     today = local_day(args.now)
@@ -428,7 +440,7 @@ def cmd_digest(args: argparse.Namespace) -> dict:
     new = [row for row in ranked if row["first_shown_on"] in (None, today)]
     old = sorted((row for row in ranked if row["first_shown_on"] not in (None, today)),
                  key=lambda r: r["added_at"][:10], reverse=True)  # a stable sort: one day stays ranked
-    lists = {name: [{"id": row["id"], "title": row["title"], "url": row["url"]} for row in found]
+    lists = {name: [digest_entry(row) for row in found]
              for name, found in (("today", new), ("previous", old))}
     write_out(args.out, {"schema": DIGEST_SCHEMA, "version": 1, "ok": True, "errors": [], **lists})
     return {"ok": True, "out": args.out}

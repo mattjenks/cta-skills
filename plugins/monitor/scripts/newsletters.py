@@ -450,7 +450,7 @@ def read_meta(path: Path) -> dict:
         value = meta.get(key, "")
         if not isinstance(value, str):
             raise MonitorError(f"meta {key} is not text")
-        out[key] = "".join(c for c in value if c.isprintable())[:500]
+        out[key] = "".join(c for c in " ".join(value.split()) if c.isprintable())[:500]
     return out
 
 
@@ -1249,6 +1249,21 @@ def checked_reply(path: str, kind: str):
     return doc, None
 
 
+def mail_fields(messages: list[dict]) -> dict[str, dict]:
+    """The sender and subject of each thread's first message, by the thread's Gmail link. A thread whose first
+    message lacks either one gets none."""
+    found: dict[str, dict] = {}
+    for message in messages:
+        link = mail_link(message.get("thread_id"))
+        if link is None or link in found:
+            continue
+        sender, subject = message.get("from"), message.get("subject")
+        address = sender_address(sender) if isinstance(sender, str) else ""
+        subject = clean(subject, 500).strip() if isinstance(subject, str) else ""
+        found[link] = {"mail_from": address, "mail_subject": subject} if address and subject else {}
+    return found
+
+
 def article_row(entry: dict, need_row: dict, item: dict) -> dict:
     """One article for `research.py add`, from the shortlist, the need index and the kept item."""
     return {"title": item["title"], "url": item["url"], "repo_url": item["repo_url"], "source_type": "newsletter",
@@ -1293,6 +1308,7 @@ def cmd_merge(args) -> int:
         elif doc["id"] in by_id:
             fits[doc["id"]] = doc
     items, articles = [], []
+    mail = mail_fields(read_json_lines(out_dir / "messages.jsonl"))
     for id_, entry in by_id.items():
         fit = fits.get(id_)
         if id_ not in techniques:  # a failed fetch drops the item
@@ -1314,7 +1330,7 @@ def cmd_merge(args) -> int:
                       "repo_url": repo_urls.get(id_), "source": clean(entry.get("source"), 100)})
         url = items[-1]["url"]
         if isinstance(url, str) and url.isprintable():
-            articles.append(article_row(entry, need_row, items[-1]))
+            articles.append({**article_row(entry, need_row, items[-1]), **mail.get(url, {})})
         else:
             errors.append(f"article {clean(id_, 60)}: link is not printable, not stored")
     stored = Path(args.articles).expanduser()

@@ -271,3 +271,14 @@ def test_reads_without_a_database(run, listed):  # noqa: F811
     code, _, err = run("show", 1)
     assert code == 2 and err["error"]
     assert not research_db.db_path().parent.exists()
+
+
+@pytest.mark.parametrize("field, value, stored", [
+    ("mail_from", "news@example.com\n", "news@example.com"),
+    ("mail_subject", "Jev explained\n", "Jev explained"),
+])
+def test_edit_changes_a_mail_field(add, edit, field, value, stored):  # noqa: F811
+    add(entry(1))
+    before = rows()[0]
+    assert edit(1, field, value)[0] == 0
+    assert rows()[0] == {**before, field: stored}

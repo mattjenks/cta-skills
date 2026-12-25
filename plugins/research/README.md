@@ -48,7 +48,8 @@ research.py show ID
 research.py match TEXT [--deleted]
 research.py mark read|unread ID...
 research.py delete ID...
-research.py edit ID --field title|url|need_text|project|reason|score|source --value-file PATH
+research.py edit ID --field title|url|need_text|project|reason|score|source|mail_from|mail_subject
+                 --value-file PATH
 research.py digest --out PATH [--now ISO]
 research.py shown --file PATH [--now ISO]
 ```

@@ -148,3 +148,22 @@ def test_previous_on_one_day_ranks_by_score(add, digest):  # noqa: F811
         conn.execute("UPDATE article SET added_at = '2026-12-18T23:00:00' WHERE id = 3")
     conn.close()
     assert ids(digest()) == ([], [1, 2, 3])
+
+
+MAIL = "https://mail.google.com/mail/u/0/#all/abc"
+
+
+def test_mail_article_carries_sender_and_subject(add, digest):  # noqa: F811
+    add(entry(1, url=MAIL, mail_from="news@example.com", mail_subject="Jev explained"))
+    assert digest()["today"] == [{"id": 1, "title": "Story 1", "url": MAIL, "mail_from": "news@example.com",
+                                  "mail_subject": "Jev explained"}]
+
+
+@pytest.mark.parametrize("over", [
+    {"url": "https://example.com/p/1", "mail_from": "news@example.com", "mail_subject": "s"},
+    {"url": MAIL}, {"url": MAIL, "mail_from": "news@example.com"}, {"url": MAIL, "mail_subject": "s"},
+    {"url": MAIL, "mail_from": " ", "mail_subject": "s"}, {"url": MAIL, "mail_from": "a@example.com", "mail_subject": " "},
+])
+def test_no_mail_keys_without_a_mail_link_and_both_values(add, digest, over):  # noqa: F811
+    add(entry(1, **over))
+    assert set(digest()["today"][0]) == {"id", "title", "url"}

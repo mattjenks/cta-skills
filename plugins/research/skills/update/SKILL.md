@@ -46,7 +46,7 @@ An answer of "all of them" to that question means every title you listed.
 | Mark unread | `mark unread '<id>' ...` |
 | Delete | `delete '<id>' ...` |
 | Restore a deleted article | `match --deleted`, then `mark unread '<id>' ...` |
-| Fix a title, link, need, project, reason, score or source | `edit '<id>'` |
+| Fix a title, link, need, project, reason, score, source, email sender or email subject | `edit '<id>'` |
 
 - **A delete that names the article is the go-ahead.** Ask only when step 1 says to ask.
 - **Restore:** run `match --deleted -- '<words>'` once, on the words as the owner said them. Keep only the
@@ -56,7 +56,7 @@ An answer of "all of them" to that question means every title you listed.
 - **A deleted article stays deleted** on `mark read`. Say so.
 - **Edit:** write the owner's new value to a new file with the Write tool. Then run
   `edit '<id>' --field '<name>' --value-file '<path>'`. The field is `title`, `url`, `need_text`, `project`,
-  `reason`, `score` or `source`. The value never goes on the command line.
+  `reason`, `score`, `source`, `mail_from` or `mail_subject`. The value never goes on the command line.
 
 ## 3. Say what changed
 

@@ -108,6 +108,9 @@ Written by `merge --articles PATH`, with an empty list when nothing was kept. `m
 `DIR/newsletters/added.json`. `/research:add` stores this file. An article whose link is not printable is left
 out, with one line in the envelope `errors`.
 
+An article linked to its email also has `mail_from` (the sender's bare address) and `mail_subject`, from the
+thread's first message in `messages.jsonl`. It has both keys or neither. Other articles have neither.
+
 ```json
 {"schema": "cta.research.articles", "version": 1,
  "articles": [{"title": "Cache parsed widgets", "url": "https://example.com/cache-widgets",
