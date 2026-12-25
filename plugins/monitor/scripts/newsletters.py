@@ -1439,9 +1439,11 @@ def cmd_shortlist(args) -> int:
             if article_key(str(by_id[id_].get("url", "")), str(by_id[id_].get("title", ""))) not in known]
     # A newsletter item always passes the limit, because its mail is filed today. A feed item or post left
     # out waits for a later run.
-    mailed = [k for k in kept if source_type(by_id[k[0]]) == "newsletter"]
-    others = sorted((k for k in kept if source_type(by_id[k[0]]) != "newsletter"),
-                    key=lambda k: (need_rank(k[1], k[2]), k[0]))
+    # dedupe keeps the earliest copy of an id, which can be the feed copy, so items.jsonl says what came by mail.
+    mail_ids = {r.get("id") for r in read_json_lines(out / "items.jsonl") if source_type(r) == "newsletter"}
+    mail_ids |= {i for i, c in by_id.items() if source_type(c) == "newsletter"}
+    mailed = [k for k in kept if k[0] in mail_ids]
+    others = sorted((k for k in kept if k[0] not in mail_ids), key=lambda k: (need_rank(k[1], k[2]), k[0]))
     room = max(0, FIT_CAP - len(mailed))
     kept, waiting = mailed + others[:room], [k[0] for k in others[room:]]
     top: dict[str, float] = {}

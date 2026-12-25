@@ -746,6 +746,22 @@ def test_newsletter_items_take_places_from_the_limit(env, capsys):
     assert len(saved["shortlist"]) == 10 and saved["waiting"] == ["id10"]
 
 
+def test_article_in_a_feed_and_a_newsletter_is_never_left_waiting(env, capsys):
+    def row(id_, kind, day):
+        return {"id": id_, "url": f"https://example.com/{id_}", "title": id_, "blurb": "b", "source": "Src",
+                "source_type": kind, "received": f"2030-01-{day:02d}T06:00:00+00:00"}
+
+    rows = [row(f"id{i:02d}", "feed", 1) for i in range(10)] + [row("dup", "feed", 1), row("dup", "newsletter", 2)]
+    newsletters.write_json_lines(env.run / "newsletters" / "items.jsonl", rows)
+    run_ok(["dedupe", "--run", str(env.run), "--config", str(env.config)], capsys)
+    triage = env.triage([sc(f"id{i:02d}", 9, "n1") for i in range(10)] + [sc("dup", 7, "n1")])
+    run_ok(["shortlist", "--run", str(env.run), "--index", str(env.idx), "--known", env.known(),
+            "--triage", triage], capsys)
+    saved = json.loads((env.run / "newsletters" / "shortlist.json").read_text())
+    assert "dup" in {s["id"] for s in saved["shortlist"]}
+    assert "dup" not in saved["waiting"] and len(saved["waiting"]) == 1
+
+
 def test_known_articles_take_no_place(env, capsys):
     saved = mixed_shortlist(env, capsys, [("feed", 9, "n1")] * 11, known=["https://example.com/p0"])
     assert len(saved["shortlist"]) == 10 and saved["waiting"] == []
