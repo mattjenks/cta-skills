@@ -20,7 +20,8 @@ CHECKS = ("aims_at_the_pick", "one_face", "two_faces", "three_faces", "random_cu
           "pinched_edge_across_the_cut", "pinched_edge_in_the_cut",
           "pinched_cavity_goes_with_the_part", "three_faces_on_an_edge", "two_holes_in_one_face",
           "holes_on_two_faces", "hole_in_a_ring", "hole_beside_crossing_folds",
-          "hole_far_from_the_origin")
+          "hole_far_from_the_origin", "hole_over_a_void_at_the_mouth", "hole_around_a_bubble",
+          "hole_across_a_thin_hollow", "hole_clear_of_a_void")
 
 
 @pytest.fixture(scope="module")

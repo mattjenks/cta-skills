@@ -435,6 +435,12 @@ def pinched(*meshes):
     return bm
 
 
+def numbers_of(bm, edge):
+    """The cut face numbers of the faces on an edge."""
+    layer = bm.faces.layers.int["fab_cap"]
+    return sorted(f[layer] for f in edge.link_faces)
+
+
 def two_boxes():
     """Two 20 mm boxes that share the edge along y at x = 10, z = 10."""
     bm = pinched(box(20), box(20, (20, 0, 20)))
@@ -482,7 +488,13 @@ def pinched_edge_across_the_cut():
 @check
 def pinched_edge_in_the_cut():
     # the plane holds the whole shared edge and crosses both boxes there
-    cut_pinched(((10, 0, 10), (1, 0, -1)), (10, 0, -10), (0,))
+    cut = cut_pinched(((10, 0, 10), (1, 0, -1)), (10, 0, -10), (0,))
+    # the shared edge has four faces, two of them cut faces, so it is part of the cut's rim
+    shared = [e for e in cut.part.edges if len(e.link_faces) == 4]
+    assert shared and any(numbers_of(cut.part, e) == [0, 0, 1, 1] for e in shared), (
+        [numbers_of(cut.part, e) for e in shared])
+    ends = {frozenset((tuple(a), tuple(b))) for a, b in cut.rim}
+    assert all(frozenset(tuple(v.co) for v in e.verts) in ends for e in shared), cut.rim
 
 
 @check
@@ -664,6 +676,48 @@ def hole_in_a_ring():
     drilled_clean(ring, [hole((10, 0, 0))])
     assert abs(sum(f.calc_area() for f in cap_faces(ring.part)
                    if all(abs(v.co.z) < 1e-4 for v in f.verts)) - (800 - prism(5, 1))) < .01
+
+
+def cube_void(size, centre):
+    """A 30 mm box with a cubic hollow, cut through its middle: the part is the upper half."""
+    model = join(box(30), inward(box(size, centre)))
+    return cuts.split(model, [(Vector(), Vector((0, 0, 1)))], Vector((0, 0, 15)))
+
+
+HOLLOW = ("hole on cut face 1 runs into a hollow in the part",)
+
+
+@check
+def hole_over_a_void_at_the_mouth():
+    hole_says(HOLLOW, cube_void(1, (2, 0, 0)), hole((0, 0, 0), (10, 10), (8, 0)))
+
+
+@check
+def hole_around_a_bubble():
+    hole_says(HOLLOW, cube_void(1, (0, 0, 3)), hole((0, 0, 0), (10, 10), (8, 0)))
+
+
+@check
+def hole_across_a_thin_hollow():
+    # a thin rod of a hollow that passes between the wall samples, with no corner inside the hole
+    u = Vector((0, 0, 1)).orthogonal().normalized()
+    turn = Matrix.Rotation(math.radians(7.5), 4, "Z") @ u.to_track_quat("X", "Z").to_matrix().to_4x4()
+    rod = box(1)
+    rod.transform(Matrix.Translation((0, 0, 3.25)) @ turn @ Matrix.Diagonal((16, .05, .05, 1)))
+    model = join(box(30), inward(rod))
+    cut = cuts.split(model, [(Vector(), Vector((0, 0, 1)))], Vector((0, 0, 15)))
+    try:
+        drill(cut, hole((0, 0, 0), (10, 10), (8, 0)), margin=.4, cover=.4)
+    except cuts.CutFailed as refusal:
+        assert HOLLOW[0] in str(refusal), refusal
+    else:
+        raise AssertionError("drilled through a thin hollow")
+
+
+@check
+def hole_clear_of_a_void():
+    for at in ((7.2, 0, 0), (7.2, 0, 3)):
+        drilled_clean(cube_void(1, at), [hole((0, 0, 0), (10, 10), (8, 8))])
 
 
 @check

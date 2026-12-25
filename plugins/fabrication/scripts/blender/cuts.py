@@ -539,20 +539,50 @@ def _walls(bore, whole, rest, others, margin, cover):
                 yield distance, margin, "to another hole"
 
 
+def _ring(bore):
+    """The HOLE_SIDES corners of the hole's mouth, counter-clockwise seen from outside the piece."""
+    mouth = -bore.axis
+    u = mouth.orthogonal().normalized()
+    w = mouth.cross(u)
+    return [bore.start + (u * math.cos(a) + w * math.sin(a)) * bore.radius
+            for a in (math.tau * i / HOLE_SIDES for i in range(HOLE_SIDES))]
+
+
+def _intrudes(bore, faces, tree):
+    """Whether any of `faces`, whose BVH is `tree`, has a corner inside the bore or crosses its
+    wall or end. The wall samples alone miss a surface that lies wholly inside."""
+    for v in {v for f in faces for v in f.verts}:
+        offset = v.co - bore.start
+        along = offset.dot(bore.axis)
+        if (-1e-4 < along < bore.depth + 1e-4
+                and (offset - bore.axis * along).length < bore.radius + 1e-4):
+            return True
+    mouth = _ring(bore)
+    corners = mouth + [co + bore.axis * bore.depth for co in mouth]
+    sides = [(i, (i + 1) % HOLE_SIDES, (i + 1) % HOLE_SIDES + HOLE_SIDES, i + HOLE_SIDES)
+             for i in range(HOLE_SIDES)]
+    end = tuple(range(HOLE_SIDES, 2 * HOLE_SIDES))
+    return bool(tree.overlap(BVHTree.FromPolygons(corners, [*sides, end])))
+
+
 def _refuse_thin(bm, name, bores, margin, cover):
-    """Refuse the first hole of a piece that leaves too thin a wall."""
+    """Refuse the first hole of a piece that leaves too thin a wall, or that holds other surface."""
     if not bores:
         return
     whole = solid_of(bm)
     cap = bm.faces.layers.int[CAP]
     for i, bore in enumerate(bores):
-        rest = _solid([f for f in bm.faces if f[cap] != bore.face])
+        others = [f for f in bm.faces if f[cap] != bore.face]
+        rest = _solid(others)
         found = list(_walls(bore, whole, rest, bores[:i] + bores[i + 1:], margin, cover))
         if found:
             wall, need, where = min(found)
             shown = math.floor(wall * 100 + 1e-3) / 100  # down, so it never reads as enough
             raise CutFailed(f"the hole on cut face {bore.face} leaves {shown:.2f} mm of wall "
                             f"{where} in the {name}; it needs {need:g} mm")
+        if _intrudes(bore, others, rest.tree):
+            raise CutFailed(f"the hole on cut face {bore.face} runs into a hollow in the {name}; "
+                            "move it")
 
 
 def _bored(bm, number, bores):
@@ -569,12 +599,9 @@ def _bored(bm, number, bores):
     bmesh.ops.delete(out, geom=list(face), context="FACES_ONLY")
     bmesh.ops.delete(out, geom=[e for e in edges if not e.link_faces], context="EDGES")
     mouth = -bores[0].axis  # the cut face's own normal, out of the piece
-    u = mouth.orthogonal().normalized()
-    w = mouth.cross(u)
     loops, circles = [], []
     for bore in bores:
-        around = [out.verts.new(bore.start + (u * math.cos(a) + w * math.sin(a)) * bore.radius)
-                  for a in (math.tau * i / HOLE_SIDES for i in range(HOLE_SIDES))]
+        around = [out.verts.new(co) for co in _ring(bore)]
         loops.append(around)
         circles += [out.edges.new(pair) for pair in zip(around, around[1:] + around[:1])]
     new = _fill(out, rim + circles, bores[0].start, mouth)
