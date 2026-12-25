@@ -222,7 +222,7 @@ def test_forbidden_case_variant(tmp_path, _forbidden):
 
 TOPICS = ("# Testing\n\n## Topics\n\n| Weight | Topic |\n|---|---|\n| top | Fast widget tests |\n"
           "| medium | Widget fixtures |\n\n| Weight | Topic |\n|---|---|\n| top | Second table |\n\n## Rules\n\n| Weight | Topic |\n|---|---|\n| top | Not a topic |\n\n"
-          "- **T1. Example.** Text.\n")
+          "- **WIDGET-1. Example.** Text.\n")
 
 
 @pytest.fixture
