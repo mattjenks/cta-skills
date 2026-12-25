@@ -497,13 +497,15 @@ def pinched_cavity_goes_with_the_part():
 
 @check
 def three_faces_on_an_edge():
+    # a wall across the inside of a box: no edge has one face, and the wall's sides have three
     model = box(20)
-    edge = next(e for e in model.edges
-                if all(v.co.x > 9 and v.co.z > 9 for v in e.verts))
-    model.faces.new((*edge.verts, model.verts.new((15, 0, 15))))
+    halved = bmesh.ops.bisect_plane(model, geom=[*model.verts, *model.edges, *model.faces],
+                                    dist=1e-6, plane_co=(0, 0, 0), plane_no=(0, 0, 1))
+    loop = [e for e in halved["geom_cut"] if isinstance(e, bmesh.types.BMEdge)]
+    bmesh.ops.contextual_create(model, geom=loop)
     model.normal_update()
-    assert len(edge.link_faces) == 3 and not cuts.closed(model)
-    refused("not closed", model, [(Vector(), Vector((0, 0, 1)))], Vector((0, 0, 10)))
+    assert {len(e.link_faces) for e in model.edges} == {2, 3}
+    refused("not closed", model, [(Vector((0, 0, 5)), Vector((0, 0, 1)))], Vector((0, 0, 10)))
 
 
 # ------------------------------------------------------------------ holes and paint
