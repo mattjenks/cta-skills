@@ -508,7 +508,7 @@ _NEWSLETTERS = SCRIPT.parents[2] / "monitor" / "scripts" / "newsletters.py"
     f"security {_KC_READ} -s {_X_SERVICE} -a bearer",
     f"security {_KC_READ} -s {_X_SERVICE} -a bearer -w",
     f"security {_KC_READ} -s '{_X_SERVICE}' -w",
-    f"security {_KC_READ} -s \"cta-\"x -w",
+    f"security {_KC_READ} -s \"cta-\"x -a bearer",  # with -w the older catch-all message answers first
     f"SECURITY {_KC_READ.upper()} -S {_X_SERVICE.upper()} -W",
     f"K=$(security {_KC_READ} -a bearer -s {_X_SERVICE} -w)",
     f"python3 -c 'import newsletters as n; n.{_X_FUNCTION}()'",
