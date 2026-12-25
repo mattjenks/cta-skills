@@ -38,7 +38,7 @@ def test_new_row_has_the_defaults():
     row = conn.execute("SELECT * FROM article").fetchone()
     assert (row["id"], row["status"], row["suggestions"]) == (1, "unread", "[]")
     assert row["first_shown_on"] is None and row["status_at"] is None
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
     conn.close()
 
 
@@ -60,4 +60,20 @@ def test_readonly_connection_cannot_write():
     conn = research_db.connect(readonly=True)
     with pytest.raises(sqlite3.OperationalError):
         conn.execute(INSERT, ("k",))
+    conn.close()
+
+
+def test_version_one_database_upgrades_and_keeps_its_rows():
+    path = research_db.db_path()
+    path.parent.mkdir(parents=True)
+    old = sqlite3.connect(path)
+    initial = Path(research_db.__file__).parent / "migrations" / "001-initial.sql"
+    old.executescript(initial.read_text() + "PRAGMA user_version = 1;")
+    with old:
+        old.execute(INSERT, ("k",))
+    old.close()
+    conn = research_db.connect()
+    row = conn.execute("SELECT * FROM article").fetchone()
+    assert (row["article_key"], row["mail_from"], row["mail_subject"]) == ("k", None, None)
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
     conn.close()
