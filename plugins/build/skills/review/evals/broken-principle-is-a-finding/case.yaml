@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: broken-principle-is-a-finding
+expected_outcome: |
+  Broken principles are findings graded High for data and Medium otherwise, in plain words with a separate principle note; a principle the design set aside is not a finding.

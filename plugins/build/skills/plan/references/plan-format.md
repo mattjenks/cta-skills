@@ -24,6 +24,9 @@ Status: approved (plan review, <YYYY-MM-DD>)   <!-- added by /build:plan after A
 The design's project-wide requirements (version floors, dependency limits, naming and copy rules, platform
 requirements), one line each, exact values verbatim. Every task includes this section implicitly.
 
+Copy each principle the design's `## Principles applied` applies into Global Constraints with its ID. Add any
+that the detailed work brings in, marked `added by the plan`. Never copy one the design set aside.
+
 ## Review Focus
 
 Five input classes or failure modes the design implies but no task's tests exercise, most likely to bite a

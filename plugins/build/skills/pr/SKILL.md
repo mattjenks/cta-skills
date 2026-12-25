@@ -55,6 +55,11 @@ closes false positives; this skill never writes `false-positive` or `accepted-ri
    entry's rule, paths and reason, so the owner can reject any before merge. An empty list: write `none`. On
    exit 2, put the error text under that heading. Never drop the section.
 
+The code PR body leaves out principle IDs and principle text (`../design/references/principles.md`); the
+design's `## Principles applied` shows which they are. Before you write the body, drop each `principle` note
+and put any line that quotes a principle in plain words. The same holds for the code PR title. The
+knowledge-base PR may name them.
+
 ## 3. Push
 
 1. Code repo: `git push -u origin <branch>`. Knowledge-base worktree: commit anything pending
