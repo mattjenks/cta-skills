@@ -1,4 +1,4 @@
-"""Post reading from X. No test reaches the network or runs a tool: `fetch_posts` or the opener below it is
+"""Post reading from X. No test reaches the network or runs a tool: `fetch_x` or the opener below it is
 replaced, and any subprocess call that a test did not replace fails."""
 import email.message
 import io
@@ -19,6 +19,12 @@ NOW = "2026-12-25T06:00:00+00:00"
 TODAY = "2026-12-25"
 TOKEN = "T" * 40
 SEARCH = "https://api.x.com/2/tweets/search/recent"
+SEARCH_PATH = "/2/tweets/search/recent"
+USERS_PATH = "/2/users/by"
+ALEX, SAM, OTHER = "1000001", "1000002", "1000009"
+ACCOUNTS = {"alexexample": (ALEX, "alexexample"), "samexample": (SAM, "samexample")}
+IDS = {"alexexample": ALEX, "samexample": SAM}
+NOT_FOUND_SAM = "X: account not found: Sam Example"
 PEOPLE = [("Alex Example", "alexexample"), ("Sam Example", "samexample")]
 LIMIT = "X: daily post limit reached, no posts read"
 UNUSABLE = "X: some posts could not be used"
@@ -71,9 +77,10 @@ def ago(**delta):
     return datetime.fromisoformat(NOW) - timedelta(**delta)
 
 
-def post(n=1, username="alexexample", text="A post about agents", **over):
-    row = {"id": snowflake(ago(hours=1), n), "username": username, "created_at": "2026-12-25T05:00:00.000Z",
-           "text": text}
+def post(n=1, author=ALEX, text="A post about agents", **over):
+    id_ = snowflake(ago(hours=1), n)
+    row = {"id": id_, "author_id": author, "created_at": "2026-12-25T05:00:00.000Z",
+           "edit_history_post_ids": [id_], "text": text}
     row.update(over)
     return {k: v for k, v in row.items() if v is not None}
 
@@ -89,19 +96,46 @@ def answer_token(monkeypatch, value=TOKEN + "\n", code=0):
     return calls
 
 
-def serve(monkeypatch, *replies):
-    """Each reply is a dict, or an exception to raise. Records the params of each request."""
-    calls, queue = [], list(replies)
+def users(params, accounts):
+    """A `/2/users/by` reply in X's shape: the found accounts in `data`, one `errors` entry per other handle."""
+    data, problems = [], []
+    for handle in params["usernames"].split(","):
+        account = accounts.get(handle.lower())
+        if account:
+            data.append({"id": account[0], "name": "Display Name", "username": account[1]})
+        else:
+            problems.append({"value": handle, "title": "Not Found Error", "detail": "secret text",
+                             "parameter": "usernames", "resource_type": "user"})
+    return {**({"data": data} if data else {}), **({"errors": problems} if problems else {})}
 
-    def fake(token, params):
+
+class Calls(list):
+    """The params of each search; `lookups` holds those of each account lookup."""
+
+    def __init__(self):
+        super().__init__()
+        self.lookups = []
+
+
+def serve(monkeypatch, *replies, accounts=ACCOUNTS, lookup=None):
+    """Each search reply is a dict, or an exception to raise. A lookup is answered from `accounts`, or with
+    `lookup` when it is given."""
+    calls, queue = Calls(), list(replies)
+
+    def fake(token, path, params):
         assert token == TOKEN
-        calls.append(params)
-        reply = queue.pop(0)
+        if path == USERS_PATH:
+            calls.lookups.append(params)
+            reply = users(params, accounts) if lookup is None else lookup
+        else:
+            assert path == SEARCH_PATH
+            calls.append(params)
+            reply = queue.pop(0)
         if isinstance(reply, Exception):
             raise reply
         return reply
 
-    monkeypatch.setattr(newsletters, "fetch_posts", fake)
+    monkeypatch.setattr(newsletters, "fetch_x", fake)
     return calls
 
 
@@ -266,8 +300,8 @@ def test_query(tmp_path, capsys, monkeypatch):
     assert params["query"] == "(from:alexexample OR from:samexample) -is:retweet -is:reply"
     assert params["max_results"] == "60"
     assert params["sort_order"] == "recency"
-    assert params["post.fields"] == "created_at,note_post"
-    assert params["expansions"] == "username"
+    assert params["post.fields"] == "author_id,created_at,note_post"
+    assert "expansions" not in params
 
 
 def test_query_with_one_person_keeps_the_brackets(tmp_path, capsys, monkeypatch):
@@ -330,10 +364,11 @@ def test_run_file_holds_the_newest_id(tmp_path, capsys, monkeypatch):
 
 
 def test_state_path_and_missing_file():
-    assert newsletters.posts_state() == {"version": 1, "newest": None, "day": "", "read": 0}
+    assert newsletters.posts_state() == {"version": 1, "newest": None, "day": "", "read": 0, "ids": {}}
     save_state(read=3)
     path = newsletters.monitor_newsletters_dir() / "posts.json"
     assert json.loads(path.read_text()) == {"version": 1, "newest": None, "day": TODAY, "read": 3}
+    assert newsletters.posts_state()["ids"] == {}  # a file without ids
 
 
 def test_count_is_saved_before_the_request_and_corrected_after(tmp_path, capsys, monkeypatch):
@@ -341,14 +376,16 @@ def test_count_is_saved_before_the_request_and_corrected_after(tmp_path, capsys,
     answer_token(monkeypatch)
     during = []
 
-    def fake(_token, params):
+    def fake(_token, path, params):
+        if path == USERS_PATH:
+            return users(params, ACCOUNTS)
         during.append((params["max_results"], newsletters.posts_state()["read"]))
         return found(post(1), post(2), post(3))
 
-    monkeypatch.setattr(newsletters, "fetch_posts", fake)
+    monkeypatch.setattr(newsletters, "fetch_x", fake)
     assert posts(tmp_path, capsys) == {"people": 2, "read": 3, "items": 3}
     assert during == [("45", 60)]
-    assert newsletters.posts_state() == {"version": 1, "newest": None, "day": TODAY, "read": 18}
+    assert newsletters.posts_state() == {"version": 1, "newest": None, "day": TODAY, "read": 18, "ids": IDS}
 
 
 def test_a_new_day_starts_at_zero_by_utc(tmp_path, capsys, monkeypatch):
@@ -404,7 +441,7 @@ def test_next_token_is_reported(tmp_path, capsys, monkeypatch):
 
 def test_rows_have_the_item_shape(tmp_path, capsys, monkeypatch):
     answer_token(monkeypatch)
-    serve(monkeypatch, found(post(1, username="SAMEXAMPLE")))
+    serve(monkeypatch, found(post(1, author=SAM)))
     config = write_config(tmp_path, people=[("Sam Example", "SamExample")])
     assert posts(tmp_path, capsys, config) == {"people": 1, "read": 1, "items": 1}
     id_ = post(1)["id"]
@@ -420,7 +457,8 @@ def test_rows_have_the_item_shape(tmp_path, capsys, monkeypatch):
 @pytest.mark.parametrize("over, blurb", [
     ({"text": "First line\nsecond\n\n  line"}, "First line second line"),
     ({"text": "A &lt;tag&gt; &amp; more"}, "A <tag> & more"),
-    ({"text": "short", "note_post": {"text": "the whole long post"}}, "the whole long post"),
+    ({"text": "short", "note_post": {"text": "the whole long post", "entities": {"urls": []}}},
+     "the whole long post"),
     ({"text": "short", "note_post": {}}, "short"),
     ({"text": "x" * 2000}, "x" * 1500),
 ], ids=["lines", "entities", "note", "empty-note", "cap"])
@@ -437,14 +475,16 @@ def test_blurb(tmp_path, capsys, monkeypatch, over, blurb):
     post(7, id="123\n"),
     {**post(7), "id": 123},
     {k: v for k, v in post(7).items() if k != "id"},
-    post(7, username="otherexample"),
-    {**post(7), "username": None},
+    post(7, author=OTHER),
+    {**post(7), "author_id": None},
+    {**post(7), "author_id": [ALEX]},
     post(7, created_at="soon"),
     {**post(7), "created_at": None},
     post(7, text="   "),
     {**post(7), "text": None},
     "not a post",
-], ids=["letters", "20-digits", "newline", "number", "no-id", "other-author", "no-author", "bad-date",
+], ids=["letters", "20-digits", "newline", "number", "no-id", "other-author", "no-author", "author-list",
+        "bad-date",
         "no-date", "blank", "no-text", "not-an-object"])
 def test_unusable_post_is_dropped_and_the_others_stay(tmp_path, capsys, monkeypatch, bad):
     answer_token(monkeypatch)
@@ -456,7 +496,7 @@ def test_unusable_post_is_dropped_and_the_others_stay(tmp_path, capsys, monkeypa
 
 def test_every_post_dropped_gives_no_newest(tmp_path, capsys, monkeypatch):
     answer_token(monkeypatch)
-    serve(monkeypatch, found(post(1, username="otherexample")))
+    serve(monkeypatch, found(post(1, author=OTHER)))
     posts(tmp_path, capsys)
     assert report(tmp_path) == {"errors": [UNUSABLE], "newest": None, "clean": True}
 
@@ -525,6 +565,9 @@ def test_token_error(tmp_path, capsys, monkeypatch):
     ("posts.json", '{"version": 1, "newest": null, "day": "2026-12-25", "read": -60}'),
     ("posts.json", '{"version": 1, "newest": null, "day": "2026-12-25", "read": true}'),
     ("posts.json", '{"version": 1, "newest": null, "read": 0}'),
+    ("posts.json", '{"version": 1, "newest": null, "day": "", "read": 0, "ids": []}'),
+    ("posts.json", '{"version": 1, "newest": null, "day": "", "read": 0, "ids": {"a": "x"}}'),
+    ("posts.json", '{"version": 1, "newest": null, "day": "", "read": 0, "ids": {"a": 5}}'),
 ])
 def test_damaged_file_stops_the_read_and_is_kept(tmp_path, capsys, monkeypatch, name, text):
     kept = mail_and_feed_rows(tmp_path)
@@ -563,7 +606,8 @@ def wire(monkeypatch, *replies):
 
 def test_request_goes_to_x_with_the_token(monkeypatch):
     requests = wire(monkeypatch, Reply(b'{"meta": {"result_count": 0}}'))
-    assert newsletters.fetch_posts(TOKEN, {"query": "(from:a) -is:reply"}) == {"meta": {"result_count": 0}}
+    got = newsletters.fetch_x(TOKEN, SEARCH_PATH, {"query": "(from:a) -is:reply"})
+    assert got == {"meta": {"result_count": 0}}
     parts = urlsplit(requests[0].full_url)
     assert f"{parts.scheme}://{parts.netloc}{parts.path}" == SEARCH
     assert parse_qs(parts.query) == {"query": ["(from:a) -is:reply"]}
@@ -575,7 +619,7 @@ def test_request_goes_to_x_with_the_token(monkeypatch):
 def test_no_redirect(monkeypatch, target):
     requests = wire(monkeypatch, Reply(b"", 302, target))
     with pytest.raises(urllib.error.HTTPError) as caught:
-        newsletters.fetch_posts(TOKEN, {})
+        newsletters.fetch_x(TOKEN, SEARCH_PATH, {})
     assert caught.value.code == 302 and len(requests) == 1
 
 
@@ -588,7 +632,7 @@ def test_no_redirect(monkeypatch, target):
 def test_bad_body_is_an_error(monkeypatch, reply):
     wire(monkeypatch, reply)
     with pytest.raises(ValueError):
-        newsletters.fetch_posts(TOKEN, {})
+        newsletters.fetch_x(TOKEN, SEARCH_PATH, {})
 
 
 def test_slow_reply_is_cut_off(monkeypatch):
@@ -603,9 +647,131 @@ def test_slow_reply_is_cut_off(monkeypatch):
     wire(monkeypatch, slow)
     try:
         with pytest.raises(TimeoutError, match="reply took too long"):
-            newsletters.fetch_posts(TOKEN, {})
+            newsletters.fetch_x(TOKEN, SEARCH_PATH, {})
     finally:
         release.set()
+
+
+def test_lookup_goes_to_x_with_the_token(monkeypatch):
+    requests = wire(monkeypatch, Reply(b'{"data": []}'))
+    newsletters.fetch_x(TOKEN, USERS_PATH, {"usernames": "a,b"})
+    parts = urlsplit(requests[0].full_url)
+    assert f"{parts.scheme}://{parts.netloc}{parts.path}" == "https://api.x.com/2/users/by"
+    assert parse_qs(parts.query) == {"usernames": ["a,b"]}
+    assert requests[0].get_header("Authorization") == f"Bearer {TOKEN}"
+
+
+# account ids
+
+
+def test_first_run_looks_up_every_handle_and_the_second_none(tmp_path, capsys, monkeypatch):
+    answer_token(monkeypatch)
+    calls = serve(monkeypatch, found(), found())
+    posts(tmp_path, capsys)
+    assert calls.lookups == [{"usernames": "alexexample,samexample"}]
+    assert newsletters.posts_state()["ids"] == IDS
+    posts(tmp_path, capsys)
+    assert len(calls.lookups) == 1 and len(calls) == 2
+
+
+def test_ids_are_saved_before_the_search(tmp_path, capsys, monkeypatch):
+    answer_token(monkeypatch)
+    calls = serve(monkeypatch, http_error(500))
+    posts(tmp_path, capsys)
+    assert len(calls.lookups) == 1 and newsletters.posts_state()["ids"] == IDS
+
+
+def test_new_person_is_the_only_one_looked_up(tmp_path, capsys, monkeypatch):
+    save_state(ids={"alexexample": ALEX})
+    answer_token(monkeypatch)
+    calls = serve(monkeypatch, found(post(1, author=SAM)))
+    assert posts(tmp_path, capsys)["items"] == 1
+    assert calls.lookups == [{"usernames": "samexample"}]
+    assert newsletters.posts_state()["ids"] == IDS
+
+
+def test_handle_case_may_differ_from_x(tmp_path, capsys, monkeypatch):
+    answer_token(monkeypatch)
+    accounts = {"samexample": (SAM, "SAMexample")}
+    calls = serve(monkeypatch, found(post(1, author=SAM)), found(), accounts=accounts)
+    config = write_config(tmp_path, people=[("Sam Example", "SamExample")])
+    posts(tmp_path, capsys, config)
+    assert rows(tmp_path)[0]["source"] == "Sam Example" and errors(tmp_path) == []
+    assert newsletters.posts_state()["ids"] == {"samexample": SAM}
+    posts(tmp_path, capsys, config)
+    assert len(calls.lookups) == 1
+
+
+def test_one_account_not_found(tmp_path, capsys, monkeypatch):
+    answer_token(monkeypatch)
+    calls = serve(monkeypatch, found(post(1)), accounts={"alexexample": ACCOUNTS["alexexample"]})
+    assert posts(tmp_path, capsys) == {"people": 2, "read": 1, "items": 1}
+    assert errors(tmp_path) == [NOT_FOUND_SAM]
+    assert calls[0]["query"] == "(from:alexexample) -is:retweet -is:reply"
+    assert newsletters.posts_state()["ids"] == {"alexexample": ALEX}
+
+
+def test_not_found_line_stays_when_the_search_fails(tmp_path, capsys, monkeypatch):
+    answer_token(monkeypatch)
+    serve(monkeypatch, http_error(500), accounts={"alexexample": ACCOUNTS["alexexample"]})
+    posts(tmp_path, capsys)
+    assert errors(tmp_path) == [NOT_FOUND_SAM, "X: posts not read (HTTP 500)"]
+
+
+def test_no_account_found_makes_no_search(tmp_path, capsys, monkeypatch):
+    answer_token(monkeypatch)
+    calls = serve(monkeypatch, accounts={})
+    assert posts(tmp_path, capsys) == {"people": 2, "read": 0, "items": 0}
+    assert calls == [] and errors(tmp_path) == ["X: account not found: Alex Example", NOT_FOUND_SAM]
+    assert report(tmp_path)["newest"] is None
+    assert newsletters.posts_state()["read"] == 0
+
+
+@pytest.mark.parametrize("reply, line", [
+    (http_error(403), "X: posts not read (HTTP 403)"),
+    (OSError("secret text"), "X: posts not read"),
+    (ValueError("secret text"), "X: posts not read"),
+    ({"data": "secret text"}, "X: posts not read"),
+    ({"title": "secret text"}, "X: posts not read"),
+], ids=["403", "network", "unreadable", "data-not-a-list", "no-data-no-errors"])
+def test_failed_lookup_stops_the_step(tmp_path, capsys, monkeypatch, reply, line):
+    kept = mail_and_feed_rows(tmp_path)
+    save_state(read=5)
+    answer_token(monkeypatch)
+    calls = serve(monkeypatch, lookup=reply)
+    assert posts(tmp_path, capsys) == {"people": 2, "read": 0, "items": 0}
+    assert calls == [] and errors(tmp_path) == [line] and rows(tmp_path) == kept
+    assert newsletters.posts_state()["read"] == 5 and newsletters.posts_state()["ids"] == {}
+
+
+def test_removed_person_is_not_matched(tmp_path, capsys, monkeypatch):
+    save_state(ids=IDS)
+    answer_token(monkeypatch)
+    calls = serve(monkeypatch, found(post(1, author=SAM), post(2)))
+    assert posts(tmp_path, capsys, write_config(tmp_path, people=PEOPLE[:1]))["items"] == 1
+    assert calls.lookups == [] and errors(tmp_path) == [UNUSABLE]
+    assert rows(tmp_path)[0]["source"] == "Alex Example"
+
+
+# newest
+
+
+def test_newest_counts_posts_already_known_or_done(tmp_path, capsys, monkeypatch):
+    urls = [f"https://x.com/alexexample/status/{post(n)['id']}" for n in (1, 2)]
+    newsletters.seen_path().parent.mkdir(parents=True)
+    newsletters.seen_path().write_text(json.dumps({"version": 1, "items": {
+        urls[1]: {"date": "2026-12-24", "tries": 1, "done": True}}}))
+    answer_token(monkeypatch)
+    serve(monkeypatch, found(post(2), post(1)))
+    assert posts(tmp_path, capsys, known=[urls[0]])["items"] == 0
+    assert report(tmp_path)["newest"] == post(2)["id"]
+
+
+def test_newest_counts_a_dropped_post(tmp_path, capsys, monkeypatch):
+    answer_token(monkeypatch)
+    serve(monkeypatch, found(post(9, author=OTHER), post(1)))
+    posts(tmp_path, capsys)
+    assert report(tmp_path)["newest"] == post(9)["id"]
 
 
 # rerun
@@ -625,7 +791,7 @@ def test_running_twice_replaces_its_own_rows(tmp_path, capsys, monkeypatch):
 def test_stopped_rerun_leaves_no_post_row(tmp_path, capsys, monkeypatch, stop):
     kept = mail_and_feed_rows(tmp_path)
     answer_token(monkeypatch)
-    serve(monkeypatch, found(post(1)), http_error(500))
+    serve(monkeypatch, found(post(1)), http_error(500), http_error(500))
     posts(tmp_path, capsys)
     if stop == "cap":
         save_state(read=60)
@@ -634,6 +800,8 @@ def test_stopped_rerun_leaves_no_post_row(tmp_path, capsys, monkeypatch, stop):
     posts(tmp_path, capsys)
     assert rows(tmp_path) == kept
     # an earlier step may have copied the post text to other run files
+    assert report(tmp_path)["clean"] is False
+    posts(tmp_path, capsys)
     assert report(tmp_path)["clean"] is False
 
 
@@ -677,7 +845,7 @@ def test_run_with_no_posts_is_clean(tmp_path, capsys, monkeypatch):
 
 def test_no_post_text_on_stdout_or_stderr(tmp_path, capsys, monkeypatch):
     answer_token(monkeypatch)
-    serve(monkeypatch, found(post(1, text="UNIQUE WORDS"), post(2, username="x", text="UNIQUE WORDS")))
+    serve(monkeypatch, found(post(1, text="UNIQUE WORDS"), post(2, author=OTHER, text="UNIQUE WORDS")))
     known = tmp_path / "known.json"
     known.write_text(json.dumps({"schema": "cta.research.known", "version": 1, "ok": True, "keys": []}))
     code, out, err = run(["posts", "--run", str(tmp_path / "run"), "--known", str(known),
