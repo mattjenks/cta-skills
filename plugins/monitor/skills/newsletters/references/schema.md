@@ -32,8 +32,8 @@ One reply per `batch-<n>.json`. `needs` lists every need the article serves, eac
 | `inform` | 8 | 6 | 5 |
 | `mention` | 3 | 2 | 1 |
 
-`shortlist` takes each article's best need: the highest score, then planned work over an open question, then
-the lower `priority`. A row with a top-level `score` and `need_id` is read as one need. `shortlist` keeps an
+`shortlist` takes each article's best need: the highest score, then planned work, a topic and an open
+question in that order, then the lower `priority`. A row with a top-level `score` and `need_id` is read as one need. `shortlist` keeps an
 item when that best `score` is 7 or more and its `need_id` is in `needs.json`. It drops items whose key is in
 the `--known` file and groups the rest by need: needs by `priority`, then by their best score, and articles by score
 within a need. `score` must be a number from 0 to 10; `id` and `need_id` must be text. A topic entry needs a
