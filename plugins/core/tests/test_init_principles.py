@@ -74,6 +74,24 @@ def test_check_from_config(tmp_path):
     assert (out["dir"], out["from"], out["problem"]) == (str(d.resolve()), "config", None)
 
 
+@pytest.mark.parametrize("linked", [False, True])
+def test_check_of_the_configured_folder_says_config(tmp_path, linked):
+    dest = tmp_path / "p"
+    dest.mkdir()
+    for name in NAMES:
+        (dest / f"{name}.md").write_text("mine")
+    set_config(f"[principles]\ndir = {q(dest)}\n")
+    asked = dest
+    if linked:
+        asked = tmp_path / "link"
+        try:
+            asked.symlink_to(dest, target_is_directory=True)
+        except OSError:
+            pytest.skip("this system cannot make links")
+    out = ok("check", "--dir", asked)
+    assert (out["dir"], out["from"], out["missing"], out["problem"]) == (str(dest.resolve()), "config", [], None)
+
+
 def test_check_from_kb_and_config_option(tmp_path):
     other = tmp_path / "other.toml"
     other.write_text(f"kb = {q(tmp_path / 'kb')}\n")

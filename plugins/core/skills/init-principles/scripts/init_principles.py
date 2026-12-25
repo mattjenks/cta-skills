@@ -114,6 +114,8 @@ def check(value: str | None, option: str | None) -> dict:
         try:
             folder = target(shown)
             shown = str(folder)
+            if folder == absolute(setting(data)):
+                source = "config"
         except Refused as exc:
             if source == "kb":
                 source, shown = None, None
