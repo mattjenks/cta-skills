@@ -16,8 +16,8 @@ missing), and each blocked package row says "not refreshed" next to its date. `-
 collector's envelope; it only adds Problems lines. `--research` is the research digest file; its unread articles
 render as linked titles under "Today's research topics" and "Previous research topics", each linked to any https
 host. An article linked to its email also shows a Gmail search by sender and subject, for a phone that cannot
-open the link. That file has no size limit, because our own script writes it. Writes DIR/digest.html and DIR/digest.md and
-prints `{"subject", "html_path", "md_path", "problems"}`. It reads and writes files only; it never sends anything.
+open the link. The research file has no size limit, because our own script writes it. Writes DIR/digest.html and
+DIR/digest.md and prints `{"subject", "html_path", "md_path", "problems"}`. It reads and writes files only; it never sends anything.
 
 Exit 0 done; 2 bad input. An error is `{"error": "<message>"}` on stderr.
 """

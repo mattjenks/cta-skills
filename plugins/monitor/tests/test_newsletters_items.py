@@ -335,3 +335,9 @@ def test_full_article_with_a_one_word_repo_link_gets_the_mail_link(tmp_path, cap
     row = one_item(tmp_path, capsys, "How LLM routing actually works in production",
                    "https://github.com/katanemo/plano")
     assert (row["url"], row["repo_url"]) == (MAIL_0200, "https://github.com/katanemo/plano")
+
+
+def test_meta_whitespace_becomes_a_plain_space(tmp_path):
+    path = tmp_path / "meta.json"
+    path.write_text(json.dumps({"message_id": "msg-dd-0201", "subject": "The\u00a0best\u202fway\tto\nparse"}))
+    assert newsletters.read_meta(path)["subject"] == "The best way to parse"

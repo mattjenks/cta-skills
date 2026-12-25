@@ -450,7 +450,7 @@ def read_meta(path: Path) -> dict:
         value = meta.get(key, "")
         if not isinstance(value, str):
             raise MonitorError(f"meta {key} is not text")
-        out[key] = "".join(c for c in value if c.isprintable())[:500]
+        out[key] = "".join(c for c in " ".join(value.split()) if c.isprintable())[:500]
     return out
 
 
