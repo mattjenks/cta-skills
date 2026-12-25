@@ -464,6 +464,14 @@ def test_nested_focus_item_is_part_of_its_parent(tmp_path, capsys, kb):
     assert second["id"] == "focus:1.2"
 
 
+def test_ticked_sub_item_does_not_hide_an_open_item(tmp_path, capsys, kb):
+    (need,) = focus_needs_for(tmp_path, capsys, kb, (
+        "# F\n\n## Making\n\n- Widget work\n  - [x] first\n  - second\n"
+        "- [x] Sand it\n  - open detail\n"))
+    assert (need["id"], need["line"]) == ("focus:1.1", 5)
+    assert need["text"].startswith("Making: Widget work")
+
+
 def test_second_focus_section_numbers_its_items(tmp_path, capsys, kb):
     _, second = focus_needs_for(tmp_path, capsys, kb,
                                 "# F\n\n## Building\n\n- One\n\n## Making\n\n- Two\n")

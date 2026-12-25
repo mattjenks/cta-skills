@@ -1022,7 +1022,7 @@ def focus_needs(sections: list[tuple[str, str, int]], path: Path) -> list[dict]:
             needs.append(need("", "focus", number, heading, path, start, number, id_=f"focus:{number}"))
         for count, (n, parts) in enumerate(items, 1):
             text = " ".join(parts)
-            if is_done(text):
+            if is_done(parts[0]):  # a ticked sub-item leaves its parent open
                 continue
             text = INLINE_LINK_RE.sub(r"\1", ARROW_LINK_RE.sub("", text.replace("**", "")))
             needs.append(need("", "focus", count, f"{heading}: {text}", path, n, number,
