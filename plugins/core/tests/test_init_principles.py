@@ -472,14 +472,14 @@ def test_six_files_under_kb_without_the_setting_can_be_recorded(tmp_path):
 
 def test_write_copies_the_bytes_it_checked(tmp_path, monkeypatch, script):
     src = source(tmp_path)
-    real = script.files_in
+    real = script.missing_part
 
-    def change_after_the_check(folder):
-        files = real(folder)
+    def change_after_the_check(content):
+        lack = real(content)
         (src / "security.md").write_bytes(b"changed after the check")
-        return files
+        return lack
 
-    monkeypatch.setattr(script, "files_in", change_after_the_check)
+    monkeypatch.setattr(script, "missing_part", change_after_the_check)
     assert script.main(["write", "--from", str(src), "--dir", str(tmp_path / "p")]) == 0
     assert (tmp_path / "p" / "security.md").read_bytes() == GOOD.encode("utf-8")
 
