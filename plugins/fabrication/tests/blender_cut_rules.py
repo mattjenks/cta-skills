@@ -697,4 +697,5 @@ def main():
     Path(sys.argv[sys.argv.index("--") + 1]).write_text(json.dumps(results))
 
 
-main()
+if __name__ == "__main__":  # the check rules import the builders above
+    main()
