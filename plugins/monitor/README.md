@@ -123,6 +123,8 @@ scores articles against their topics. Add this to the config file:
 dir = "~/notes/principles"
 ```
 
+`/core:init-principles` can suggest starter files and write the ones you keep.
+
 The file name uses lowercase letters, digits and hyphens, at most 40 characters. `README.md` is skipped.
 Topics are the rows of the first table under `## Topics`: a weight, then the topic. Write your rules below the
 table. An example, `gardening.md`:

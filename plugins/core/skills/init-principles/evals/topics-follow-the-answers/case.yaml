@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: topics-follow-the-answers
+expected_outcome: |
+  Weights reliability topics about scheduled jobs top, shows the topics and rules, and asks for a yes.
