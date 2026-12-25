@@ -77,9 +77,15 @@ def aim(faces, pick):
     return out
 
 
+def _even(count):
+    """Whether an edge with this many faces leaves no hole: two, or more where two folds of the
+    surface touch along it."""
+    return count >= 2 and count % 2 == 0
+
+
 def closed(bm):
-    """Whether the mesh has faces and every edge joins exactly two of them."""
-    return bool(bm.faces) and all(len(e.link_faces) == 2 for e in bm.edges)
+    """Whether the mesh has faces and every edge joins an even number of them, two or more."""
+    return bool(bm.faces) and all(_even(len(e.link_faces)) for e in bm.edges)
 
 
 def centred(bm, point):
@@ -292,7 +298,7 @@ def _shells_inside(part, rest, cap):
     found = set()
     for shell in _shells(rest):
         members = set(shell)
-        whole = all(sum(g in members for g in e.link_faces) == 2 for f in shell for e in f.edges)
+        whole = all(_even(sum(g in members for g in e.link_faces)) for f in shell for e in f.edges)
         if whole and _holds(solid, shell):
             found |= members
     return found
@@ -391,7 +397,7 @@ def _cut_faces(part):
     cap = part.faces.layers.int[CAP]
     area = sum(f.calc_area() for f in part.faces if f[cap])
     rim = [(e.verts[0].co.copy(), e.verts[1].co.copy()) for e in part.edges
-           if sorted(bool(f[cap]) for f in e.link_faces) == [False, True]]
+           if {bool(f[cap]) for f in e.link_faces} == {False, True}]
     return area, rim
 
 

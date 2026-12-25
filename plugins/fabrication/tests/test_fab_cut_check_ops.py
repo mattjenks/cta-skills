@@ -5,10 +5,12 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 import fab_blender
 import fab_mesh
 from fab_mesh import Mesh
-from test_fab_cut_ops import (BODY, FAILED, FLARE, FRONT, PART, ROLE, STUB, TOP_EDGE, blender,
+from test_fab_cut_ops import (ARM, BODY, FAILED, FLARE, FRONT, PART, ROLE, STUB, TOP_EDGE, blender,
                               check, colors_at, cut, edited, export, failed, good, model, moving,
                               pictures, pixel, plain, plan_checks, pytestmark, refused, role_of,
                               shared, stl, union, whole)
@@ -182,3 +184,26 @@ def test_crumb_cannot_be_accepted(model, tmp_path):
     body = stl(tmp_path, "body.stl", BODY, STUB)
     result = accepted_all(model, [str(tmp_path / "part.stl"), body], tmp_path)
     assert result["pieces"][0]["verdict"] == "fail" and result["verdict"] == "fail"
+
+
+# ------------------------------------------------------------------ a surface that touches itself
+
+FOLD_BODY = (16, -10, 50, 24, 10, 56)  # shares the edge x = 16, z = 50 with the body
+FOLD_ARM = (40, -4, 44, 46, 4, 50)  # shares the edge x = 40, z = 44 with the arm
+
+
+@pytest.mark.parametrize("gap", (0.0, 0.4))
+def test_pinched_edges_are_cut_and_checked_from_blend_and_stl(gap, tmp_path):
+    pinched = str(tmp_path / "pinched.blend")
+    repaired = good(plain("repair", stl(tmp_path, "pinched.stl", BODY, ARM, FOLD_BODY, FOLD_ARM),
+                          {"blend": pinched}))
+    assert repaired["non_manifold_edges"] and not repaired["boundary_edges"]
+    metrics, outputs = cut(pinched, tmp_path / "cut", gap_mm=gap)
+    assert metrics["check"]["verdict"] == "pass"
+    for name in ("part", "body"):
+        good(export(outputs[name], tmp_path, name))
+    for n, pieces in enumerate(([outputs["part"], outputs["body"]],
+                                [str(tmp_path / "part.stl"), str(tmp_path / "body.stl")])):
+        found, _ = check(pinched, pieces, tmp_path / f"check{n}", **plan_checks(metrics))
+        assert found["check"]["verdict"] == "pass", (n, found["check"]["pieces"])
+        assert [p["closed"] for p in found["check"]["pieces"]] == [True, True]

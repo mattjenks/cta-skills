@@ -16,7 +16,9 @@ CHECKS = ("aims_at_the_pick", "one_face", "two_faces", "three_faces", "random_cu
           "hole_pair", "hole_left_out", "hole_default_place", "hole_refused", "paint_strip",
           "paint_kept", "paint_two_thin_strips", "cap_color",
           "paint_strip_on_coarse_triangles", "paint_patch_reaching_past_the_band",
-          "paint_largest_patch_stays")
+          "paint_largest_patch_stays", "pinched_part", "pinched_body",
+          "pinched_edge_across_the_cut", "pinched_edge_in_the_cut",
+          "pinched_cavity_goes_with_the_part", "three_faces_on_an_edge")
 
 
 @pytest.fixture(scope="module")

@@ -21,7 +21,7 @@ from mathutils import Matrix, Vector
 sys.path.append(str(Path(__file__).resolve().parent))
 
 from blender_cut_rules import (ONE, PICK, TWO, box, cuts, drill, figure, hole, ico,  # noqa: E402
-                               inward, join, subtract)
+                               inward, join, pinched, subtract, two_boxes)
 
 import cut_check  # noqa: E402
 
@@ -598,6 +598,35 @@ def step_floor():
     step = cut_check.swing(block((1, 1, 1), (300, 0, 0)), [block((1, 1, 1), (0, 300, 0))],
                            Vector(), Vector((0, 0, 1)), 0, 5)["step_deg"]
     assert step == .25, step
+
+
+@check
+def pinched_pieces():
+    # a surface that touches itself along an edge: closed, one body, nothing lost or shared
+    model = two_boxes()
+    for gap in (0, .4):
+        cut = cuts.split(model, [(Vector(), Vector((0, 1, 0)))], Vector((0, 10, 0)), gap=gap)
+        pieces = [cut.part, cut.body]
+        good(model, cut, gap, gap)
+        found = cut_check.solid(pieces, model)
+        assert found == [{"closed": True, "bodies": 1, "crumbs": 0, "verdict": "pass"}] * 2, found
+        assert cut_check.overlap(pieces) is None, gap
+
+
+@check
+def pinched_shell_is_one_body():
+    bm = pinched(box(20), box(20, (20, 0, 20)))
+    assert cut_check.solid([bm], bm)[0]["bodies"] == 1
+
+
+@check
+def pinched_edge_inside_the_gap():
+    # half of one box hangs on the part by the edge alone, which the gap takes: it is reported
+    model = two_boxes()
+    cut = cuts.split(model, [(Vector((10, 0, 10)), Vector((1, 0, -1)).normalized())],
+                     Vector((10, 0, -10)), gap=.4)
+    found = cut_check.surface(model, [cut.part, cut.body], .4, cut.faces)
+    assert near(of_kind(found, "missing"), (30, 0, 10), 15), found["spots"][:4]
 
 
 def main():

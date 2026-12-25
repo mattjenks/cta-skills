@@ -104,6 +104,12 @@ def shut(bm):
     return bool(bm.faces) and all(len(e.link_faces) == 2 for e in bm.edges)
 
 
+def even(bm):
+    """Closed, where two folds of the surface may touch along an edge."""
+    return bool(bm.faces) and all(len(e.link_faces) >= 2 and len(e.link_faces) % 2 == 0
+                                  for e in bm.edges)
+
+
 def volume(bm):
     return bm.calc_volume(signed=True)
 
@@ -330,7 +336,8 @@ def folded():
         cut = cuts.split(model, [(Vector((0, 0, -11)), Vector((0, 0, 1)))], Vector((10, 0, 0)))
     except cuts.CutFailed:
         return
-    assert shut(cut.part) and shut(cut.body), "an open piece came back"
+    # the merged folds may touch along edges, which leaves no hole
+    assert even(cut.part) and even(cut.body), "an open piece came back"
 
 
 @check
@@ -416,6 +423,87 @@ def refusals():
     open_box.faces.ensure_lookup_table()
     bmesh.ops.delete(open_box, geom=[open_box.faces[0]], context="FACES")
     refused("not closed", open_box, mid, top)
+
+
+# ------------------------------------------------------------------ pinched edges
+
+def pinched(*meshes):
+    """The meshes joined into one, so that boxes which share an edge share its vertices."""
+    bm = join(*meshes)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=1e-4)
+    bm.normal_update()
+    return bm
+
+
+def two_boxes():
+    """Two 20 mm boxes that share the edge along y at x = 10, z = 10."""
+    bm = pinched(box(20), box(20, (20, 0, 20)))
+    assert sorted(len(e.link_faces) for e in bm.edges)[-2:] == [2, 4], "no pinched edge"
+    return bm
+
+
+def cut_pinched(plane, pick, gaps=(0, .4)):
+    model = two_boxes()
+    co, normal = Vector(plane[0]), Vector(plane[1]).normalized()
+    for gap_mm in gaps:
+        cut = cuts.split(model, [(co, normal)], Vector(pick), gap=gap_mm)
+        assert even(cut.part) and even(cut.body), "a piece is open"
+        assert volume(cut.part) > 0 and volume(cut.body) > 0
+        planned = gap_mm * cut.cap_area_mm2
+        lost = volume(model) - volume(cut.part) - volume(cut.body)
+        assert abs(lost - planned) <= .01, (gap_mm, lost, planned)
+    return cut
+
+
+@check
+def pinched_part():
+    # the upper half of one box, and the whole of the other, which hangs on it by the edge
+    cut = cut_pinched(((0, 0, 0), (0, 0, 1)), (0, 0, 10))
+    assert abs(volume(cut.part) - (400 * 9.8 + 8000)) < .01, volume(cut.part)
+    assert max(len(e.link_faces) for e in cut.part.edges) == 4
+
+
+@check
+def pinched_body():
+    cut = cut_pinched(((0, 0, 20), (0, 0, 1)), (20, 0, 30))
+    assert abs(volume(cut.part) - 400 * 9.8) < .01, volume(cut.part)
+    assert max(len(e.link_faces) for e in cut.body.edges) == 4
+
+
+@check
+def pinched_edge_across_the_cut():
+    # the plane crosses the shared edge: the cut face is two squares that meet at a corner
+    cut = cut_pinched(((0, 0, 0), (0, 1, 0)), (0, 10, 0))
+    assert abs(cut.cap_area_mm2 - 800) < .01, cut.cap_area_mm2
+    holed = cut_pinched(((0, 0, 0), (0, 1, 0)), (0, 10, 0), (0,))
+    assert numbers(holed.part) == [1] and len(holed.rim) >= 8, len(holed.rim)
+
+
+@check
+def pinched_edge_in_the_cut():
+    # the plane holds the whole shared edge and crosses both boxes there
+    cut_pinched(((10, 0, 10), (1, 0, -1)), (10, 0, -10), (0,))
+
+
+@check
+def pinched_cavity_goes_with_the_part():
+    cavity = pinched(box(4, (0, 0, -2)), box(4, (4, 0, 2)))
+    model = join(box(20), inward(cavity))
+    cut = cuts.split(model, [(Vector((0, 0, -9)), Vector((0, 0, 1)))], Vector((0, 0, 10)))
+    assert even(cut.part) and even(cut.body)
+    assert abs(volume(cut.body) - 400) < .01, volume(cut.body)
+    assert abs(volume(cut.part) - (20 * 20 * 19 - 128)) < .01, volume(cut.part)
+
+
+@check
+def three_faces_on_an_edge():
+    model = box(20)
+    edge = next(e for e in model.edges
+                if all(v.co.x > 9 and v.co.z > 9 for v in e.verts))
+    model.faces.new((*edge.verts, model.verts.new((15, 0, 15))))
+    model.normal_update()
+    assert len(edge.link_faces) == 3 and not cuts.closed(model)
+    refused("not closed", model, [(Vector(), Vector((0, 0, 1)))], Vector((0, 0, 10)))
 
 
 # ------------------------------------------------------------------ holes and paint
