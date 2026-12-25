@@ -531,7 +531,20 @@ REGION_VIEWS = ("front", "back", "left", "right", "top", "underside")
 FEATURE_VIEWS = (*REGION_VIEWS, "high-front-left", "high-front-right", "high-back-left",
                  "high-back-right")
 CLOSEUPS_MAX = 8
-STRICT_OPS = ("feature-views", "paint-features")  # a failed run of these deletes every file it reserved
+CUT_OPS = ("cut-preview", "cut", "cut-check")
+STRICT_OPS = ("feature-views", "paint-features", *CUT_OPS)  # a failed run deletes every file reserved
+CUT_VIEWS = ("front", "back", "left", "right", "top")  # as CUT_VIEWS in blender/ops.py
+CUT_TIMEOUT_S = 1800
+CUT_REQUEST_KEYS = ("faces", "pick", "moves", "gap_mm", "pivot", "range", "holes", "margin", "cover")
+CUT_CHECK_KEYS = ("gap_mm", "pivot", "range", "accept")
+CUT_COORD_MAX = 1000.0  # mm, either way, as COORD_MAX_MM in blender/ops.py
+CUT_FACES_MAX = 3
+CUT_HOLES_MAX = 8
+CUT_LINE_MIN_PX = 10
+CUT_PIECES = (2, 8)
+CUT_SPOT_MAX_MM = 3500.0  # over the diagonal of the largest model, so no real spot is worse
+PLAN_AGAIN = "not a usable cut plan for this file; run cut-preview again"
+CHECK_AGAIN = "not a usable check report for these files; run cut-check again"
 FRAME = 1500  # pixels, both ways, of a feature view
 VIEW_CLOSEUPS_RUN = 12
 VIEW_CLOSEUPS_REPORT = 24
@@ -942,7 +955,12 @@ def _camera_ok(name: str, camera) -> bool:
 
 
 def _design_report(a, raw: str, root: Path, refusal: str):
-    """The JSON of the report at `raw`; FabError(`refusal`) when it cannot be read.
+    """The JSON of the report at `raw`; FabError(`refusal`) when it cannot be read."""
+    return _hashed_report(a, raw, root, refusal)[0]
+
+
+def _hashed_report(a, raw: str, root: Path, refusal: str) -> tuple:
+    """(the JSON of the report at `raw`, the SHA-256 of the bytes it was read from).
 
     Only a plain file of a bounded size directly under validation-reports/<design>/ is opened, and no
     part of its path may be a symlink.
@@ -954,7 +972,8 @@ def _design_report(a, raw: str, root: Path, refusal: str):
             raise FabError(refusal)
         if path.stat().st_size > VIEW_REPORT_MAX:
             raise FabError(refusal)
-        return json.loads(path.read_bytes())
+        content = path.read_bytes()
+        return json.loads(content), hashlib.sha256(content).hexdigest()
     except (OSError, ValueError, RecursionError, RuntimeError):
         raise FabError(refusal) from None
 
@@ -1163,11 +1182,256 @@ def _private_json(data: dict) -> Path:
     return Path(name)
 
 
+# A cut request and a stored cut plan. Every message names the field and never echoes a value.
+
+def _cut_keys(value, field: str, required: tuple, optional: tuple = ()) -> None:
+    if not isinstance(value, dict) or not set(required) <= set(value) <= {*required, *optional}:
+        also = f", and may hold {', '.join(optional)}" if optional else ""
+        raise FabError(f"{field}: an object that holds {', '.join(required)}{also}; no other key")
+
+
+def _cut_numbers(value, field: str, count: int, lo: float, hi: float) -> list:
+    if (not isinstance(value, list) or len(value) != count
+            or not all(_within(v, lo, hi) for v in value)):
+        raise FabError(f"{field}: {count} numbers from {lo:g} to {hi:g}")
+    return value
+
+
+def _cut_number(value, field: str, lo: float, hi: float):
+    if not _within(value, lo, hi):
+        raise FabError(f"{field}: a number from {lo:g} to {hi:g}")
+    return value
+
+
+def _cut_point(value, field: str) -> list:
+    return _cut_numbers(value, field, 3, -CUT_COORD_MAX, CUT_COORD_MAX)
+
+
+def _cut_direction(value, field: str) -> list:
+    if math.hypot(*_cut_point(value, field)) < 1e-6:
+        raise FabError(f"{field}: must not be zero")
+    return value
+
+
+def _cut_view(value, field: str, views: dict | None) -> str:
+    if views is None:
+        raise FabError(f"{field}: a view needs --views, and a stored plan holds none")
+    if not isinstance(value, str) or value not in views:
+        raise FabError(f"{field}: the views report has no such view")
+    return value
+
+
+def _cut_face(value, field: str, views: dict | None) -> dict:
+    if isinstance(value, dict) and "line" in value:
+        _cut_keys(value, field, ("view", "line"))
+        _cut_view(value["view"], f"{field}.view", views)
+        line = value["line"]
+        if not isinstance(line, list) or len(line) != 2:
+            raise FabError(f"{field}.line: two points")
+        a, b = (_cut_numbers(point, f"{field}.line", 2, 0, FRAME) for point in line)
+        if math.dist(a, b) < CUT_LINE_MIN_PX:
+            raise FabError(f"{field}.line: the points must be {CUT_LINE_MIN_PX} pixels apart or more")
+        return {"view": value["view"], "line": [a, b]}
+    _cut_keys(value, field, ("point", "normal"))
+    return {"point": _cut_point(value["point"], f"{field}.point"),
+            "normal": _cut_direction(value["normal"], f"{field}.normal")}
+
+
+def _cut_pick(value, views: dict | None) -> dict:
+    if isinstance(value, dict) and ("at" in value or "view" in value):
+        _cut_keys(value, "pick", ("view", "at"))
+        return {"view": _cut_view(value["view"], "pick.view", views),
+                "at": _cut_numbers(value["at"], "pick.at", 2, 0, FRAME)}
+    _cut_keys(value, "pick", ("point",))
+    return {"point": _cut_point(value["point"], "pick.point")}
+
+
+def _cut_gap(value, moves: bool):
+    if value is None:
+        return 0.4 if moves else 0.0
+    return _cut_number(value, "gap_mm", *((0.1, 2.0) if moves else (0.0, 0.5)))
+
+
+def _cut_pivot(value) -> dict | None:
+    if value is None:
+        return None
+    _cut_keys(value, "pivot", ("point", "axis"))
+    return {"point": _cut_point(value["point"], "pivot.point"),
+            "axis": _cut_direction(value["axis"], "pivot.axis")}
+
+
+def _cut_range(value) -> list | None:
+    if value is None:
+        return None
+    lo, hi = _cut_numbers(value, "range", 2, -360, 360)
+    if not lo <= 0 <= hi:
+        raise FabError("range: must hold 0, the lower angle first")
+    return [lo, hi]
+
+
+def _cut_hole(value, field: str, faces: int) -> dict:
+    _cut_keys(value, field, ("face", "diameter", "depth"), ("at",))
+    face, at = value["face"], value.get("at")
+    if type(face) is not int or not 1 <= face <= faces:
+        raise FabError(f"{field}.face: the cut's faces are 1 to {faces}")
+    depth = _cut_numbers(value["depth"], f"{field}.depth", 2, 0, 100)
+    if not any(depth):
+        raise FabError(f"{field}.depth: one of the two depths must be over 0")
+    return {"face": face, "at": None if at is None else _cut_point(at, f"{field}.at"),
+            "diameter": _cut_numbers(value["diameter"], f"{field}.diameter", 2, 1, 50),
+            "depth": depth}
+
+
+def _cut_plan(data: dict, views: dict | None) -> dict:
+    """`data` checked, with the defaults filled in. It is a request on stdin, which may name a
+    view of `views`, or a stored plan (`views` None)."""
+    _cut_keys(data, "the plan", (), CUT_REQUEST_KEYS)
+    faces = data.get("faces")
+    if not isinstance(faces, list) or not 1 <= len(faces) <= CUT_FACES_MAX:
+        raise FabError(f"faces: 1 to {CUT_FACES_MAX} faces")
+    moves = data.get("moves")
+    if not isinstance(moves, bool):
+        raise FabError("moves: true or false is required")
+    holes = [] if data.get("holes") is None else data["holes"]
+    if not isinstance(holes, list) or len(holes) > CUT_HOLES_MAX:
+        raise FabError(f"holes: a list of at most {CUT_HOLES_MAX}")
+    margin, cover = data.get("margin"), data.get("cover")
+    plan = {"faces": [_cut_face(f, f"faces[{n}]", views) for n, f in enumerate(faces)],
+            "pick": _cut_pick(data.get("pick"), views), "moves": moves,
+            "gap_mm": _cut_gap(data.get("gap_mm"), moves),
+            "pivot": _cut_pivot(data.get("pivot")), "range": _cut_range(data.get("range")),
+            "holes": [_cut_hole(h, f"holes[{n}]", len(faces)) for n, h in enumerate(holes)],
+            "margin": 1.2 if margin is None else _cut_number(margin, "margin", 0.4, 10),
+            "cover": 1.0 if cover is None else _cut_number(cover, "cover", 0.4, 10)}
+    if moves and plan["range"] is None:
+        raise FabError("range: a moving joint needs a range")
+    if moves and plan["pivot"] is None and not plan["holes"]:
+        raise FabError("pivot: a moving joint with no hole needs a pivot")
+    return plan
+
+
+def _resolved_plan(data) -> dict:
+    """A plan as Blender resolved it. Its pivot is filled in: without one a moving joint would pass
+    with no swing test."""
+    plan = _cut_plan(data, None)
+    if plan["moves"] and plan["pivot"] is None:
+        raise FabError("pivot: a moving joint needs a pivot")
+    return plan
+
+
+def _stored_plan(a, source_rel: str, source_sha: str, root: Path) -> tuple[dict, str]:
+    """(the plan of the cut-preview report at --plan, that file's SHA-256)."""
+    data, digest = _hashed_report(a, a.plan, root, PLAN_AGAIN)
+    if (not isinstance(data, dict) or data.get("kind") != "cut-preview"
+            or data.get("input") != source_rel):
+        raise FabError(PLAN_AGAIN)
+    if data.get("input_sha256") != source_sha:
+        raise FabError(f"{PLAN_AGAIN} (the model changed after it)")
+    try:
+        return _resolved_plan(data.get("plan")), digest
+    except FabError as exc:
+        raise FabError(f"{PLAN_AGAIN} ({exc})") from None
+
+
+def _accepted_spots(a, numbers, source_rel: str, source_sha: str, hashes: list[str],
+                    root: Path) -> list[dict]:
+    """The spots that `numbers` name in the report at --previous, which a cut or a check wrote for
+    this model and these pieces."""
+    if (not isinstance(numbers, list) or not numbers
+            or not all(type(n) is int for n in numbers) or len(set(numbers)) != len(numbers)):
+        raise FabError("accept: a list of spot numbers, each given once")
+    data = _design_report(a, a.previous, root, CHECK_AGAIN)
+    try:
+        if (data["kind"] not in ("cut", "cut-check") or data["input"] != source_rel
+                or data["input_sha256"] != source_sha
+                or [piece["sha256"] for piece in data["pieces"]] != hashes):
+            raise FabError(CHECK_AGAIN)
+        spots = {spot["id"]: spot for spot in data["check"]["surface"]["spots"]}
+        missing = [n for n in numbers if n not in spots]
+        if missing:
+            raise FabError(f"accept: the earlier report has no spot {missing[0]}")
+        out = []
+        for spot in (spots[n] for n in numbers):
+            if spot["kind"] not in ("added", "missing"):
+                raise FabError(CHECK_AGAIN)
+            out.append({"kind": spot["kind"], "at": _cut_point(spot["at"], CHECK_AGAIN),
+                        "worst_mm": _cut_number(spot["worst_mm"], CHECK_AGAIN, 0, CUT_SPOT_MAX_MM)})
+        return out
+    except (KeyError, TypeError):
+        raise FabError(CHECK_AGAIN) from None
+
+
+def _cut_pieces(a, root: Path) -> list[Path]:
+    """The --piece files, each checked as --input is."""
+    given, (lo, hi) = a.piece or [], CUT_PIECES
+    if not lo <= len(given) <= hi:
+        raise FabError(f"blender cut-check takes {lo} to {hi} --piece values")
+    pieces: list[Path] = []
+    for raw in given:
+        path = _blender_file(a, "cut-check", root, raw, "--piece", {".blend", ".stl"})
+        if any(os.path.samefile(path, other) for other in pieces):
+            raise FabError("--piece: the same file is given twice")
+        pieces.append(path)
+    return pieces
+
+
+def _cut_input(a, source: Path, root: Path) -> dict:
+    """Everything a cut op reads, checked: the params for Blender and the report's first fields."""
+    source_rel, source_sha = source.relative_to(root).as_posix(), _sha256(source)
+    report = {"kind": a.sub, "input": source_rel, "input_sha256": source_sha}
+    if a.sub == "cut-preview":
+        if not a.stdin_json:
+            raise FabError("blender cut-preview needs --stdin-json")
+        views = None if a.views is None else _views_report(a, a.views, source, root)
+        cameras = views and views["views"]
+        request = _cut_plan(_read_nested_stdin(set(CUT_REQUEST_KEYS)), cameras)
+        return {"report": report,
+                "params": {**request, "views": cameras, "mesh": views and views["mesh"]}}
+    if a.sub == "cut":
+        _need(a, "plan")
+        plan, digest = _stored_plan(a, source_rel, source_sha, root)
+        return {"report": {**report, "plan": plan},
+                "params": {"plan": plan, "plan_sha256": digest}}
+
+    pieces = _cut_pieces(a, root)
+    hashes = [_sha256(path) for path in pieces]
+    plan = digest = None
+    if a.plan is not None:
+        plan, digest = _stored_plan(a, source_rel, source_sha, root)
+    data = {}
+    if a.stdin_json:
+        try:
+            data = _read_nested_stdin(set(CUT_CHECK_KEYS if plan is None else ("accept",)))
+        except FabError as exc:
+            raise FabError(f"{exc} with --plan" if plan is not None else str(exc)) from None
+    if plan is not None:
+        swing = {k: plan[k] if plan["moves"] else None for k in ("pivot", "range")}
+        gap, faces = plan["gap_mm"], plan["faces"]
+    else:
+        swing = {"pivot": _cut_pivot(data.get("pivot")), "range": _cut_range(data.get("range"))}
+        for key, other in (("pivot", "range"), ("range", "pivot")):
+            if swing[key] is None and swing[other] is not None:
+                raise FabError(f"{key}: a swing test needs both pivot and range")
+        gap, faces = _cut_gap(data.get("gap_mm"), swing["pivot"] is not None), None
+    accept: list[dict] = []
+    if "accept" in data:
+        if a.previous is None:
+            raise FabError("accept needs --previous")
+        accept = _accepted_spots(a, data["accept"], source_rel, source_sha, hashes, root)
+    elif a.previous is not None:
+        raise FabError("--previous needs accept on --stdin-json")
+    report["pieces"] = [{"path": path.relative_to(root).as_posix(), "sha256": value}
+                        for path, value in zip(pieces, hashes)]
+    return {"report": report,
+            "params": {"pieces": [str(path) for path in pieces], "plan_sha256": digest,
+                       "gap_mm": gap, "faces": faces, **swing, "accept": accept}}
+
+
 def _blender_params(op: str, a) -> dict:
     """Validate every number given; return the params the op uses, with defaults filled in."""
     if op == "image-prep":
         return _image_prep_params(a)
-    if op in ("paint", "feature-views", "paint-features"):
+    if op in ("paint", "feature-views", "paint-features", *CUT_OPS):
         return {}  # its answer is checked after the input, in _paint_input and the like
     if op == "export":
         fmt = a.format if getattr(a, "format", None) is not None else "stl"
@@ -1354,15 +1618,20 @@ def _blender_input(a, op: str, root: Path) -> Path | list[Path] | None:
         if a.input is not None:
             raise FabError(f"blender {op} takes no --input")
         return None
-    if a.input in (None, ""):
-        raise FabError("--input is required")
-    if "\x00" in a.input:
-        raise FabError("--input is not a valid path")
-    path = fab_db.inside_workspace(a.input)
+    return _blender_file(a, op, root, a.input, "--input", allowed)
+
+
+def _blender_file(a, op: str, root: Path, raw, flag: str, allowed: set[str]) -> Path:
+    """The file at `raw`, which `flag` named, checked before Blender may open it."""
+    if raw in (None, ""):
+        raise FabError(f"{flag} is required")
+    if "\x00" in raw:
+        raise FabError(f"{flag} is not a valid path")
+    path = fab_db.inside_workspace(raw)
     if path.suffix.lower() not in allowed:
         raise FabError(f"blender {op} takes {', '.join(sorted(allowed))} input")
     if not path.is_file():
-        raise FabError("--input is not an existing file")
+        raise FabError(f"{flag} is not an existing file")
     if path.suffix.lower() == ".blend":
         if not path.is_relative_to(root / KIND_FOLDERS["blend"] / a.design):
             raise FabError(f"a .blend must sit under {KIND_FOLDERS['blend']}/{a.design}/; "
@@ -1418,6 +1687,7 @@ def cmd_blender(conn, a) -> dict:
             params = {"views": report["views"], "mesh": report["mesh"],
                       "closeups": earlier["closeups"]}
     painting = _features_input(a, source, root) if op == "paint-features" else None
+    cutting = _cut_input(a, source, root) if op in CUT_OPS else None
     private = None
     reserved: list[Path] = []
     outputs: dict[str, Path] = {}
@@ -1446,6 +1716,16 @@ def cmd_blender(conn, a) -> dict:
                 reserve(name, "preview", f"feature-views-{name}", ".png")
         elif op == "export" and params["format"] == "3mf":
             reserve("model_3mf", "model_3mf", "export", ".3mf")
+        elif cutting is not None:
+            for view in CUT_VIEWS:
+                reserve(view, "preview", f"{op}-{view}", ".png")
+            if op == "cut":
+                for name in ("part", "body"):
+                    reserve(name, "blend", f"cut-{name}", ".blend")
+            elif op == "cut-check" and a.plan is not None:  # only a plan can clear a marked piece
+                for n, path in enumerate(cutting["params"]["pieces"], 1):
+                    if path.lower().endswith(".blend"):
+                        reserve(f"piece-{n}", "blend", f"cut-check-piece-{n}", ".blend")
         elif op in BLEND_OUTPUTS:
             kind, ext = BLEND_OUTPUTS[op]
             reserve(kind, kind, op, ext)
@@ -1459,7 +1739,10 @@ def cmd_blender(conn, a) -> dict:
             private = _private_json({"answer": painting["answer"], "views": painting["report"]["views"],
                                      "mesh": painting["report"]["mesh"]})
             payload["params"] = {"payload": str(private)}
-        result = fab_blender.run(payload)
+        if cutting is not None:  # the request goes in a file too
+            private = _private_json(cutting["params"])
+            payload["params"] = {"payload": str(private)}
+        result = fab_blender.run(payload, timeout=CUT_TIMEOUT_S if cutting else None)
         if not result["ok"]:
             raise FabError(result.get("reason") or f"blender {op} failed")
         metrics = result["metrics"]
@@ -1471,7 +1754,26 @@ def cmd_blender(conn, a) -> dict:
                 outputs.pop("model_3mf").unlink(missing_ok=True)
                 raise
             metrics["slots"] = {str(k): v for k, v in sorted(found.items())}
-        if op == "analyze":
+        if cutting is not None:
+            report = cutting["report"]
+            if op == "cut-preview":  # checked again: a line on a view can resolve far outside
+                try:
+                    report["plan"] = _resolved_plan(metrics.get("plan"))
+                except FabError as exc:
+                    raise FabError(f"the cut resolves out of range ({exc})") from None
+            elif op == "cut":
+                report["pieces"] = [{"path": outputs[name].relative_to(root).as_posix(),
+                                     "sha256": _sha256(outputs[name])} for name in ("part", "body")]
+                report["check"] = metrics.get("check")
+            else:
+                report["check"] = metrics.get("check")
+                cleared = metrics.get("cleared") or []
+                for name in [n for n in outputs if n.startswith("piece-")]:
+                    if int(name.removeprefix("piece-")) not in cleared:  # reserved but not written
+                        outputs.pop(name).unlink(missing_ok=True)
+            reserve("report", "report", op, ".json")
+            outputs["report"].write_text(json.dumps(report, indent=2) + "\n")
+        elif op == "analyze":
             report = {"input": source.relative_to(root).as_posix(), "input_sha256": _sha256(source),
                       "metrics": metrics}
             reserve("report", "report", "analyze", ".json")
@@ -5389,6 +5691,13 @@ def build_parser() -> argparse.ArgumentParser:
                   flags=("stdin_json", "painted", "mark_unsure"))
         elif op == "paint-features":
             _opts(d, "design", "input", "views", "previous", flags=("stdin_json",))
+        elif op == "cut-preview":
+            _opts(d, "design", "input", "views", flags=("stdin_json",))
+        elif op == "cut":
+            _opts(d, "design", "input", "plan")
+        elif op == "cut-check":
+            _opts(d, "design", "input", "plan", "previous", flags=("stdin_json",))
+            d.add_argument("--piece", dest="piece", action="append", default=None)
         elif op == "export":
             _opts(d, "design", *BLEND_OPTS, "format")
         else:
