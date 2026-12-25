@@ -106,8 +106,10 @@ principles files. For it, replace steps 1 to 4 with these:
 3. Set `adds`: `new` when the owner has nothing like it, `better` when it would improve something the owner
    has, `same` when the owner already does it or the article gives nothing to act on.
 4. For `new` or `better`, set `keep` to `true`, `already_built` to `false`, and put the principles file and the
-   file it would change in `evidence`. For `same`, set `keep` to `false`, `already_built` to `true`, and put the
-   file that already does it in `evidence`. Every evidence path must exist.
+   existing file it would change, if there is one, in `evidence`. For `same`, set `keep` to `false`,
+   `already_built` to `true`, and put the file that already does it in `evidence`. Every evidence path must exist.
+
+Then do steps 5 and 6 below.
 
 1. Read the need's file around its line. Confirm the need is open and real.
 2. Search the allowed roots for an existing implementation of the technique. Never read outside the allowed

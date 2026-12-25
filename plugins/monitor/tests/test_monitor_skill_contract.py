@@ -642,8 +642,10 @@ def test_fit_prompts_judge_a_topic_need():
                 "`better` when it would improve something the owner has",
                 "`same` when the owner already does it or the article gives nothing to act on",
                 "For `new` or `better`, set `keep` to `true`, `already_built` to `false`",
+                "put the principles file and the existing file it would change, if there is one, in `evidence`",
                 "For `same`, set `keep` to `false`, `already_built` to `true`"):
             assert phrase in topic, phrase
+        assert topic.strip().endswith("Then do steps 5 and 6 below.")
         assert '"adds": "new"' in flat
         assert "`adds` is only for a topic need" in flat
 
