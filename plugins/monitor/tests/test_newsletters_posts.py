@@ -337,7 +337,7 @@ def test_later_run_sends_since_id(tmp_path, capsys, monkeypatch):
 def test_saved_id_older_than_the_window_is_not_sent(tmp_path, capsys, monkeypatch):
     save_state(newest=snowflake(ago(days=7)))
     answer_token(monkeypatch)
-    calls = serve(monkeypatch, found())
+    calls = serve(monkeypatch, found(post()))
     posts(tmp_path, capsys)
     assert calls[0]["start_time"] == "2026-12-18T06:01:00Z" and "since_id" not in calls[0]
     assert errors(tmp_path) == [OLDER]
@@ -1255,3 +1255,35 @@ def test_stopped_scrub_leaves_clean_false(tmp_path, monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         newsletters.scrub_posts(out)
     assert holds(out) and clean_of(out)["clean"] is False
+
+
+# Final review: a quiet week and a state file that cannot be written.
+
+
+def test_quiet_week_adds_no_line(tmp_path, capsys, monkeypatch):
+    save_state(newest=snowflake(ago(days=8)))
+    answer_token(monkeypatch)
+    serve(monkeypatch, found())
+    posts(tmp_path, capsys)
+    assert errors(tmp_path) == []
+
+
+@pytest.mark.parametrize("good_writes", [0, 1, 2])
+def test_unwritable_state_file_is_one_line(tmp_path, capsys, monkeypatch, good_writes):
+    answer_token(monkeypatch)
+    serve(monkeypatch, found(post()))
+    real, writes = newsletters.write_posts_state, []
+
+    def write(state):
+        writes.append(state)
+        if len(writes) > good_writes:
+            raise OSError("disk full")
+        real(state)
+
+    monkeypatch.setattr(newsletters, "write_posts_state", write)
+    posts(tmp_path, capsys)
+    assert errors(tmp_path) == ["X: posts not read (cannot write posts.json)"]
+    assert rows(tmp_path) == []
+    assert report(tmp_path)["newest"] is None
+    assert len(writes) == good_writes + 1
+
