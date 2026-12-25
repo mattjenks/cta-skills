@@ -79,7 +79,7 @@ answer's `ok`. If `ok` is `false`, go straight to Report.
 Keep the scoring prompts in `references/scoring.md`; the agents carry them. Read it only to change them.
 
 1. **Index.** Run `nl index`. It reads only the owner's files, never mail, and is cached. Keep `view_path`
-   and `roots`.
+   and `roots`. The index also holds the owner's topics from `[principles] dir`.
 2. **Teasers.** Every article is read before it is scored. Run `nl teasers --run 'DIR'`. In one message, start
    one `web-fetch` agent (sonnet) per group it prints. The prompt is the teaser read prompt in
    `references/scoring.md`, plus the group's items (`id`, `url`) from its file. Write each answer to
@@ -94,7 +94,8 @@ Keep the scoring prompts in `references/scoring.md`; the agents carry them. Read
    batch file. Give each the `view_path` and its batch path. Write each answer to
    `DIR/newsletters/triage-<n>.json`.
 4. Run `nl shortlist --run 'DIR' --known 'DIR/newsletters/known.json' --triage 'DIR/newsletters/triage-1.json' ...`,
-   one triage path per file. It leaves out articles already stored.
+   one triage path per file. It leaves out articles already stored. At most 10 items go on, but every
+   newsletter article does, even past 10. The rest wait for a later run.
 5. **Read.** Skip an item whose `DIR/newsletters/read-<id>.json` exists: `enrich` or `shortlist` wrote it. In one message,
    start one `web-fetch` agent (sonnet) per other shortlisted item.
    Skip a `post` item with no read file; never fetch it. The prompt is the read

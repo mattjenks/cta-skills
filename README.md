@@ -62,6 +62,9 @@ email = "you@example.com"             # where the digest goes; falls back to [le
 [monitor]
 watch = ["coleam00/skills", "obra/superpowers", "jkeen/tracking_number_data"]
 
+[principles]
+dir = "~/notes/principles"               # optional: your principles files
+
 [monitor.newsletters]
 senders = ["newsletter@example.com", "editor@example.org"]   # the newsletters to process
 label = "cta/newsletters/processed"                          # default
@@ -170,6 +173,7 @@ to = "you@example.com"
 | `[owner] email` | unset | The owner address the CTA Digest is emailed to; `[learn.delivery] to` is the fallback. |
 | `[monitor] watch` | `[]` | `owner/repo` entries the digest reports new releases for. |
 | `[monitor.newsletters]` | unset | `senders`, `feeds`, `people`, `posts_per_day`, `label`: the newsletters, RSS or Atom feeds and X posts the morning digest scores. Skipped when unset. |
+| `[principles] dir` | unset | Folder of your principles files, one Markdown file per subject. Its weighted topics score articles, and the plan and build skills use its rules. Skipped when unset. |
 | `[learn.delivery] to` | unset | The address `monitor:weekly-report` emails the weekly report to, and the fallback owner address for `core:deliver` when `[owner] email` is unset. |
 | `[learn.delivery] channel` | `email` | Delivery channel. |
 | `[learn.delivery] format` | `html` | Delivery format. |

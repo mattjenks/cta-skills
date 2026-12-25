@@ -4,33 +4,54 @@ Every reply and the collector envelope is one JSON object with `"version": 1`. T
 to a file with the Write tool. `newsletters.py merge` reads each file with a 1 MB cap. A reply that is not valid
 JSON, or has the wrong `schema` or `version`, becomes one line in the envelope `errors`.
 
+## Needs: `needs.json`
+
+`index` writes it. `needs` lists the open needs. A topic need has `kind` `topic`, a `weight` (`top`, `high` or
+`medium`) and the `id` `topic:<file name>:<row number>`. `needs.json` holds `errors` too: one line for each
+problem with the `[principles]` folder, such as `principles: the folder was not found`. A bad setting or file
+never stops `index`.
+
 ## Triage: `cta.monitor.newsletters.triage`
 
 One reply per `batch-<n>.json`. `needs` lists every need the article serves, each with its own `score` (0 to
-10) and `need_id` (an `id` from `needs.json`). An article that serves no need has an empty `needs`.
+10) and `need_id` (an `id` from `needs.json`). A topic entry holds a `use` in place of a `score`: `apply`,
+`inform` or `mention`. An article that serves no need has an empty `needs`.
 
 ```json
 {"schema": "cta.monitor.newsletters.triage", "version": 1,
  "scores": [{"id": "a1b2c3d4e5f6",
-             "needs": [{"need_id": "alpha:backlog:1", "score": 8}, {"need_id": "alpha:question:2", "score": 6}],
+             "needs": [{"need_id": "alpha:backlog:1", "score": 8}, {"need_id": "topic:gardening:2", "use": "inform"}],
              "reason": "Shows how to cache parsed widgets."}]}
 ```
+
+`shortlist` turns a `use` into a score by the topic's `weight`:
+
+| `use` | `top` | `high` | `medium` |
+|---|---|---|---|
+| `apply` | 10 | 8 | 7 |
+| `inform` | 8 | 6 | 5 |
+| `mention` | 3 | 2 | 1 |
 
 `shortlist` takes each article's best need: the highest score, then planned work over an open question, then
 the lower `priority`. A row with a top-level `score` and `need_id` is read as one need. `shortlist` keeps an
 item when that best `score` is 7 or more and its `need_id` is in `needs.json`. It drops items whose key is in
 the `--known` file and groups the rest by need: needs by `priority`, then by their best score, and articles by score
-within a need. It keeps every item that passes. `score` must be a number from
-0 to 10; `id` and `need_id` must be text. A need that breaks these rules is skipped.
+within a need. `score` must be a number from 0 to 10; `id` and `need_id` must be text. A topic entry needs a
+known `use`. A need that breaks these rules is skipped.
+
+At most 10 passing items go on to the read and fit steps. Every `newsletter` item goes on, even past 10,
+because its mail is filed today. Feed items and posts take the places left, best first. The rest are listed by
+`id` in `waiting`. `seen` leaves a waiting item for a later run; the third day marks it done.
 
 `--known PATH` is the file `/research:search known` wrote: `{"schema": "cta.research.known", "version": 1,
 "ok": true, "keys": [...]}`. A key is the canonical link; for a Gmail link it also holds the title. A missing or
 wrong file exits 2.
 
-`shortlist` writes `DIR/newsletters/shortlist.json` as `{"shortlist": [...], "errors": [...]}`. Each entry holds
+`shortlist` writes `DIR/newsletters/shortlist.json` as `{"shortlist": [...], "waiting": [...], "errors": [...]}`. Each entry holds
 `id`, `url`, `title`, `source`, `source_type`, `need`, the best `score` and the triage `reason`. Each `errors`
 line names a triage file by its name stem and the problem kind, such as `triage reply triage-2: reply is not
-JSON`. Stdout holds only `{"shortlist": [...]}`. `merge` puts these lines first in the envelope `errors`.
+JSON`. Stdout holds only `{"shortlist": [...]}`. `merge` puts these lines first in the envelope `errors`, then
+the `errors` of `needs.json`.
 
 ## Read: `cta.monitor.newsletters.read`
 
@@ -73,7 +94,7 @@ still triaged on its title.
 ## Fit: `cta.monitor.newsletters.fit`
 
 One reply per read reply. `effort` is `small`, `medium` or `large`. `bullets` holds exactly two strings, cut to
-300 characters. Each `evidence` entry is a path that exists under an allowed root and not under `gigatech-kb`.
+300 characters. A topic need also has `adds`: `new`, `better` or `same`. Each `evidence` entry is a path that exists under an allowed root and not under `gigatech-kb`.
 
 ```json
 {"schema": "cta.monitor.newsletters.fit", "version": 1, "id": "a1b2c3d4e5f6",
@@ -86,7 +107,8 @@ One reply per read reply. `effort` is `small`, `medium` or `large`. `bullets` ho
 ```
 
 `merge` drops an item when `keep` is false, `already_built` is true, the need is no longer in `needs.json`,
-`evidence` is empty, or any evidence path is missing, outside the allowed roots, or under `gigatech-kb`.
+`evidence` is empty, or any evidence path is missing, outside the allowed roots, or under `gigatech-kb`. It also
+drops a topic item unless `adds` is `new` or `better`.
 `title`, `url`, `source`, `source_type` and the need come from `shortlist.json` by `id`. A reply cannot change them. Only
 `bullets` and `repo_url` come from replies. A reply whose `id` is not in the shortlist is dropped.
 
@@ -149,7 +171,7 @@ in `feeds.json`.
 ```
 
 `seen --run DIR --triage FILE... --fit FILE...` runs after the articles are stored, and exits 2 before that. A
-feed item or post is done when it was scored and not shortlisted, or when it was shortlisted, read and got a fit
+feed item or post is done when it was scored, not shortlisted and not in `waiting`, or when it was shortlisted, read and got a fit
 reply. An item whose page or scoring failed is left for another try. Each day adds at most one try; the third
 marks it done. Keys older than 90 days are dropped. It then moves the saved place for posts and removes the
 run's post text. It prints `{"done", "retry"}`.

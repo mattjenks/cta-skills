@@ -112,6 +112,49 @@ per person. A handle X does not find is looked up again on every run. At 60 post
 - Claude Code's own session transcripts hold the post text that the scoring agents read. Claude Code removes
   them on its own schedule.
 
+## Principles
+
+You can name a folder of principles files. Each is one Markdown file for one subject. The newsletter step
+scores articles against their topics. Add this to the config file:
+
+```toml
+[principles]
+dir = "~/notes/principles"
+```
+
+The file name uses lowercase letters, digits and hyphens, at most 40 characters. `README.md` is skipped.
+Topics are the rows of the first table under `## Topics`: a weight, then the topic. Write your rules below the
+table. An example, `gardening.md`:
+
+```markdown
+# Gardening
+
+## Topics
+
+| Weight | Topic |
+|---|---|
+| top | Testing soil before adding feed |
+| high | Watering on a schedule |
+| medium | Choosing seeds for shade |
+
+## Rules
+
+- GARDEN-1: Test the soil once each spring.
+```
+
+The weight is `top`, `high` or `medium`. The scoring agent says how useful an article is to a topic. The use
+and the weight together give the score. An article passes at 7.
+
+| Use | The article | `top` | `high` | `medium` |
+|---|---|---|---|---|
+| `apply` | teaches a method, setting, tool or practice to try | 10 | 8 | 7 |
+| `inform` | gives a finding, lesson, comparison or argument | 8 | 6 | 5 |
+| `mention` | only names the topic, such as a launch notice or sales pitch | 3 | 2 | 1 |
+
+An article that passes on a topic is kept only when it adds something new or better to what you already do. At most 10 items
+go on to that check each run. Newsletter articles always do, and other items wait for a later run. A missing
+folder or a bad row adds a Problems line. Only you change these files.
+
 ## Skills
 
 | Skill | What it does |

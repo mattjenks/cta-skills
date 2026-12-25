@@ -21,6 +21,18 @@ An issue need (`kind: issue`) is confirmed by its id and title in `shortlist.jso
 skip step 1 for it: its evidence may be the need's path (its `https://github.com/<owner>/<repo>` address), which
 counts as existing. The search over the allowed roots in step 2 still applies.
 
+A topic need (`kind: topic`) is a subject the owner wants to get better at. Its file is one of the owner's
+principles files. For it, replace steps 1 to 4 with these:
+
+1. Read that file: its topics and its rules.
+2. Search the allowed roots for what the owner already does about it: skills, code and rules. Never read
+   outside the allowed roots. Never read anything under `gigatech-kb`.
+3. Set `adds`: `new` when the owner has nothing like it, `better` when it would improve something the owner
+   has, `same` when the owner already does it or the article gives nothing to act on.
+4. For `new` or `better`, set `keep` to `true`, `already_built` to `false`, and put the principles file and the
+   file it would change in `evidence`. For `same`, set `keep` to `false`, `already_built` to `true`, and put the
+   file that already does it in `evidence`. Every evidence path must exist.
+
 1. Read the need's file around its line. Confirm the need is open and real.
 2. Search the allowed roots for an existing implementation of the technique. Never read outside the allowed
    roots. Never read anything under `gigatech-kb`.
@@ -34,4 +46,6 @@ counts as existing. The search over the allowed roots in step 2 still applies.
 
 Answer with only this JSON, no prose:
 
-`{"schema": "cta.monitor.newsletters.fit", "version": 1, "id": "...", "keep": true, "already_built": false, "evidence": ["/abs/path"], "first_step": "...", "effort": "small", "bullets": ["...", "..."]}`
+`{"schema": "cta.monitor.newsletters.fit", "version": 1, "id": "...", "keep": true, "already_built": false, "adds": "new", "evidence": ["/abs/path"], "first_step": "...", "effort": "small", "bullets": ["...", "..."]}`
+
+`adds` is only for a topic need. Leave it out for any other need.
