@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/mattjenks/cta-skills/compare/learn-v1.2.0...learn-v1.3.0) (2026-12-25)
+
+
+### Features
+
+* **build:** run the full suite once per build and cut repeat reviews ([be16b0a](https://github.com/mattjenks/cta-skills/commit/be16b0a3038285a32064f2f124a0470c8c59c436))
+
 ## [1.2.0](https://github.com/mattjenks/cta-skills/compare/learn-v1.1.0...learn-v1.2.0) (2026-12-13)
 
 
