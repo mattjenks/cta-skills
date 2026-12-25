@@ -663,7 +663,7 @@ def _settle(bm, band):
     near = _near_rim(bm, [f for f in surface if f not in largest], band)
     while _move_patches(near, slot):
         pass
-    moved, areas = 0, {}
+    moved, areas = 0.0, {}
     for face, was in zip(surface, before):
         area = face.calc_area()
         areas[face[layer]] = areas.get(face[layer], 0) + area

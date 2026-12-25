@@ -657,8 +657,19 @@ def paint_patch_reaching_past_the_band():
 
     before = patch()
     assert len(before) > 64 and min(c[0] for c in before) < -1.6, len(before)
-    cuts.settle_paint(cut)
+    found = cuts.settle_paint(cut)
     assert patch() == before, (len(before), len(patch()))
+    assert found["moved_mm2"] == 0 and type(found["moved_mm2"]) is float, found
+
+
+@check
+def paint_largest_patch_stays():
+    # the whole body lies in the band: the smaller patch moves, the larger one never does
+    for start, larger in ((-5, 1), (-15, 3)):
+        cut = rod_cut(painted_rod((start, 3)))
+        cuts.settle_paint(cut, band=50)
+        layer = cut.body.faces.layers.int["fab_slot"]
+        assert {f[layer] for f in cut.body.faces} == {larger}, (start, larger)
 
 
 @check
