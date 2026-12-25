@@ -400,7 +400,7 @@ def test_refine_cut_rules():
                    "`blender cut-check`", "whether the part moves", "its range in degrees",
                    "look up a stored gap", "0.4 mm, marked `assumed`",
                    "show all five pictures and stop", "only after the owner says yes to those pictures",
-                   "means a new preview", "past the part onto the body", "move the cut outward",
+                   "means a new preview", "past the part onto the body",
                    "come from `fabrication:fit`", "from `fabrication:assembly`",
                    "`fabrication:color` on the sized model first", "`metrics.check.verdict`",
                    "each spot's size and place", "never export a failed piece", "offer a smaller range",
@@ -426,6 +426,28 @@ def test_refine_cut_check_is_read_and_accepting_keeps_the_plan():
                    "give `gap_mm`, `pivot` and `range`", "stop as in step 6, and never export those pieces",
                    "with `--previous`, and with the same `--plan`"):
         assert phrase in body, phrase
+
+
+def test_refine_preview_check_is_read_before_the_pictures():
+    body = norm((SKILLS / "refine" / "SKILL.md").read_text())
+    for phrase in ("run `blender cut-preview` and read its `metrics.check.verdict`",
+                   "when a spot, a piece or an overlap fails",
+                   "move the cut a little and preview again",
+                   "do this yourself, up to five tries, before you show pictures",
+                   "with no clean cut after that, show the best one, name what fails, and stop",
+                   "a tuft or fold on the cut line belongs to neither piece",
+                   "when only the swing touches, do not hide it", "say the angle and the place",
+                   "the owner chooses",
+                   "an approved preview can still fail in `cut` on an outline"):
+        assert phrase in body, phrase
+    assert "does not run the check" not in body
+    refs = SKILLS / "refine" / "references"
+    commands = norm((refs / "commands.md").read_text())
+    for phrase in ("`cut-preview` runs the check, all but the outline",
+                   "a failed verdict still exits 0 and writes the pictures",
+                   "a preview never clears a mark"):
+        assert phrase in commands, phrase
+    assert "preview tries for a clean cut" in norm((refs / "defaults.md").read_text())
 
 
 def test_refine_cut_references():

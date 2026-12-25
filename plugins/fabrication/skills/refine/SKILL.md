@@ -56,11 +56,10 @@ If `recall` returns little, say so and use `references/defaults.md`, marked `ass
 
 ## 2. Image prep for a lithophane
 
-For a lithophane, run `blender image-prep` before any mesh step. It needs `--ratio` (two numbers up to 100, joined by ':'), `--flip` and
-`--contrast` (0.5 to 3.0), with no defaults. Take each value from the owner, a stored lesson or a test, and say which.
-When a value is unknown, ask or propose a test strip; never guess. Give one to four inputs as `--input`,
-copied in through `fabrication:capture`. Report the output size and the values used. Hand the output to
-`fabrication:capture` as a `reference` asset, with the ratio, flip and contrast in its `prompt` field.
+For a lithophane, run `blender image-prep` before any mesh step. `--ratio`, `--flip` and `--contrast` have no
+defaults. Take each value from the owner, a stored lesson or a test, and say which. When a value is unknown, ask or
+propose a test strip; never guess. `references/commands.md` has the ranges, the inputs and the `reference` asset with
+its `prompt` field.
 
 ## 3. The order
 
@@ -88,28 +87,30 @@ the new file's name. Every `blender` command needs the design id and writes a ne
 
 `references/commands.md` has the requests. A cut has one to three flat faces.
 
-1. Ask whether the part moves when the design does not say. A moving joint also needs its range in degrees;
-   ask for it. Look up a stored gap for the printer and material first. With none, use 0.4 mm, marked `assumed`.
-   A fixed cut has no gap. Hole sizes come from `fabrication:fit`; pins and hinges from `fabrication:assembly`.
-2. When a color ends at the cut, run `fabrication:color` on the sized model first. Then come back to step 3
-   here, before Base and Recess, and cut its painted `.blend`.
+1. Ask whether the part moves when the design does not say. A moving joint also needs its range in degrees; ask for
+   it. Look up a stored gap for the printer and material first. With none, use 0.4 mm, marked `assumed`. A fixed cut
+   has no gap. Hole sizes come from `fabrication:fit`; pins and hinges from `fabrication:assembly`.
+2. When a color ends at the cut, run `fabrication:color` on the sized model first. Then come back to step 3 here,
+   before Base and Recess, and cut its painted `.blend`.
 3. Run `blender feature-views`. Look at the pictures. Give each cut face as a line on a view.
-4. Run `blender cut-preview`. It does not run the check. Look for a red line that runs past the part onto the body.
-   If one does, move the cut outward and preview again.
-5. Show all five pictures and stop. Run `blender cut` only after the owner says yes to those pictures.
-   A change in words means a new preview.
-6. Read `metrics.check.verdict`, because a failed check also exits 0. On `fail`, show the marked pictures, say
-   each spot's size and place, and stop. Never export a failed piece. For a swing that touches, offer a smaller
-   range, another cut place or a hand trim.
-7. After a cut by hand, or a live edit near a joint, run `blender cut-check` before `base`, which moves the
-   piece. Pass the part first, then the body. Pass `--plan` for pieces that `blender cut` made. For a moving
-   joint cut by hand, give `gap_mm`, `pivot` and `range`. Read `metrics.check.verdict`. On `fail`, stop as in
-   step 6, and never export those pieces.
-8. A piece that `blender cut` failed and the owner trimmed goes through `blender cut-check` too. Pass the
-   same `--plan`, or the piece stays blocked. Go on with the new file it writes under `outputs`.
-9. The owner may accept a spot by its number, from the pictures of that same run. Never accept one for the
-   owner. Run `blender cut-check` with `--previous`, and with the same `--plan` when the pieces came from
-   `blender cut`.
+4. Run `blender cut-preview` and read its `metrics.check.verdict`. When a spot, a piece or an overlap fails, or a red
+   line runs past the part onto the body, move the cut a little and preview again. Do this yourself, up to five tries,
+   before you show pictures. With no clean cut after that, show the best one, name what fails, and stop. A `missing`
+   spot at the cut often means that a tuft or fold on the cut line belongs to neither piece.
+5. Show all five pictures and stop. Run `blender cut` only after the owner says yes to those pictures. A change in
+   words means a new preview. When only the swing touches, do not hide it: show the pictures, say the angle and the
+   place, and offer a smaller range, another cut place or a hand trim. The owner chooses.
+6. Read `metrics.check.verdict` of the cut too, because an approved preview can still fail in `cut` on an outline. A
+   failed check also exits 0. On `fail`, show the marked pictures, say each spot's size and place, and stop. Never
+   export a failed piece. For a swing that touches, offer the choices in step 5.
+7. After a cut by hand, or a live edit near a joint, run `blender cut-check` before `base`, which moves the piece.
+   Pass the part first, then the body. Pass `--plan` for pieces that `blender cut` made. For a moving joint cut by
+   hand, give `gap_mm`, `pivot` and `range`. Read `metrics.check.verdict`. On `fail`, stop as in step 6, and never
+   export those pieces.
+8. A piece that `blender cut` failed and the owner trimmed goes through `blender cut-check` too. Pass the same
+   `--plan`, or the piece stays blocked. Go on with the new file it writes under `outputs`.
+9. The owner may accept a spot by its number, from the pictures of that same run. Never accept one for the owner. Run
+   `blender cut-check` with `--previous`, and with the same `--plan` when the pieces came from `blender cut`.
 
 Then run `base`, previews, approval and export once for each piece.
 
@@ -135,13 +136,12 @@ say why, show the install command (`uvx mcp-for-blender install-addon`) for the 
 
 ## 8. Report and hand-off
 
-List each file this run made with its kind: the `.blend` (`blend`), the STL (`stl`) and each preview
-(`preview`, with its view) and the analyze JSON report (`report`). A cut adds each piece (`blend`), its pictures
-(`preview`) and its reports (`report`). Hand them to `fabrication:capture` as `asset add` in place, with the
-approval the owner gave. This skill never writes rows.
+List each file this run made with its kind: the `.blend` (`blend`), the STL (`stl`) and each preview (`preview`, with
+its view) and the analyze JSON report (`report`). A cut adds each piece (`blend`), its pictures (`preview`) and its
+reports (`report`). Hand them to `fabrication:capture` as `asset add` in place, with the approval the owner gave. This
+skill never writes rows.
 
-When the part, or the pieces of a cut, go into a multi-plate project, or plates are wanted, hand the exported file to
-`fabrication:pack`.
+When the part, or the pieces of a cut, go into a multi-plate project, or plates are wanted, hand the exported file to `fabrication:pack`.
 
 ## 9. Finish
 

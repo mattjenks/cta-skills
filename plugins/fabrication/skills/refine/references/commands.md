@@ -70,6 +70,9 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender cut --design '<id
 
 `--plan` is the report that `cut-preview` printed under `outputs.report`. `cut` takes no stdin.
 
+`cut-preview` runs the check, all but the outline. A failed verdict still exits 0 and writes the pictures,
+which mark the spots and the swing touch. A preview never clears a mark. Its spots cannot be accepted.
+
 ### The preview request
 
 Write the JSON on one line. It holds numbers, booleans and view names only.
@@ -181,25 +184,25 @@ Every `blender` run prints `op`, `design_id`, `ok`, `outputs` (kind or view to w
 | recess | `metrics.recess` with `x`, `y`, `diameter`, `depth` |
 | analyze | `metrics.min_wall_mm`, `metrics.thin_share`, `metrics.fragile_parts`, `metrics.recess` with `verdict`, `empty`, `ring_solid`, `cover_solid` |
 | feature-views | `outputs.report`, and one picture for each view |
-| cut-preview | `outputs.front`, `back`, `left`, `right`, `top`, `report`; `metrics.plan`, `part_size_mm`, `body_size_mm`, `holes` |
+| cut-preview | `outputs.front`, `back`, `left`, `right`, `top`, `report`; `metrics.plan`, `check`, `part_size_mm`, `body_size_mm`, `holes` |
 | cut | the five pictures, `outputs.part`, `body`, `report`; `metrics.check`, `metrics.paint.moved_mm2` (paint that took a new color), `holes` |
 | cut-check | the five pictures and `report`; `metrics.check`, `metrics.cleared`, and `outputs.piece-1`, `piece-2` for each piece that a `--plan` pass cleared |
 | preview | `outputs.front`, `outputs.back`, `outputs.right`, `outputs.underside` |
 | export | `outputs.stl` |
 
-`metrics.check` of a cut or a check:
+`metrics.check` of a preview, a cut or a check:
 
 | Key | Meaning |
 |---|---|
 | `verdict` | `pass` or `fail` |
 | `surface.spots` | `id`, `kind` (`added` or `missing`), `at`, `size_mm`, `worst_mm`; `surface.spots_total` counts all |
-| `outline.<view>.areas` | `kind`, `mm2`, `at_px`: what differs in that view |
+| `outline.<view>.areas` | `kind`, `mm2`, `at_px`: what differs in that view; not in a preview |
 | `pieces` | per piece: closed, bodies, crumbs, `verdict` |
 | `overlap` | where two pieces share space, or null |
 | `swing` | `touch_deg` (lower side, upper side) and `at`, or null when not tested |
 
-In the check pictures, red is added surface, blue is missing surface and orange marks a touch. In a preview, the
-blue piece comes off and the red line is the cut.
+In the cut and check pictures, red is added surface, blue is missing surface and orange marks a touch. In a
+preview, the blue piece comes off, the red line is the cut and labels mark the spots and a touch.
 
 `validate` prints `verdict`, `checks` and `not_checked`. `workspace` prints JSON with `path` and
 `relative_path`. Exit 2 is a refused value (a recess on a part too thin, a path outside the workspace); exit 1
