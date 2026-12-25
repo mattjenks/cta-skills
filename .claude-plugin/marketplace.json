@@ -161,7 +161,7 @@
     },
     {
       "name": "monitor",
-      "version": "0.10.0",
+      "version": "0.11.0",
       "displayName": "CTA Monitor",
       "source": "./plugins/monitor",
       "description": "Chief Technology Assistant monitor stage: watch GitHub repos for new releases and report only what is new.",
@@ -182,7 +182,7 @@
     },
     {
       "name": "research",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "displayName": "CTA Research",
       "source": "./plugins/research",
       "description": "Chief Technology Assistant research: a local database for the articles worth reading, kept outside git.",

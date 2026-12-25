@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.11.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.10.0...monitor-v0.11.0) (2026-12-25)
+
+
+### Features
+
+* **monitor:** show a Gmail search under an email-only article ([e012565](https://github.com/mattjenks/cta-skills/commit/e012565b3d4a9032a343b67d7e9fd087a72fab56))
+* **monitor:** show a Gmail search under email-only articles in the digest ([e3b69bc](https://github.com/mattjenks/cta-skills/commit/e3b69bcbf8bb3fbca6b42165e3340ee6ba330fa9))
+
+
+### Bug Fixes
+
+* **monitor:** keep words apart when an email subject has odd spaces ([8da101e](https://github.com/mattjenks/cta-skills/commit/8da101e60450f3e388db274e7db790aec4970ef2))
+
 ## [0.10.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.9.2...monitor-v0.10.0) (2026-12-22)
 
 
