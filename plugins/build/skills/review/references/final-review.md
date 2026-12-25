@@ -12,6 +12,7 @@ Read [PACKAGE_PATH] (the full diff), [DESIGN_PATH] (its `## Accepted gaps` are t
 Constraints, Review Focus, `## Threat model`, as context only), [OPEN_ITEMS_PATH] (findings earlier rounds left
 open), [CHECK_SKILL_PATH] (skill budget output, may be empty) and [CHECKLIST_PATH] (the nine security
 checks) and [FINDINGS_PATH] (`<folder>/security.json`). Open the changed files and the code they call; do not trust the ledger or any builder report.
+The full suite is already running; do not start it. Run named tests when a finding needs them.
 
 1. Spec: is every requirement met, with the exact names and values, and nothing extra built?
 2. Tests: do they prove the behavior (fail when it breaks), or only run?

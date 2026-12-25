@@ -101,11 +101,9 @@ Repeat for each task in order, never in parallel.
 
 ## 3. Finish
 
-When every task is `done`: run `/build:validate` with no argument over the whole branch. This is the build's
-one full run. A FAIL goes to a builder as a fix, then do the full run again. Check and push each fix commit as
-in section 2 steps 8 and 9, over the range since the last task's head. The build is ready for `/build:secure`
-(scanners) and `/build:review` (the one code review) only on a PASS. After two failed fixes, stop and tell the
-owner. Commit the ledger as in step 9, then tell the owner. Do not start them uninvited.
+When every task is `done`, the build is ready for `/build:secure`: each task passed its named tests, the type
+check and lint. The one full run happens in `/build:review`. Commit the ledger as in step 9, then tell the
+owner. Do not start them uninvited.
 
 ## Resources
 

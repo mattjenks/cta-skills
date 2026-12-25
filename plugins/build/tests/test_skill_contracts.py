@@ -799,7 +799,7 @@ def test_pr_quotes_prd_changes_for_issue_builds():
 def test_loop_chain_and_announcements():
     body = text("loop")
     body = body[body.index("## 1. The chain"):]
-    found = [re.search(rf"/build:{s}\b", body) for s in ("prime", "design", "plan", "implement", "validate", "secure", "review", "pr")]
+    found = [re.search(rf"/build:{s}\b", body) for s in ("prime", "design", "plan", "implement", "secure", "review", "pr")]
     assert all(found), found
     order = [m.start() for m in found]
     assert order == sorted(order)
@@ -1025,17 +1025,21 @@ def test_implement_brief_and_builder_use_named_tests():
     assert "runs the suite" not in build
 
 
-def test_implement_validates_the_task_tests_and_finishes_with_the_full_run():
+def test_implement_finish_leaves_the_full_run_to_review():
     step = _implement_part("**Validate.**", "**Dependency check.**")
     assert re.search(r"/build:validate` with the task's test paths", step)
     assert re.search(r"FAIL[^.]*fix round", step)
     finish = _implement_part("## 3. Finish", "## Resources")
-    assert re.search(r"one full run", finish)
-    assert re.search(r"FAIL[^.]*builder[^.]*fix[^.]*full run again", finish)
-    assert re.search(r"only on a `?PASS", finish)
-    assert "`/build:validate` with no argument" in finish
-    assert "After two failed fixes, stop and tell the owner" in finish
-    assert "section 2 steps 8 and 9" in finish
+    assert "with no argument" not in finish
+    assert re.search(r"full run happens in `/build:review`", finish)
+    assert re.search(r"ready for `/build:secure`", finish)
+
+
+def test_loop_has_no_separate_full_run_step():
+    chain = one_line("loop", "SKILL.md").split("## 1. The chain")[1].split("## 2. Rules")[0]
+    assert "5. `/build:secure`" in chain and "7. `/build:pr`" in chain
+    assert "`/build:validate` over the whole branch" not in chain
+    assert re.search(r"full run", chain)
 
 
 def test_validate_takes_test_paths():
@@ -1084,9 +1088,34 @@ def test_validate_known_failures_are_proved_at_the_base_commit():
     assert re.search(r"never from memory", body)
 
 
-def test_secure_commits_a_fix_before_the_full_run():
-    body = one_line("secure")
-    assert body.index("Commit (`fix(<scope>): ...`)") < body.index("run the suite (`/build:validate`)")
+def test_secure_runs_named_tests_after_a_committed_fix():
+    body = one_line("secure", "SKILL.md")
+    named = "run `/build:validate` with the test paths for the changed files"
+    assert body.index("Commit (`fix(<scope>): ...`)") < body.index(named)
+
+
+def test_review_runs_the_full_suite_beside_the_reviewer():
+    body = one_line("review", "SKILL.md")
+    assert "`/build:validate` passes on the branch now" not in body
+    assert re.search(r"start `/build:validate` with no argument in the background", body, re.I)
+    assert re.search(r"no fix starts until both", body, re.I)
+    assert re.search(r"failure that is not a known failure[^.]*High", body)
+    prompt = one_line("review", "references/final-review.md")
+    assert re.search(r"full suite is already running", prompt)
+
+
+def test_review_reruns_the_full_suite_only_when_needed():
+    body = one_line("review", "SKILL.md")
+    assert "`/build:validate` with the test paths for the changed files" in body
+    assert re.search(r"the first full run failed", body)
+    assert re.search(r"no CI that runs its tests on a pull request", body)
+    assert re.search(r"cannot tell[^.]*no CI", body, re.I)
+
+
+def test_pr_names_the_commit_of_the_full_run():
+    body = one_line("pr", "SKILL.md")
+    assert re.search(r"commit of the full run", body)
+    assert re.search(r"commits? after it[^.]*named tests and CI", body)
 
 
 def test_implement_task_without_tests_skips_the_test_kind():
@@ -1112,13 +1141,14 @@ def test_plan_task_shape_names_also_run():
     assert re.search(r"^- Test: .*\n- Also run: .*$", body, re.M)
     flat = " ".join(body.split())
     assert re.search(r"repo-wide test[^.]*can break", flat)
-    assert re.search(r"Validation commands:\*\*[^.]*full run at the end of implement", flat)
+    assert re.search(r"Validation commands:\*\*[^.]*full run during the review", flat)
 
 
 @pytest.mark.parametrize("case", [
     "implement/evals/named-tests-then-one-full-run",
     "validate/evals/reuses-full-run-on-same-commit",
     "validate/evals/known-failure-proved-at-base",
+    "review/evals/full-run-beside-review",
 ])
 def test_named_test_run_evals_exist(case):
     root = SKILLS / case

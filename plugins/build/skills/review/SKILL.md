@@ -17,7 +17,7 @@ for a Normal change, so it finds what matters and stops there. Model map: `../im
 
 1. `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/kbwork.py" pointer --repo "$PWD"` gives the active build
    (`folder`, topic). The design and plan are `<folder>/<topic>-design.md` and `<folder>/<topic>-plan.md`; an older build may still keep them in the project folder. `null` means no build is open: stop and point to `/build:design`.
-2. Every ledger row (`<folder>/progress.md`) is `done`, and `/build:validate` passes on the branch now. If
+2. Every ledger row (`<folder>/progress.md`) is `done`. If
    `security.json` is missing, the scanners have not run: point to `/build:secure`. Scanner entries still
    `open` do not stop the review; they go to the PR.
 3. Base = the argument, else the default branch. The code repo is on the build branch and clean.
@@ -38,7 +38,10 @@ for a Normal change, so it finds what matters and stops there. Model map: `../im
 
 ## 2. The code review
 
-Dispatch one reviewer subagent on opus (model map: `../implement/references/models.md`) with the prompt in
+First start `/build:validate` with no argument in the background, running its commands as background
+commands. Its reuse rule applies, so a recorded PASS for this commit runs nothing.
+
+Then, without waiting for that run, dispatch one reviewer subagent on opus (model map: `../implement/references/models.md`) with the prompt in
 `references/final-review.md`, passing the package, the design (its `## Accepted gaps` are the one list), the plan for a
 Normal change (context only), the open-items file, the check_skill output, `<folder>/security.json` (as `[FINDINGS_PATH]`, so it can
 answer `close` or `reopen` for each proposal) and `../secure/references/checklist.md` for the nine checks.
@@ -47,16 +50,24 @@ writes no code. Add each security finding to `security.json` as `open` (`tool: c
 
 ## 3. Fix, at most two rounds
 
+Wait for the reviewer and the full run. No fix starts until both are in, so the code holds still while the
+tests run. A failure that is not a known failure joins the findings as High.
+
 Collect every Critical and High finding into one findings file; add a Medium only when the fix is in code
 the round already touches. Dispatch one builder per `../implement/references/models.md` (haiku for one or
 two files with exact fixes, else sonnet) with `../implement/references/implementer-prompt.md`, tests first,
-one commit per logical fix, never rewriting history. Run `/build:validate`. A fix that adds a production
-dependency stops for the owner as in `/build:implement`. Mark fixed security entries `fixed` in
-`security.json`.
+one commit per logical fix, never rewriting history. A fix that adds a production dependency stops for the owner as in
+`/build:implement`. Mark fixed security entries `fixed` in `security.json`.
+
+After the fixes, run `/build:validate` with the test paths for the changed files. Run the full suite again
+only when the first full run failed, or the repo has no CI that runs its tests on a pull request. When you
+cannot tell, treat it as no CI. A failure in either run that is not a known failure counts as an open High
+for the next round. After round two it goes to the PR.
 
 Then one scoped re-review: write the fix diff from the commit range (`workspace.py package PLAN
 <pre-fix-sha> HEAD`) and dispatch one re-reviewer on sonnet (model map: `../implement/references/models.md`)
-with `../implement/references/re-review-prompt.md`. CHANGES REQUESTED: one more round, the second and last.
+with `../implement/references/re-review-prompt.md`. CHANGES REQUESTED, or an open High from those runs: one more round, the
+second and last.
 
 ## 4. Hand to the PR
 

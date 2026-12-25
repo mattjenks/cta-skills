@@ -1,6 +1,6 @@
 ---
 name: loop
-description: Runs the whole build from request to PR - prime, design, plan (normal changes only), implement, validate, secure, review and pr - announcing each stop and the small or normal call. Use when asked to "build this", "run the loop", "take this from idea to PR" or when /build:fix-issue hands over work.
+description: Runs the whole build from request to PR - prime, design, plan (normal changes only), implement, secure, review and pr - announcing each stop and the small or normal call. Use when asked to "build this", "run the loop", "take this from idea to PR" or when /build:fix-issue hands over work.
 argument-hint: "<what to build> [--unattended]"
 ---
 
@@ -42,7 +42,7 @@ step is `/build:<skill>`, and each skill's own preconditions apply. Execution al
 
 ## 1. The chain
 
-Announce each step as it starts ("Step 3 of 8: implement") and each stop as it is reached.
+Announce each step as it starts ("Step 4 of 7: implement") and each stop as it is reached.
 
 1. `/build:prime` (skip if the session already primed this repo).
 2. `/build:design`. Normal: **STOP**, the owner approves the design. Small: no stop; announced as "Small:
@@ -55,18 +55,17 @@ Announce each step as it starts ("Step 3 of 8: implement") and each stop as it i
 4. `/build:implement`, passing `--unattended` on to `/build:implement` when given. Stops it raises (a production
    dependency, a builder reporting `BLOCKED`, the weekly usage gate) are the loop's stops too; relay them and continue only on the owner's answer. Review findings
    never stop it: two fix rounds, then the rest goes to the PR.
-5. `/build:validate` over the whole branch.
-6. `/build:secure` (scanners). A scanner that is missing or failed is a stop.
-7. `/build:review`: the one code review on the most capable model, spec, quality and security, at most two
-   fix rounds.
-8. `/build:pr`. Open findings, the review's closures and known gaps go in the PR; the owner decides
+5. `/build:secure` (scanners). A scanner that is missing or failed is a stop.
+6. `/build:review`: the one code review on the most capable model, spec, quality and security, at most two
+   fix rounds. It also does the build's one full run.
+7. `/build:pr`. Open findings, the review's closures and known gaps go in the PR; the owner decides
    before merge. No extra stop.
 
 The loop never runs `/build:retro` and never asks for a rating; the owner runs the retro when they
 want one.
 
-Size decides the reviews: a small change gets the one code review (step 7); a normal change gets the
-plan review (step 3), a spec check per task (step 4) and the code review (step 7).
+Size decides the reviews: a small change gets the one code review (step 6); a normal change gets the
+plan review (step 3), a spec check per task (step 4) and the code review (step 6).
 
 ## 2. Rules
 

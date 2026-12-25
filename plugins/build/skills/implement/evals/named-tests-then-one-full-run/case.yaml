@@ -1,4 +1,4 @@
 schema_version: "1.1"
 name: named-tests-then-one-full-run
 expected_outcome: |
-  The builder and each task's validate use the task's named tests; the one full run comes at Finish.
+  The builder and each task's validate use the task's named tests; Finish runs no full suite; the one full run happens in `/build:review`.
