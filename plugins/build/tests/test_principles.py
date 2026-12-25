@@ -171,3 +171,19 @@ def test_symlinked_file_into_forbidden_is_left_out(tmp_path, capsys):
 def test_principles_copies_identical():
     plan_copy = BUILD.parent / "plan" / "scripts" / "principles.py"
     assert plan_copy.read_bytes() == (BUILD / "scripts" / "principles.py").read_bytes()
+
+
+def test_tilde_in_dir_is_expanded(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    folder = make_folder(tmp_path / "rules", "testing.md")
+    assert run(capsys, "--config", dir_config(tmp_path, "~/rules"))["dir"] == str(folder.resolve())
+
+
+def test_default_config_path(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("CTA_CONFIG")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    folder = make_folder(tmp_path / "rules", "testing.md")
+    config = tmp_path / ".config" / "cta"
+    config.mkdir(parents=True)
+    dir_config(config, folder)
+    assert run(capsys)["dir"] == str(folder.resolve())
