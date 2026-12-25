@@ -33,7 +33,7 @@ def test_never_shown_is_today(add, digest):  # noqa: F811
     add(entry(1))
     assert digest() == {"schema": "cta.research.digest", "version": 1, "ok": True, "errors": [],
                         "today": [{"id": 1, "title": "Story 1", "url": "https://example.com/p/1",
-                                   "source": None}],
+                                   "source": "Example Letter"}],
                         "previous": []}
 
 
@@ -161,7 +161,7 @@ MAIL = "https://mail.google.com/mail/u/0/#all/abc"
 
 def test_mail_article_carries_sender_and_subject(add, digest):  # noqa: F811
     add(entry(1, url=MAIL, mail_from="news@example.com", mail_subject="Jev explained"))
-    assert digest()["today"] == [{"id": 1, "title": "Story 1", "url": MAIL, "source": None,
+    assert digest()["today"] == [{"id": 1, "title": "Story 1", "url": MAIL, "source": "Example Letter",
                                   "mail_from": "news@example.com", "mail_subject": "Jev explained"}]
 
 

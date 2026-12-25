@@ -29,9 +29,10 @@ watch = ["coleam00/skills", "obra/superpowers", "jkeen/tracking_number_data"]
 asks you to edit the file by hand. An entry that is not `owner/repo` is refused before any network call.
 
 Every digest lists the unread articles from the `research` plugin in two sections. "Today's research topics" holds
-the articles not yet shown and those first shown today. "Previous research topics" holds the older ones. Each line
-is the linked title. An article counts as shown only when the digest was emailed. Without the `research` plugin,
-the digest shows a Problems line instead.
+the articles not yet shown and those first shown today. "Previous research topics" holds the older ones. Each
+section groups its articles under a subheader for each source. Articles with no source come last, under "Other".
+Each line is the linked title. An article counts as shown only when the digest was emailed. Without the `research`
+plugin, the digest shows a Problems line instead.
 
 Newsletters are optional. The morning digest reads the senders you list, picks the articles that fit what you
 have built and what you need, and files the mail after the digest is delivered. It needs the `research` plugin:
