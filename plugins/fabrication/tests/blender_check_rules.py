@@ -496,6 +496,26 @@ def huge_triangles():
 
 
 @check
+def many_small_triangles():
+    # 720,000 triangles just over the spacing, with a 40 mm flat one among them: the three points
+    # each must have do not coarsen the grid, so a small pad on the large one is still sampled
+    side = 600
+    along = np.arange(side + 1) * .4  # legs of 0.4 mm, so a longest side of 0.57 mm
+    x, y = np.meshgrid(along, along, indexing="ij")
+    verts = np.stack((x, y, np.zeros_like(x)), -1).reshape(-1, 3)
+    at = np.arange(len(verts)).reshape(x.shape)
+    a, b, c, d = (m.ravel() for m in (at[:-1, :-1], at[1:, :-1], at[1:, 1:], at[:-1, 1:]))
+    tris = np.concatenate((np.stack((a, b, c), 1), np.stack((a, c, d), 1),
+                           [np.arange(3) + len(verts)]))
+    verts = np.concatenate((verts, [(0, 0, 10), (40, 0, 10), (0, 40, 10)]))
+    points, of, spacing = cut_check._fill(verts, tris)
+    assert spacing < .7, spacing
+    large = points[of == len(tris) - 1][:, :2]
+    for corner in ((5, 5), (12.3, 20.7), (30, 4.2), (1, 36.5)):  # pads of 1 mm
+        assert ((large >= corner) & (large <= np.add(corner, 1))).all(1).any(), corner
+
+
+@check
 def crumb():
     model = figure()
     cut = cuts.split(model, ONE, PICK)

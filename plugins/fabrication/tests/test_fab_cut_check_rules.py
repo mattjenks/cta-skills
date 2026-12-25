@@ -19,7 +19,7 @@ GROUPS = (
     ("outline_rules", "huge_triangles", "crumb", "overlapping", "swing_clear", "swing_hits",
      "swing_middle", "swing_end", "fold_limits", "step_floor", "pinched_pieces",
      "pinched_shell_is_one_body",
-     "pinched_edge_inside_the_gap"),
+     "pinched_edge_inside_the_gap", "many_small_triangles"),
 )
 CHECKS = tuple(name for group in GROUPS for name in group)
 
