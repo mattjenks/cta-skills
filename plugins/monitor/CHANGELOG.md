@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.12.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.11.0...monitor-v0.12.0) (2026-12-25)
+
+
+### Features
+
+* **monitor,research:** group research topics by source ([d3d8517](https://github.com/mattjenks/cta-skills/commit/d3d8517e82478982db905160d0d467546e15e20b))
+* **monitor:** group research topics by source and read RSS and Atom feeds ([6abbf00](https://github.com/mattjenks/cta-skills/commit/6abbf006a6f9a2f29e17e2733651680708a888d3))
+* **monitor:** read RSS and Atom feeds as research sources ([7eacf1a](https://github.com/mattjenks/cta-skills/commit/7eacf1a794597a6a86d4e0936b64492a94acad4b))
+* **monitor:** run feeds in the morning digest ([cb8041c](https://github.com/mattjenks/cta-skills/commit/cb8041cf2fbc5e87c8c5f771b5de8abd41c2f2d7))
+* **monitor:** score each feed item once ([c80a9a5](https://github.com/mattjenks/cta-skills/commit/c80a9a5b8080d10e0a13f59accf9389f524a3c35))
+
+
+### Bug Fixes
+
+* **monitor:** file mail when seen.json is damaged and no feed was read ([2dcae45](https://github.com/mattjenks/cta-skills/commit/2dcae4507689ff961d6f0ffd9518592569e9807d))
+* **monitor:** keep the shortlist check before the empty feed exit ([bf5882a](https://github.com/mattjenks/cta-skills/commit/bf5882a6cb8ba10a23c19173a4d5b8e71baf5eb0))
+
 ## [0.11.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.10.0...monitor-v0.11.0) (2026-12-25)
 
 
