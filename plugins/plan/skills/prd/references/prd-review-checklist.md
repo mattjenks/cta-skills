@@ -24,6 +24,8 @@ Run each test against the draft before the review stop. A failed test is a gap: 
 13. **Privacy.** Read scope, retention and logging are each stated, with what enforces them.
 14. **Scale.** Each collection that grows carries a number.
 15. **Reader's words.** Every term reads plainly to the audience under Users and needs.
+16. **Principles.** Every principle the product touches is a requirement, a limit, or named in the summary as
+    left for the design. Passes when no principles are configured.
 
 Tests 10 to 13 pass with `Not applicable` and a reason when the product does not act alone, answer from
 data, or hold personal data.

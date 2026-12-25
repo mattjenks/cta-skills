@@ -33,7 +33,9 @@ Never check out, edit or commit in the live knowledge-base checkout; every write
 
 ## 2. Understand the intent
 
-Before the first question, look: the project's `prd.md` (whole), `design.md` and `backlog.md` in the project
+Before the first question, read the owner's principles as `references/principles.md` says.
+
+Also before the first question, look: the project's `prd.md` (whole), `design.md` and `backlog.md` in the project
 folder (`<worktree>/<projects_dir>/<slug>/`), the code the request touches, and what `/build:prime` would
 show. Never ask what they already answer.
 - `prd.md` has `Status: approved`: it is the input. Name the requirement IDs the change serves.
@@ -48,8 +50,8 @@ non-goals, anti-goals, prior art and current state. State your own calls as prop
 ## 3. Lay out the approaches
 
 In a message of its own, give the two or three real approaches, grounded in this repo, with what each
-trades off. Recommend one and say why. The owner picks before anything is written. When there is one
-sensible way, say so and say why the others do not fit.
+trades off. Weigh each approach against the principles that fit. Recommend one and say why. The owner picks
+before anything is written. When there is one sensible way, say so and say why the others do not fit.
 
 ## 4. Chunk the request
 
@@ -69,6 +71,10 @@ them to the PR, where the owner can add them with `/plan:prd`. The one exception
 GitHub issue writes a `## PRD impact` line, and when the answer is yes edits that line or row of `prd.md`
 in the worktree, citing `#<n>`, as `/build:fix-issue` says. It never removes or weakens a non-goal,
 anti-goal or security line.
+
+**Principles applied.** Add a `## Principles applied` section: one line per principle that fits, with its ID
+and what it means for this change. Then list each one set aside, with the reason and whether the owner decided
+it. A small change writes this section too. With no principles configured, leave the section out.
 
 **Accepted gaps.** End the design with an `## Accepted gaps` section: what this change deliberately does not
 handle (inputs, attack routes, edge cases) and why that is good enough. Reviewers grade against it, so a
@@ -123,5 +129,6 @@ This applies after approval for a normal change, and right after the announcemen
 
 ## Resources
 
+- `references/principles.md`: the owner's principles. Read before the first question.
 - `references/conversation.md`: how to ask, play back, and size the work. Read before the first question.
 - Model map: `../implement/references/models.md`.

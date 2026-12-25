@@ -24,7 +24,7 @@ Usage:
 
 `config` prints the `[monitor.newsletters]` settings, or `{"enabled": false}`. `query` prints the Gmail search
 for the configured senders. `feeds` reads the configured RSS and Atom feeds and appends their new entries of
-the last 30 days (at most 40, newest first) to DIR/newsletters/items.jsonl; entries in the `--known` file or
+the last 30 days (at most 10 a feed, newest first) to DIR/newsletters/items.jsonl; entries in the `--known` file or
 done in seen.json are left out, and each feed that failed is one line in DIR/newsletters/feeds.json. `posts`
 reads recent posts by the configured `people` from X with one search, using the bearer token in the macOS
 Keychain, and replaces its own rows in items.jsonl. It first removes the post text of its own run folder; when
@@ -45,18 +45,23 @@ domain, and appends them to DIR/newsletters/items.jsonl. `dedupe` merges repeats
 DIR/newsletters/candidates.json and writes batch-<n>.json files of 20 for triage. It reads and writes files
 only; it never fetches a link. A click-tracking link is decoded from its own text and never opened. `index`
 writes needs.json (open needs), built.json (what exists) and triage-view.md from the KB, the CTA plugins,
-allowed local repos and `gh`. It never reads gigatech-kb or any path under it. `shortlist` picks the scored
-items that serve an open need and are not in the `--known` file from the research database. An article linked
-to its email and a post have no page to read, so `shortlist` writes their read-<id>.json from the blurb.
-`merge` joins the read and fit replies to them, writes the collector envelope and the `--articles` file the
-research database stores. The envelope also lists the feeds that failed and the error lines of `posts`. A
-post's title is the triage reason. Each candidate, teaser and article carries `source_type`: `newsletter`,
-`feed` or `post`. `seen` runs after the articles are stored. It marks each feed item and post done in
-seen.json, or counts one try a day up to three, and drops keys older than 90 days. It then moves the saved
-place in posts.json of the monitor folder forward, to the run's newest post or to just below the oldest post
-left to retry. Last, it removes the run's post text: it empties each post's blurb and deletes its
-read-<id>.json. `actions` and `done` track which mail is filed; `actions` refuses until the articles are
-stored.
+allowed local repos and `gh`. With `[principles] dir` set, each topic row of that folder's files is a need too,
+and needs.json lists what is wrong with the folder in `errors`. It never reads gigatech-kb or any path under
+it. `shortlist` picks the scored items that serve an open need and are not in the `--known` file from the
+research database. A topic is scored from the pair's `use` and the topic's weight, any other need from the
+pair's number. Newsletter items all pass; each feed and each person has 10 places, best first, up to 50 items
+in all, shared evenly. The rest are listed in `waiting`. An article linked to its email and a post have no
+page to read, so `shortlist` writes
+their read-<id>.json from the blurb. `merge` joins the read and fit replies to them, writes the collector
+envelope and the `--articles` file the research database stores. An item for a topic is kept only when its fit
+reply says it `adds` something new or better. The envelope also lists the error lines of the index, the feeds
+that failed and those of `posts`. A post's title is the triage reason. Each candidate, teaser and article
+carries `source_type`: `newsletter`, `feed` or `post`. `seen` runs after the articles are stored. It marks each
+feed item and post done in seen.json, or counts one try a day up to three, and drops keys older than 90 days; a
+waiting one is never done on its score. It then moves the saved place in posts.json of the monitor folder
+forward, to the run's newest post or to just below the oldest post left to retry. Last, it removes the run's
+post text: it empties each post's blurb and deletes its read-<id>.json. `actions` and `done` track which mail is
+filed; `actions` refuses until the articles are stored.
 
 Exit 0 done; 2 bad input. An error is `{"error": "<message>"}` on stderr.
 """
@@ -803,6 +808,11 @@ TEXT_CAP = 300
 VIEW_LINE_CAP = 160
 VIEW_BYTE_CAP = 12 * 1024
 GH_TIMEOUT = 30
+INDEX_FORMAT = 2  # raise it when the index changes shape, so an unchanged input still rebuilds
+TOPIC_WEIGHTS = ("top", "high", "medium")
+TOPIC_STEM_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+INLINE_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+ARROW_LINK_RE = re.compile(r"\s*→\s*" + INLINE_LINK_RE.pattern + r"\s*$")
 
 
 def forbidden_roots() -> list[Path]:
@@ -830,6 +840,29 @@ def contains_forbidden(path: Path) -> bool:
                for root in map(folded_parts, forbidden_roots()))
 
 
+def principles_dir(config: dict) -> tuple[Path | None, str | None]:
+    """The `[principles] dir` folder, or the error line that says why it is not used. No section: neither."""
+    if "principles" not in config:
+        return None, None
+    unset = "principles: dir is not set to a folder path"
+    table = config["principles"]
+    value = table.get("dir") if isinstance(table, dict) else None
+    if not isinstance(value, str) or not value:
+        return None, unset
+    try:
+        folder = Path(value).expanduser()
+        if not folder.is_absolute():
+            return None, unset
+        folder = folder.resolve()
+        if is_forbidden(folder) or contains_forbidden(folder):
+            return None, "principles: the folder is not allowed"
+        if not folder.is_dir():
+            return None, "principles: the folder was not found"
+    except (OSError, RuntimeError, ValueError):
+        return None, unset
+    return folder, None
+
+
 def root_candidates(settings: dict, config: dict) -> list[tuple[str, Path]]:
     raw: list[str] = []
     kb = config.get("kb")
@@ -839,7 +872,11 @@ def root_candidates(settings: dict, config: dict) -> list[tuple[str, Path]]:
     if isinstance(projects, dict):
         raw.extend(k for k in projects if isinstance(k, str))
     raw.extend(settings.get("repos", []))
-    return [(r, Path(r).expanduser().resolve()) for r in raw]
+    found = [(r, Path(r).expanduser().resolve()) for r in raw]
+    folder, _ = principles_dir(config)
+    if folder is not None:
+        found.append((str(folder), folder))
+    return found
 
 
 def allowed_roots(settings: dict, config: dict) -> list[Path]:
@@ -857,7 +894,7 @@ class Indexer:
 
     def __init__(self) -> None:
         self.notes: list[str] = []
-        self.digest = hashlib.sha256()
+        self.digest = hashlib.sha256(f"format:{INDEX_FORMAT}".encode())
 
     def note(self, text: str) -> None:
         if text not in self.notes:
@@ -910,6 +947,88 @@ def focus_sections(text: str) -> list[tuple[str, str, int]]:
         elif sections:
             sections[-1][1].append(line)
     return [(h, "\n".join(b), n) for h, b, n in sections]
+
+
+def topic_needs(path: Path, text: str) -> tuple[list[dict], list[str]]:
+    """A need for each row of the first table under `## Topics`, and an error line for each bad row."""
+    rows: list[tuple[int, str]] = []
+    in_topics = False
+    for n, line in enumerate(text.splitlines(), 1):
+        heading = re.match(r"^#{1,2}\s+(.*\S)\s*$", line)
+        if heading:
+            if rows:
+                break
+            in_topics = line.startswith("## ") and heading.group(1) == "Topics"
+        elif in_topics and line.strip().startswith("|"):
+            rows.append((n, line))
+        elif rows:
+            break
+    body = rows[1:]  # the header row
+    if body and all(re.fullmatch(r":?-+:?", c) for c in table_cells(body[0][1])):
+        body = body[1:]
+    needs, errors = [], []
+    for number, (n, line) in enumerate(body, 1):
+        weight, topic = (table_cells(line) + [""])[:2]
+        weight = weight.lower()
+        if weight not in TOPIC_WEIGHTS or not topic:
+            errors.append(f"principles: {path.name} line {n} has no valid weight or topic")
+            continue
+        row = need("", "topic", number, f"{path.stem.capitalize()}: {topic}", path, n,
+                   TOPIC_WEIGHTS.index(weight) + 1, id_=f"topic:{path.stem}:{number}")
+        needs.append({**row, "weight": weight})
+    return needs, errors
+
+
+def principle_topics(idx: Indexer, folder: Path) -> tuple[list[dict], list[str]]:
+    """The topic needs of every topic file in the principles folder, and the error lines."""
+    needs, errors = [], []
+    try:
+        paths = sorted(folder.glob("*.md"))
+    except OSError:
+        paths = []
+    for path in paths:
+        if path.name.lower() == "readme.md" or not TOPIC_STEM_RE.fullmatch(path.stem):
+            continue
+        try:
+            text = idx.read(path)
+        except (OSError, RuntimeError):
+            text = None
+        if text is None:
+            errors.append(f"principles: {path.name} could not be read")
+            continue
+        found, bad = topic_needs(path, text)
+        needs += found
+        errors += bad
+    if not needs and not errors:
+        errors.append("principles: no topics were found")
+    return needs, errors
+
+
+def focus_needs(sections: list[tuple[str, str, int]], path: Path) -> list[dict]:
+    """A need for each open top-level list item of a focus section; a section with no list is one need."""
+    needs = []
+    for number, (heading, body, start) in enumerate(sections, 1):
+        items: list[tuple[int, list[str]]] = []
+        open_item = False
+        for n, line in enumerate(body.split("\n"), start + 1):
+            item = LIST_ITEM_RE.match(line)
+            if item and not line[0].isspace():
+                items.append((n, [item.group(1)]))
+                open_item = True
+            elif open_item and line.strip() and line[0].isspace():
+                items[-1][1].append(line.strip())
+            else:
+                open_item = False
+        if not items:
+            needs.append(need("", "focus", number, heading, path, start, number, id_=f"focus:{number}"))
+        for count, (n, parts) in enumerate(items, 1):
+            text = " ".join(parts)
+            if is_done(parts[0]):  # a ticked sub-item leaves its parent open
+                continue
+            text = INLINE_LINK_RE.sub(r"\1", ARROW_LINK_RE.sub("", text.replace("**", "")))
+            needs.append(need("", "focus", count, f"{heading}: {text}", path, n, number,
+                              id_=f"focus:{number}.{count}"))
+    return needs
 
 
 def project_priority(name: str, sections: list[tuple[str, str, int]]) -> int:
@@ -1135,8 +1254,13 @@ def cmd_index(args) -> int:
     focus_text = idx.read(kb / "priorities" / "personal-focus.md") or ""
     sections = focus_sections(focus_text)
     focus_path = kb / "priorities" / "personal-focus.md"
-    needs = [need("", "focus", n, heading, focus_path, line, n, id_=f"focus:{n}")
-             for n, (heading, _, line) in enumerate(sections, 1)]
+    folder, problem = principles_dir(config)
+    errors = [problem] if problem else []
+    needs: list[dict] = []
+    if folder is not None:
+        needs, errors = principle_topics(idx, folder)
+    idx.digest.update("\0errors:".encode() + "\n".join(errors).encode())
+    needs += focus_needs(sections, focus_path)
     for pdir in idx.children(kb, "projects/*"):
         if not pdir.is_dir():
             continue
@@ -1152,6 +1276,8 @@ def cmd_index(args) -> int:
             built += plugin_built(idx, plugin, label)
     built += design_built(idx, kb)
     for root in roots:
+        if root == folder:  # the owner's principles are not something built
+            continue
         text = idx.read(root / "README.md")
         if text:
             built.append({"id": f"repo:{root.name}", "kind": "repo", "name": root.name,
@@ -1172,7 +1298,7 @@ def cmd_index(args) -> int:
     unchanged = (hash_file.exists() and hash_file.read_text().strip() == digest
                  and all(Path(p).exists() for p in paths.values()))
     if not unchanged:
-        Path(paths["needs_path"]).write_text(json.dumps({"needs": needs}, indent=2) + "\n")
+        Path(paths["needs_path"]).write_text(json.dumps({"needs": needs, "errors": errors}, indent=2) + "\n")
         Path(paths["built_path"]).write_text(json.dumps({"built": built}, indent=2) + "\n")
         Path(paths["view_path"]).write_text(build_view(needs, built))
         hash_file.write_text(digest + "\n")
@@ -1181,6 +1307,11 @@ def cmd_index(args) -> int:
 
 
 SHORTLIST_MIN_SCORE = 7
+# A topic's score comes from how the article serves it and the weight the owner gave it.
+TOPIC_SCORES = {"apply": {"top": 10, "high": 8, "medium": 7}, "inform": {"top": 8, "high": 6, "medium": 5},
+                "mention": {"top": 3, "high": 2, "medium": 1}}
+FIT_CAP = 10  # fit checks a run for each feed and each person; newsletter items have no limit
+FIT_TOTAL = 50  # fit checks a run in all, shared evenly between the feeds and people
 BULLET_CAP = 300
 REPLY_MAX_BYTES = 1024 * 1024
 REPO_URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/?$")
@@ -1246,11 +1377,23 @@ def text_of(value) -> str:
 
 
 def need_rank(score: float, need: dict) -> tuple:
-    """Sort key for an article's needs: highest score, then planned work over open questions, then priority."""
-    priority = need.get("priority")
-    return (-score, need.get("kind") == "question",
+    """Sort key for an article's needs: highest score, then planned work, topics and open questions in that
+    order, then priority."""
+    priority, kind = need.get("priority"), need.get("kind")
+    return (-score, 2 if kind == "question" else 1 if kind == "topic" else 0,
             priority if isinstance(priority, (int, float)) and not isinstance(priority, bool) else 99,
             str(need.get("id")))
+
+
+def pair_score(pair: dict, need: dict) -> float | None:
+    """The score one triage pair gives a need, or None when the pair cannot be used."""
+    if need.get("kind") == "topic":
+        use, weight = pair.get("use"), need.get("weight")
+        return TOPIC_SCORES.get(use, {}).get(weight) if isinstance(use, str) and isinstance(weight, str) else None
+    score = pair.get("score")
+    if isinstance(score, bool) or not isinstance(score, (int, float)) or not 0 <= score <= 10:
+        return None
+    return score
 
 
 def triage_rows(path: str) -> tuple[list[dict], str | None]:
@@ -1286,16 +1429,35 @@ def cmd_shortlist(args) -> int:
             for pair in pairs if isinstance(pairs, list) else []:
                 if not isinstance(pair, dict):
                     continue
-                score, need_id = pair.get("score"), pair.get("need_id")
+                need_id = pair.get("need_id")
                 if not isinstance(need_id, str) or need_id not in needs:
                     continue
-                if (isinstance(score, bool) or not isinstance(score, (int, float))
-                        or not SHORTLIST_MIN_SCORE <= score <= 10):
+                score = pair_score(pair, needs[need_id])
+                if score is None or score < SHORTLIST_MIN_SCORE:
                     continue
                 if id_ not in best or need_rank(score, needs[need_id]) < need_rank(*best[id_][:2]):
                     best[id_] = (score, needs[need_id], text_of(row.get("reason")))
     kept = [(id_, *found) for id_, found in best.items()
             if article_key(str(by_id[id_].get("url", "")), str(by_id[id_].get("title", ""))) not in known]
+    # A newsletter item always passes the limit, because its mail is filed today. A feed item or post left
+    # out waits for a later run.
+    # dedupe keeps the earliest copy of an id, which can be the feed copy, so items.jsonl says what came by mail.
+    mail_ids = {r.get("id") for r in read_json_lines(out / "items.jsonl") if source_type(r) == "newsletter"}
+    mail_ids |= {i for i, c in by_id.items() if source_type(c) == "newsletter"}
+    mailed = [k for k in kept if k[0] in mail_ids]
+    others = sorted((k for k in kept if k[0] not in mail_ids), key=lambda k: (need_rank(k[1], k[2]), k[0]))
+    ranked, taken = [], {}
+    for row in others:
+        cand = by_id[row[0]]
+        origin = (source_type(cand), str(cand.get("source", "")))  # a feed and a person can share a name
+        taken[origin] = taken.get(origin, 0) + 1
+        ranked.append((taken[origin], row))
+    # Every source's best item goes first, then every second best, so a busy source crowds out no other.
+    ranked.sort(key=lambda r: r[0])
+    room = max(0, FIT_TOTAL - len(mailed))
+    chosen = [row for place, row in ranked if place <= FIT_CAP][:room]
+    kept, picked = mailed + chosen, {row[0] for row in chosen}
+    waiting = [row[0] for row in others if row[0] not in picked]
     top: dict[str, float] = {}
     for _, score, need_row, _ in kept:
         top[need_row["id"]] = max(score, top.get(need_row["id"], 0))
@@ -1314,7 +1476,8 @@ def cmd_shortlist(args) -> int:
                 {"schema": f"{ENVELOPE}.read", "version": 1, "id": item["id"], "technique": cand["blurb"],
                  "prerequisites": "",
                  "repo_url": cand["repo_url"] if valid_repo_url(cand.get("repo_url")) else None}) + "\n")
-    (out / "shortlist.json").write_text(json.dumps({"shortlist": shortlist, "errors": errors}, indent=2) + "\n")
+    (out / "shortlist.json").write_text(json.dumps({"shortlist": shortlist, "waiting": waiting, "errors": errors},
+                                                  indent=2) + "\n")
     print(json.dumps({"shortlist": shortlist}))
     return 0
 
@@ -1393,6 +1556,9 @@ def cmd_merge(args) -> int:
     roots = allowed_roots(settings, config) if settings["enabled"] else []
     prior = short_doc.get("errors", [])
     errors: list[str] = [clean(e, 300) for e in prior if isinstance(e, str)] if isinstance(prior, list) else []
+    index_errors = stored_json(index_dir(args.index) / "needs.json").get("errors")
+    if isinstance(index_errors, list):
+        errors += [clean(e, 300) for e in index_errors if isinstance(e, str)]
     repo_urls: dict[str, str | None] = {}
     techniques: set[str] = set()
     for path in args.read:
@@ -1420,6 +1586,8 @@ def cmd_merge(args) -> int:
             continue
         need_row = needs.get(entry.get("need", {}).get("id"))
         if need_row is None or fit.get("effort") not in EFFORTS:
+            continue
+        if need_row.get("kind") == "topic" and fit.get("adds") not in ("new", "better"):  # an improvement only
             continue
         evidence, bullets = fit.get("evidence"), fit.get("bullets")
         if not isinstance(evidence, list) or not evidence or not all(evidence_ok(e, roots, str(need_row.get("path", ""))) for e in evidence):
@@ -1514,11 +1682,14 @@ def cmd_seen(args) -> int:
 
 def settle(out: Path, rows: list[dict], short: list, args, today) -> tuple[dict[str, int], list[dict]]:
     """Record each feed item and post in seen.json. One is done once it got its full chance: a fit answer on a
-    read page, or a score that did not shortlist it. Returns the counts and the rows left to retry."""
+    read page, or a score that did not shortlist it. One the fit limit left waiting has not had it.
+    Returns the counts and the rows left to retry."""
     seen = load_seen()
     kinds = {c.get("id"): c.get("kind") for c in load_candidates(out)}
     shortlisted = {s.get("id") for s in short if isinstance(s, dict)}
     scored = {row["id"] for path in args.triage for row in triage_rows(path)[0]}
+    listed = stored_json(out / "shortlist.json").get("waiting")
+    waiting = {i for i in listed if isinstance(i, str)} if isinstance(listed, list) else set()
     fitted = set()
     for path in args.fit:
         doc, problem = checked_reply(path, "fit")
@@ -1527,7 +1698,9 @@ def settle(out: Path, rows: list[dict], short: list, args, today) -> tuple[dict[
     counts, retry = {"done": 0, "retry": 0}, []
     for row in rows:
         id_ = row["id"]
-        if id_ in shortlisted:
+        if id_ in waiting:
+            done = False
+        elif id_ in shortlisted:
             read, problem = checked_reply(str(out / f"read-{id_}.json"), "read")
             technique = None if problem else read.get("technique")
             done = id_ in fitted and isinstance(technique, str) and bool(technique.strip())
@@ -1655,7 +1828,7 @@ def cmd_done(args) -> int:
 
 FEED_WINDOW = timedelta(days=30)
 FEED_FUTURE = timedelta(hours=24)
-FEED_CAP = 40
+FEED_CAP = 10  # new entries a run for each feed; older ones come in on later runs
 FEED_URL_CAP = 2000
 FEED_MAX_BYTES = 5 * 1024 * 1024
 FEED_SOCKET_SECONDS = 20
@@ -1798,7 +1971,7 @@ def load_seen() -> dict[str, dict]:
 
 
 def new_entries(settings: dict, now: datetime, skip: set[str]) -> tuple[list[dict], list[str]]:
-    """The newest unskipped entries in the window over all feeds, and one error line per failed feed."""
+    """The newest unskipped entries of each feed in the window, and one error line per failed feed."""
     found, errors = [], []
     for feed in settings["feeds"]:
         try:
@@ -1811,10 +1984,14 @@ def new_entries(settings: dict, now: datetime, skip: set[str]) -> tuple[list[dic
         found += [{**entry, "source": feed["name"]} for entry in entries
                   if now - FEED_WINDOW <= entry["when"] <= now + FEED_FUTURE]
     kept: dict[str, dict] = {}
+    taken: dict[str, int] = {}
     for entry in sorted(found, key=lambda e: e["when"], reverse=True):
-        if article_key(entry["url"], entry["title"]) not in skip:
-            kept.setdefault(entry["url"], entry)
-    return list(kept.values())[:FEED_CAP], errors
+        if entry["url"] in kept or article_key(entry["url"], entry["title"]) in skip:
+            continue
+        taken[entry["source"]] = taken.get(entry["source"], 0) + 1
+        if taken[entry["source"]] <= FEED_CAP:
+            kept[entry["url"]] = entry
+    return list(kept.values()), errors
 
 
 def cmd_feeds(args) -> int:

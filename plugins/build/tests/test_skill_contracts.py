@@ -1204,3 +1204,145 @@ def test_named_test_run_evals_exist(case):
     assert (root / "case.yaml").is_file()
     assert (root / "prompt.md").is_file()
     assert list((root / "graders").glob("*.md"))
+
+
+# --- the owner's principles, from design to review ---
+
+PRINCIPLES_REF = "references/principles.md"
+
+
+def _between(body: str, start: str, end: str) -> str:
+    return body[body.index(start):body.index(end)]
+
+
+def test_principles_how_to_runs_the_script_and_says_what_each_output_means():
+    body = one_line("design", PRINCIPLES_REF)
+    assert 'uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/principles.py"' in body
+    assert "`dir`, `files` and `note`" in body
+    assert "With `dir` null, carry on as before." in body
+    assert "If `note` is not null, say it once." in body
+
+
+def test_principles_how_to_sets_the_rules_for_using_the_files():
+    body = one_line("design", PRINCIPLES_REF)
+    assert "Read every file it lists." in body
+    assert "Use only the principles that fit" in body
+    assert "What the owner says in the conversation wins over a principle." in body
+    assert "No skill edits these files." in body
+    assert re.search(r"Nothing from them goes into a public repository, a commit message or a pull request", body)
+
+
+@pytest.mark.parametrize("skill, link", [
+    ("design", "references/principles.md"),
+    ("plan", "../design/references/principles.md"),
+    ("implement", "../design/references/principles.md"),
+    ("review", "../design/references/principles.md"),
+    ("pr", "../design/references/principles.md"),
+])
+def test_each_build_skill_links_the_principles_how_to(skill, link):
+    assert f"`{link}`" in one_line(skill)
+    assert (SKILLS / skill / link).resolve().is_file()
+
+
+def test_design_reads_principles_before_the_first_question():
+    part = _between(one_line("design"), "## 2. Understand", "## 3. Lay out")
+    assert re.search(r"Before the first question, read the owner's principles as `references/principles\.md` says", part)
+
+
+def test_design_weighs_the_approaches_against_the_principles():
+    part = _between(one_line("design"), "## 3. Lay out", "## 4. Chunk")
+    assert "Weigh each approach against the principles that fit" in part
+
+
+def test_design_writes_the_principles_applied_section():
+    part = _between(one_line("design"), "## 5. Write the design", "## 6. Classify")
+    assert re.search(r"`## Principles applied`[^.]*one line per principle[^.]*its ID and what it means for this change", part)
+    assert re.search(r"set aside[^.]*the reason and whether the owner decided it", part)
+    assert "A small change writes this section too." in part
+    assert "With no principles configured, leave the section out." in part
+
+
+@pytest.mark.parametrize("skill, name", [("plan", "SKILL.md"), ("plan", "references/plan-format.md")])
+def test_plan_copies_the_principles_into_global_constraints(skill, name):
+    body = one_line(skill, name)
+    assert re.search(r"[Cc]opy each principle the design's `## Principles applied` applies into Global "
+                     r"Constraints with its ID", body)
+    assert re.search(r"detailed work brings in, marked `added by the plan`", body)
+    assert re.search(r"[Nn]ever copy one the design set aside", body)
+
+
+def test_implement_small_brief_carries_the_principle_lines():
+    part = _implement_part("**Brief.**", "**Build.**")
+    assert re.search(r"Small change[^.]*copy the design's `## Principles applied` lines into the brief", part)
+
+
+def test_implementer_follows_principles_and_keeps_them_out_of_the_code():
+    body = one_line("implement", "references/implementer-prompt.md")
+    assert re.search(r"Follow every principle line", body)
+    assert "except one marked set aside" in body
+    assert re.search(r"Leave principle IDs and their wording out of code, comments, tests, docs and "
+                     r"commit messages", body)
+
+
+def test_reviewer_checks_the_code_against_each_principle():
+    body = one_line("review", "references/final-review.md")
+    assert re.search(r"Check the code against each principle in the design's `## Principles applied` and "
+                     r"in the plan's Global Constraints", body)
+    assert re.search(r"A break is a finding: High when the principle protects security, data or a test, "
+                     r"else Medium", body)
+    assert re.search(r"replaces \"a Global Constraint broken\" \(Critical\) for a principle line", body)
+    assert re.search(r"A principle the design set aside is not a finding", body)
+    assert re.search(r"Describe the problem in plain words and put the ID in a separate `principle` note", body)
+    assert "as context only" not in body
+    assert "A break of a principle takes this grade alone, unless the same code also loses data or opens a security hole." in body
+    assert "other grades still apply" not in body
+
+
+def test_review_skill_hands_the_principles_to_the_reviewer():
+    body = one_line("review")
+    part = _between(body, "## 2. The code review", "## 3. Fix")
+    assert re.search(r"design \([^)]*`## Principles applied`", part)
+    assert re.search(r"plan for a Normal change \(its Global Constraints bind", part)
+    assert "(context only)" not in body
+
+
+def test_review_fix_round_hands_a_small_change_its_principles():
+    part = _between(one_line("review"), "## 3. Fix", "## 4. Hand")
+    assert ("For a Small change, copy the design's `## Principles applied` lines into the findings file, "
+            "so the fix builder sees them.") in part
+
+
+def test_spec_check_grades_a_broken_principle_on_its_own_scale():
+    body = one_line("implement", "references/reviewer-prompt.md")
+    assert re.search(r"\[PLAN_PATH\][^.]*Global Constraints", body)
+    assert re.search(r"\[DESIGN_PATH\][^.]*`## Principles applied`", body)
+    assert re.search(r"A break of a principle is a finding: Important when the principle protects "
+                     r"security, data or a test, else Minor", body)
+    assert re.search(r"replaces \"a Global Constraint broken\" \(Critical\) for a principle line", body)
+    assert re.search(r"A principle the design set aside is not a finding", body)
+    assert re.search(r"Describe the problem in plain words and put the ID in a separate `principle` note", body)
+    assert "A break of a principle takes this grade alone, unless the same code also loses data or opens a security hole." in body
+    assert "Check the code against each principle line in the Global Constraints and in `## Principles applied`" in body
+
+
+def test_pr_keeps_principles_out_of_the_code_pr():
+    body = one_line("pr")
+    assert re.search(r"code PR body leaves out principle IDs and principle text", body)
+    assert re.search(r"drop each `principle` note", body)
+    assert re.search(r"knowledge-base PR may name them", body)
+    assert "The design's `## Principles applied` and the plan's `added by the plan` lines show which they are" in body
+    assert "The same holds for the code PR title" in body
+
+
+@pytest.mark.parametrize("case", [
+    "design/evals/principles-applied-section",
+    "review/evals/broken-principle-is-a-finding",
+])
+def test_principles_evals_exist(case):
+    root = SKILLS / case
+    assert (root / "case.yaml").is_file()
+    assert (root / "prompt.md").is_file()
+    graders = list((root / "graders").glob("*.md"))
+    assert graders
+    for grader in graders:
+        assert grader.read_text(encoding="utf-8").startswith("---\ntype: llm\n"), grader.name
