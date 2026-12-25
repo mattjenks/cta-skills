@@ -45,7 +45,9 @@ domain, and appends them to DIR/newsletters/items.jsonl. `dedupe` merges repeats
 DIR/newsletters/candidates.json and writes batch-<n>.json files of 20 for triage. It reads and writes files
 only; it never fetches a link. A click-tracking link is decoded from its own text and never opened. `index`
 writes needs.json (open needs), built.json (what exists) and triage-view.md from the KB, the CTA plugins,
-allowed local repos and `gh`. It never reads gigatech-kb or any path under it. `shortlist` picks the scored
+allowed local repos and `gh`. With `[principles] dir` set, each topic row of that folder's files is a need too,
+and needs.json lists what is wrong with the folder in `errors`. It never reads gigatech-kb or any path under
+it. `shortlist` picks the scored
 items that serve an open need and are not in the `--known` file from the research database. An article linked
 to its email and a post have no page to read, so `shortlist` writes their read-<id>.json from the blurb.
 `merge` joins the read and fit replies to them, writes the collector envelope and the `--articles` file the
@@ -803,6 +805,11 @@ TEXT_CAP = 300
 VIEW_LINE_CAP = 160
 VIEW_BYTE_CAP = 12 * 1024
 GH_TIMEOUT = 30
+INDEX_FORMAT = 2  # raise it when the index changes shape, so an unchanged input still rebuilds
+TOPIC_WEIGHTS = ("top", "high", "medium")
+TOPIC_STEM_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+INLINE_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+ARROW_LINK_RE = re.compile(r"\s*→\s*" + INLINE_LINK_RE.pattern + r"\s*$")
 
 
 def forbidden_roots() -> list[Path]:
@@ -830,6 +837,29 @@ def contains_forbidden(path: Path) -> bool:
                for root in map(folded_parts, forbidden_roots()))
 
 
+def principles_dir(config: dict) -> tuple[Path | None, str | None]:
+    """The `[principles] dir` folder, or the error line that says why it is not used. No section: neither."""
+    if "principles" not in config:
+        return None, None
+    unset = "principles: dir is not set to a folder path"
+    table = config["principles"]
+    value = table.get("dir") if isinstance(table, dict) else None
+    if not isinstance(value, str) or not value:
+        return None, unset
+    try:
+        folder = Path(value).expanduser()
+        if not folder.is_absolute():
+            return None, unset
+        folder = folder.resolve()
+        if is_forbidden(folder) or contains_forbidden(folder):
+            return None, "principles: the folder is not allowed"
+        if not folder.is_dir():
+            return None, "principles: the folder was not found"
+    except (OSError, RuntimeError, ValueError):
+        return None, unset
+    return folder, None
+
+
 def root_candidates(settings: dict, config: dict) -> list[tuple[str, Path]]:
     raw: list[str] = []
     kb = config.get("kb")
@@ -839,7 +869,11 @@ def root_candidates(settings: dict, config: dict) -> list[tuple[str, Path]]:
     if isinstance(projects, dict):
         raw.extend(k for k in projects if isinstance(k, str))
     raw.extend(settings.get("repos", []))
-    return [(r, Path(r).expanduser().resolve()) for r in raw]
+    found = [(r, Path(r).expanduser().resolve()) for r in raw]
+    folder, _ = principles_dir(config)
+    if folder is not None:
+        found.append((str(folder), folder))
+    return found
 
 
 def allowed_roots(settings: dict, config: dict) -> list[Path]:
@@ -857,7 +891,7 @@ class Indexer:
 
     def __init__(self) -> None:
         self.notes: list[str] = []
-        self.digest = hashlib.sha256()
+        self.digest = hashlib.sha256(f"format:{INDEX_FORMAT}".encode())
 
     def note(self, text: str) -> None:
         if text not in self.notes:
@@ -910,6 +944,87 @@ def focus_sections(text: str) -> list[tuple[str, str, int]]:
         elif sections:
             sections[-1][1].append(line)
     return [(h, "\n".join(b), n) for h, b, n in sections]
+
+
+def topic_needs(path: Path, text: str) -> tuple[list[dict], list[str]]:
+    """A need for each row of the first table under `## Topics`, and an error line for each bad row."""
+    rows: list[tuple[int, str]] = []
+    in_topics = False
+    for n, line in enumerate(text.splitlines(), 1):
+        heading = re.match(r"^#{1,2}\s+(.*\S)\s*$", line)
+        if heading:
+            if rows:
+                break
+            in_topics = line.startswith("## ") and heading.group(1) == "Topics"
+        elif in_topics and line.strip().startswith("|"):
+            rows.append((n, line))
+        elif rows:
+            break
+    body = rows[1:]  # the header row
+    if body and all(re.fullmatch(r":?-+:?", c) for c in table_cells(body[0][1])):
+        body = body[1:]
+    needs, errors = [], []
+    for number, (n, line) in enumerate(body, 1):
+        weight, topic = (table_cells(line) + [""])[:2]
+        if weight not in TOPIC_WEIGHTS or not topic:
+            errors.append(f"principles: {path.name} line {n} has no valid weight or topic")
+            continue
+        row = need("", "topic", number, f"{path.stem.capitalize()}: {topic}", path, n,
+                   TOPIC_WEIGHTS.index(weight) + 1, id_=f"topic:{path.stem}:{number}")
+        needs.append({**row, "weight": weight})
+    return needs, errors
+
+
+def principle_topics(idx: Indexer, folder: Path) -> tuple[list[dict], list[str]]:
+    """The topic needs of every topic file in the principles folder, and the error lines."""
+    needs, errors = [], []
+    try:
+        paths = sorted(folder.glob("*.md"))
+    except OSError:
+        paths = []
+    for path in paths:
+        if path.name.lower() == "readme.md" or not TOPIC_STEM_RE.fullmatch(path.stem):
+            continue
+        try:
+            text = idx.read(path)
+        except (OSError, RuntimeError):
+            text = None
+        if text is None:
+            errors.append(f"principles: {path.name} could not be read")
+            continue
+        found, bad = topic_needs(path, text)
+        needs += found
+        errors += bad
+    if not needs and not errors:
+        errors.append("principles: no topics were found")
+    return needs, errors
+
+
+def focus_needs(sections: list[tuple[str, str, int]], path: Path) -> list[dict]:
+    """A need for each open top-level list item of a focus section; a section with no list is one need."""
+    needs = []
+    for number, (heading, body, start) in enumerate(sections, 1):
+        items: list[tuple[int, list[str]]] = []
+        open_item = False
+        for n, line in enumerate(body.split("\n"), start + 1):
+            item = LIST_ITEM_RE.match(line)
+            if item and not line[0].isspace():
+                items.append((n, [item.group(1)]))
+                open_item = True
+            elif open_item and line.strip() and line[0].isspace():
+                items[-1][1].append(line.strip())
+            else:
+                open_item = False
+        if not items:
+            needs.append(need("", "focus", number, heading, path, start, number, id_=f"focus:{number}"))
+        for count, (n, parts) in enumerate(items, 1):
+            text = " ".join(parts)
+            if is_done(text):
+                continue
+            text = INLINE_LINK_RE.sub(r"\1", ARROW_LINK_RE.sub("", text.replace("**", "")))
+            needs.append(need("", "focus", count, f"{heading}: {text}", path, n, number,
+                              id_=f"focus:{number}.{count}"))
+    return needs
 
 
 def project_priority(name: str, sections: list[tuple[str, str, int]]) -> int:
@@ -1135,8 +1250,13 @@ def cmd_index(args) -> int:
     focus_text = idx.read(kb / "priorities" / "personal-focus.md") or ""
     sections = focus_sections(focus_text)
     focus_path = kb / "priorities" / "personal-focus.md"
-    needs = [need("", "focus", n, heading, focus_path, line, n, id_=f"focus:{n}")
-             for n, (heading, _, line) in enumerate(sections, 1)]
+    folder, problem = principles_dir(config)
+    errors = [problem] if problem else []
+    needs: list[dict] = []
+    if folder is not None:
+        needs, errors = principle_topics(idx, folder)
+    idx.digest.update("\0errors:".encode() + "\n".join(errors).encode())
+    needs += focus_needs(sections, focus_path)
     for pdir in idx.children(kb, "projects/*"):
         if not pdir.is_dir():
             continue
@@ -1152,6 +1272,8 @@ def cmd_index(args) -> int:
             built += plugin_built(idx, plugin, label)
     built += design_built(idx, kb)
     for root in roots:
+        if root == folder:  # the owner's principles are not something built
+            continue
         text = idx.read(root / "README.md")
         if text:
             built.append({"id": f"repo:{root.name}", "kind": "repo", "name": root.name,
@@ -1172,7 +1294,7 @@ def cmd_index(args) -> int:
     unchanged = (hash_file.exists() and hash_file.read_text().strip() == digest
                  and all(Path(p).exists() for p in paths.values()))
     if not unchanged:
-        Path(paths["needs_path"]).write_text(json.dumps({"needs": needs}, indent=2) + "\n")
+        Path(paths["needs_path"]).write_text(json.dumps({"needs": needs, "errors": errors}, indent=2) + "\n")
         Path(paths["built_path"]).write_text(json.dumps({"built": built}, indent=2) + "\n")
         Path(paths["view_path"]).write_text(build_view(needs, built))
         hash_file.write_text(digest + "\n")
