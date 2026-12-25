@@ -391,3 +391,310 @@ def test_fetch_feed_refuses_a_big_body_and_a_non_200(monkeypatch, reply):
     answer(monkeypatch, reply)
     with pytest.raises(ValueError):
         newsletters.fetch_feed(ONE)
+
+
+# from the feed to the research database and seen.json
+
+
+MAIL_SENDER = "Example Letter <letter@example.net>"
+
+
+class Pipe:
+    """One run with one feed and one mail sender; each method is one script command of the skill."""
+
+    def __init__(self, tmp_path, capsys, monkeypatch):
+        self.tmp, self.capsys, self.monkeypatch = tmp_path, capsys, monkeypatch
+        self.out = newsletters.run_dir(str(tmp_path / "run"))
+        kb, self.idx = tmp_path / "kb", tmp_path / "idx"
+        (kb / "projects" / "alpha").mkdir(parents=True)
+        self.idx.mkdir()
+        self.evidence = kb / "projects" / "alpha" / "README.md"
+        self.evidence.write_text("alpha\n")
+        (self.idx / "needs.json").write_text(json.dumps({"needs": [
+            {"id": "n1", "project": "alpha", "kind": "backlog", "text": "Need 1",
+             "path": str(self.evidence), "line": 1, "priority": 1}]}))
+        self.config = tmp_path / "config.toml"
+        self.config.write_text(f'kb = "{kb}"\n[monitor.newsletters]\nsenders = ["letter@example.net"]\n'
+                               f'feeds = [{{name = "Example Weekly", url = "{ONE}"}}]\n')
+
+    def ok(self, *argv):
+        code, out, err = run(list(argv), self.capsys)
+        assert code == 0, err
+        return json.loads(out)
+
+    def write(self, name, doc):
+        path = self.tmp / name
+        path.write_text(doc if isinstance(doc, str) else json.dumps(doc))
+        return str(path)
+
+    def feeds(self, *names, reply=None):
+        entries = [(f"Title {n}", f"https://example.com/{n}", at(days=1)) for n in names]
+        serve(self.monkeypatch, {ONE: reply if reply is not None else rss(*entries)})
+        known = self.write("known.json", {"schema": "cta.research.known", "version": 1, "ok": True, "keys": []})
+        return self.ok("feeds", "--run", str(self.tmp / "run"), "--known", known, "--config", str(self.config),
+                       "--now", NOW)
+
+    def mail(self, title, url):
+        meta = self.write("meta.json", {"message_id": "msg-0001", "thread_id": "thr-0001", "from": MAIL_SENDER,
+                                        "subject": "Issue", "received": "2026-12-18T06:00:00Z"})
+        items = self.write("items.json", {"items": [{"title": title, "url": url, "summary": "Mail text.",
+                                                     "kind": "full"}]})
+        self.ok("extract", "--run", str(self.tmp / "run"), "--meta", meta, "--items", items,
+                "--config", str(self.config))
+
+    def dedupe(self):
+        self.ok("dedupe", "--run", str(self.tmp / "run"), "--config", str(self.config))
+        return self.candidates()
+
+    def candidates(self):
+        return json.loads((self.out / "candidates.json").read_text())["candidates"]
+
+    def ids(self):
+        return {c["title"].removeprefix("Title "): c["id"] for c in self.candidates()}
+
+    def enrich(self, *ids, **extra):
+        reads = self.write("answer.json", {"schema": "cta.monitor.newsletters.read", "version": 1, "reads": [
+            {"id": i, "technique": "t", "prerequisites": "", "repo_url": None, **extra} for i in ids]})
+        self.ok("enrich", "--run", str(self.tmp / "run"), "--read", reads)
+
+    def triage(self, scores):
+        """`scores` maps a candidate id to its score for the one need."""
+        return self.write("triage-1.json", {"schema": "cta.monitor.newsletters.triage", "version": 1, "scores": [
+            {"id": i, "needs": [{"need_id": "n1", "score": s}], "reason": "r"} for i, s in scores.items()]})
+
+    def shortlist(self, triage):
+        return self.ok("shortlist", "--run", str(self.tmp / "run"), "--index", str(self.idx), "--known",
+                       str(self.tmp / "known.json"), "--triage", triage)["shortlist"]
+
+    def read(self, id_, technique="t"):
+        """The answer of the skill's read step, which writes read-<id>.json itself."""
+        (self.out / f"read-{id_}.json").write_text(json.dumps(
+            {"schema": "cta.monitor.newsletters.read", "version": 1, "id": id_, "technique": technique,
+             "prerequisites": "", "repo_url": None}))
+
+    def fit(self, id_, **extra):
+        return self.write(f"fit-{id_}.json", {
+            "schema": "cta.monitor.newsletters.fit", "version": 1, "id": id_, "keep": True,
+            "already_built": False, "evidence": [str(self.evidence)], "first_step": "do it", "effort": "small",
+            "bullets": ["one", "two"], **extra})
+
+    def merge(self, fits=()):
+        reads = [str(p) for p in sorted(self.out.glob("read-*.json"))]
+        self.ok("merge", "--run", str(self.tmp / "run"), "--index", str(self.idx), "--config", str(self.config),
+                "--out", str(self.tmp / "envelope.json"), "--articles", str(self.out / "articles.json"),
+                "--read", *reads, "--fit", *fits)
+        return json.loads((self.tmp / "envelope.json").read_text())
+
+    def articles(self):
+        return json.loads((self.out / "articles.json").read_text())["articles"]
+
+    def stored(self):
+        (self.out / "added.json").write_text('{"ok": true}')
+
+    def seen(self, triage=(), fits=(), now=NOW):
+        return run(["seen", "--run", str(self.tmp / "run"), "--triage", *triage, "--fit", *fits, "--now", now],
+                   self.capsys)
+
+    def seen_ok(self, triage=(), fits=(), now=NOW):
+        code, out, err = self.seen(triage, fits, now)
+        assert code == 0, err
+        return json.loads(out)
+
+
+@pytest.fixture
+def pipe(tmp_path, capsys, monkeypatch):
+    return Pipe(tmp_path, capsys, monkeypatch)
+
+
+def seen_items():
+    return json.loads(newsletters.seen_path().read_text())["items"]
+
+
+def link(name):
+    return f"https://example.com/{name}"
+
+
+def test_feed_item_end_to_end(pipe):
+    pipe.feeds("feed")
+    pipe.mail("Title mail", "https://example.org/mail")
+    pipe.dedupe()
+    teasers = pipe.ok("teasers", "--run", str(pipe.tmp / "run"))
+    [group] = teasers["groups"]
+    assert [i["source_type"] for i in json.loads(Path(group).read_text())["items"]] == ["feed"]
+    ids = pipe.ids()
+    pipe.enrich(ids["feed"])
+    short = pipe.shortlist(pipe.triage({ids["feed"]: 9, ids["mail"]: 8}))
+    assert {s["id"]: s["source_type"] for s in short} == {ids["feed"]: "feed", ids["mail"]: "newsletter"}
+    pipe.read(ids["mail"])
+    pipe.merge([pipe.fit(ids["feed"]), pipe.fit(ids["mail"])])
+    assert {a["url"]: (a["source_type"], a["source"]) for a in pipe.articles()} == {
+        link("feed"): ("feed", "Example Weekly"),
+        "https://example.org/mail": ("newsletter", "example.net")}
+
+
+def test_rows_with_no_source_type_are_newsletter(pipe):
+    pipe.feeds()
+    (pipe.out / "candidates.json").write_text(json.dumps({"candidates": [
+        {"id": "old", "url": link("old"), "title": "Old", "blurb": "b", "source": "S", "kind": "teaser"}]}))
+    [group] = pipe.ok("teasers", "--run", str(pipe.tmp / "run"))["groups"]
+    assert json.loads(Path(group).read_text())["items"][0]["source_type"] == "newsletter"
+    [entry] = pipe.shortlist(pipe.triage({"old": 9}))
+    assert entry["source_type"] == "newsletter"
+    pipe.read("old")
+    short = json.loads((pipe.out / "shortlist.json").read_text())
+    del short["shortlist"][0]["source_type"]
+    (pipe.out / "shortlist.json").write_text(json.dumps(short))
+    pipe.merge([pipe.fit("old")])
+    assert [a["source_type"] for a in pipe.articles()] == ["newsletter"]
+
+
+def test_feed_error_reaches_the_envelope(pipe):
+    pipe.feeds(reply=OSError("secret text"))
+    pipe.dedupe()
+    pipe.shortlist(pipe.triage({}))
+    doc = pipe.merge()
+    assert doc["ok"] is True
+    assert doc["errors"] == ["Example Weekly: feed could not be read"]
+
+
+def scored_run(pipe, names, enriched, scores):
+    """Feeds, dedupe, enrich, shortlist and merge; returns the ids by name and the triage reply."""
+    pipe.feeds(*names)
+    pipe.dedupe()
+    ids = pipe.ids()
+    pipe.enrich(*[ids[n] for n in enriched])
+    triage = pipe.triage({ids[n]: s for n, s in scores.items()})
+    pipe.shortlist(triage)
+    return ids, triage
+
+
+def test_seen_decides_by_the_first_rule_that_fits(pipe):
+    names = ["kept", "rejected", "read-late", "no-fit", "bad-fit", "no-technique", "unread", "low", "unscored"]
+    scores = {"kept": 9, "rejected": 9, "read-late": 9, "no-fit": 9, "bad-fit": 9, "no-technique": 9,
+              "unread": 2, "low": 2}
+    ids, triage = scored_run(pipe, names, ["kept", "rejected", "no-fit", "bad-fit", "low", "unscored"], scores)
+    pipe.read(ids["read-late"])  # still a teaser in candidates.json
+    pipe.read(ids["no-technique"], technique=" ")
+    fits = [pipe.fit(ids["kept"]), pipe.fit(ids["rejected"], keep=False), pipe.fit(ids["read-late"]),
+            pipe.fit(ids["no-technique"]), pipe.fit(ids["bad-fit"], schema="other")]
+    broken = pipe.write("triage-2.json", "not json {")
+    pipe.merge(fits)
+    pipe.stored()
+    assert pipe.seen_ok([triage, broken], fits) == {"done": 4, "retry": 5}
+    assert {k.rsplit("/", 1)[-1] for k, v in seen_items().items() if v["done"]} == {
+        "kept", "rejected", "read-late", "low"}
+    assert set(seen_items()) == {link(n) for n in names}
+    assert seen_items()[link("unread")] == {"date": "2026-12-25", "tries": 1, "done": False}
+
+
+@pytest.mark.parametrize("why", ["unread page", "no triage reply", "no fit reply"])
+def test_a_retry_is_done_on_the_third_day(pipe, why):
+    enriched = [] if why == "unread page" else ["a"]
+    ids, triage = scored_run(pipe, ["a"], enriched, {"a": 9 if why == "no fit reply" else 2})
+    replies = [] if why == "no triage reply" else [triage]
+    pipe.merge()
+    pipe.stored()
+    for now, tries in [(NOW, 1), ("2026-12-25T12:45:00+00:00", 1), ("2026-12-26T06:00:00+00:00", 2)]:
+        assert pipe.seen_ok(replies, now=now) == {"done": 0, "retry": 1}
+        assert seen_items()[link("a")] == {"date": now[:10], "tries": tries, "done": False}
+    assert pipe.seen_ok(replies, now="2026-12-27T06:00:00+00:00") == {"done": 1, "retry": 0}
+    assert seen_items()[link("a")] == {"date": "2026-12-27", "tries": 3, "done": True}
+
+
+def test_seen_uses_the_feed_link(pipe):
+    pipe.feeds("a")
+    pipe.dedupe()
+    [id_] = pipe.ids().values()
+    pipe.enrich(id_, final_url="https://example.org/moved")
+    triage = pipe.triage({id_: 9})
+    pipe.shortlist(triage)
+    fits = [pipe.fit(id_)]
+    pipe.merge(fits)
+    assert [a["url"] for a in pipe.articles()] == ["https://example.org/moved"]
+    pipe.stored()
+    pipe.seen_ok([triage], fits)
+    assert list(seen_items()) == [link("a")]
+    assert pipe.feeds("a")["items"] == 0
+
+
+def test_same_article_in_mail_and_feed(pipe):
+    pipe.feeds("a")
+    pipe.mail("Title a", link("a") + "?utm_source=letter")
+    [cand] = pipe.dedupe()
+    triage = pipe.triage({cand["id"]: 9})
+    pipe.shortlist(triage)
+    pipe.read(cand["id"])
+    fits = [pipe.fit(cand["id"])]
+    assert len(pipe.merge(fits)["items"]) == 1
+    assert len(pipe.articles()) == 1
+    pipe.stored()
+    assert pipe.seen_ok([triage], fits) == {"done": 1, "retry": 0}
+    assert seen_items() == {link("a"): {"date": "2026-12-25", "tries": 1, "done": True}}
+
+
+def test_mail_items_never_enter_seen(pipe):
+    pipe.feeds()
+    pipe.mail("Title mail", "https://example.org/mail")
+    pipe.dedupe()
+    pipe.shortlist(pipe.triage({}))
+    pipe.merge()
+    assert pipe.seen_ok() == {"done": 0, "retry": 0}
+    assert seen_items() == {}
+
+
+@pytest.mark.parametrize("missing", ["added.json", "articles.json"])
+def test_seen_writes_nothing_before_the_articles_are_stored(pipe, missing):
+    ids, triage = scored_run(pipe, ["a"], ["a"], {"a": 9})
+    fits = [pipe.fit(ids["a"])]
+    pipe.merge(fits)
+    pipe.stored()
+    (pipe.out / missing).unlink()
+    code, _, err = pipe.seen([triage], fits)
+    assert code == 2 and "not stored" in json.loads(err)["error"]
+    assert not newsletters.seen_path().exists()
+
+
+def test_seen_leaves_a_corrupt_file_alone(pipe):
+    ids, triage = scored_run(pipe, ["a"], ["a"], {"a": 2})
+    pipe.merge()
+    newsletters.seen_path().parent.mkdir(parents=True, exist_ok=True)
+    newsletters.seen_path().write_text("{")
+    code, _, err = pipe.seen([triage])
+    assert code == 2 and "seen.json" in json.loads(err)["error"]
+    assert newsletters.seen_path().read_text() == "{"
+
+
+def seed_seen(**dates):
+    newsletters.seen_path().parent.mkdir(parents=True, exist_ok=True)
+    newsletters.seen_path().write_text(json.dumps({"version": 1, "items": {
+        link(name): {"date": date, "tries": 1, "done": True} for name, date in dates.items()}}))
+
+
+def test_seen_drops_keys_older_than_90_days(pipe):
+    pipe.feeds()
+    pipe.dedupe()
+    pipe.shortlist(pipe.triage({}))
+    pipe.merge()
+    seed_seen(edge="2026-09-26", old="2026-09-25")
+    pipe.seen_ok()
+    assert list(seen_items()) == [link("edge")]
+
+
+def test_seen_replaces_the_file_in_one_step(pipe, monkeypatch):
+    scored_run(pipe, ["a"], ["a"], {"a": 2})
+    pipe.merge()
+    seed_seen(kept="2026-12-20")
+    before = newsletters.seen_path().read_text()
+    moves = []
+
+    def fail(src, dst):
+        moves.append((Path(src), Path(dst), json.loads(Path(src).read_text())))
+        raise OSError("disk")
+
+    monkeypatch.setattr(newsletters.os, "replace", fail)
+    with pytest.raises(OSError, match="disk"):
+        pipe.seen([str(pipe.tmp / "triage-1.json")])
+    [(src, dst, doc)] = moves
+    assert dst == newsletters.seen_path() and src.parent == dst.parent and src != dst
+    assert set(doc["items"]) == {link("kept"), link("a")}
+    assert newsletters.seen_path().read_text() == before

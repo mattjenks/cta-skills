@@ -283,7 +283,8 @@ def test_dedupe_writes_batches(tmp_path, capsys):
     assert [Path(b).name for b in got["batches"]] == ["batch-1.json", "batch-2.json", "batch-3.json"]
     cands = json.loads(Path(got["candidates_path"]).read_text())["candidates"]
     assert len(cands) == 45
-    assert set(cands[0]) == {"id", "url", "title", "blurb", "source", "kind", "repo_url"}
+    assert set(cands[0]) == {"id", "url", "title", "blurb", "source", "kind", "repo_url", "source_type"}
+    assert {c["source_type"] for c in cands} == {"newsletter"}
 
 
 def test_dedupe_merges_twin_issues(tmp_path, capsys):
