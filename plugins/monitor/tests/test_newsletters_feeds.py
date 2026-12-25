@@ -698,3 +698,16 @@ def test_seen_replaces_the_file_in_one_step(pipe, monkeypatch):
     assert dst == newsletters.seen_path() and src.parent == dst.parent and src != dst
     assert set(doc["items"]) == {link("kept"), link("a")}
     assert newsletters.seen_path().read_text() == before
+
+
+@pytest.mark.parametrize("fault,message", [("now", "--now"), ("shortlist", "shortlist.json")])
+def test_seen_exits_2_on_bad_input(pipe, fault, message):
+    pipe.feeds()
+    pipe.dedupe()
+    pipe.shortlist(pipe.triage({}))
+    pipe.merge()
+    if fault == "shortlist":
+        (pipe.out / "shortlist.json").unlink()
+    code, _, err = pipe.seen(now="soon" if fault == "now" else NOW)
+    assert code == 2 and message in json.loads(err)["error"]
+    assert not newsletters.seen_path().exists()

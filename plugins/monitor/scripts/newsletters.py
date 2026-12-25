@@ -17,6 +17,7 @@ Usage:
   newsletters.py shortlist --run DIR --triage FILE... --known PATH [--index DIR]
   newsletters.py merge --run DIR --read FILE... --fit FILE... --out PATH --articles PATH [--index DIR]
                        [--config PATH]
+  newsletters.py seen --run DIR --triage FILE... --fit FILE... [--now ISO]
   newsletters.py actions --run DIR [--config PATH]
   newsletters.py done --run DIR --message-id ID --result filed|gone|failed
 
@@ -38,7 +39,10 @@ link is decoded from its own text and never opened. `index` writes needs.json (o
 exists) and triage-view.md from the KB, the CTA plugins, allowed local repos and `gh`. It never reads
 gigatech-kb or any path under it. `shortlist` picks the scored items that serve an open need and are not in the
 `--known` file from the research database. `merge` joins the read and fit replies to them, writes the collector
-envelope and the `--articles` file the research database stores. `actions` and `done` track which mail is
+envelope and the `--articles` file the research database stores. The envelope also lists the feeds that failed.
+Each candidate, teaser and article carries `source_type`, `newsletter` unless the item came from a feed. `seen`
+runs after the articles are stored. It marks each feed item done in seen.json, or counts one try a day up to
+three, and drops keys older than 90 days. `actions` and `done` track which mail is
 filed; `actions` refuses until the articles are stored.
 
 Exit 0 done; 2 bad input. An error is `{"error": "<message>"}` on stderr.
@@ -85,7 +89,8 @@ SUMMARY_CAP = 1500
 KINDS = ("full", "teaser")
 THREAD_ID_RE = re.compile(r"[0-9A-Za-z_-]{1,64}")
 MAIL_HOST = "mail.google.com"  # a Gmail link names its thread in the fragment
-CANDIDATE_KEYS = ("id", "url", "title", "blurb", "source", "kind", "repo_url")
+CANDIDATE_KEYS = ("id", "url", "title", "blurb", "source", "kind", "repo_url", "source_type")
+CANDIDATE_DEFAULTS = {"kind": "full", "source_type": "newsletter"}
 MAX_BODY_BYTES = 1024 * 1024
 DROP_CUES = ("thanks to", "sponsor", "membership", "course", "subscribe", "last chance")
 SENDER_RULES: dict[str, dict] = {
@@ -644,7 +649,7 @@ def cmd_dedupe(args) -> int:
         if item_id in seen:
             continue
         seen.add(item_id)
-        candidates.append({k: row.get(k, "" if k != "kind" else "full") for k in CANDIDATE_KEYS})
+        candidates.append({k: row.get(k, CANDIDATE_DEFAULTS.get(k, "")) for k in CANDIDATE_KEYS})
     path, batches = write_candidates(out, candidates)
     print(json.dumps({"candidates_path": str(path), "batches": batches}))
     return 0
@@ -671,9 +676,13 @@ def load_candidates(out: Path) -> list[dict]:
     return [r for r in rows if isinstance(r, dict)]
 
 
+def source_type(row: dict) -> str:
+    return row.get("source_type") or "newsletter"
+
+
 def cmd_teasers(args) -> int:
     out = run_dir(args.run)
-    teasers = [{k: c.get(k, "") for k in ("id", "url", "title")}
+    teasers = [{**{k: c.get(k, "") for k in ("id", "url", "title")}, "source_type": source_type(c)}
                for c in load_candidates(out) if c.get("kind") == "teaser"]
     for old in out.glob("teaser-*.json"):
         if not old.name.endswith(".answer.json"):
@@ -1188,6 +1197,15 @@ def need_rank(score: float, need: dict) -> tuple:
             str(need.get("id")))
 
 
+def triage_rows(path: str) -> tuple[list[dict], str | None]:
+    """The score rows of a triage reply, and the error line when it cannot be used."""
+    doc, problem = read_reply(path)
+    scores = doc.get("scores") if isinstance(doc, dict) else None
+    if problem or not isinstance(scores, list):
+        return [], f"triage reply {clean(Path(path).stem, 60)}: {problem or 'wrong shape'}"
+    return [r for r in scores if isinstance(r, dict) and isinstance(r.get("id"), str)], None
+
+
 def cmd_shortlist(args) -> int:
     out = run_dir(args.run)
     needs = load_needs(index_dir(args.index))
@@ -1200,16 +1218,11 @@ def cmd_shortlist(args) -> int:
     best: dict[str, tuple[float, dict, str]] = {}
     errors: list[str] = []
     for path in args.triage:
-        doc, problem = read_reply(path)
-        scores = doc.get("scores") if isinstance(doc, dict) else None
+        scores, problem = triage_rows(path)
         if problem:
-            errors.append(f"triage reply {clean(Path(path).stem, 60)}: {problem}")
-            continue
-        if not isinstance(scores, list):
-            errors.append(f"triage reply {clean(Path(path).stem, 60)}: wrong shape")
-            continue
+            errors.append(problem)
         for row in scores:
-            if not isinstance(row, dict) or not isinstance(row.get("id"), str) or row["id"] not in by_id:
+            if row["id"] not in by_id:
                 continue
             id_ = row["id"]
             # Each row scores every need the article serves; a row with one top-level need_id is the old shape.
@@ -1233,7 +1246,8 @@ def cmd_shortlist(args) -> int:
     # Grouped by need: needs by priority, then by their best score; articles by score within a need.
     kept.sort(key=lambda k: (k[2].get("priority", 0), -top[k[2]["id"]], k[2]["id"], -k[1], k[0]))
     shortlist = [{"id": id_, "url": by_id[id_].get("url", ""), "title": by_id[id_].get("title", ""),
-                  "source": by_id[id_].get("source", ""), "need": need_row, "score": score, "reason": reason}
+                  "source": by_id[id_].get("source", ""), "source_type": source_type(by_id[id_]),
+                  "need": need_row, "score": score, "reason": reason}
                  for id_, score, need_row, reason in kept]
     for item in shortlist:  # an article linked to its email has no page to read: its summary is the read
         cand = by_id[item["id"]]
@@ -1298,7 +1312,7 @@ def mail_fields(messages: list[dict]) -> dict[str, dict]:
 
 def article_row(entry: dict, need_row: dict, item: dict) -> dict:
     """One article for `research.py add`, from the shortlist, the need index and the kept item."""
-    return {"title": item["title"], "url": item["url"], "repo_url": item["repo_url"], "source_type": "newsletter",
+    return {"title": item["title"], "url": item["url"], "repo_url": item["repo_url"], "source_type": source_type(entry),
             "source": item["source"], "score": entry.get("score"), "need_id": clean(need_row.get("id"), 200),
             "need_text": item["need"]["text"], "project": item["project"], "reason": text_of(entry.get("reason")),
             "suggestions": item["bullets"]}
@@ -1369,6 +1383,9 @@ def cmd_merge(args) -> int:
     stored.parent.mkdir(parents=True, exist_ok=True)
     stored.write_text(json.dumps({"schema": "cta.research.articles", "version": 1, "articles": articles},
                                  indent=2) + "\n")
+    feed_errors = stored_json(out_dir / "feeds.json").get("errors")
+    if isinstance(feed_errors, list):
+        errors += [clean(e, 300) for e in feed_errors if isinstance(e, str)]
     envelope = {"schema": ENVELOPE, "version": 1, "ok": True, "errors": errors, "items": items}
     out = Path(args.out).expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -1388,6 +1405,63 @@ def check_stored(out: Path) -> None:
     articles = stored_json(out / "articles.json").get("articles")
     if not isinstance(articles, list) or (articles and stored_json(out / "added.json").get("ok") is not True):
         raise MonitorError("articles are not stored yet")
+
+
+SEEN_KEEP = timedelta(days=90)
+SEEN_TRIES = 3
+
+
+def write_seen(items: dict[str, dict]) -> None:
+    """Replace seen.json in one step, so a stopped run never leaves half a file."""
+    path = seen_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(path.name + ".tmp")
+    temp.write_text(json.dumps({"version": 1, "items": items}, indent=2, sort_keys=True) + "\n")
+    os.replace(temp, path)
+
+
+def cmd_seen(args) -> int:
+    """Settle this run's feed items. A feed item is done once it got its full chance: a fit answer on a
+    read page, or a score that did not shortlist it."""
+    out = run_dir(args.run)
+    check_stored(out)
+    now = datetime.now(timezone.utc) if args.now is None else parse_received(args.now)
+    if now is None:
+        raise MonitorError("--now is not an ISO date")
+    today = now.astimezone(timezone.utc).date()
+    seen = load_seen()
+    kinds = {c.get("id"): c.get("kind") for c in load_candidates(out)}
+    short = stored_json(out / "shortlist.json").get("shortlist")
+    if not isinstance(short, list):
+        raise MonitorError("cannot read shortlist.json")
+    shortlisted = {s.get("id") for s in short if isinstance(s, dict)}
+    scored = {row["id"] for path in args.triage for row in triage_rows(path)[0]}
+    fitted = set()
+    for path in args.fit:
+        doc, problem = checked_reply(path, "fit")
+        if not problem:
+            fitted.add(doc["id"])
+    counts = {"done": 0, "retry": 0}
+    for row in read_json_lines(out / "items.jsonl"):
+        if row.get("source_type") != "feed":
+            continue
+        id_ = row["id"]
+        if id_ in shortlisted:
+            read, problem = checked_reply(str(out / f"read-{id_}.json"), "read")
+            technique = None if problem else read.get("technique")
+            done = id_ in fitted and isinstance(technique, str) and bool(technique.strip())
+        else:
+            done = kinds.get(id_) != "teaser" and id_ in scored
+        key = article_key(row["url"], row["title"])
+        before = seen.get(key, {})
+        tries = before.get("tries", 0) + (before.get("date") != today.isoformat())
+        done = done or tries >= SEEN_TRIES
+        seen[key] = {"date": today.isoformat(), "tries": tries, "done": done}
+        counts["done" if done else "retry"] += 1
+    cutoff = (today - SEEN_KEEP).isoformat()
+    write_seen({key: row for key, row in seen.items() if str(row.get("date", "")) >= cutoff})
+    print(json.dumps(counts))
+    return 0
 
 
 def cmd_actions(args) -> int:
@@ -1648,6 +1722,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--run", required=True)
     p.add_argument("--threads", required=True)
     p.set_defaults(func=cmd_plan)
+    p = sub.add_parser("seen")
+    p.add_argument("--run", required=True)
+    p.add_argument("--triage", nargs="*", action="extend", default=[])
+    p.add_argument("--fit", nargs="*", action="extend", default=[])
+    p.add_argument("--now")
+    p.set_defaults(func=cmd_seen)
     for name, func in (("shortlist", cmd_shortlist), ("merge", cmd_merge), ("actions", cmd_actions),
                        ("done", cmd_done)):
         p = sub.add_parser(name)
