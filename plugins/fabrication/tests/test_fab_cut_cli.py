@@ -495,7 +495,8 @@ def test_check_without_a_plan(capsys, monkeypatch, files, blender):
     assert set(out["outputs"]) == {*VIEWS, "report"}
     assert out["metrics"]["outputs_offered"] == sorted(VIEWS)  # no piece is offered without a plan
     report = read(out["outputs"]["report"])
-    assert set(report) == {"kind", "input", "input_sha256", "pieces", "check"}
+    assert set(report) == {"kind", "input", "input_sha256", "pieces", "joint", "check"}
+    assert report["joint"] == {"gap_mm": 0, "moves": False, "pivot": None, "range": None}
     assert report["kind"] == "cut-check" and report["input"] == MODEL
     assert report["pieces"] == [{"path": p, "sha256": sha(p)} for p in (ONE, TWO)]
 
@@ -627,7 +628,9 @@ def test_accept_takes_the_spots_of_a_cut(capsys, monkeypatch, files, blender):
     blender(verdict="fail", spots=[SPOT])
     out = ok(capsys, *cut_argv(plan))
     pieces = (out["outputs"]["part"], out["outputs"]["body"])
-    seen = accept(capsys, monkeypatch, out["outputs"]["report"], [1], pieces=pieces)
+    feed(monkeypatch, {"accept": [1]})
+    seen = ok(capsys, *check_argv("--plan", plan, "--previous", out["outputs"]["report"],
+                                  "--stdin-json", pieces=pieces))
     assert len(seen["metrics"]["seen"]["accept"]) == 1
 
 
@@ -670,6 +673,75 @@ def spot_set(key, value):
 ])
 def test_edited_previous_report_refused(change, capsys, monkeypatch, files, blender):
     previous = checked(capsys, blender)
+    rewrite(previous, change)
+    feed(monkeypatch, {"accept": [1]})
+    refused(capsys, check_argv("--previous", previous, "--stdin-json"), "run cut-check again")
+
+
+# ------------------------------------------------------------------ cut-check: the joint
+
+def joint_of(seen):
+    return {k: seen[k] for k in ("gap_mm", "pivot", "range")}
+
+
+def test_a_swing_stays_tested_when_a_spot_is_accepted(capsys, monkeypatch, files, blender):
+    blender(verdict="fail", spots=[SPOT])
+    feed(monkeypatch, {"gap_mm": 0.6, "pivot": PIVOT, "range": [-9, 9]})
+    first = ok(capsys, *check_argv("--stdin-json"))["outputs"]["report"]
+    used = {"gap_mm": 0.6, "pivot": PIVOT, "range": [-9, 9]}
+    assert read(first)["joint"] == {**used, "moves": True}
+    out = accept(capsys, monkeypatch, first, [1])
+    assert joint_of(out["metrics"]["seen"]) == used
+    second = out["outputs"]["report"]  # and it carries on to the next run
+    assert read(second)["joint"] == {**used, "moves": True}
+    assert joint_of(accept(capsys, monkeypatch, second, [1])["metrics"]["seen"]) == used
+
+
+@pytest.mark.parametrize("key", ["gap_mm", "pivot", "range", "faces"])
+def test_previous_without_a_plan_takes_only_accept(key, capsys, monkeypatch, files, blender):
+    previous = checked(capsys, blender)
+    feed(monkeypatch, {"accept": [1], key: None})
+    refused(capsys, check_argv("--previous", previous, "--stdin-json"), "the only keys are accept")
+
+
+def planned_report(capsys, monkeypatch, blender, op) -> tuple[str, str, tuple]:
+    """(plan, a failed report made with it by `op`, its pieces)"""
+    plan = preview(capsys, monkeypatch, moves=True, range=[-9, 9], pivot=PIVOT)
+    blender(verdict="fail", spots=[SPOT])
+    if op == "cut":
+        out = ok(capsys, *cut_argv(plan))
+        return plan, out["outputs"]["report"], (out["outputs"]["part"], out["outputs"]["body"])
+    return plan, ok(capsys, *check_argv("--plan", plan))["outputs"]["report"], (ONE, TWO)
+
+
+@pytest.mark.parametrize("op", ["cut", "cut-check"])
+def test_a_report_made_with_a_plan_needs_it_again(op, capsys, monkeypatch, files, blender):
+    plan, previous, pieces = planned_report(capsys, monkeypatch, blender, op)
+    feed(monkeypatch, {"accept": [1]})
+    refused(capsys, check_argv("--previous", previous, "--stdin-json", pieces=pieces), "--plan")
+    feed(monkeypatch, {"accept": [1]})
+    out = ok(capsys, *check_argv("--plan", plan, "--previous", previous, "--stdin-json",
+                                 pieces=pieces))
+    stored = read(plan)["plan"]
+    assert joint_of(out["metrics"]["seen"]) == joint_of(stored)
+    assert read(out["outputs"]["report"])["joint"] == {**joint_of(stored), "moves": True}
+
+
+def joint_set(**over):
+    return lambda d: d["joint"].update(over)
+
+
+@pytest.mark.parametrize("change", [
+    lambda d: d.pop("joint"), lambda d: d.__setitem__("joint", None),
+    lambda d: d["joint"].pop("range"), joint_set(extra=1), joint_set(moves=1),
+    joint_set(gap_mm=None), joint_set(gap_mm=3), joint_set(pivot=None), joint_set(range=None),
+    joint_set(range=[1, 9]), joint_set(moves=False),
+    joint_set(pivot={"point": [0, 0, 0], "axis": [0, 0, 0]}),
+])
+def test_a_report_without_a_usable_joint_refused(change, capsys, monkeypatch, files, blender):
+    blender(verdict="fail", spots=[SPOT])
+    feed(monkeypatch, {"pivot": PIVOT, "range": [-9, 9]})
+    previous = ok(capsys, *check_argv("--stdin-json"))["outputs"]["report"]
     rewrite(previous, change)
     feed(monkeypatch, {"accept": [1]})
     refused(capsys, check_argv("--previous", previous, "--stdin-json"), "run cut-check again")

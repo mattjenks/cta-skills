@@ -1333,19 +1333,42 @@ def _stored_plan(a, source_rel: str, source_sha: str, root: Path) -> tuple[dict,
         raise FabError(f"{PLAN_AGAIN} ({exc})") from None
 
 
-def _accepted_spots(a, numbers, source_rel: str, source_sha: str, hashes: list[str],
-                    root: Path) -> list[dict]:
-    """The spots that `numbers` name in the report at --previous, which a cut or a check wrote for
-    this model and these pieces."""
-    if (not isinstance(numbers, list) or not numbers
-            or not all(type(n) is int for n in numbers) or len(set(numbers)) != len(numbers)):
-        raise FabError("accept: a list of spot numbers, each given once")
+def _earlier_report(a, source_rel: str, source_sha: str, hashes: list[str], root: Path) -> dict:
+    """The report at --previous, which a cut or a check wrote for this model and these pieces."""
     data = _design_report(a, a.previous, root, CHECK_AGAIN)
     try:
         if (data["kind"] not in ("cut", "cut-check") or data["input"] != source_rel
                 or data["input_sha256"] != source_sha
                 or [piece["sha256"] for piece in data["pieces"]] != hashes):
             raise FabError(CHECK_AGAIN)
+    except (KeyError, TypeError):
+        raise FabError(CHECK_AGAIN) from None
+    return data
+
+
+def _earlier_joint(data: dict) -> dict:
+    """The gap and swing of the check that wrote `data`, for a run with no plan."""
+    if data["kind"] == "cut" or data.get("plan_sha256") is not None:
+        raise FabError("--previous: that report was made with a plan; give the same --plan")
+    try:
+        joint = data.get("joint")
+        _cut_keys(joint, "joint", ("gap_mm", "moves", "pivot", "range"))
+        moves = joint["moves"]
+        swing = {"pivot": _cut_pivot(joint["pivot"]), "range": _cut_range(joint["range"])}
+        if (not isinstance(moves, bool) or joint["gap_mm"] is None
+                or any((value is not None) != moves for value in swing.values())):
+            raise FabError("joint: its values do not agree")
+        return {"gap_mm": _cut_gap(joint["gap_mm"], moves), **swing}
+    except FabError as exc:
+        raise FabError(f"{CHECK_AGAIN} ({exc})") from None
+
+
+def _accepted_spots(data: dict, numbers) -> list[dict]:
+    """The spots that `numbers` name in the report `data`."""
+    if (not isinstance(numbers, list) or not numbers
+            or not all(type(n) is int for n in numbers) or len(set(numbers)) != len(numbers)):
+        raise FabError("accept: a list of spot numbers, each given once")
+    try:
         spots = {spot["id"]: spot for spot in data["check"]["surface"]["spots"]}
         missing = [n for n in numbers if n not in spots]
         if missing:
@@ -1400,28 +1423,37 @@ def _cut_input(a, source: Path, root: Path) -> dict:
         plan, digest = _stored_plan(a, source_rel, source_sha, root)
     data = {}
     if a.stdin_json:
+        fixed = "--plan" if plan is not None else "--previous" if a.previous is not None else None
         try:
-            data = _read_nested_stdin(set(CUT_CHECK_KEYS if plan is None else ("accept",)))
+            data = _read_nested_stdin(set(("accept",) if fixed else CUT_CHECK_KEYS))
         except FabError as exc:
-            raise FabError(f"{exc} with --plan" if plan is not None else str(exc)) from None
+            raise FabError(f"{exc} with {fixed}" if fixed else str(exc)) from None
+    earlier = None
+    if "accept" in data:
+        if a.previous is None:
+            raise FabError("accept needs --previous")
+        earlier = _earlier_report(a, source_rel, source_sha, hashes, root)
+    elif a.previous is not None:
+        raise FabError("--previous needs accept on --stdin-json")
     if plan is not None:
         swing = {k: plan[k] if plan["moves"] else None for k in ("pivot", "range")}
         gap, faces = plan["gap_mm"], plan["faces"]
+    elif earlier is not None:  # the joint as the earlier check used it, so no test is dropped
+        swing = _earlier_joint(earlier)
+        gap, faces = swing.pop("gap_mm"), None
     else:
         swing = {"pivot": _cut_pivot(data.get("pivot")), "range": _cut_range(data.get("range"))}
         for key, other in (("pivot", "range"), ("range", "pivot")):
             if swing[key] is None and swing[other] is not None:
                 raise FabError(f"{key}: a swing test needs both pivot and range")
         gap, faces = _cut_gap(data.get("gap_mm"), swing["pivot"] is not None), None
-    accept: list[dict] = []
-    if "accept" in data:
-        if a.previous is None:
-            raise FabError("accept needs --previous")
-        accept = _accepted_spots(a, data["accept"], source_rel, source_sha, hashes, root)
-    elif a.previous is not None:
-        raise FabError("--previous needs accept on --stdin-json")
+    accept = [] if earlier is None else _accepted_spots(earlier, data["accept"])
     report["pieces"] = [{"path": path.relative_to(root).as_posix(), "sha256": value}
                         for path, value in zip(pieces, hashes)]
+    moves = plan["moves"] if plan is not None else swing["pivot"] is not None
+    report["joint"] = {"gap_mm": gap, "moves": moves, **swing}
+    if plan is not None:
+        report["plan_sha256"] = digest
     return {"report": report,
             "params": {"pieces": [str(path) for path in pieces], "plan_sha256": digest,
                        "gap_mm": gap, "faces": faces, **swing, "accept": accept}}

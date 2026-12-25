@@ -64,10 +64,9 @@ copied in through `fabrication:capture`. Report the output size and the values u
 
 ## 3. The order
 
-Work in this order: repair, size, base, recess, previews, approval, export, then validate. A cut, only when
-one is wanted, goes between size and base. Each step runs
-on the `.blend` the previous step printed under `outputs`, and says the new file's name. Every `blender`
-command needs the design id and writes a new file; nothing is overwritten.
+Work in this order: repair, size, base, recess, previews, approval, export, then validate. A cut, only when one is
+wanted, goes between size and base. Each step runs on the `.blend` the previous step printed under `outputs`, and says
+the new file's name. Every `blender` command needs the design id and writes a new file; nothing is overwritten.
 
 1. **Repair.** `blender repair` on the mesh the owner gave, copied in first through `fabrication:capture`.
    It never says repaired unless `metrics.manifold` is true. Otherwise it reports the counts
@@ -76,9 +75,11 @@ command needs the design id and writes a new file; nothing is overwritten.
 3. **Cut.** Only when a part comes off. Follow section 4, then run the steps below once for each piece.
 4. **Base.** `blender base` lays the part flat and cuts a flat plate face. Skip this step when the brief says
    the part prints on a brim or has no flat face (a sphere); a flat cut would ruin it.
-   Offer `--rotate` to re-orient
-   and `--cut-mm` for a deeper flat cut; report `metrics.contact_mm2`.
-   For a multicolor design, run `fabrication:color`, which ends at `paint`; then Recess, previews and `export --format '3mf'` as usual.
+   Offer `--rotate` to re-orient and `--cut-mm` for a deeper flat cut; report `metrics.contact_mm2`. When a piece of a cut lies on its cut
+   face, pass `--cut-mm '0'`. The default takes 0.4 mm off that face and the pieces no longer fit.
+   For a multicolor design, run `fabrication:color`, which ends at `paint`; then Recess, previews and
+   `export --format '3mf'` as usual. Pieces cut from a painted `.blend` are painted already: do not color
+   them again.
 5. **Recess.** `blender recess` only for hardware the owner measured (use `fabrication:fit`). Report
    `metrics.recess` (x, y, diameter, depth). A refusal is exit 2 with the reason: say it, never force it.
 6. **Previews.** `blender preview` writes the `front`, `back`, `right` and `underside` PNGs.
@@ -90,7 +91,8 @@ command needs the design id and writes a new file; nothing is overwritten.
 1. Ask whether the part moves when the design does not say. A moving joint also needs its range in degrees;
    ask for it. Look up a stored gap for the printer and material first. With none, use 0.4 mm, marked `assumed`.
    A fixed cut has no gap. Hole sizes come from `fabrication:fit`; pins and hinges from `fabrication:assembly`.
-2. When a color ends at the cut, run `fabrication:color` on the sized model first. Then cut its painted `.blend`.
+2. When a color ends at the cut, run `fabrication:color` on the sized model first. Then come back to step 3
+   here, before Base and Recess, and cut its painted `.blend`.
 3. Run `blender feature-views`. Look at the pictures. Give each cut face as a line on a view.
 4. Run `blender cut-preview`. It does not run the check. Look for a red line that runs past the part onto the body.
    If one does, move the cut outward and preview again.
@@ -100,10 +102,14 @@ command needs the design id and writes a new file; nothing is overwritten.
    each spot's size and place, and stop. Never export a failed piece. For a swing that touches, offer a smaller
    range, another cut place or a hand trim.
 7. After a cut by hand, or a live edit near a joint, run `blender cut-check` before `base`, which moves the
-   piece. Pass the part first, then the body.
+   piece. Pass the part first, then the body. Pass `--plan` for pieces that `blender cut` made. For a moving
+   joint cut by hand, give `gap_mm`, `pivot` and `range`. Read `metrics.check.verdict`. On `fail`, stop as in
+   step 6, and never export those pieces.
 8. A piece that `blender cut` failed and the owner trimmed goes through `blender cut-check` too. Pass the
    same `--plan`, or the piece stays blocked. Go on with the new file it writes under `outputs`.
-9. The owner may accept a spot by its number, from the pictures of that same run. Never accept one for the owner.
+9. The owner may accept a spot by its number, from the pictures of that same run. Never accept one for the
+   owner. Run `blender cut-check` with `--previous`, and with the same `--plan` when the pieces came from
+   `blender cut`.
 
 Then run `base`, previews, approval and export once for each piece.
 

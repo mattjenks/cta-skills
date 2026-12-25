@@ -397,25 +397,58 @@ def test_refine_cut_step_sits_between_size_and_base():
 def test_refine_cut_rules():
     body = norm((SKILLS / "refine" / "SKILL.md").read_text())
     for phrase in ("`blender feature-views`", "`blender cut-preview`", "`blender cut`",
-                   "`blender cut-check`", "whether the part moves", "range", "0.4 mm",
-                   "all five pictures", "stop", "only after the owner says yes to those pictures",
-                   "new preview", "onto the body", "move the cut outward", "fabrication:fit",
-                   "fabrication:assembly", "fabrication:color", "on the sized model",
-                   "metrics.check.verdict", "never export", "smaller range", "another cut place",
-                   "hand trim", "before `base`", "by its number", "never accept one for the owner",
-                   "same `--plan`", "new file", "part first", "once for each piece"):
+                   "`blender cut-check`", "whether the part moves", "its range in degrees",
+                   "look up a stored gap", "0.4 mm, marked `assumed`",
+                   "show all five pictures and stop", "only after the owner says yes to those pictures",
+                   "means a new preview", "past the part onto the body", "move the cut outward",
+                   "come from `fabrication:fit`", "from `fabrication:assembly`",
+                   "`fabrication:color` on the sized model first", "`metrics.check.verdict`",
+                   "each spot's size and place", "never export a failed piece", "offer a smaller range",
+                   "another cut place or a hand trim", "before `base`, which moves the piece",
+                   "by its number", "never accept one for the owner",
+                   "same `--plan`, or the piece stays blocked", "go on with the new file",
+                   "pass the part first, then the body", "once for each piece"):
         assert phrase in body, phrase
 
 
-@pytest.mark.parametrize("skill,name", [("refine", "revisions.md"), ("remix", "playbook.md")])
-def test_hand_cuts_are_checked(skill, name):
+def test_refine_cut_pieces_keep_their_fit_and_paint():
+    body = norm((SKILLS / "refine" / "SKILL.md").read_text())
+    for phrase in ("lies on its cut face, pass `--cut-mm '0'`",
+                   "takes 0.4 mm off that face and the pieces no longer fit",
+                   "painted already: do not color them again",
+                   "come back to step 3 here, before base and recess"):
+        assert phrase in body, phrase
+
+
+def test_refine_cut_check_is_read_and_accepting_keeps_the_plan():
+    body = norm((SKILLS / "refine" / "SKILL.md").read_text())
+    for phrase in ("pass `--plan` for pieces that `blender cut` made",
+                   "give `gap_mm`, `pivot` and `range`", "stop as in step 6, and never export those pieces",
+                   "with `--previous`, and with the same `--plan`"):
+        assert phrase in body, phrase
+
+
+def test_refine_cut_references():
+    commands = norm((SKILLS / "refine" / "references" / "commands.md").read_text())
+    for phrase in ("use a straight view (front, back, left, right or top). it sets two directions.",
+                   "stdin then holds only `accept`", "takes the joint from that report",
+                   "for cut pieces, use `--stem 'revision-part'` and `--stem 'revision-body'`"):
+        assert phrase in commands, phrase
+    revisions = norm((SKILLS / "refine" / "references" / "revisions.md").read_text())
+    assert "holds only that one mesh object, and keep it where it was cut" in revisions
+
+
+@pytest.mark.parametrize("skill,name,phrase", [
+    ("refine", "revisions.md", "before `base`"),
+    ("remix", "playbook.md", "before anything moves the pieces")])
+def test_hand_cuts_are_checked(skill, name, phrase):
     body = norm((SKILLS / skill / "references" / name).read_text())
-    assert "cut-check" in body and "before" in body
+    assert "cut-check" in body and phrase in body
 
 
 def test_remix_points_to_the_cut():
     body = norm((SKILLS / "remix" / "SKILL.md").read_text())
-    assert "fabrication:refine" in body and "cut" in body
+    assert "`fabrication:refine` cuts a part off" in body
 
 
 def test_readme_lists_the_cut_commands():

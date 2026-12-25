@@ -89,8 +89,8 @@ Picture pixels count from the top left of the full 1500 by 1500 picture. A depth
 piece. With a hole and no `pivot`, the part turns about the first hole's line.
 
 To find a point in mm, read that view's camera in the views report:
-`target + right * (x - 750) * scale / 1500 - up * (y - 750) * scale / 1500`. That sets two directions. Set the
-third from a second view. With `axis` equal to a view's `look`, a positive angle turns clockwise in that picture.
+`target + right * (x - 750) * scale / 1500 - up * (y - 750) * scale / 1500`. Use a straight view (front, back,
+left, right or top). It sets two directions. Set the third from a second view. With `axis` equal to a view's `look`, a positive angle turns clockwise in that picture.
 
 ### Check pieces
 
@@ -108,8 +108,12 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender cut-check --desig
 FAB_EOF
 ```
 
-Accept spots only by the numbers the owner gave. `--previous` is the report of the `cut` or `cut-check` run
-whose pictures the owner saw, for the same model and pieces. A picture label `#2` is the number `2`.
+Accept spots only by the numbers the owner gave. `--previous` is the report of the run whose pictures the
+owner saw, for the same model and pieces. A picture label `#2` is the number `2`. With `--previous`, stdin then
+holds only `accept`.
+
+For pieces cut by hand, `--previous` is a `cut-check` report made without a plan. The command takes the joint
+from that report: the gap, the pivot and the range.
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender cut-check --design '<id>' --input 'blender-projects/<id>/<id>-size-1.blend' --piece 'blender-projects/<id>/<id>-revision-part-1.blend' --piece 'blender-projects/<id>/<id>-revision-body-1.blend' --previous 'validation-reports/<id>/<id>-cut-check-1.json' --stdin-json <<'FAB_EOF'
@@ -117,7 +121,14 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender cut-check --desig
 FAB_EOF
 ```
 
-With `--plan` as well, stdin still holds only `accept`.
+For pieces from `blender cut`, give the same `--plan` too. `--previous` is then a `cut` or `cut-check` report.
+The command refuses such a report without `--plan`.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender cut-check --design '<id>' --input 'blender-projects/<id>/<id>-size-1.blend' --piece 'blender-projects/<id>/<id>-revision-part-1.blend' --piece 'blender-projects/<id>/<id>-revision-body-1.blend' --plan 'validation-reports/<id>/<id>-cut-preview-1.json' --previous 'validation-reports/<id>/<id>-cut-check-2.json' --stdin-json <<'FAB_EOF'
+{"accept":[2]}
+FAB_EOF
+```
 
 Only a surface spot can be accepted. Each outline area must also lie within 2 mm of an accepted spot, so a
 large flare cannot be accepted. A swing, an overlap or a bad piece cannot be accepted either.
@@ -154,6 +165,8 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" validate --design '<id>' 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" workspace --design '<id>' --kind 'blend' --stem 'revision' --ext 'blend'
 ```
+
+For cut pieces, use `--stem 'revision-part'` and `--stem 'revision-body'`.
 
 ## Reading the answer
 
