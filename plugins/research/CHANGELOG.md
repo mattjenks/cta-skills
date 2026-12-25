@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.0](https://github.com/mattjenks/cta-skills/compare/research-v0.3.0...research-v0.4.0) (2026-12-25)
+
+
+### Features
+
+* **monitor,research:** group research topics by source ([d3d8517](https://github.com/mattjenks/cta-skills/commit/d3d8517e82478982db905160d0d467546e15e20b))
+* **monitor:** group research topics by source and read RSS and Atom feeds ([6abbf00](https://github.com/mattjenks/cta-skills/commit/6abbf006a6f9a2f29e17e2733651680708a888d3))
+
 ## [0.3.0](https://github.com/mattjenks/cta-skills/compare/research-v0.2.0...research-v0.3.0) (2026-12-25)
 
 

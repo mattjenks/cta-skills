@@ -6,6 +6,6 @@
   "plugins/fabrication": "0.18.0",
   "plugins/plan": "0.3.0",
   "plugins/logistics": "1.7.1",
-  "plugins/monitor": "0.11.0",
-  "plugins/research": "0.3.0"
+  "plugins/monitor": "0.12.0",
+  "plugins/research": "0.4.0"
 }
