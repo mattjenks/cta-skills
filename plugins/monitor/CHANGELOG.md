@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.14.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.13.0...monitor-v0.14.0) (2026-12-25)
+
+
+### Features
+
+* **monitor:** index the owner's weighted topics and focus threads ([aaf2e99](https://github.com/mattjenks/cta-skills/commit/aaf2e990424a3473ce8e13eaf9c646416e67f04f))
+* **monitor:** limit items per source, with 50 a run in all ([9f4d680](https://github.com/mattjenks/cta-skills/commit/9f4d680ee2d03c39c69737b33a79a1dc48788493))
+* **monitor:** score articles against the owner's topics ([24fd9b6](https://github.com/mattjenks/cta-skills/commit/24fd9b6e38ff4f77848f0bbb0c384cabab3ac2c5))
+* **monitor:** teach the scoring prompts the owner's topics ([43d1cf5](https://github.com/mattjenks/cta-skills/commit/43d1cf552df2b788789a37511a3c35b4bdcf8b38))
+
+
+### Bug Fixes
+
+* **monitor:** keep a focus item that has a ticked sub-item ([876a5cf](https://github.com/mattjenks/cta-skills/commit/876a5cf7b2870d60b542c502564cdc019487780e))
+* **monitor:** let a topic fit keep evidence and carry on to the last steps ([53c9e12](https://github.com/mattjenks/cta-skills/commit/53c9e1268b48619174e6652aa772a9c81f0429bb))
+* **monitor:** never leave an article that came by mail waiting ([1bdbb1f](https://github.com/mattjenks/cta-skills/commit/1bdbb1ff7f2898b65e7db65ad0ab12df26bb5ea3))
+* **monitor:** task 2 amendment, read a topic weight in any letter case ([43562eb](https://github.com/mattjenks/cta-skills/commit/43562ebcd2b502db0dc68d929893768084e459cd))
+
 ## [0.13.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.12.0...monitor-v0.13.0) (2026-12-25)
 
 
