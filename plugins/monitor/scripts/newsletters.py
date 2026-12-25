@@ -47,18 +47,20 @@ only; it never fetches a link. A click-tracking link is decoded from its own tex
 writes needs.json (open needs), built.json (what exists) and triage-view.md from the KB, the CTA plugins,
 allowed local repos and `gh`. With `[principles] dir` set, each topic row of that folder's files is a need too,
 and needs.json lists what is wrong with the folder in `errors`. It never reads gigatech-kb or any path under
-it. `shortlist` picks the scored
-items that serve an open need and are not in the `--known` file from the research database. An article linked
-to its email and a post have no page to read, so `shortlist` writes their read-<id>.json from the blurb.
-`merge` joins the read and fit replies to them, writes the collector envelope and the `--articles` file the
-research database stores. The envelope also lists the feeds that failed and the error lines of `posts`. A
-post's title is the triage reason. Each candidate, teaser and article carries `source_type`: `newsletter`,
-`feed` or `post`. `seen` runs after the articles are stored. It marks each feed item and post done in
-seen.json, or counts one try a day up to three, and drops keys older than 90 days. It then moves the saved
-place in posts.json of the monitor folder forward, to the run's newest post or to just below the oldest post
-left to retry. Last, it removes the run's post text: it empties each post's blurb and deletes its
-read-<id>.json. `actions` and `done` track which mail is filed; `actions` refuses until the articles are
-stored.
+it. `shortlist` picks the scored items that serve an open need and are not in the `--known` file from the
+research database. A topic is scored from the pair's `use` and the topic's weight, any other need from the
+pair's number. Newsletter items all pass; feed items and posts fill what is left of 10, best first, and the rest
+are listed in `waiting`. An article linked to its email and a post have no page to read, so `shortlist` writes
+their read-<id>.json from the blurb. `merge` joins the read and fit replies to them, writes the collector
+envelope and the `--articles` file the research database stores. An item for a topic is kept only when its fit
+reply says it `adds` something new or better. The envelope also lists the error lines of the index, the feeds
+that failed and those of `posts`. A post's title is the triage reason. Each candidate, teaser and article
+carries `source_type`: `newsletter`, `feed` or `post`. `seen` runs after the articles are stored. It marks each
+feed item and post done in seen.json, or counts one try a day up to three, and drops keys older than 90 days; a
+waiting one is never done on its score. It then moves the saved place in posts.json of the monitor folder
+forward, to the run's newest post or to just below the oldest post left to retry. Last, it removes the run's
+post text: it empties each post's blurb and deletes its read-<id>.json. `actions` and `done` track which mail is
+filed; `actions` refuses until the articles are stored.
 
 Exit 0 done; 2 bad input. An error is `{"error": "<message>"}` on stderr.
 """
@@ -1304,6 +1306,10 @@ def cmd_index(args) -> int:
 
 
 SHORTLIST_MIN_SCORE = 7
+# A topic's score comes from how the article serves it and the weight the owner gave it.
+TOPIC_SCORES = {"apply": {"top": 10, "high": 8, "medium": 7}, "inform": {"top": 8, "high": 6, "medium": 5},
+                "mention": {"top": 3, "high": 2, "medium": 1}}
+FIT_CAP = 10  # fit checks a run, feed items and posts taking what newsletter items leave
 BULLET_CAP = 300
 REPLY_MAX_BYTES = 1024 * 1024
 REPO_URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/?$")
@@ -1369,11 +1375,23 @@ def text_of(value) -> str:
 
 
 def need_rank(score: float, need: dict) -> tuple:
-    """Sort key for an article's needs: highest score, then planned work over open questions, then priority."""
-    priority = need.get("priority")
-    return (-score, need.get("kind") == "question",
+    """Sort key for an article's needs: highest score, then planned work, topics and open questions in that
+    order, then priority."""
+    priority, kind = need.get("priority"), need.get("kind")
+    return (-score, 2 if kind == "question" else 1 if kind == "topic" else 0,
             priority if isinstance(priority, (int, float)) and not isinstance(priority, bool) else 99,
             str(need.get("id")))
+
+
+def pair_score(pair: dict, need: dict) -> float | None:
+    """The score one triage pair gives a need, or None when the pair cannot be used."""
+    if need.get("kind") == "topic":
+        use, weight = pair.get("use"), need.get("weight")
+        return TOPIC_SCORES.get(use, {}).get(weight) if isinstance(use, str) and isinstance(weight, str) else None
+    score = pair.get("score")
+    if isinstance(score, bool) or not isinstance(score, (int, float)) or not 0 <= score <= 10:
+        return None
+    return score
 
 
 def triage_rows(path: str) -> tuple[list[dict], str | None]:
@@ -1409,16 +1427,23 @@ def cmd_shortlist(args) -> int:
             for pair in pairs if isinstance(pairs, list) else []:
                 if not isinstance(pair, dict):
                     continue
-                score, need_id = pair.get("score"), pair.get("need_id")
+                need_id = pair.get("need_id")
                 if not isinstance(need_id, str) or need_id not in needs:
                     continue
-                if (isinstance(score, bool) or not isinstance(score, (int, float))
-                        or not SHORTLIST_MIN_SCORE <= score <= 10):
+                score = pair_score(pair, needs[need_id])
+                if score is None or score < SHORTLIST_MIN_SCORE:
                     continue
                 if id_ not in best or need_rank(score, needs[need_id]) < need_rank(*best[id_][:2]):
                     best[id_] = (score, needs[need_id], text_of(row.get("reason")))
     kept = [(id_, *found) for id_, found in best.items()
             if article_key(str(by_id[id_].get("url", "")), str(by_id[id_].get("title", ""))) not in known]
+    # A newsletter item always passes the limit, because its mail is filed today. A feed item or post left
+    # out waits for a later run.
+    mailed = [k for k in kept if source_type(by_id[k[0]]) == "newsletter"]
+    others = sorted((k for k in kept if source_type(by_id[k[0]]) != "newsletter"),
+                    key=lambda k: (need_rank(k[1], k[2]), k[0]))
+    room = max(0, FIT_CAP - len(mailed))
+    kept, waiting = mailed + others[:room], [k[0] for k in others[room:]]
     top: dict[str, float] = {}
     for _, score, need_row, _ in kept:
         top[need_row["id"]] = max(score, top.get(need_row["id"], 0))
@@ -1437,7 +1462,8 @@ def cmd_shortlist(args) -> int:
                 {"schema": f"{ENVELOPE}.read", "version": 1, "id": item["id"], "technique": cand["blurb"],
                  "prerequisites": "",
                  "repo_url": cand["repo_url"] if valid_repo_url(cand.get("repo_url")) else None}) + "\n")
-    (out / "shortlist.json").write_text(json.dumps({"shortlist": shortlist, "errors": errors}, indent=2) + "\n")
+    (out / "shortlist.json").write_text(json.dumps({"shortlist": shortlist, "waiting": waiting, "errors": errors},
+                                                  indent=2) + "\n")
     print(json.dumps({"shortlist": shortlist}))
     return 0
 
@@ -1516,6 +1542,9 @@ def cmd_merge(args) -> int:
     roots = allowed_roots(settings, config) if settings["enabled"] else []
     prior = short_doc.get("errors", [])
     errors: list[str] = [clean(e, 300) for e in prior if isinstance(e, str)] if isinstance(prior, list) else []
+    index_errors = stored_json(index_dir(args.index) / "needs.json").get("errors")
+    if isinstance(index_errors, list):
+        errors += [clean(e, 300) for e in index_errors if isinstance(e, str)]
     repo_urls: dict[str, str | None] = {}
     techniques: set[str] = set()
     for path in args.read:
@@ -1543,6 +1572,8 @@ def cmd_merge(args) -> int:
             continue
         need_row = needs.get(entry.get("need", {}).get("id"))
         if need_row is None or fit.get("effort") not in EFFORTS:
+            continue
+        if need_row.get("kind") == "topic" and fit.get("adds") not in ("new", "better"):  # an improvement only
             continue
         evidence, bullets = fit.get("evidence"), fit.get("bullets")
         if not isinstance(evidence, list) or not evidence or not all(evidence_ok(e, roots, str(need_row.get("path", ""))) for e in evidence):
@@ -1637,11 +1668,14 @@ def cmd_seen(args) -> int:
 
 def settle(out: Path, rows: list[dict], short: list, args, today) -> tuple[dict[str, int], list[dict]]:
     """Record each feed item and post in seen.json. One is done once it got its full chance: a fit answer on a
-    read page, or a score that did not shortlist it. Returns the counts and the rows left to retry."""
+    read page, or a score that did not shortlist it. One the fit limit left waiting has not had it.
+    Returns the counts and the rows left to retry."""
     seen = load_seen()
     kinds = {c.get("id"): c.get("kind") for c in load_candidates(out)}
     shortlisted = {s.get("id") for s in short if isinstance(s, dict)}
     scored = {row["id"] for path in args.triage for row in triage_rows(path)[0]}
+    listed = stored_json(out / "shortlist.json").get("waiting")
+    waiting = {i for i in listed if isinstance(i, str)} if isinstance(listed, list) else set()
     fitted = set()
     for path in args.fit:
         doc, problem = checked_reply(path, "fit")
@@ -1650,7 +1684,9 @@ def settle(out: Path, rows: list[dict], short: list, args, today) -> tuple[dict[
     counts, retry = {"done": 0, "retry": 0}, []
     for row in rows:
         id_ = row["id"]
-        if id_ in shortlisted:
+        if id_ in waiting:
+            done = False
+        elif id_ in shortlisted:
             read, problem = checked_reply(str(out / f"read-{id_}.json"), "read")
             technique = None if problem else read.get("technique")
             done = id_ in fitted and isinstance(technique, str) and bool(technique.strip())
