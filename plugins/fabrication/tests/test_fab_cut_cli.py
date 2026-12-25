@@ -5,7 +5,10 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -804,3 +807,30 @@ def test_end_to_end(capsys, monkeypatch, design):
     assert set(check["outputs"]) == {*VIEWS, "report"}
     assert not list((ws() / "blender-projects" / DID).glob("*piece*"))
     assert all((ws() / path).stat().st_size for out in (cut, check) for path in out["outputs"].values())
+
+
+# ------------------------------------------------------------------ the pictures' private folder
+
+@pytest.mark.parametrize("end", ["timeout", "exit"])
+@pytest.mark.parametrize("op", ["cut", "cut-check"])
+def test_a_killed_or_failed_run_leaves_no_folder(op, end, tmp_path, monkeypatch):
+    """Blender cannot clean up when it is killed, so the folder is made and removed outside it."""
+    seen = []
+
+    def run(command, **kwargs):
+        folder = Path(json.loads(command[-1])["scratch"])
+        assert folder.parent == tmp_path and folder.name.startswith("fab-masks-")
+        assert folder.stat().st_mode & 0o777 == 0o700
+        (folder / "front.png").write_bytes(b"mask")
+        seen.append(folder)
+        if end == "timeout":
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        return subprocess.CompletedProcess(command, 1, "", "stopped")
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(fab_blender, "find_blender", lambda: Path("blender"))
+    monkeypatch.setattr(fab_blender, "blender_version", lambda exe: (5, 0, 0))
+    monkeypatch.setattr(fab_blender.subprocess, "run", run)
+    with pytest.raises(FabDbError):
+        fab_blender.run({"op": op, "input": "model.blend", "outputs": {}, "params": {}})
+    assert len(seen) == 1 and not list(tmp_path.iterdir())

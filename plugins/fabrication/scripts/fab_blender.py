@@ -11,6 +11,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import fab_db
@@ -22,6 +23,7 @@ OPS = ("repair", "size", "base", "recess", "analyze", "preview", "export", "coup
 OPS_SCRIPT = Path(__file__).parent / "blender" / "ops.py"
 MIN_VERSION = (4, 2)
 TIMEOUT_S = 600
+MASK_OPS = ("cut", "cut-check")  # they render masks, in the folder payload["scratch"] names
 MAC_APP = Path("/Applications/Blender.app/Contents/MacOS/Blender")
 ENV_NAME = "CTA_FABRICATION_BLENDER"
 NOT_FOUND = "Blender not found; set [fabrication] blender in the CTA config"
@@ -109,6 +111,17 @@ def _parse_result(stdout: str, nonce: str, op: str) -> dict | None:
 
 def run(payload: dict, timeout: int | None = None) -> dict:
     """Run one op in headless Blender and return its result. Raises FabDbError on any tool failure."""
+    if payload["op"] not in MASK_OPS:
+        return _run(payload, timeout)
+    # made and removed here, since a Blender killed at the timeout cannot clean up
+    scratch = tempfile.mkdtemp(prefix="fab-masks-")  # mode 0700
+    try:
+        return _run({**payload, "scratch": scratch}, timeout)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _run(payload: dict, timeout: int | None) -> dict:
     timeout = TIMEOUT_S if timeout is None else timeout
     exe = find_blender()
     blender_version(exe)

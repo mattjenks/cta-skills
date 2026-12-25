@@ -9,9 +9,7 @@ import hashlib
 import json
 import math
 import re
-import shutil
 import sys
-import tempfile
 from pathlib import Path
 
 import bmesh
@@ -1034,17 +1032,14 @@ def accept_spots(spots, accept, limit):
     return sorted(ids), places
 
 
-def outlines(cut_check, uncut, pieces, gap, excused, cameras):
-    """cut_check.outline for every view. The masks go to a private folder that is then deleted."""
+def outlines(cut_check, uncut, pieces, gap, excused, cameras, folder):
+    """cut_check.outline for every view. The masks go to `folder`, a private one that the caller of
+    Blender deletes."""
     clear_scene()
     whole = show(uncut)
     shown = [show(bm) for bm in pieces]
-    folder = tempfile.mkdtemp(prefix="fab-masks-")  # mode 0700
-    try:
-        full = masks([whole], cameras, folder)
-        parts = masks(shown, cameras, folder)
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
+    full = masks([whole], cameras, folder)
+    parts = masks(shown, cameras, folder)
     out = {}
     for name, view in cameras.items():
         mask, mm = full[name]
@@ -1088,7 +1083,7 @@ def joint(plan):
     return (plan["pivot"], plan["range"]) if plan["moves"] else (None, None)
 
 
-def check_cut(uncut, pieces, prm, accept, cameras):
+def check_cut(uncut, pieces, prm, accept, cameras, folder):
     """The whole check of `pieces` against `uncut`: measure_cut and the outlines. `prm` gives
     gap_mm, faces (points and normals, or None), pivot and range."""
     _, cut_check = cut_modules()
@@ -1096,7 +1091,7 @@ def check_cut(uncut, pieces, prm, accept, cameras):
     found = measure_cut(uncut, pieces, gap, prm["faces"], prm["pivot"], prm["range"])
     excused = found["surface"].pop("excused")
     ids, places = accept_spots(found["surface"]["spots"], accept, cut_check.LIMIT_MM)
-    outline = outlines(cut_check, uncut, pieces, gap, excused, cameras)
+    outline = outlines(cut_check, uncut, pieces, gap, excused, cameras, folder)
     passed = (sound(found, len(ids))
               and all(outline_accepted(outline[n], cameras[n], places) for n in cameras))
     return {"verdict": "pass" if passed else "fail", **found, "outline": outline, "accepted": ids}
@@ -1242,7 +1237,7 @@ def op_cut(p):
     moving = dict(zip(("pivot", "range"), joint(plan)))
     cameras = cut_cameras(uncut, pieces)
     check = check_cut(uncut, pieces, {**moving, "gap_mm": plan["gap_mm"], "faces": cut.faces},
-                      [], cameras)
+                      [], cameras, p["scratch"])
     check_pictures(p["outputs"], cameras, uncut, pieces, check)
     mark = given["plan_sha256"] if check["verdict"] != "pass" else None
     found = {}
@@ -1268,7 +1263,8 @@ def op_cut_check(p):
         raise OpFailed("the pieces are not where they were cut")
     faces = prm["faces"] and [(Vector(f["point"]), Vector(f["normal"])) for f in prm["faces"]]
     cameras = cut_cameras(uncut, pieces)
-    check = check_cut(uncut, pieces, {**prm, "faces": faces}, prm["accept"], cameras)
+    check = check_cut(uncut, pieces, {**prm, "faces": faces}, prm["accept"], cameras,
+                      p["scratch"])
     check_pictures(p["outputs"], cameras, uncut, pieces, check)
     cleared = []
     if check["verdict"] == "pass" and prm["plan_sha256"]:
