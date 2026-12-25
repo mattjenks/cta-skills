@@ -703,8 +703,12 @@ MASK_PX_MM = 0.05
 MASK_MAX = 4096
 PATCH_PAD_MM = 0.5  # round a spot's size, so a flat spot still has a box
 PATCH_FACES_MAX = 20_000
-PART_BLUE, BODY_GREY, PART_GREY = (0.02, 0.12, 0.7), (0.5, 0.5, 0.52), (0.3, 0.3, 0.33)
-ADDED_RED, MISSING_BLUE, TOUCH_ORANGE = (0.75, 0.02, 0.02), (0.02, 0.12, 0.7), (0.9, 0.25, 0.01)
+PART_BLUE = (0.02, 0.12, 0.7)
+BODY_GREY = (0.5, 0.5, 0.52)
+PART_GREY = (0.3, 0.3, 0.33)
+ADDED_RED = (0.75, 0.02, 0.02)
+MISSING_BLUE = (0.02, 0.12, 0.7)
+TOUCH_ORANGE = (0.9, 0.25, 0.01)
 
 
 def cut_modules():
