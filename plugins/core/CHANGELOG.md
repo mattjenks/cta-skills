@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/mattjenks/cta-skills/compare/core-v0.13.0...core-v0.14.0) (2026-12-25)
+
+
+### Features
+
+* **core:** guard the X token in the Keychain ([2420cdd](https://github.com/mattjenks/cta-skills/commit/2420cdd9650e00d093c4ac25c1107347659f10e8))
+
 ## [0.13.0](https://github.com/mattjenks/cta-skills/compare/core-v0.12.1...core-v0.13.0) (2026-12-22)
 
 

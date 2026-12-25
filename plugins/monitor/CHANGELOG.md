@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.13.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.12.0...monitor-v0.13.0) (2026-12-25)
+
+
+### Features
+
+* **monitor:** read posts by configured people from X ([e573b4d](https://github.com/mattjenks/cta-skills/commit/e573b4dcc64e25a2064cdbfe1f3fd2939891a107))
+* **monitor:** score X posts and keep none of their text ([884c9ec](https://github.com/mattjenks/cta-skills/commit/884c9ec37712024f7a01a5cbd1ed3c4633880e3b))
+
+
+### Bug Fixes
+
+* **monitor:** match X posts by account id, looked up once ([f53138a](https://github.com/mattjenks/cta-skills/commit/f53138a43ba2fb2a2f234f4889887274d0bdeb56))
+* **monitor:** no false line in a quiet week, no crash on an unwritable state file ([0982607](https://github.com/mattjenks/cta-skills/commit/09826079bbb65b29c653a4373d70838068632a39))
+* **monitor:** read no posts when old post text cannot be removed ([cdbdd7c](https://github.com/mattjenks/cta-skills/commit/cdbdd7c86c4345934f75fad6d42363fb900bde65))
+
 ## [0.12.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.11.0...monitor-v0.12.0) (2026-12-25)
 
 
