@@ -1279,6 +1279,7 @@ def test_implement_small_brief_carries_the_principle_lines():
 def test_implementer_follows_principles_and_keeps_them_out_of_the_code():
     body = one_line("implement", "references/implementer-prompt.md")
     assert re.search(r"Follow every principle line", body)
+    assert "except one marked set aside" in body
     assert re.search(r"Leave principle IDs and their wording out of code, comments, tests, docs and "
                      r"commit messages", body)
 
@@ -1293,6 +1294,8 @@ def test_reviewer_checks_the_code_against_each_principle():
     assert re.search(r"A principle the design set aside is not a finding", body)
     assert re.search(r"Describe the problem in plain words and put the ID in a separate `principle` note", body)
     assert "as context only" not in body
+    assert "A break of a principle takes this grade alone, unless the same code also loses data or opens a security hole." in body
+    assert "other grades still apply" not in body
 
 
 def test_review_skill_hands_the_principles_to_the_reviewer():
@@ -1301,6 +1304,12 @@ def test_review_skill_hands_the_principles_to_the_reviewer():
     assert re.search(r"design \([^)]*`## Principles applied`", part)
     assert re.search(r"plan for a Normal change \(its Global Constraints bind", part)
     assert "(context only)" not in body
+
+
+def test_review_fix_round_hands_a_small_change_its_principles():
+    part = _between(one_line("review"), "## 3. Fix", "## 4. Hand")
+    assert ("For a Small change, copy the design's `## Principles applied` lines into the findings file, "
+            "so the fix builder sees them.") in part
 
 
 def test_spec_check_grades_a_broken_principle_on_its_own_scale():
@@ -1312,6 +1321,8 @@ def test_spec_check_grades_a_broken_principle_on_its_own_scale():
     assert re.search(r"replaces \"a Global Constraint broken\" \(Critical\) for a principle line", body)
     assert re.search(r"A principle the design set aside is not a finding", body)
     assert re.search(r"Describe the problem in plain words and put the ID in a separate `principle` note", body)
+    assert "A break of a principle takes this grade alone, unless the same code also loses data or opens a security hole." in body
+    assert "Check the code against each principle line in the Global Constraints and in `## Principles applied`" in body
 
 
 def test_pr_keeps_principles_out_of_the_code_pr():
@@ -1319,6 +1330,8 @@ def test_pr_keeps_principles_out_of_the_code_pr():
     assert re.search(r"code PR body leaves out principle IDs and principle text", body)
     assert re.search(r"drop each `principle` note", body)
     assert re.search(r"knowledge-base PR may name them", body)
+    assert "The design's `## Principles applied` and the plan's `added by the plan` lines show which they are" in body
+    assert "The same holds for the code PR title" in body
 
 
 @pytest.mark.parametrize("case", [

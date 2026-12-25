@@ -41,9 +41,10 @@ Grade every other finding:
 - Low: style, naming, cleanups.
 
 A principle line has its own grade. A break is a finding: High when the principle protects security, data or a
-test, else Medium. This grade replaces "a Global Constraint broken" (Critical) for a principle line; the other
-grades still apply on their own terms. A principle the design set aside is not a finding. Describe the problem
-in plain words and put the ID in a separate `principle` note.
+test, else Medium. This grade replaces "a Global Constraint broken" (Critical) for a principle line. A break of
+a principle takes this grade alone, unless the same code also loses data or opens a security hole. A principle
+the design set aside is not a finding. Describe the problem in plain words and put the ID in a separate
+`principle` note.
 
 Mark a finding `test-only` when the code is right and only a test is missing or weak.
 

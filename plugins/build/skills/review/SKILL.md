@@ -57,7 +57,8 @@ Wait for the reviewer and the full run. No fix starts until both are in, so the 
 tests run. A failure that is not a known failure joins the findings as High.
 
 Collect every Critical and High finding into one findings file; add a Medium only when the fix is in code the
-round already touches. The findings file keeps any `test-only` mark. Dispatch one builder per
+round already touches. The findings file keeps any `test-only` mark. For a Small change, copy the design's
+`## Principles applied` lines into the findings file, so the fix builder sees them. Dispatch one builder per
 `../implement/references/models.md` (haiku for one or two files with exact fixes, else sonnet) with
 `../implement/references/implementer-prompt.md`, tests first, one commit per logical fix, never rewriting
 history. Record the pre-fix sha (current HEAD) in the ledger before the builder starts. A fix that adds a

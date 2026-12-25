@@ -28,8 +28,9 @@ Grade every finding:
 - Minor: a naming or wording mismatch with the brief.
 
 A break of a principle is a finding: Important when the principle protects security, data or a test, else
-Minor. This grade replaces "a Global Constraint broken" (Critical) for a principle line. A principle the
-design set aside is not a finding. Describe the problem in plain words and put the ID in a separate
+Minor. This grade replaces "a Global Constraint broken" (Critical) for a principle line. A break of a
+principle takes this grade alone, unless the same code also loses data or opens a security hole. A principle
+the design set aside is not a finding. Describe the problem in plain words and put the ID in a separate
 `principle` note.
 
 Mark a finding `test-only` when the code is right and only a test is missing or weak.
