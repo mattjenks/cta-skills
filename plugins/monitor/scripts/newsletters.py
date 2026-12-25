@@ -966,6 +966,7 @@ def topic_needs(path: Path, text: str) -> tuple[list[dict], list[str]]:
     needs, errors = [], []
     for number, (n, line) in enumerate(body, 1):
         weight, topic = (table_cells(line) + [""])[:2]
+        weight = weight.lower()
         if weight not in TOPIC_WEIGHTS or not topic:
             errors.append(f"principles: {path.name} line {n} has no valid weight or topic")
             continue
