@@ -53,21 +53,23 @@ writes no code. Add each security finding to `security.json` as `open` (`tool: c
 Wait for the reviewer and the full run. No fix starts until both are in, so the code holds still while the
 tests run. A failure that is not a known failure joins the findings as High.
 
-Collect every Critical and High finding into one findings file; add a Medium only when the fix is in code
-the round already touches. Dispatch one builder per `../implement/references/models.md` (haiku for one or
-two files with exact fixes, else sonnet) with `../implement/references/implementer-prompt.md`, tests first,
-one commit per logical fix, never rewriting history. A fix that adds a production dependency stops for the owner as in
-`/build:implement`. Mark fixed security entries `fixed` in `security.json`.
+Collect every Critical and High finding into one findings file; add a Medium only when the fix is in code the
+round already touches. Dispatch one builder per `../implement/references/models.md` (haiku for one or two files
+with exact fixes, else sonnet) with `../implement/references/implementer-prompt.md`, tests first, one commit per
+logical fix, never rewriting history. Record the pre-fix sha (current HEAD) in the ledger before the builder
+starts. A fix that adds a production dependency stops for the owner as in `/build:implement`. Mark fixed
+security entries `fixed` in `security.json`.
 
-After the fixes, run `/build:validate` with the test paths for the changed files. Run the full suite again
-only when the first full run failed, or the repo has no CI that runs its tests on a pull request. When you
-cannot tell, treat it as no CI. A failure in either run that is not a known failure counts as an open High
-for the next round. After round two it goes to the PR.
+After the fixes, run `/build:validate` with the test paths for the changed files. Run the full suite again only
+when the first full run failed, or the repo has no CI that runs its tests on a pull request. When you cannot
+tell, treat it as no CI. A failure in either run that is not a known failure counts as an open High for the next
+round. After round two it goes to the PR.
 
-Then one scoped re-review: write the fix diff from the commit range (`workspace.py package PLAN
-<pre-fix-sha> HEAD`) and dispatch one re-reviewer on sonnet (model map: `../implement/references/models.md`)
-with `../implement/references/re-review-prompt.md`. CHANGES REQUESTED, or an open High from those runs: one more round, the
-second and last.
+Then one scoped re-review, unless "Test-only rounds" in `../implement/references/fix-loop.md` skips it: write
+the fix diff from the commit range (`workspace.py package PLAN <pre-fix-sha> HEAD`) and dispatch one re-reviewer
+on sonnet (model map: `../implement/references/models.md`) with `../implement/references/re-review-prompt.md`.
+CHANGES REQUESTED, or an open High from those runs (with or without a re-review): one more round, the second and
+last.
 
 ## 4. Hand to the PR
 

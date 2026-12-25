@@ -79,9 +79,9 @@ Repeat for each task in order, never in parallel.
    (diff, brief, Review Focus). Dispatch a reviewer subagent on sonnet (map: `references/models.md`) with
    `references/reviewer-prompt.md`: a spec check only, not spec and quality, which the code review covers.
 6. **Fix loop.** Critical or Important findings go through `references/fix-loop.md`: at most 2 rounds,
-   re-review with `references/re-review-prompt.md` on sonnet. After round 2 the build does not stop: what
-   is still open is recorded as `open at PR` in the ledger and goes into the PR description for the owner
-   to decide before merge (`references/fix-loop.md`, `references/models.md`).
+   re-review with `references/re-review-prompt.md` on sonnet, unless "Test-only rounds" in `fix-loop.md`
+   skips it. After round 2 the build does not stop: what is still open is recorded as `open at PR` in the
+   ledger and goes into the PR description for the owner to decide before merge (`references/fix-loop.md`, `references/models.md`).
 7. **Validate.** Run `/build:validate` with the task's test paths: the brief's tests and the tests for the
    files the task changed. For a task with no tests, run `/build:validate types` and `/build:validate lint`.
    A FAIL goes back to the builder as a fix round.

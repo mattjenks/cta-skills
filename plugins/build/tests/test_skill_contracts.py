@@ -1144,11 +1144,44 @@ def test_plan_task_shape_names_also_run():
     assert re.search(r"Validation commands:\*\*[^.]*full run during the review", flat)
 
 
+def test_test_only_fixes_skip_the_re_review():
+    for skill, ref in (("implement", "references/reviewer-prompt.md"),
+                       ("review", "references/final-review.md")):
+        assert re.search(r"`test-only`[^.]*code is right", one_line(skill, ref))
+    loop = one_line("implement", "references/fix-loop.md")
+    assert re.search(r"every finding in the round is marked `test-only`", loop)
+    assert "git diff --no-renames --name-only <pre-fix-sha> HEAD" in loop
+    assert re.search(r"is not empty and lists test files only", loop)
+    assert re.search(r"for every finding, the new test failing with the rule broken", loop)
+    assert re.search(r"disputed or unfixed finding always gets the re-review", loop)
+    assert re.search(r"Only the reviewer sets the mark", loop)
+    assert re.search(r"full-run failure and any finding recorded in `security\.json` are never `test-only`", loop)
+    assert re.search(r"no existing check is removed or loosened", loop)
+    assert re.search(r"[Oo]therwise[^.]*re-review", loop)
+    assert "test-only fix, no re-review" in loop
+    assert "fix-loop.md" in one_line("review", "SKILL.md")
+
+
+def test_builder_proves_a_test_only_fix():
+    body = one_line("implement", "references/implementer-prompt.md")
+    assert re.search(r"`test-only`[^.]*break the rule[^.]*see the new test fail[^.]*restore", body)
+
+
+@pytest.mark.parametrize("ref", ["reviewer-prompt.md", "re-review-prompt.md"])
+def test_checks_read_first_and_break_code_only_for_a_named_suspicion(ref):
+    body = one_line("implement", f"references/{ref}")
+    assert re.search(r"named tests at most once", body)
+    assert re.search(r"[Bb]reak code only to confirm one suspicion", body)
+    assert re.search(r"scratch copy outside the repo", body)
+    assert re.search(r"no script that breaks rule after rule", body)
+
+
 @pytest.mark.parametrize("case", [
     "implement/evals/named-tests-then-one-full-run",
     "validate/evals/reuses-full-run-on-same-commit",
     "validate/evals/known-failure-proved-at-base",
     "review/evals/full-run-beside-review",
+    "implement/evals/test-only-fix-skips-re-review",
 ])
 def test_named_test_run_evals_exist(case):
     root = SKILLS / case

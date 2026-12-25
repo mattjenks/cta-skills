@@ -13,9 +13,9 @@ Two reviews per change at most run on the most capable model: the plan-stage sec
 and the code review in `review`. Everything else is sonnet or cheaper. A Critical finding does not raise
 the re-reviewer's model; the code review in `review` is the opus check.
 
-Re-reviewers never drop below sonnet: a re-review runs only where a Critical or High (Important) finding was
-fixed. Builders use the cheapest model that fits. The most capable model is allowed only in the `secure`,
-`review` and fix-loop texts and in this file; `tests/test_skill_budgets.py` enforces it.
+Re-reviewers never drop below sonnet: a re-review runs where a Critical or High (Important) finding was
+fixed, unless 'Test-only rounds' in `fix-loop.md` skips it. Builders use the cheapest model that fits.
+The most capable model is allowed only in the `secure`, `review` and fix-loop texts and in this file; `tests/test_skill_budgets.py` enforces it.
 
 Fable is never dispatched without the owner's explicit approval, in any role; no skill text names it as a
 dispatch model, and `tests/test_skill_budgets.py` enforces that too.

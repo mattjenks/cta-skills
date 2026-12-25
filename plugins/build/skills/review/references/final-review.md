@@ -37,6 +37,8 @@ Grade every other finding:
 - Medium: a weak test, an unlikely edge, a small spec drift.
 - Low: style, naming, cleanups.
 
+Mark a finding `test-only` when the code is right and only a test is missing or weak.
+
 For each give file and line, what is wrong and the smallest fix. Do not edit files.
 End with `Verdict: APPROVED` (no Critical, no High) or `Verdict: CHANGES REQUESTED`, and the counts.
 ```
