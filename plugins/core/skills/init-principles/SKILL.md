@@ -37,6 +37,10 @@ Commands below are `uv run --script "${CLAUDE_SKILL_DIR}/scripts/init_principles
    Show every topic and every rule in the chat.
 4. **Choose.** The user keeps, drops, changes or adds. Show the new text and ask again, until the user gives a
    plain yes. Silence is not a yes.
+
+   When the user keeps none of the offered files, write no file. If `existing` is not empty and `from` is not
+   `config`, say that the setting is not recorded. Follow the Privacy section. Ask whether to record it. On a
+   yes, run `init_principles.py write --dir <dir>` without `--from`. Otherwise stop.
 5. **Write.** Start only after the yes.
    - Follow the Privacy section.
    - Put the agreed files in a new temporary folder with the Write tool, in the format of the starter files.

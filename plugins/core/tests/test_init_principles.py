@@ -575,6 +575,15 @@ def test_skill_waits_for_a_plain_yes():
                "Silence is not a yes.", "Start only after the yes.")
 
 
+def test_skill_writes_no_file_when_none_is_kept():
+    skill_says(
+        "When the user keeps none of the offered files, write no file.",
+        "If `existing` is not empty and `from` is not `config`, say that the setting is not recorded. "
+        "Follow the Privacy section. Ask whether to record it. On a yes, run `init_principles.py write "
+        "--dir <dir>` without `--from`. Otherwise stop.",
+    )
+
+
 def test_skill_writes_only_what_was_agreed():
     skill_says(
         "Put the agreed files in a new temporary folder with the Write tool",
