@@ -371,6 +371,13 @@ def test_bad_weight_row_is_reported_and_keeps_numbering(tmp_path, capsys, kb, fo
                              "principles: testing.md line 8 has no valid weight or topic"]
 
 
+def test_topic_weight_ignores_letter_case(tmp_path, capsys, kb, folder):
+    (folder / "testing.md").write_text("## Topics\n\n| Weight | Topic |\n|---|---|\n| Top | A |\n| HIGH | B |\n")
+    _, doc = indexed(tmp_path, capsys, kb, folder)
+    assert [(n["weight"], n["priority"]) for n in topic_rows(doc)] == [("top", 1), ("high", 2)]
+    assert doc["errors"] == []
+
+
 def test_readme_and_odd_names_are_skipped(tmp_path, capsys, kb, folder):
     (folder / "ReadMe.md").write_text(TOPICS)
     (folder / "Odd Name.md").write_text(TOPICS)
