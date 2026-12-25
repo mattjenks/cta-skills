@@ -31,7 +31,7 @@
     },
     {
       "name": "build",
-      "version": "1.10.0",
+      "version": "1.11.0",
       "displayName": "CTA Build",
       "source": "./plugins/build",
       "description": "Chief Technology Assistant build loop: plan-driven implementation, review and security gates, and knowledge-base write-back for the build stage.",
@@ -118,7 +118,7 @@
     },
     {
       "name": "plan",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "displayName": "CTA Plan",
       "source": "./plugins/plan",
       "description": "Chief Technology Assistant plan stage: brainstorm a product idea one question at a time and write the project's requirements document for owner review.",
@@ -161,7 +161,7 @@
     },
     {
       "name": "monitor",
-      "version": "0.13.0",
+      "version": "0.14.0",
       "displayName": "CTA Monitor",
       "source": "./plugins/monitor",
       "description": "Chief Technology Assistant monitor stage: watch GitHub repos for new releases and report only what is new.",
