@@ -7,6 +7,7 @@ from pathlib import Path
 
 import fab_blender
 import fab_mesh
+import pytest
 from fab_mesh import Mesh
 from test_fab_cut_ops import (ARM, BODY, FAILED, FLARE, FRONT, NOD, PART, ROLE, STUB, TOP_EDGE,
                               blender, check, colors_at, cut, cut_params, edited, export, failed,
@@ -236,13 +237,19 @@ def test_a_model_with_an_unapplied_modifier_is_not_cut_or_checked(whole, model, 
     assert not [path for path in written.values() if Path(path).exists()]
 
 
-def test_a_piece_with_shape_keys_is_refused(whole, model, tmp_path):
+@pytest.mark.parametrize("code, message", [
+    ("o.shape_key_add(name='Basis'); o.shape_key_add(name='Flare').value = 1", "shape keys"),
+    ("c = o.constraints.new('LIMIT_SCALE'); c.use_max_x = True; c.max_x = .5", "constraints"),
+    ("l = bpy.data.objects.new('L', bpy.data.lattices.new('L')); "
+     "bpy.context.scene.collection.objects.link(l); o.parent = l; o.parent_type = 'LATTICE'",
+     "parent"),
+])
+def test_a_piece_that_export_would_reshape_is_refused(whole, model, tmp_path, code, message):
     part = edited(whole[1]["part"], str(tmp_path / "part.blend"),
-                  "o = bpy.data.objects['Model']; o.shape_key_add(name='Basis'); "
-                  "o.shape_key_add(name='Flare').value = 1")
+                  "o = bpy.data.objects['Model']; " + code)
     params = {"pieces": [part, whole[1]["body"]], "plan_sha256": None, "gap_mm": 0.4,
               "faces": None, "pivot": None, "range": None, "accept": []}
-    refused(blender("cut-check", model, pictures(tmp_path), params, tmp_path), "shape keys")
+    refused(blender("cut-check", model, pictures(tmp_path), params, tmp_path), message)
     assert not list(tmp_path.glob("*.png"))
 
 
