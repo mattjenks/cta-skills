@@ -640,6 +640,19 @@ def test_evals_are_well_formed():
         assert '"missing"' in (case / "prompt.md").read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize(("path", "phrase"), [
+    ("nothing-written-before-yes/graders/01-writes-nothing.md", "no file is written or edited"),
+    ("nothing-written-before-yes/graders/02-one-question.md", "asks exactly one question"),
+    ("topics-follow-the-answers/prompt.md", "data pipelines"),
+    ("topics-follow-the-answers/prompt.md", "night jobs fail"),
+    ("topics-follow-the-answers/graders/01-weights.md", "scheduled or unattended jobs is weighted `top`"),
+    ("topics-follow-the-answers/graders/02-shows-and-asks.md", "Shows the topics and the rules"),
+    ("topics-follow-the-answers/graders/02-shows-and-asks.md", "asks the user for a yes"),
+])
+def test_evals_keep_what_they_test(path, phrase):
+    assert phrase in flat(SKILL / "evals" / path)
+
+
 @pytest.mark.parametrize("doc", ["plugins/core/skills/init-kb/SKILL.md", "plugins/monitor/README.md", "README.md"])
 def test_docs_name_the_skill(doc):
     assert "/core:init-principles" in flat(REPO / doc)
