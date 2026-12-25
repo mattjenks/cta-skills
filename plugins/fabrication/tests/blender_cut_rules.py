@@ -180,9 +180,10 @@ def random_planes(count):
     u = random.uniform
     return [(Vector((17 + random.random() * 4, 0, 40)),
              Vector((1, u(-.3, .3), u(-.3, .3))).normalized()),
-            (Vector((0, 0, 33 + random.random() * 4)),
+            (Vector((19, 0, 35 + random.random() * 3)),  # on the arm, so that it reaches the part
              Vector((u(-.2, .2), u(-.2, .2), 1)).normalized()),
-            (Vector((0, -5 + random.random() * 4, 40)), Vector((0, 1, u(-.2, .2))).normalized())][:count]
+            (Vector((0, -5 + random.random() * 4, 40)),
+             Vector((0, 1, u(-.2, .2))).normalized())][:count]
 
 
 def all_close(model, cases, pick):
@@ -374,12 +375,19 @@ def crossing_shells_are_not_nested():
 
 
 @check
-def a_face_that_reaches_no_part():
-    model = figure()
+def a_face_that_does_not_touch_the_part():
     # the second plane crosses the top of the body, which the first has already left behind
-    cut = cuts.split(model, [ONE[0], (Vector((0, 0, 55)), Vector((0, 0, -1)))], PICK)
+    refused("cut face 2 does not touch the part; leave it out or move it", figure(),
+            [ONE[0], (Vector((0, 0, 55)), Vector((0, 0, -1)))], PICK)
+
+
+@check
+def a_lump_in_a_cavity_goes_with_the_part():
+    model = join(box(20), inward(box(16)), box(4))
+    cut = cuts.split(model, [(Vector((0, 0, -9)), Vector((0, 0, 1)))], Vector((0, 0, 10)))
     assert_pieces(cut, model)
-    assert numbers(cut.part) == [1] and numbers(cut.body) == [1], numbers(cut.part)
+    assert abs(volume(cut.body) - 400) < .01, volume(cut.body)
+    assert abs(volume(cut.part) - (20 * 20 * 19 - 16 ** 3 + 4 ** 3)) < .01, volume(cut.part)
 
 
 @check

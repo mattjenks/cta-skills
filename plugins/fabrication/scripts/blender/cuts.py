@@ -257,14 +257,18 @@ def _flood(seed, inside):
     return found
 
 
-def _cavities_inside(part, rest, cap):
-    """The faces of every cavity shell among `rest` that lies inside the part."""
+def _shells_inside(part, rest, cap):
+    """The faces of every closed shell among `rest` that lies wholly inside the part.
+
+    A cavity is one, and so is a lump floating in a cavity: the test is against the part's own
+    surface, before any cavity is added to it.
+    """
     solid = _solid(part, {f for f in part if f[cap]})
     found = set()
     for shell in _shells(rest):
         members = set(shell)
         whole = all(sum(g in members for g in e.link_faces) == 2 for f in shell for e in f.edges)
-        if whole and _volume(shell) < 0 and _holds(solid, shell):
+        if whole and _holds(solid, shell):
             found |= members
     return found
 
@@ -306,7 +310,7 @@ def _sever(model, faces):
         raise ValueError("nothing on the part's side")
     seed = surface[_solid(surface).tree.find_nearest(Vector())[2]]
     part = _flood(seed, inside)
-    part |= _cavities_inside(part, [f for f in surface if f not in part], cap)
+    part |= _shells_inside(part, [f for f in surface if f not in part], cap)
     caps = [f for f in part if f[cap]]
     body = [f for f in bm.faces if not f[cap] and f not in part] + caps
     return _piece(bm, part, caps), _piece(bm, body, [])
@@ -349,6 +353,15 @@ def _refuse_plane(model, planes):
         raise CutFailed("the plane misses the model")
 
 
+def _refuse_idle_face(part, count):
+    """Every face must have left a cut face on the part."""
+    cap = part.faces.layers.int[CAP]
+    found = {f[cap] for f in part.faces}
+    for number in range(1, count + 1):
+        if number not in found:
+            raise CutFailed(f"cut face {number} does not touch the part; leave it out or move it")
+
+
 def _cut_faces(part):
     cap = part.faces.layers.int[CAP]
     area = sum(f.calc_area() for f in part.faces if f[cap])
@@ -377,6 +390,7 @@ def split(bm, faces, pick, gap=0.0):
         for nudge in NUDGES:
             moved = [(co + normal * nudge, normal) for co, normal in planes]
             if pieces := _attempt(model, moved, volume, gap):
+                _refuse_idle_face(pieces[0], len(faces))
                 return _result(pieces, faces, pick, nudge, healed)
     raise CutFailed("the surface folds through itself at the cut; move the cut a little")
 
