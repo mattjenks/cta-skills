@@ -66,7 +66,8 @@ the PRD in the users' words. Branch on `found`:
 - The PRD lives in another repo (the owner says so): write the pointer form from the template instead: the
   title, `Status:`, `Lives in:` with the repo and path, and one line on what it covers.
 
-Turn each principle that applies into an `N#` requirement with a measure, or a line under Trust and limits.
+Turn each principle that applies into an `N#` requirement with a measure, or a line under Trust and limits
+(write the line even when the section would otherwise be `Not applicable`).
 A requirement states the need in the project's own words. A principle about how to build goes in a short
 list to the owner for `/build:design`, never in the PRD. A PRD kept in another repo holds no principle ID
 or text.
