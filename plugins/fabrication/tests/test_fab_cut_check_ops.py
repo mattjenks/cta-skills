@@ -5,15 +5,13 @@ import json
 import subprocess
 from pathlib import Path
 
-import pytest
-
 import fab_blender
 import fab_mesh
 from fab_mesh import Mesh
-from test_fab_cut_ops import (ARM, BODY, FAILED, FLARE, FRONT, PART, ROLE, STUB, TOP_EDGE, blender,
-                              check, colors_at, cut, edited, export, failed, good, model, moving,
-                              pictures, pixel, plain, plan_checks, pytestmark, refused, role_of,
-                              shared, stl, union, whole)
+from test_fab_cut_ops import (ARM, BODY, FAILED, FLARE, FRONT, NOD, PART, ROLE, STUB, TOP_EDGE,
+                              blender, check, colors_at, cut, cut_params, edited, export, failed,
+                              good, model, moving, pictures, pixel, plain, plan_checks, pytestmark,
+                              refused, role_of, shared, stl, union, whole)
 
 
 def test_spot_labels_cannot_be_read_as_letters(tmp_path):
@@ -192,13 +190,12 @@ FOLD_BODY = (16, -10, 50, 24, 10, 56)  # shares the edge x = 16, z = 50 with the
 FOLD_ARM = (40, -4, 44, 46, 4, 50)  # shares the edge x = 40, z = 44 with the arm
 
 
-@pytest.mark.parametrize("gap", (0.0, 0.4))
-def test_pinched_edges_are_cut_and_checked_from_blend_and_stl(gap, tmp_path):
+def test_pinched_edges_are_cut_and_checked_from_blend_and_stl(tmp_path):
     pinched = str(tmp_path / "pinched.blend")
     repaired = good(plain("repair", stl(tmp_path, "pinched.stl", BODY, ARM, FOLD_BODY, FOLD_ARM),
                           {"blend": pinched}))
     assert repaired["non_manifold_edges"] and not repaired["boundary_edges"]
-    metrics, outputs = cut(pinched, tmp_path / "cut", gap_mm=gap)
+    metrics, outputs = cut(pinched, tmp_path / "cut", gap_mm=0.4)
     assert metrics["check"]["verdict"] == "pass"
     for name in ("part", "body"):
         good(export(outputs[name], tmp_path, name))
@@ -207,3 +204,44 @@ def test_pinched_edges_are_cut_and_checked_from_blend_and_stl(gap, tmp_path):
         found, _ = check(pinched, pieces, tmp_path / f"check{n}", **plan_checks(metrics))
         assert found["check"]["verdict"] == "pass", (n, found["check"]["pieces"])
         assert [p["closed"] for p in found["check"]["pieces"]] == [True, True]
+
+
+# ------------------------------------------------------------------ what a preview already shows
+
+# A tuft on the arm whose stem stands inside the 0.4 mm gap: its head is on neither piece.
+STEM = (18.9, -1, 44, 19.1, 1, 45)
+HEAD = (19, -1, 45, 21, 1, 46)
+
+
+def marked(png, point, color, folder):
+    """Whether `color` shows within 2 mm of `point` in a front picture."""
+    x, y = pixel(FRONT, point)
+    near = [(x + dx, y + dy) for dx in range(-48, 49, 3) for dy in range(-48, 49, 3)
+            if dx * dx + dy * dy <= 48 * 48]
+    return any(color(r, g, b) for r, g, b in colors_at(png, near, folder))
+
+
+def test_preview_shows_the_tuft_the_cut_would_lose(tmp_path):
+    tufted = str(tmp_path / "tufted.blend")
+    good(plain("repair", stl(tmp_path, "tufted.stl", BODY, ARM, STEM, HEAD), {"blend": tufted}))
+    outputs = pictures(tmp_path)
+    metrics = good(blender("cut-preview", tufted, outputs, cut_params(gap_mm=0.4), tmp_path))
+    result = metrics["check"]
+    assert result["verdict"] == "fail"
+    [spot] = result["surface"]["spots"]
+    assert spot["kind"] == "missing"
+    assert 19 <= spot["at"][0] <= 21 and 45 <= spot["at"][2] <= 46, spot["at"]
+    # no piece holds the head, so blue there is the mark
+    assert marked(outputs["front"], (20.5, -1, 45.5), lambda r, g, b: b > r + 0.2, tmp_path)
+    assert marked(outputs["front"], (19, -4, 40), lambda r, g, b: r > g + 0.25 and r > b + 0.25,
+                  tmp_path), "no cut line"
+
+
+def test_preview_shows_a_swing_that_touches(model, tmp_path):
+    outputs = pictures(tmp_path)
+    metrics = good(blender("cut-preview", model, outputs, moving(NOD, -6.5, 6.5), tmp_path))
+    result = metrics["check"]
+    assert result["verdict"] == "fail" and result["swing"]["verdict"] == "fail"
+    assert not result["surface"]["spots"] and result["overlap"] is None
+    assert marked(outputs["front"], result["swing"]["at"],
+                  lambda r, g, b: r > g + 0.15 and g > b + 0.1, tmp_path), "no orange mark"

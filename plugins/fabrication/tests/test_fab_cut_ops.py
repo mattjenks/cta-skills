@@ -269,6 +269,12 @@ def test_preview_pictures_and_metrics(model, tmp_path):
     assert metrics["body_size_mm"] == pytest.approx([19, 20, 50], abs=1e-3)
     assert metrics["cap_area_mm2"] == pytest.approx(64, abs=1e-2)
     assert metrics["nudge_mm"] == 0 and metrics["healed"] is False and metrics["holes"] == []
+    found = metrics["check"]
+    assert set(found) == {"verdict", "surface", "pieces", "overlap", "swing"}
+    assert found["verdict"] == "pass" and found["surface"]["spots"] == []
+    assert "excused" not in found["surface"] and "check" not in metrics["plan"]
+    assert [p["verdict"] for p in found["pieces"]] == ["pass", "pass"]
+    assert found["overlap"] is None and found["swing"] is None
 
 
 def test_cut_refusals_come_before_the_pictures(model, tmp_path):

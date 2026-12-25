@@ -1053,27 +1053,44 @@ def outline_accepted(found, view, places):
                for area in found["areas"])
 
 
-def check_cut(uncut, pieces, prm, accept, cameras):
-    """The check of `pieces` against `uncut`. `prm` gives gap_mm, faces (points and normals, or
-    None), pivot and range; the first piece is the one that moves."""
+def measure_cut(uncut, pieces, gap, faces, pivot, turn):
+    """The checks of `pieces` against `uncut` that need no pictures; the first piece is the one
+    that moves, through the angles `turn` about `pivot`."""
     _, cut_check = cut_modules()
-    gap = prm["gap_mm"]
-    surface = cut_check.surface(uncut, pieces, gap, prm["faces"])
-    excused = surface.pop("excused")
-    ids, places = accept_spots(surface["spots"], accept, cut_check.LIMIT_MM)
-    outline = outlines(cut_check, uncut, pieces, gap, excused, cameras)
+    surface = cut_check.surface(uncut, pieces, gap, faces)
     solid = cut_check.solid(pieces, uncut)
     overlap = cut_check.overlap(pieces)
     swing = None
-    if prm["pivot"] and prm["range"]:
-        swing = cut_check.swing(pieces[0], pieces[1:], prm["pivot"]["point"],
-                                prm["pivot"]["axis"], *prm["range"])
-    passed = (len(ids) == surface["spots_total"]
-              and all(outline_accepted(outline[n], cameras[n], places) for n in cameras)
-              and all(piece["verdict"] == "pass" for piece in solid)
-              and overlap is None and (swing is None or swing["verdict"] == "pass"))
-    return {"verdict": "pass" if passed else "fail", "surface": surface, "outline": outline,
-            "pieces": solid, "overlap": overlap, "swing": swing, "accepted": ids}
+    if pivot and turn:
+        swing = cut_check.swing(pieces[0], pieces[1:], pivot["point"], pivot["axis"], *turn)
+    return {"surface": surface, "pieces": solid, "overlap": overlap, "swing": swing}
+
+
+def sound(found, accepted):
+    """Whether a measure_cut result passes with `accepted` of its spots accepted."""
+    return (accepted == found["surface"]["spots_total"]
+            and all(piece["verdict"] == "pass" for piece in found["pieces"])
+            and found["overlap"] is None
+            and (found["swing"] is None or found["swing"]["verdict"] == "pass"))
+
+
+def joint(plan):
+    """(pivot, range) to swing a plan's pieces through; (None, None) for a fixed cut."""
+    return (plan["pivot"], plan["range"]) if plan["moves"] else (None, None)
+
+
+def check_cut(uncut, pieces, prm, accept, cameras):
+    """The whole check of `pieces` against `uncut`: measure_cut and the outlines. `prm` gives
+    gap_mm, faces (points and normals, or None), pivot and range."""
+    _, cut_check = cut_modules()
+    gap = prm["gap_mm"]
+    found = measure_cut(uncut, pieces, gap, prm["faces"], prm["pivot"], prm["range"])
+    excused = found["surface"].pop("excused")
+    ids, places = accept_spots(found["surface"]["spots"], accept, cut_check.LIMIT_MM)
+    outline = outlines(cut_check, uncut, pieces, gap, excused, cameras)
+    passed = (sound(found, len(ids))
+              and all(outline_accepted(outline[n], cameras[n], places) for n in cameras))
+    return {"verdict": "pass" if passed else "fail", **found, "outline": outline, "accepted": ids}
 
 
 def clipped(source, low, high):
@@ -1132,30 +1149,35 @@ def spot_marks(result):
     return marks
 
 
-def check_pictures(outputs, cameras, uncut, pieces, result):
-    """The pieces in grey, added surface red, missing surface blue, each spot ringed with its id."""
+def show_findings(uncut, shown, result):
+    """Added surface red and missing surface blue over the `shown` pieces; return the rings to
+    draw, one for each spot and for each place where a swing or an overlap touches."""
     cuts, cut_check = cut_modules()
-    spots = result["surface"]["spots"]
     whole = uncut.copy()
     cuts.orient(whole)
     solid = cuts.solid_of(whole)
-    clear_scene()
     held = bmesh.new()  # every piece in one mesh, to measure what is missing
-    for n, bm in enumerate(pieces):
-        held.from_mesh(show(bm, PART_GREY if n == 0 else BODY_GREY).data)
+    for obj in shown:
+        held.from_mesh(obj.data)
     tree = BVHTree.FromBMesh(held)
 
     def off(surface, point):
         return (surface.find_nearest(point)[3] or 0) > cut_check.LIMIT_MM
 
-    for spot in spots:
+    for spot in result["surface"]["spots"]:
         if spot["kind"] == "added":
             show(spot_patch(held, spot, lambda q: off(solid.tree, q) and cuts.is_outside(solid, q)),
                  ADDED_RED)
         else:
             show(spot_patch(uncut, spot, lambda q: off(tree, q)), MISSING_BLUE)
-    marks = spot_marks(result)
-    render_pictures(outputs, cameras, marks)
+    return spot_marks(result)
+
+
+def check_pictures(outputs, cameras, uncut, pieces, result):
+    """The pieces in grey, added surface red, missing surface blue, each spot ringed with its id."""
+    clear_scene()
+    shown = [show(bm, PART_GREY if n == 0 else BODY_GREY) for n, bm in enumerate(pieces)]
+    render_pictures(outputs, cameras, show_findings(uncut, shown, result))
 
 
 # ---------------- the ops
@@ -1181,17 +1203,21 @@ def op_cut_preview(p):
             "faces": [{"point": list(co), "normal": list(no)} for co, no in cut.faces],
             "pick": {"point": list(pick)}, "pivot": pivot,
             "holes": [{**h, "at": drilled["at"]} for h, drilled in zip(prm["holes"], holes)]}
-    cameras = cut_cameras(uncut, [cut.part, cut.body])
+    pieces = [cut.part, cut.body]
+    check = measure_cut(uncut, pieces, plan["gap_mm"], cut.faces, *joint(plan))
+    del check["surface"]["excused"]  # only the outlines, which cut alone draws, read it
+    cameras = cut_cameras(uncut, pieces)
     clear_scene()
-    show(cut.part, PART_BLUE)
-    show(cut.body, BODY_GREY)
+    shown = [show(cut.part, PART_BLUE), show(cut.body, BODY_GREY)]
+    marks = show_findings(uncut, shown, check)
     if cut.rim:
         tube(cut.rim, cameras["front"]["scale"] * 0.004, ADDED_RED)
-    render_pictures(p["outputs"], cameras)
+    render_pictures(p["outputs"], cameras, marks)
     sizes = {f"{name}_size_mm": metrics_bm(bm, [])["size_mm"]
              for name, bm in (("part", cut.part), ("body", cut.body))}
     return {"metrics": {"plan": plan, **sizes, "cap_area_mm2": cut.cap_area_mm2,
-                        "nudge_mm": cut.nudge_mm, "healed": cut.healed, "holes": holes}}
+                        "nudge_mm": cut.nudge_mm, "healed": cut.healed, "holes": holes,
+                        "check": {"verdict": "pass" if sound(check, 0) else "fail", **check}}}
 
 
 def op_cut(p):
@@ -1204,7 +1230,7 @@ def op_cut(p):
     cut, holes = run_cut(cuts, uncut, plan, faces, Vector(plan["pick"]["point"]))
     paint = cuts.settle_paint(cut)
     pieces = [cut.part, cut.body]
-    moving = {k: plan[k] if plan["moves"] else None for k in ("pivot", "range")}
+    moving = dict(zip(("pivot", "range"), joint(plan)))
     cameras = cut_cameras(uncut, pieces)
     check = check_cut(uncut, pieces, {**moving, "gap_mm": plan["gap_mm"], "faces": cut.faces},
                       [], cameras)
