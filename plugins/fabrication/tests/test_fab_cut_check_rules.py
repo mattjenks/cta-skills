@@ -14,7 +14,7 @@ from test_fab_blender_ops import no_blender
 GROUPS = (
     ("good_fixed", "good_gap", "good_thinned", "good_figure", "good_far_from_the_origin",
      "good_without_faces"),
-    ("ledge", "front_flare", "side_flare", "coarse_faces", "dense_ledge", "wide_gap",
+    ("ledge", "front_flare", "side_flare", "two_flares", "coarse_faces", "dense_ledge", "wide_gap",
      "past_corner", "lost_hip", "folded_model", "lost_surface", "spots"),
     ("outline_rules", "huge_triangles", "crumb", "overlapping", "swing_clear", "swing_hits",
      "swing_middle", "swing_end"),

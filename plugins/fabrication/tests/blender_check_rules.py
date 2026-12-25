@@ -6,6 +6,7 @@ Run directly with Blender (argument list, never a shell):
 
 Writes {check name: "ok" or the traceback}.
 """
+import contextlib
 import itertools
 import json
 import math
@@ -177,6 +178,22 @@ def near(spots, point, reach=2):
     return any((Vector(s["at"]) - Vector(point)).length <= reach for s in spots)
 
 
+@contextlib.contextmanager
+def healing(stand_in=None):
+    """Count the calls of cuts.heal, which returns `stand_in()` when one is given."""
+    real, calls = cuts.heal, []
+
+    def heal(bm):
+        calls.append(1)
+        return stand_in() if stand_in else real(bm)
+
+    cuts.heal = heal
+    try:
+        yield calls
+    finally:
+        cuts.heal = real
+
+
 # ------------------------------------------------------------------ good cuts
 
 @check
@@ -250,10 +267,12 @@ def ledge():
     model = tube()
     _, cut = arm_cut(90, 0, model)
     pull(cut.body, model, lambda co: co.x > -3.1, -.3)
-    found = cut_check.surface(model, [cut.part, cut.body], 0, cut.faces)
+    with healing() as calls:
+        found = cut_check.surface(model, [cut.part, cut.body], 0, cut.faces)
     missing = of_kind(found, "missing")
     assert missing and not of_kind(found, "added"), found["spots"][:4]
     assert abs(missing[0]["worst_mm"] - .3) <= .05, missing[0]
+    assert not calls, "a ledge on a clean model cannot be a fold, so nothing is healed"
 
 
 def flare(at):
@@ -276,9 +295,28 @@ def front_flare():
 def side_flare():
     front = flare((-10, 0, 8))["front"]
     assert front["added_mm2"] > .2 and front["missing_mm2"] == 0, front
-    x, y = front["at_px"]
-    size = int((60 + 6) / PX)
-    assert abs((x - size / 2) * PX + 10) < 2 and abs((size / 2 - y) * PX - 8.5) < 1, front
+    assert [a["kind"] for a in front["areas"]] == ["added"], front
+    assert off_px(front["areas"][0], (-10, 0, 8.5)) <= 20, front
+
+
+def off_px(area, point):
+    """Pixels from an area of the front picture of the arm to a point of the model."""
+    at = to_px(point, "front", np.zeros(3), int((60 + 6) / PX))[0]
+    return math.dist(area["at_px"], at)
+
+
+@check
+def two_flares():
+    model, cut = arm_cut(90, 0)
+    bump(cut.body, (-20, 0, 8), 1)
+    bump(cut.part, (15, 0, 8), .6)
+    front = outlines(model, [cut.part, cut.body], 0, [])["front"]
+    areas = front["areas"]
+    assert len(areas) == 2 and [a["kind"] for a in areas] == ["added"] * 2, front
+    assert areas[0]["mm2"] > areas[1]["mm2"] > 0, front
+    assert abs(sum(a["mm2"] for a in areas) - front["added_mm2"]) < 1e-9, front
+    assert off_px(areas[0], (-20, 0, 8.5)) <= 20 and off_px(areas[1], (15, 0, 8.3)) <= 20, front
+    json.dumps(front)
 
 
 @check
@@ -353,25 +391,27 @@ def folded_model():
         cut = cuts.split(model, [(Vector((6, 0, 0)), Vector((1, 0, 0)))], Vector((22, 0, 0)),
                          gap=gap)
         assert cut.healed
-        no_spots(model, [cut.part, cut.body], gap, cut.faces, gap)
+        with healing() as calls:
+            no_spots(model, [cut.part, cut.body], gap, cut.faces, gap)
+        assert len(calls) == 1, calls
     # the inner folds excuse nothing on the outside
     for v in cut.body.verts:
         if (v.co - Vector((-10, 0, 0))).length < 3:
             v.co.x += .5
     found = cut_check.surface(model, [cut.part, cut.body], .4, cut.faces)
     assert near(of_kind(found, "missing"), (-10, 0, 0), 4), found["spots"][:4]
+    # open air beside a sample settles it, whatever the healed model says
+    with healing(lambda: box(200)) as calls:
+        found = cut_check.surface(model, [cut.part, cut.body], .4, cut.faces)
+    assert calls and near(of_kind(found, "missing"), (-10, 0, 0), 4), found["spots"][:4]
 
 
 @check
 def lost_surface():
     model = join(box(20), inward(box(16)))
     cut = cuts.split(box(20), [(Vector(), Vector((0, 0, 1)))], Vector((0, 0, 10)))
-    healing = cuts.heal
-    cuts.heal = lambda bm: box(20)  # a healing that fills the cavity
-    try:
+    with healing(lambda: box(20)):  # a healing that fills the cavity
         found = cut_check.surface(model, [cut.part, cut.body], 0, cut.faces)
-    finally:
-        cuts.heal = healing
     missing = of_kind(found, "missing")
     assert missing and abs(missing[0]["worst_mm"] - 2) < .05, found["spots"][:4]
 
@@ -409,9 +449,24 @@ def outline_rules():
         pieces[80:120, 150:150 + wide] = True
         found = cut_check.outline(solid, pieces, PX, 0, none)
         assert (found["added_mm2"] > 0) == counted and found["missing_mm2"] == 0, (wide, found)
-        assert (found["at_px"] is not None) == counted
+        assert len(found["areas"]) == counted, found
+    assert set(found) == {"added_mm2", "missing_mm2", "areas"}, set(found)
     assert abs(found["added_mm2"] - 160 * PX ** 2) < 1e-9, found
-    assert 150 <= found["at_px"][0] < 154 and 80 <= found["at_px"][1] < 120, found
+    at = found["areas"][0]["at_px"]
+    assert 150 <= at[0] < 154 and 80 <= at[1] < 120, found
+    pieces = solid.copy()  # an L, whose middle is outside it, with a square at two corners
+    pieces[10:50, 50:54] = pieces[10:14, 50:130] = True
+    pieces[14:22, 130:138] = pieces[2:10, 130:138] = True
+    pieces[160:168, 60:68] = True
+    areas = cut_check.outline(solid, pieces, PX, 0, none)["areas"]
+    assert [round(a["mm2"] / PX ** 2) for a in areas] == [160 + 320 - 16 + 64 + 64, 64], areas
+    assert all(pieces[a["at_px"][1], a["at_px"][0]] and not solid[a["at_px"][1], a["at_px"][0]]
+               for a in areas), areas
+    bitten = solid.copy()
+    bitten[50:70, 50:70] = False
+    bitten[150:162, 80:92] = True
+    areas = cut_check.outline(solid, bitten, PX, 0, none)["areas"]
+    assert [a["kind"] for a in areas] == ["missing", "added"], areas
     slot = solid.copy()
     slot[:, 92:108] = False  # 0.8 mm
     found = cut_check.outline(solid, slot, PX, .4, none)

@@ -20,6 +20,7 @@ SPOTS_MAX = 20
 FAR_MM = 1e9  # a search with no limit
 GRID_MAX = 2_000_000  # grid points of one mesh; over this the grid coarsens
 SPOT_CUBE_MM = 2.0
+PROBE_MM = 0.02  # how far off the surface its outer side is read
 CRUMB_MM3 = 1.0
 SWING_SPACING_MM = 0.25
 SWING_CELL_MM = 0.5
@@ -80,17 +81,19 @@ def _grid_counts(corners, spacing):
 
 
 def _fill(verts, tris):
-    """(face centres and grid points, the grid spacing used)."""
+    """(face centres and grid points, the triangle of each, the grid spacing used)."""
     corners = verts[tris]
     spacing = SPACING_MM
     longest = np.linalg.norm(np.roll(corners, -1, 1) - corners, axis=2).max(1, initial=0)
-    large = corners[longest > spacing]
+    which = np.flatnonzero(longest > spacing)
+    large = corners[which]
     while len(large) and _grid_counts(large, spacing).sum() > GRID_MAX:
         spacing *= 1.25
-    centres = corners.mean(1)
+    centres, of = corners.mean(1), np.arange(len(tris))
     if not len(large):
-        return centres, spacing
-    return np.concatenate((centres, _grid(large, spacing)[0])), spacing
+        return centres, of, spacing
+    points, on = _grid(large, spacing)
+    return np.concatenate((centres, points)), np.concatenate((of, which[on])), spacing
 
 
 def _thin(points):
@@ -124,18 +127,22 @@ def _depths(points, faces):
 
 
 def _samples(meshes, gap, faces, trees):
-    """(sample points of the meshes, the final spacing).
+    """(sample points of the meshes, the source of each, the final spacing).
+
+    A source of 0 or more is a vertex; below 0 it is the triangle -1 - source. It only means
+    something when `meshes` holds one mesh.
 
     Vertices are always kept. Face centres and grid points are thinned, except near the cut faces:
     within gap + 1 mm of a planned face, or, with no plan, of two pieces.
     """
-    verts, others, spacing = [], [], SPACING_MM
+    verts, others, of, spacing = [], [], [], SPACING_MM
     for points, tris in meshes:
-        filled, used = _fill(points, tris)
+        filled, on, used = _fill(points, tris)
         verts.append(points)
         others.append(filled)
+        of.append(-1 - on)
         spacing = max(spacing, used)
-    verts, others = np.concatenate(verts), np.concatenate(others)
+    verts, others, of = (np.concatenate(found) for found in (verts, others, of))
     if len(others) > SAMPLES_MAX:
         reach = gap + 1
         if faces:
@@ -147,8 +154,9 @@ def _samples(meshes, gap, faces, trees):
         far = others[~close]
         keep, side = _thin(far)
         others = np.concatenate((others[close], far[keep]))
+        of = np.concatenate((of[close], of[~close][keep]))
         spacing = max(spacing, side)
-    return np.concatenate((verts, others)), spacing
+    return np.concatenate((verts, others)), np.concatenate((np.arange(len(verts)), of)), spacing
 
 
 # ------------------------------------------------------------------ spots
@@ -200,13 +208,35 @@ def _cavity_tree(bm):
     return cuts._solid(found).tree
 
 
-def _inner_folds(uncut, points):
-    """Which of the missing points lie on surface inside the model, so no piece has to hold them."""
+def _normals(model, mesh, sources):
+    """The outward normal at each sample: its vertex's, or its triangle's."""
+    verts, tris = mesh
+    out = np.zeros((len(sources), 3))
+    on_face = sources < 0
+    a, b, c = (verts[tris[-1 - sources[on_face], i]] for i in range(3))
+    out[on_face] = np.cross(b - a, c - a)
+    model.verts.ensure_lookup_table()
+    out[~on_face] = np.array([model.verts[i].normal[:] for i in sources[~on_face]]).reshape(-1, 3)
+    return out / np.maximum(np.linalg.norm(out, axis=1), 1e-30)[:, None]
+
+
+def _inner_folds(uncut, solid_uncut, points, normals):
+    """Which of the missing points lie on surface inside the model, so no piece has to hold them.
+
+    Such a point has the model on its outer side too. One with open air there is never healed
+    away; one with no normal to tell by is judged.
+    """
+    out = np.zeros(len(points), bool)
+    beside = points + normals * PROBE_MM
+    maybe = [i for i, (probe, normal) in enumerate(zip(beside.tolist(), normals))
+             if not normal.any() or not cuts.is_outside(solid_uncut, Vector(probe))]
+    if not maybe:
+        return out
     healed = cuts.heal(uncut)
     solid_healed = cuts.solid_of(healed)
     cavities = _cavity_tree(uncut)
-    out = np.zeros(len(points), bool)
-    for i, point in enumerate(map(Vector, points.tolist())):
+    for i in maybe:
+        point = Vector(points[i])
         nearest = solid_healed.tree.find_nearest(point)
         out[i] = (nearest[3] > LIMIT_MM and not cuts.is_outside(solid_healed, point)
                   and (cavities is None or cavities.find_nearest(point, 1e-3)[0] is None))
@@ -226,14 +256,15 @@ def surface(uncut, pieces, gap, faces=None):
     model_solid = cuts.solid_of(model)
 
     # added: a piece's surface off the uncut surface, outward
-    points, spacing = _samples(meshes, gap, planes, trees)
+    points, _, spacing = _samples(meshes, gap, planes, trees)
     off = _near([model_solid.tree], points, FAR_MM)[:, 0]
     far = np.flatnonzero(off > LIMIT_MM)
     far = far[[cuts.is_outside(model_solid, Vector(p)) for p in points[far].tolist()]]
     added = _spots("added", points[far] + shift, off[far])
 
     # missing: uncut surface that no piece holds
-    points, used = _samples([_arrays(model)], gap, planes, trees)
+    mesh = _arrays(model)
+    points, sources, used = _samples([mesh], gap, planes, trees)
     spacing = max(spacing, used)
     apart = np.sort(_near(trees, points, FAR_MM), axis=1)
     lost = apart[:, 0] > LIMIT_MM
@@ -246,7 +277,8 @@ def surface(uncut, pieces, gap, faces=None):
     excused = points[lost & planned] + shift
     left = np.flatnonzero(lost & ~planned)
     if len(left):
-        left = left[~_inner_folds(model, points[left])]
+        normals = _normals(model, mesh, sources[left])
+        left = left[~_inner_folds(model, model_solid, points[left], normals)]
     missing = _spots("missing", points[left] + shift, apart[left, 0])
 
     spots = sorted(added + missing, key=lambda s: -s["worst_mm"])
@@ -292,14 +324,54 @@ def _squares(mask, side):
     return _full(np.pad(full, side - 1), side) > 0
 
 
+def _areas(mask):
+    """(pixel count, (x, y) of one of its pixels) for each connected area of the mask.
+
+    Pixels that touch by a side or a corner are connected.
+    """
+    steps = np.diff(np.pad(mask.astype(np.int8), ((0, 0), (1, 1))), axis=1)
+    rows, starts = (found.tolist() for found in np.nonzero(steps == 1))
+    ends = np.nonzero(steps == -1)[1].tolist()  # one past the last pixel of each run
+    parent = list(range(len(rows)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    above = 0  # the first run that the run in hand may still touch from the row above
+    for i, row in enumerate(rows):
+        while rows[above] < row - 1 or (rows[above] == row - 1 and ends[above] < starts[i]):
+            above += 1
+        j = above
+        while rows[j] == row - 1 and starts[j] <= ends[i]:
+            parent[root(j)] = root(i)
+            j += 1
+    groups = {}
+    for i in range(len(rows)):
+        groups.setdefault(root(i), []).append(i)
+    out = []
+    for runs in groups.values():
+        y, first, end = (np.array([values[i] for i in runs]) for values in (rows, starts, ends))
+        count = end - first
+        cx = ((first + end - 1) / 2 * count).sum() / count.sum()
+        cy = (y * count).sum() / count.sum()
+        x = np.clip(round(cx), first, end - 1)
+        nearest = np.argmin((x - cx) ** 2 + (y - cy) ** 2)
+        out.append((int(count.sum()), (int(x[nearest]), int(y[nearest]))))
+    return out
+
+
 def outline(uncut_mask, pieces_mask, mm_per_px, gap, excused_px):
-    """The area the pieces' picture has beyond the uncut one, and the area it lacks."""
+    """The area the pieces' picture has beyond the uncut one and the area it lacks, in all and
+    for each connected area, largest first."""
     radius = (gap / 2 + LIMIT_MM) / mm_per_px
     side = int(LIMIT_MM / mm_per_px + 1e-9) + 2
     pad = int(radius) + side
     used = uncut_mask | pieces_mask
     if not used.any():
-        return {"added_mm2": 0.0, "missing_mm2": 0.0, "at_px": None}
+        return {"added_mm2": 0.0, "missing_mm2": 0.0, "areas": []}
     rows, cols = np.flatnonzero(used.any(1)), np.flatnonzero(used.any(0))
     corner = np.array((cols[0] - pad, rows[0] - pad))  # of the working picture, as x, y
     crop = (slice(rows[0], rows[-1] + 1), slice(cols[0], cols[-1] + 1))
@@ -315,15 +387,13 @@ def outline(uncut_mask, pieces_mask, mm_per_px, gap, excused_px):
         missing &= ~_dilate(planned, radius)
     missing = _squares(missing, side)
 
-    at = None
-    for found in (added, missing):
-        if found.any():
-            ys, xs = np.nonzero(found)
-            nearest = np.argmin((xs - xs.mean()) ** 2 + (ys - ys.mean()) ** 2)
-            at = [int(xs[nearest] + corner[0]), int(ys[nearest] + corner[1])]
-            break
+    areas = [{"kind": kind, "mm2": count * mm_per_px ** 2,
+              "at_px": [int(x + corner[0]), int(y + corner[1])]}
+             for kind, found in (("added", added), ("missing", missing))
+             for count, (x, y) in _areas(found)]
     return {"added_mm2": float(added.sum()) * mm_per_px ** 2,
-            "missing_mm2": float(missing.sum()) * mm_per_px ** 2, "at_px": at}
+            "missing_mm2": float(missing.sum()) * mm_per_px ** 2,
+            "areas": sorted(areas, key=lambda area: -area["mm2"])}
 
 
 # ------------------------------------------------------------------ pieces
