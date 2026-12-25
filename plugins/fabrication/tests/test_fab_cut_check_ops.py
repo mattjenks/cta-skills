@@ -233,6 +233,12 @@ def test_preview_shows_the_tuft_the_cut_would_lose(tmp_path):
     assert 19 <= spot["at"][0] <= 21 and 45 <= spot["at"][2] <= 46, spot["at"]
     # no piece holds the head, so blue there is the mark
     assert marked(outputs["front"], (20.5, -1, 45.5), lambda r, g, b: b > r + 0.2, tmp_path)
+    # from above the head lies over the part, where the blue patch must still show
+    top = {**FRONT, "up": [0, 1, 0]}
+    head, part = colors_at(outputs["top"], [pixel(top, (20.5, 0.5, 46)), pixel(top, (30, 0, 44))],
+                           tmp_path)
+    assert head[2] > head[0] + 0.2, "no blue patch over the part"
+    assert part[0] > part[2] + 0.2, "the part under it is gold"
     assert marked(outputs["front"], (19, -4, 40), lambda r, g, b: r > g + 0.25 and r > b + 0.25,
                   tmp_path), "no cut line"
 
@@ -244,4 +250,4 @@ def test_preview_shows_a_swing_that_touches(model, tmp_path):
     assert result["verdict"] == "fail" and result["swing"]["verdict"] == "fail"
     assert not result["surface"]["spots"] and result["overlap"] is None
     assert marked(outputs["front"], result["swing"]["at"],
-                  lambda r, g, b: r > g + 0.15 and g > b + 0.1, tmp_path), "no orange mark"
+                  lambda r, g, b: r > g + 0.2 and g > b + 0.1, tmp_path), "no orange mark"

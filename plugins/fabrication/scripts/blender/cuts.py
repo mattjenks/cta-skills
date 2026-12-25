@@ -550,7 +550,8 @@ def _refuse_thin(bm, name, bores, margin, cover):
         found = list(_walls(bore, whole, rest, bores[:i] + bores[i + 1:], margin, cover))
         if found:
             wall, need, where = min(found)
-            raise CutFailed(f"the hole on cut face {bore.face} leaves {wall:.1f} mm of wall "
+            shown = math.floor(wall * 100 + 1e-3) / 100  # down, so it never reads as enough
+            raise CutFailed(f"the hole on cut face {bore.face} leaves {shown:.2f} mm of wall "
                             f"{where} in the {name}; it needs {need:g} mm")
 
 

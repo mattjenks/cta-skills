@@ -601,10 +601,12 @@ def hole_says(words, cut, *holes):
 @check
 def hole_refused():
     # to its side, then past its end; the wall is in the reason
-    hole_says(("part", "0.7 mm", "side"), box_cut(), hole((6.8, 0, 0), depth=(6, 0)))
-    hole_says(("body", "0.5 mm", "end"), box_cut(), hole((0, 0, 0), depth=(6, 9.5)))
+    hole_says(("part", "0.70 mm", "side"), box_cut(), hole((6.8, 0, 0), depth=(6, 0)))
+    hole_says(("body", "0.50 mm", "end"), box_cut(), hole((0, 0, 0), depth=(6, 9.5)))
     drill(box_cut(), hole((0, 0, 0), depth=(8.9, 8.9)))  # 1.1 mm: over cover, under margin
     drill(box_cut(), hole((6.2, 0, 0)))  # 1.3 mm to the side
+    # just under the need: rounded down, so the wall left never reads as enough
+    hole_says(("leaves 1.19 mm", "needs 1.2 mm"), box_cut(), hole((6.304, 0, 0), depth=(6, 0)))
     # a part that tapers: sound at half the depth, out near the end
     cone = bmesh.new()
     bmesh.ops.create_cone(cone, cap_ends=True, cap_tris=True, segments=64, radius1=15,
@@ -615,8 +617,8 @@ def hole_refused():
     # out through a second cut face
     corner = cuts.split(box(20), [(Vector(), Vector((0, 0, 1))), (Vector(), Vector((1, 0, 0)))],
                         Vector((10, 0, 5)))
-    hole_says(("part", "0.5 mm"), corner, hole((3, 0, 0), depth=(6, 0)))
-    hole_says(("another hole", "0.5 mm"), box_cut(), hole((-3, 0, 0)), hole((2.5, 0, 0)))
+    hole_says(("part", "0.50 mm"), corner, hole((3, 0, 0), depth=(6, 0)))
+    hole_says(("another hole", "0.50 mm"), box_cut(), hole((-3, 0, 0)), hole((2.5, 0, 0)))
     for place in ((0, 0, 3), (15, 0, 0)):
         hole_says(("not on cut face 1",), box_cut(), hole(place))
     hole_says(("cut face 2",), box_cut(), hole((0, 0, 0), face=2))

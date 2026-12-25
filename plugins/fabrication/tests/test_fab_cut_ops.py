@@ -262,7 +262,7 @@ def test_preview_pictures_and_metrics(model, tmp_path):
     part, body, rim = colors_at(outputs["front"], [pixel(FRONT, (30, -4, 40)),
                                                    pixel(FRONT, (8, -10, 20)),
                                                    pixel(FRONT, (19, -4, 40))], tmp_path)
-    assert part[2] > part[0] + 0.2, "the part is blue"
+    assert part[0] > part[1] > part[2] + 0.2, "the part is gold"
     assert max(body) - min(body) < 0.05, "the body is grey"
     assert rim[0] > rim[1] + 0.25 and rim[0] > rim[2] + 0.25, "the cut line is red"
     assert metrics["part_size_mm"] == pytest.approx([21, 8, 8], abs=1e-3)

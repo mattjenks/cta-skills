@@ -703,7 +703,7 @@ MASK_PX_MM = 0.05
 MASK_MAX = 4096
 PATCH_PAD_MM = 0.5  # round a spot's size, so a flat spot still has a box
 PATCH_FACES_MAX = 20_000
-PART_BLUE = (0.02, 0.12, 0.7)
+PART_GOLD = (0.95, 0.72, 0.08)
 BODY_GREY = (0.5, 0.5, 0.52)
 PART_GREY = (0.3, 0.3, 0.33)
 ADDED_RED = (0.75, 0.02, 0.02)
@@ -1208,7 +1208,7 @@ def op_cut_preview(p):
     del check["surface"]["excused"]  # only the outlines, which cut alone draws, read it
     cameras = cut_cameras(uncut, pieces)
     clear_scene()
-    shown = [show(cut.part, PART_BLUE), show(cut.body, BODY_GREY)]
+    shown = [show(cut.part, PART_GOLD), show(cut.body, BODY_GREY)]
     marks = show_findings(uncut, shown, check)
     if cut.rim:
         tube(cut.rim, cameras["front"]["scale"] * 0.004, ADDED_RED)

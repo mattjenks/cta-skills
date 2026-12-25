@@ -202,7 +202,7 @@ Every `blender` run prints `op`, `design_id`, `ok`, `outputs` (kind or view to w
 | `swing` | `touch_deg` (lower side, upper side) and `at`, or null when not tested |
 
 In the cut and check pictures, red is added surface, blue is missing surface and orange marks a touch. In a
-preview, the blue piece comes off, the red line is the cut and labels mark the spots and a touch.
+preview, the gold piece comes off, the red line is the cut and labels mark the spots and a touch.
 
 `validate` prints `verdict`, `checks` and `not_checked`. `workspace` prints JSON with `path` and
 `relative_path`. Exit 2 is a refused value (a recess on a part too thin, a path outside the workspace); exit 1
