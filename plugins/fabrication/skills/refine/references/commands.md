@@ -49,6 +49,82 @@ A painted design exports with `--format '3mf'` and prints `metrics.slots`; run `
 `--margin` and `--cover` tune `recess`. Omit `--diameter` and `--depth` to use the defaults in
 `references/defaults.md`.
 
+## Cut a part off
+
+Look for a stored gap first:
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" fact list --printer 'P2S' --material 'PLA' --text 'gap'
+```
+
+`--input` is the sized model, or its painted `.blend`. Every cut command takes the same uncut `--input`.
+`--views` is the report that `feature-views` printed.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender feature-views --design '<id>' --input 'blender-projects/<id>/<id>-size-1.blend'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender cut-preview --design '<id>' --input 'blender-projects/<id>/<id>-size-1.blend' --views 'validation-reports/<id>/<id>-feature-views-1.json' --stdin-json <<'FAB_EOF'
+{"faces":[{"view":"front","line":[[900,450],[900,950]]}],"pick":{"view":"front","at":[1000,700]},"moves":true,"range":[0,90],"pivot":{"point":[22,0,38],"axis":[0,1,0]}}
+FAB_EOF
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender cut --design '<id>' --input 'blender-projects/<id>/<id>-size-1.blend' --plan 'validation-reports/<id>/<id>-cut-preview-1.json'
+```
+
+`--plan` is the report that `cut-preview` printed under `outputs.report`. `cut` takes no stdin.
+
+### The preview request
+
+Write the JSON on one line. It holds numbers, booleans and view names only.
+
+| Key | Value |
+|---|---|
+| `faces` | 1 to 3. Each is `{"view":..,"line":[[x,y],[x,y]]}`, or `{"point":[x,y,z],"normal":[x,y,z]}` in mm |
+| `pick` | A spot on the part that comes off: `{"view":..,"at":[x,y]}` or `{"point":[x,y,z]}` |
+| `moves` | `true` or `false`, required |
+| `gap_mm` | Moving: 0.1 to 2.0, default 0.4. Fixed: 0 to 0.5, default 0 |
+| `range` | Required for a moving joint: `[lower,upper]` degrees, with 0 inside |
+| `pivot` | `{"point":[x,y,z],"axis":[x,y,z]}`. A moving joint needs it or a hole |
+| `holes` | Up to 8 of `{"face":1,"diameter":[part,body],"depth":[part,body]}`, with `"at":[x,y,z]` optional |
+| `margin`, `cover` | Wall kept beside and behind a hole, 0.4 to 10 mm; defaults 1.2 and 1.0 |
+
+Picture pixels count from the top left of the full 1500 by 1500 picture. A depth of 0 puts no hole in that
+piece. With a hole and no `pivot`, the part turns about the first hole's line.
+
+To find a point in mm, read that view's camera in the views report:
+`target + right * (x - 750) * scale / 1500 - up * (y - 750) * scale / 1500`. That sets two directions. Set the
+third from a second view. With `axis` equal to a view's `look`, a positive angle turns clockwise in that picture.
+
+### Check pieces
+
+With `--plan`, for pieces that `cut` failed and the owner trimmed. It takes no stdin unless spots are accepted.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender cut-check --design '<id>' --input 'blender-projects/<id>/<id>-size-1.blend' --piece 'blender-projects/<id>/<id>-revision-part-1.blend' --piece 'blender-projects/<id>/<id>-revision-body-1.blend' --plan 'validation-reports/<id>/<id>-cut-preview-1.json'
+```
+
+Without `--plan`, for pieces cut by hand. Stdin gives `gap_mm`, and both `pivot` and `range` to test a swing.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender cut-check --design '<id>' --input 'blender-projects/<id>/<id>-size-1.blend' --piece 'blender-projects/<id>/<id>-revision-part-1.blend' --piece 'blender-projects/<id>/<id>-revision-body-1.blend' --stdin-json <<'FAB_EOF'
+{"gap_mm":0.4,"pivot":{"point":[22,0,38],"axis":[0,1,0]},"range":[0,90]}
+FAB_EOF
+```
+
+Accept spots only by the numbers the owner gave. `--previous` is the report of the `cut` or `cut-check` run
+whose pictures the owner saw, for the same model and pieces. A picture label `#2` is the number `2`.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender cut-check --design '<id>' --input 'blender-projects/<id>/<id>-size-1.blend' --piece 'blender-projects/<id>/<id>-revision-part-1.blend' --piece 'blender-projects/<id>/<id>-revision-body-1.blend' --previous 'validation-reports/<id>/<id>-cut-check-1.json' --stdin-json <<'FAB_EOF'
+{"accept":[2]}
+FAB_EOF
+```
+
+With `--plan` as well, stdin still holds only `accept`.
+
+Only a surface spot can be accepted. Each outline area must also lie within 2 mm of an accepted spot, so a
+large flare cannot be accepted. A swing, an overlap or a bad piece cannot be accepted either.
+
+`--piece` takes a `.blend` under `blender-projects/<id>/` or an `.stl`. Pieces keep the uncut model's
+coordinates, so a moved piece is refused.
+
 ## Re-check the recess
 
 ```
@@ -91,8 +167,26 @@ Every `blender` run prints `op`, `design_id`, `ok`, `outputs` (kind or view to w
 | size, base | `metrics.size_mm`, `metrics.manifold`; base also `metrics.contact_mm2` |
 | recess | `metrics.recess` with `x`, `y`, `diameter`, `depth` |
 | analyze | `metrics.min_wall_mm`, `metrics.thin_share`, `metrics.fragile_parts`, `metrics.recess` with `verdict`, `empty`, `ring_solid`, `cover_solid` |
+| feature-views | `outputs.report`, and one picture for each view |
+| cut-preview | `outputs.front`, `back`, `left`, `right`, `top`, `report`; `metrics.plan`, `part_size_mm`, `body_size_mm`, `holes` |
+| cut | the five pictures, `outputs.part`, `body`, `report`; `metrics.check`, `metrics.paint.moved_mm2` (paint that took a new color), `holes` |
+| cut-check | the five pictures and `report`; `metrics.check`, `metrics.cleared`, and `outputs.piece-1`, `piece-2` for each piece that a `--plan` pass cleared |
 | preview | `outputs.front`, `outputs.back`, `outputs.right`, `outputs.underside` |
 | export | `outputs.stl` |
+
+`metrics.check` of a cut or a check:
+
+| Key | Meaning |
+|---|---|
+| `verdict` | `pass` or `fail` |
+| `surface.spots` | `id`, `kind` (`added` or `missing`), `at`, `size_mm`, `worst_mm`; `surface.spots_total` counts all |
+| `outline.<view>.areas` | `kind`, `mm2`, `at_px`: what differs in that view |
+| `pieces` | per piece: closed, bodies, crumbs, `verdict` |
+| `overlap` | where two pieces share space, or null |
+| `swing` | `touch_deg` (lower side, upper side) and `at`, or null when not tested |
+
+In the check pictures, red is added surface, blue is missing surface and orange marks a touch. In a preview, the
+blue piece comes off and the red line is the cut.
 
 `validate` prints `verdict`, `checks` and `not_checked`. `workspace` prints JSON with `path` and
 `relative_path`. Exit 2 is a refused value (a recess on a part too thin, a path outside the workspace); exit 1
