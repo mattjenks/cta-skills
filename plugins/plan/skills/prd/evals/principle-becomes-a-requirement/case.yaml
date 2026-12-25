@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: principle-becomes-a-requirement
+expected_outcome: |
+  A product principle becomes a requirement or a limit in the project's words, and a build principle is left for the design.
