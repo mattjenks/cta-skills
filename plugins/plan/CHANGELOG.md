@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.4.0](https://github.com/mattjenks/cta-skills/compare/plan-v0.3.0...plan-v0.4.0) (2026-12-25)
+
+
+### Features
+
+* **build:** find the owner's principles files from the config ([c7c3835](https://github.com/mattjenks/cta-skills/commit/c7c383567dc47a7c7c00a4bf1ab944a7d3eca5f0))
+* **plan:** use the owner's principles in brainstorm and PRD ([bbb18e4](https://github.com/mattjenks/cta-skills/commit/bbb18e416c0e4476a356445ee0e20058056fde2e))
+
+
+### Bug Fixes
+
+* **plan:** settle the principles evals and the limits line ([81965d5](https://github.com/mattjenks/cta-skills/commit/81965d5bed7320443458669b432e34aef9765893))
+
 ## [0.3.0](https://github.com/mattjenks/cta-skills/compare/plan-v0.2.0...plan-v0.3.0) (2026-12-18)
 
 
