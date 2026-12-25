@@ -221,7 +221,8 @@ def test_forbidden_case_variant(tmp_path, _forbidden):
 
 
 TOPICS = ("# Testing\n\n## Topics\n\n| Weight | Topic |\n|---|---|\n| top | Fast widget tests |\n"
-          "| medium | Widget fixtures |\n\n## Rules\n\n- **T1. Example.** Text.\n")
+          "| medium | Widget fixtures |\n\n| Weight | Topic |\n|---|---|\n| top | Second table |\n\n## Rules\n\n| Weight | Topic |\n|---|---|\n| top | Not a topic |\n\n"
+          "- **T1. Example.** Text.\n")
 
 
 @pytest.fixture
@@ -398,6 +399,31 @@ def test_index_rebuilds_when_folder_disappears(tmp_path, capsys, kb, folder):
     assert indexed(tmp_path, capsys, kb, folder)[0]["rebuilt"] is True
 
 
+def test_errors_are_in_the_index_hash(tmp_path, capsys, kb):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert indexed(tmp_path, capsys, kb, empty)[0]["rebuilt"] is True
+    assert indexed(tmp_path, capsys, kb, empty)[0]["rebuilt"] is False
+    empty.rmdir()
+    assert indexed(tmp_path, capsys, kb, empty)[0]["rebuilt"] is True
+
+
+def test_oserror_from_the_folder_is_an_error_line(tmp_path, capsys, kb, folder, monkeypatch):
+    real = Path.is_dir
+    target = folder.resolve()
+
+    def is_dir(self, *args, **kwargs):
+        if self == target:
+            raise OSError("boom")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_dir", is_dir)
+    result, doc = indexed(tmp_path, capsys, kb, folder)
+    assert doc["errors"] == ["principles: dir is not set to a folder path"]
+    assert str(target) not in result["roots"]
+    assert has_alpha(doc)
+
+
 def test_index_format_is_in_the_hash(tmp_path, capsys, kb, monkeypatch):
     assert index(tmp_path, capsys, kb)["rebuilt"] is True
     assert index(tmp_path, capsys, kb)["rebuilt"] is False
@@ -422,6 +448,19 @@ def test_focus_items_become_needs(tmp_path, capsys, kb):
     assert (second["id"], second["line"], second["text"]) == (
         "focus:1.2", 6, "Building: Read the notes before the next build")
     assert first["priority"] == second["priority"] == 1
+
+
+def test_nested_focus_item_is_part_of_its_parent(tmp_path, capsys, kb):
+    first, second = focus_needs_for(tmp_path, capsys, kb,
+                                    "# F\n\n## Making\n\n- Build a jig\n  - sub item\n- Sand it\n")
+    assert first["text"] == "Making: Build a jig - sub item"
+    assert second["id"] == "focus:1.2"
+
+
+def test_second_focus_section_numbers_its_items(tmp_path, capsys, kb):
+    _, second = focus_needs_for(tmp_path, capsys, kb,
+                                "# F\n\n## Building\n\n- One\n\n## Making\n\n- Two\n")
+    assert (second["id"], second["text"], second["priority"]) == ("focus:2.1", "Making: Two", 2)
 
 
 def test_focus_section_without_items_keeps_its_heading(tmp_path, capsys, kb):
