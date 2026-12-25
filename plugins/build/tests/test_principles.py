@@ -1,6 +1,7 @@
 """principles.py: which of the owner's principles files the skills may read."""
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,7 @@ import pytest
 import principles
 
 BUILD = Path(__file__).resolve().parent.parent
+WINDOWS = sys.platform == "win32"
 
 
 @pytest.fixture(autouse=True)
@@ -18,6 +20,11 @@ def _isolated_config(tmp_path, monkeypatch):
 def run(capsys, *argv: str) -> dict:
     assert principles.main(list(argv)) == 0
     return json.loads(capsys.readouterr().out)
+
+
+def set_home(monkeypatch, path: Path) -> None:
+    monkeypatch.setenv("HOME", str(path))
+    monkeypatch.setenv("USERPROFILE", str(path))  # Windows reads this one
 
 
 def write_config(tmp_path: Path, text: str, name: str = "config.toml") -> str:
@@ -92,7 +99,8 @@ def refused(capsys, config: str, note: str) -> None:
     "[principles]\ndir = 3\n",
     '[principles]\ndir = ""\n',
     '[principles]\ndir = "principles"\n',
-    '[principles]\ndir = "~nosuchuser/x"\n',
+    pytest.param('[principles]\ndir = "~nosuchuser/x"\n', marks=pytest.mark.skipif(
+        WINDOWS, reason="Windows guesses a home folder for any user name")),
     '[principles]\ndir = "/a\\u0000b"\n',
 ], ids=["not-a-table", "no-dir", "number", "empty", "relative", "unknown-user", "nul"])
 def test_bad_dir_setting(tmp_path, capsys, text):
@@ -122,6 +130,7 @@ def test_folder_with_no_usable_file(tmp_path, capsys):
     refused(capsys, dir_config(tmp_path, folder), "principles: the folder has no usable file")
 
 
+@pytest.mark.skipif(WINDOWS, reason="chmod does not stop listing a folder")
 def test_unlistable_folder(tmp_path, capsys):
     folder = make_folder(tmp_path / "rules", "testing.md")
     folder.chmod(0o000)
@@ -174,14 +183,14 @@ def test_principles_copies_identical():
 
 
 def test_tilde_in_dir_is_expanded(tmp_path, capsys, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
+    set_home(monkeypatch, tmp_path)
     folder = make_folder(tmp_path / "rules", "testing.md")
     assert run(capsys, "--config", dir_config(tmp_path, "~/rules"))["dir"] == str(folder.resolve())
 
 
 def test_default_config_path(tmp_path, capsys, monkeypatch):
     monkeypatch.delenv("CTA_CONFIG")
-    monkeypatch.setenv("HOME", str(tmp_path))
+    set_home(monkeypatch, tmp_path)
     folder = make_folder(tmp_path / "rules", "testing.md")
     config = tmp_path / ".config" / "cta"
     config.mkdir(parents=True)
