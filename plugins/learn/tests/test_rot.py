@@ -1,12 +1,22 @@
 import json
 import subprocess
+import tempfile
 from datetime import date
+from pathlib import Path
 
 import gather
 import learn_config
+import pytest
 import rot
 from model import RotItem, Week
 from rot import broken_skills, connectors, permissions, stale_rules
+
+
+@pytest.fixture
+def short_tmp():
+    """A shorter root than tmp_path: sanitize.path clips a location at 200 characters."""
+    with tempfile.TemporaryDirectory(prefix="rot-") as name:
+        yield Path(name).resolve()
 
 
 def _cfg(tmp_path, repos=(), kb=None, owners=("Corp",)):
@@ -42,9 +52,9 @@ def _no_plugins(monkeypatch, tmp_path):
     monkeypatch.setattr(broken_skills, "INSTALLED_PLUGINS", tmp_path / "none.json")
 
 
-def test_broken_link_and_frontmatter(tmp_path, monkeypatch):
-    _no_plugins(monkeypatch, tmp_path)
-    repo = tmp_path / "repo"
+def test_broken_link_and_frontmatter(short_tmp, monkeypatch):
+    _no_plugins(monkeypatch, short_tmp)
+    repo = short_tmp / "repo"
     skills = repo / ".claude" / "skills"
     _write(skills / "ok" / "SKILL.md", "---\nname: ok\ndescription: fine\n---\nsee [a](a.md)\n")
     _write(skills / "ok" / "a.md", "x")
@@ -52,7 +62,7 @@ def test_broken_link_and_frontmatter(tmp_path, monkeypatch):
     _write(skills / "link" / "SKILL.md",
            "---\nname: link\ndescription: d\n---\nline\nsee [gone](missing.md#top) and "
            "[web](https://example.test/x)\n")
-    items = broken_skills.check(_week(), _cfg(tmp_path, repos=[repo]))
+    items = broken_skills.check(_week(), _cfg(short_tmp, repos=[repo]))
     assert all(i.kind == "broken" for i in items)
     by_loc = {i.location: i for i in items}
     assert set(by_loc) == {f"{skills / 'nodesc' / 'SKILL.md'}:1",
@@ -70,13 +80,13 @@ def test_installed_personal_plugin_skill_is_scanned(tmp_path, monkeypatch):
     assert len(items) == 1 and "description" in items[0].problem
 
 
-def test_excluded_owner_plugin_not_scanned(tmp_path, monkeypatch):
-    work, mine = tmp_path / "cache" / "work", tmp_path / "cache" / "mine"
+def test_excluded_owner_plugin_not_scanned(short_tmp, monkeypatch):
+    work, mine = short_tmp / "cache" / "work", short_tmp / "cache" / "mine"
     for plugin in (work, mine):
         _write(plugin / "skills" / "s" / "SKILL.md", "---\nname: s\n---\n")
-    _plugins(monkeypatch, tmp_path, {"work@wk": work, "mine@mk": mine})
-    _markets(monkeypatch, tmp_path, wk="Corp", mk="me")
-    items = broken_skills.check(_week(), _cfg(tmp_path))
+    _plugins(monkeypatch, short_tmp, {"work@wk": work, "mine@mk": mine})
+    _markets(monkeypatch, short_tmp, wk="Corp", mk="me")
+    items = broken_skills.check(_week(), _cfg(short_tmp))
     assert [i.location for i in items] == [f"{mine / 'skills' / 's' / 'SKILL.md'}:1"]
 
 
