@@ -284,10 +284,15 @@ def write(source: str | None, value: str, option: str | None) -> dict:
     except OSError as exc:
         raise Refused("the folder could not be created") from exc
     copied, skipped = [], []
-    for name, content in files.items():
-        (copied if copy(folder, name, content) else skipped).append(name)
-    if new is not None:
-        replace(path, new)
+    try:
+        for name, content in files.items():
+            (copied if copy(folder, name, content) else skipped).append(name)
+        if new is not None:
+            replace(path, new)
+    except Refused as exc:
+        if not copied:
+            raise
+        raise Refused(f"{exc}; already written: {', '.join(copied)}") from exc
     return {"dir": str(folder), "copied": copied, "skipped": skipped,
             "setting": "unchanged" if new is None else "written"}
 

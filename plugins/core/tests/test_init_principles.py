@@ -499,6 +499,29 @@ def test_write_keeps_the_old_config_when_the_move_fails(tmp_path, monkeypatch, s
     assert tree(cfg.parent) == ["config.toml"]
 
 
+@pytest.mark.parametrize("fails", ["a copy", "the config"])
+def test_write_failure_names_the_files_already_written(tmp_path, monkeypatch, capsys, script, fails):
+    src = source(tmp_path, {"architecture.md": GOOD, "security.md": GOOD})
+    real_copy = script.copy
+
+    def fail(*args):
+        raise OSError("no move")
+
+    def fail_second(folder, name, content):
+        if name == "security.md":
+            raise script.Refused(f"{name} could not be written")
+        return real_copy(folder, name, content)
+
+    if fails == "a copy":
+        monkeypatch.setattr(script, "copy", fail_second)
+        written = "architecture.md"
+    else:
+        monkeypatch.setattr(script.os, "replace", fail)
+        written = "architecture.md, security.md"
+    assert script.main(["write", "--from", str(src), "--dir", str(tmp_path / "p")]) == 2
+    assert capsys.readouterr().err.rstrip().endswith(f"; already written: {written}")
+
+
 # --- skill text ---
 
 REPO = PLUGINS.parent
