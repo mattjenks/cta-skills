@@ -19,7 +19,8 @@ This skill dispatches nothing. It runs the commands itself.
 Prefer what the repo declares, in this order, and stop at the first source that names a command per kind:
 
 1. Project instructions (`CLAUDE.md`, `README`, `CONTRIBUTING`) and CI files (`.github/workflows/*`):
-   the commands they run.
+   the commands they run. When both name a command for the same kind, the project instructions win. If the
+   project's command covers fewer tests than CI's, run CI's.
 2. `Makefile` or `justfile` targets named `test`, `check`, `lint`, `typecheck`, `types`.
 3. `package.json` scripts (`test`, `lint`, `typecheck`, `check`); run with the lockfile's package manager.
 4. `pyproject.toml`, `pytest.ini` or `tox.ini` (pytest, ruff, mypy, pyright as configured); `go.mod`

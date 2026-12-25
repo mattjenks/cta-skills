@@ -1093,6 +1093,12 @@ def test_implement_task_without_tests_skips_the_test_kind():
     assert re.search(r"no tests[^.]*`/build:validate types`[^.]*`/build:validate lint`", one_line("implement", "SKILL.md"))
 
 
+def test_validate_prefers_project_instructions_over_ci():
+    assert re.search(r"name a command for the same kind, the project instructions win",
+                     one_line("validate", "SKILL.md"))
+    assert re.search(r"covers fewer tests than CI's, run CI's", one_line("validate", "SKILL.md"))
+
+
 def test_validate_counts_only_the_ledger_line_as_earlier_evidence():
     body = one_line("validate")
     assert "never memory of an earlier run or a builder's report" not in body
