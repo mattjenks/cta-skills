@@ -27,20 +27,21 @@ for the configured senders. `feeds` reads the configured RSS and Atom feeds and 
 the last 30 days (at most 40, newest first) to DIR/newsletters/items.jsonl; entries in the `--known` file or
 done in seen.json are left out, and each feed that failed is one line in DIR/newsletters/feeds.json. `posts`
 reads recent posts by the configured `people` from X with one search, using the bearer token in the macOS
-Keychain, and replaces its own rows in items.jsonl. It first removes the post text of its own run folder, then
-of each run folder under `runs/` in the monitor folder that still holds some. It first looks up, once, the
-account id of each handle that has no saved id. It reads at most `posts_per_day` posts per UTC day (counted in
-posts.json of the monitor folder). DIR/newsletters/posts.json holds its error lines, the newest post id, and
-`clean`, which is false while the run folder may hold post text. Stdout never holds post text. `plan` splits
-the thread ids in FILE (`{"thread_ids": [...]}`) into DIR/newsletters/fetch-<n>.json groups of 5, one per
-fetch agent, with no cap. `extract` without `--file` records a twin copy (same thread and sender, received
-within 10 minutes of a recorded message) or asks for the items. With `--items` it reads the article list a
-fetch agent wrote (`{"items": [{"title", "url", "summary", "kind"}]}`), decodes tracking links, and keeps the
-entries whose link is on a configured domain or on the sender's own redirect host. `teasers` splits the
-candidates whose `kind` is `teaser` into DIR/newsletters/teaser-<n>.json groups of 5 for web-fetch agents.
-`enrich` folds their read replies into the candidates and writes read-<id>.json for each. With `--file` it
-reads one mail body and its META json (message_id, thread_id, from, subject, received), keeps the items whose
-link is on a configured domain, and appends them to DIR/newsletters/items.jsonl. `dedupe` merges repeats into
+Keychain, and replaces its own rows in items.jsonl. It first removes the post text of its own run folder; when
+that fails it reads nothing and leaves items.jsonl as it is. It then removes the post text of each run folder
+under `runs/` in the monitor folder that still holds some. It first looks up, once, the account id of each
+handle that has no saved id. It reads at most `posts_per_day` posts per UTC day (counted in posts.json of the
+monitor folder). DIR/newsletters/posts.json holds its error lines, the newest post id, and `clean`, which is
+false while the run folder may hold post text. Stdout never holds post text. `plan` splits the thread ids in
+FILE (`{"thread_ids": [...]}`) into DIR/newsletters/fetch-<n>.json groups of 5, one per fetch agent, with no
+cap. `extract` without `--file` records a twin copy (same thread and sender, received within 10 minutes of a
+recorded message) or asks for the items. With `--items` it reads the article list a fetch agent wrote
+(`{"items": [{"title", "url", "summary", "kind"}]}`), decodes tracking links, and keeps the entries whose link
+is on a configured domain or on the sender's own redirect host. `teasers` splits the candidates whose `kind`
+is `teaser` into DIR/newsletters/teaser-<n>.json groups of 5 for web-fetch agents. `enrich` folds their read
+replies into the candidates and writes read-<id>.json for each. With `--file` it reads one mail body and its
+META json (message_id, thread_id, from, subject, received), keeps the items whose link is on a configured
+domain, and appends them to DIR/newsletters/items.jsonl. `dedupe` merges repeats into
 DIR/newsletters/candidates.json and writes batch-<n>.json files of 20 for triage. It reads and writes files
 only; it never fetches a link. A click-tracking link is decoded from its own text and never opened. `index`
 writes needs.json (open needs), built.json (what exists) and triage-view.md from the KB, the CTA plugins,
@@ -1605,21 +1606,26 @@ def scrub_posts(out: Path) -> None:
                 write_json_file(marker, {**doc, "clean": True})
 
 
+TEXT_NOT_REMOVED = "X: old post text could not be removed"
+
+
+def scrubbed(folder: Path) -> bool:
+    try:
+        scrub_posts(folder)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def scrub_old_runs(own: Path) -> list[str]:
-    """Remove the post text of this run folder and of every earlier one that stopped before `seen`. Returns
-    one error line when a folder could not be cleaned."""
+    """Remove the post text of every earlier run folder that stopped before `seen`. Returns one error line
+    when a folder could not be cleaned."""
     runs = monitor_newsletters_dir().parent / "runs"
-    folders = [own] + [p for p in sorted(runs.glob("*/newsletters"))
-                       if p.resolve() != own.resolve() and stored_json(p / "posts.json").get("clean") is False]
     failed = False
-    for folder in folders:
-        try:
-            scrub_posts(folder)
-        except (OSError, ValueError):
-            failed = True
-    return ["X: old post text could not be removed"] if failed else []
-
-
+    for folder in sorted(runs.glob("*/newsletters")):
+        if folder.resolve() != own.resolve() and stored_json(folder / "posts.json").get("clean") is False:
+            failed = not scrubbed(folder) or failed
+    return [TEXT_NOT_REMOVED] if failed else []
 
 
 def cmd_actions(args) -> int:
@@ -2065,17 +2071,19 @@ def cmd_posts(args) -> int:
         raise MonitorError("--now is not an ISO date")
     known = read_known(args.known)
     out = run_dir(args.run)
-    # before the new rows are written: the old rows name the read files to delete
+    # Before the new rows are written: the old rows name the read files to delete. When that fails, the rows
+    # must stay, so nothing is read and nothing replaces them.
+    if not scrubbed(out):
+        write_json_file(out / "posts.json", {"errors": [TEXT_NOT_REMOVED], "newest": None, "clean": False})
+        print(json.dumps({"people": len(settings["people"]), "read": 0, "items": 0}))
+        return 0
     removal = scrub_old_runs(out)
     rows, errors, newest, read = read_posts(settings, now, known) if settings["people"] else ([], [], None, 0)
     with run_lock(out):
         items = read_json_lines(out / "items.jsonl")
         others = [r for r in items if r.get("source_type") != "post"]
-        # false only when the removal above failed for this folder
-        held = stored_json(out / "posts.json").get("clean") is False
         # the marker goes first, so post text is never on disk without it
-        write_json_file(out / "posts.json", {"errors": errors + removal, "newest": newest,
-                                             "clean": not (rows or held)})
+        write_json_file(out / "posts.json", {"errors": errors + removal, "newest": newest, "clean": not rows})
         write_json_lines(out / "items.jsonl", others + rows)
     print(json.dumps({"people": len(settings["people"]), "read": read, "items": len(rows)}))
     return 0
