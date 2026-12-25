@@ -218,3 +218,212 @@ def test_forbidden_case_variant(tmp_path, _forbidden):
                       f'repos = ["{variant}", "{variant / "sub"}"]\n')
     roots = newsletters.allowed_roots(newsletters.load_settings(config), newsletters.read_config(config))
     assert roots == []
+
+
+TOPICS = ("# Testing\n\n## Topics\n\n| Weight | Topic |\n|---|---|\n| top | Fast widget tests |\n"
+          "| medium | Widget fixtures |\n\n## Rules\n\n- **T1. Example.** Text.\n")
+
+
+@pytest.fixture
+def folder(tmp_path):
+    path = tmp_path / "principles"
+    path.mkdir()
+    (path / "testing.md").write_text(TOPICS)
+    return path
+
+
+def principles_config(tmp_path, value):
+    config = tmp_path / "config.toml"
+    config.write_text(f"[principles]\ndir = {json.dumps(str(value) if isinstance(value, Path) else value)}\n")
+    return config
+
+
+def indexed(tmp_path, capsys, kb, value):
+    result = index(tmp_path, capsys, kb, config=principles_config(tmp_path, value))
+    return result, load(result, "needs_path")
+
+
+def topic_rows(doc):
+    return [n for n in doc["needs"] if n["kind"] == "topic"]
+
+
+def has_alpha(doc):
+    return any(n["id"] == "alpha:backlog:1" for n in doc["needs"])
+
+
+def test_topics_become_needs(tmp_path, capsys, kb, folder):
+    _, doc = indexed(tmp_path, capsys, kb, folder)
+    first, second = topic_rows(doc)
+    assert [first["id"], second["id"]] == ["topic:testing:1", "topic:testing:2"]
+    assert [first["weight"], second["weight"]] == ["top", "medium"]
+    assert first["text"] == "Testing: Fast widget tests"
+    assert [first["priority"], second["priority"]] == [1, 3]
+    assert [first["line"], second["line"]] == [7, 8]
+    assert first["project"] == ""
+    assert first["path"] == str((folder / "testing.md").resolve())
+    assert doc["errors"] == []
+
+
+def test_topics_lead_the_view(tmp_path, capsys, kb, folder):
+    result, _ = indexed(tmp_path, capsys, kb, folder)
+    assert Path(result["view_path"]).read_text().splitlines()[0].startswith("topic:testing:1 | ")
+
+
+def test_no_principles_section_adds_no_topics(tmp_path, capsys, kb):
+    doc = load(index(tmp_path, capsys, kb, config=tmp_path / "none.toml"), "needs_path")
+    assert topic_rows(doc) == []
+    assert doc["errors"] == []
+
+
+def test_principles_folder_is_an_allowed_root(tmp_path, capsys, kb, folder):
+    result, _ = indexed(tmp_path, capsys, kb, folder)
+    assert str(folder.resolve()) in result["roots"]
+
+
+@pytest.mark.parametrize("text", ['principles = "x"\n', "[principles]\ndir = 3\n",
+                                  '[principles]\ndir = ""\n'])
+def test_bad_principles_setting_is_an_error_line(tmp_path, capsys, kb, text):
+    config = tmp_path / "config.toml"
+    config.write_text(text)
+    doc = load(index(tmp_path, capsys, kb, config=config), "needs_path")
+    assert doc["errors"] == ["principles: dir is not set to a folder path"]
+    assert has_alpha(doc)
+
+
+def test_missing_folder_is_an_error_line(tmp_path, capsys, kb):
+    result, doc = indexed(tmp_path, capsys, kb, tmp_path / "nowhere")
+    assert doc["errors"] == ["principles: the folder was not found"]
+    assert has_alpha(doc)
+    assert str(tmp_path / "nowhere") not in result["roots"]
+
+
+def test_forbidden_folder_is_never_read(tmp_path, capsys, kb, _forbidden):
+    (_forbidden / "leak.md").write_text(f"## Topics\n\n| W | T |\n|---|---|\n| top | {MARKER} |\n")
+    for target in (_forbidden, _forbidden / "sub"):
+        target.mkdir(exist_ok=True)
+        result, doc = indexed(tmp_path, capsys, kb, target)
+        assert doc["errors"] == ["principles: the folder is not allowed"]
+        assert str(target.resolve()) not in result["roots"]
+        for path in (tmp_path / "out").iterdir():
+            assert MARKER not in path.read_text()
+
+
+def test_folder_holding_forbidden_is_refused(tmp_path, capsys, kb):
+    (tmp_path / "leak.md").write_text(f"## Topics\n\n| W | T |\n|---|---|\n| top | {MARKER} |\n")
+    result, doc = indexed(tmp_path, capsys, kb, tmp_path)
+    assert doc["errors"] == ["principles: the folder is not allowed"]
+    assert topic_rows(doc) == []
+    assert str(tmp_path.resolve()) not in result["roots"]
+
+
+@pytest.mark.parametrize("value", ["principles", "~nosuchuser/x", "/a\u0000b"])
+def test_relative_unknown_user_and_nul_paths_are_error_lines(tmp_path, capsys, kb, value):
+    _, doc = indexed(tmp_path, capsys, kb, value)
+    assert doc["errors"] == ["principles: dir is not set to a folder path"]
+    run_path = tmp_path / "run"
+    (run_path / "newsletters").mkdir(parents=True)
+    (run_path / "newsletters" / "shortlist.json").write_text(json.dumps({"shortlist": []}))
+    config = tmp_path / "config.toml"
+    config.write_text(config.read_text() + '[monitor.newsletters]\nsenders = ["a@example.com"]\n')
+    run_ok(["merge", "--run", str(run_path), "--index", str(tmp_path / "out"), "--config", str(config),
+            "--read", str(tmp_path / "no-read.json"), "--fit", str(tmp_path / "no-fit.json"),
+            "--out", str(tmp_path / "envelope.json"), "--articles", str(tmp_path / "articles.json")], capsys)
+
+
+@pytest.mark.parametrize("mode", [0o000, 0o700])
+def test_unlistable_or_empty_folder_reports_no_topics(tmp_path, capsys, kb, mode):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    if mode == 0:
+        (empty / "testing.md").write_text(TOPICS)
+    empty.chmod(mode)
+    try:
+        _, doc = indexed(tmp_path, capsys, kb, empty)
+    finally:
+        empty.chmod(0o700)
+    assert doc["errors"] == ["principles: no topics were found"]
+    assert has_alpha(doc)
+
+
+def test_principles_folder_is_not_listed_as_built(tmp_path, capsys, kb, folder):
+    (folder / "README.md").write_text("# P\n\nNotes.\n")
+    result, _ = indexed(tmp_path, capsys, kb, folder)
+    assert not any(b["id"] == "repo:principles" for b in load(result, "built_path")["built"])
+
+
+def test_symlinked_topic_file_into_forbidden_is_not_read(tmp_path, capsys, kb, folder, _forbidden):
+    (_forbidden / "leak.md").write_text(f"## Topics\n\n| W | T |\n|---|---|\n| top | {MARKER} |\n")
+    (folder / "leak.md").symlink_to(_forbidden / "leak.md")
+    _, doc = indexed(tmp_path, capsys, kb, folder)
+    assert doc["errors"] == ["principles: leak.md could not be read"]
+    for path in (tmp_path / "out").iterdir():
+        assert MARKER not in path.read_text()
+
+
+def test_bad_weight_row_is_reported_and_keeps_numbering(tmp_path, capsys, kb, folder):
+    (folder / "testing.md").write_text("## Topics\n\n| Weight | Topic |\n|---|---|\n| top | A |\n"
+                                       "| huge | B |\n| high | C |\n| top | |\n")
+    _, doc = indexed(tmp_path, capsys, kb, folder)
+    assert [n["id"] for n in topic_rows(doc)] == ["topic:testing:1", "topic:testing:3"]
+    assert topic_rows(doc)[1]["priority"] == 2
+    assert doc["errors"] == ["principles: testing.md line 6 has no valid weight or topic",
+                             "principles: testing.md line 8 has no valid weight or topic"]
+
+
+def test_readme_and_odd_names_are_skipped(tmp_path, capsys, kb, folder):
+    (folder / "ReadMe.md").write_text(TOPICS)
+    (folder / "Odd Name.md").write_text(TOPICS)
+    (folder / "plain.md").write_text("# No topics here\n")
+    _, doc = indexed(tmp_path, capsys, kb, folder)
+    assert [n["id"] for n in topic_rows(doc)] == ["topic:testing:1", "topic:testing:2"]
+    assert doc["errors"] == []
+
+
+def test_unreadable_topic_file_is_an_error_line(tmp_path, capsys, kb, folder):
+    locked = folder / "locked.md"
+    locked.write_text(TOPICS)
+    locked.chmod(0o000)
+    try:
+        _, doc = indexed(tmp_path, capsys, kb, folder)
+    finally:
+        locked.chmod(0o600)
+    assert doc["errors"] == ["principles: locked.md could not be read"]
+    assert len(topic_rows(doc)) == 2
+
+
+def test_index_rebuilds_when_folder_disappears(tmp_path, capsys, kb, folder):
+    assert indexed(tmp_path, capsys, kb, folder)[0]["rebuilt"] is True
+    assert indexed(tmp_path, capsys, kb, folder)[0]["rebuilt"] is False
+    shutil.rmtree(folder)
+    assert indexed(tmp_path, capsys, kb, folder)[0]["rebuilt"] is True
+
+
+def test_index_format_is_in_the_hash(tmp_path, capsys, kb, monkeypatch):
+    assert index(tmp_path, capsys, kb)["rebuilt"] is True
+    assert index(tmp_path, capsys, kb)["rebuilt"] is False
+    monkeypatch.setattr(newsletters, "INDEX_FORMAT", 99, raising=False)
+    assert index(tmp_path, capsys, kb)["rebuilt"] is True
+
+
+def focus_needs_for(tmp_path, capsys, kb, text):
+    (kb / "priorities" / "personal-focus.md").write_text(text)
+    needs = load(index(tmp_path, capsys, kb), "needs_path")["needs"]
+    return [n for n in needs if n["kind"] == "focus"]
+
+
+def test_focus_items_become_needs(tmp_path, capsys, kb):
+    first, second = focus_needs_for(tmp_path, capsys, kb, (
+        "# Personal focus\n\n## Building\n\n"
+        "- **Widget** cache → [plan](../projects/alpha/README.md)\n"
+        "- Read [the notes](notes.md) before\n"
+        "  the next build\n"
+        "- ~~Old thing~~\n"))
+    assert (first["id"], first["line"], first["text"]) == ("focus:1.1", 5, "Building: Widget cache")
+    assert (second["id"], second["line"], second["text"]) == (
+        "focus:1.2", 6, "Building: Read the notes before the next build")
+    assert first["priority"] == second["priority"] == 1
+
+
+def test_focus_section_without_items_keeps_its_heading(tmp_path, capsys, kb):
+    (need,) = focus_needs_for(tmp_path, capsys, kb, "# F\n\n## Making\n\nSmall experiments.\n")
+    assert (need["id"], need["text"], need["line"], need["priority"]) == ("focus:1", "Making", 3, 1)
