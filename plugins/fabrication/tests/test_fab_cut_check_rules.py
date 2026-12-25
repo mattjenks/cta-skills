@@ -17,7 +17,7 @@ GROUPS = (
     ("ledge", "front_flare", "side_flare", "two_flares", "coarse_faces", "dense_ledge", "wide_gap",
      "past_corner", "lost_hip", "folded_model", "lost_surface", "spots"),
     ("outline_rules", "huge_triangles", "crumb", "overlapping", "swing_clear", "swing_hits",
-     "swing_middle", "swing_end"),
+     "swing_middle", "swing_end", "fold_limits", "step_floor"),
 )
 CHECKS = tuple(name for group in GROUPS for name in group)
 

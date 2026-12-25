@@ -583,6 +583,23 @@ def swing_end():
     assert found["touch_deg"] == [-41, None], found
 
 
+@check
+def fold_limits():
+    uncut = box(20)
+    with healing(lambda: box(20)):
+        found = cut_check._inner_folds(uncut, cuts.solid_of(uncut),
+                                       np.array([(0, 0, 9.95), (0, 0, 8), (0, 0, 12)], float),
+                                       np.zeros((3, 3)))
+    assert found.tolist() == [False, True, False], found
+
+
+@check
+def step_floor():
+    step = cut_check.swing(block((1, 1, 1), (300, 0, 0)), [block((1, 1, 1), (0, 300, 0))],
+                           Vector(), Vector((0, 0, 1)), 0, 5)["step_deg"]
+    assert step == .25, step
+
+
 def main():
     out, *names = sys.argv[sys.argv.index("--") + 1:]
     results = {}
