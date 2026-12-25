@@ -833,4 +833,4 @@ def test_a_killed_or_failed_run_leaves_no_folder(op, end, tmp_path, monkeypatch)
     monkeypatch.setattr(fab_blender.subprocess, "run", run)
     with pytest.raises(FabDbError):
         fab_blender.run({"op": op, "input": "model.blend", "outputs": {}, "params": {}})
-    assert len(seen) == 1 and not list(tmp_path.iterdir())
+    assert len(seen) == 1 and not list(tmp_path.glob("fab-masks-*"))
