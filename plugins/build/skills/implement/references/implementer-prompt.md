@@ -18,6 +18,8 @@ Work test-first. For each behavior in the brief:
 - Write the smallest code that makes it pass. Run it and see it pass (GREEN).
 - Refactor only with the tests green.
 No production code without a failing test that demanded it. A test you never saw fail proves nothing.
+For a finding marked `test-only`, write the test, break the rule in the code, see the new test fail,
+restore the code and see it pass. Report both results.
 
 Rules:
 - Touch only the files the brief lists. If you need another, say why in your report.

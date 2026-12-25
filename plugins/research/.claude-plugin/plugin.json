@@ -1,7 +1,7 @@
 {
   "name": "research",
   "displayName": "CTA Research",
-  "version": "0.2.0",
+  "version": "0.4.0",
   "description": "Chief Technology Assistant research: a local database for the articles worth reading, kept outside git.",
   "author": {
     "name": "Matt Jenks",

@@ -616,6 +616,8 @@ def test_other_links_keep_fixed_hosts(tmp_path, capsys):
 
 TODAY = "Today's research topics"
 PREVIOUS = "Previous research topics"
+OTHER_HTML = "<h3>Other</h3>\n"
+OTHER_MD = "### Other\n\n"
 
 
 def article(title="Cache parsed widgets", url="https://example.com/cache-widgets", n=1):
@@ -649,8 +651,10 @@ def section_of(text, heading, html_text):
 def test_bullet_is_only_the_linked_title(tmp_path, capsys):
     extra = {**article(), "score": 9.5, "need": "Speed up widget parsing", "source": "Example Weekly", "count": 3}
     _, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[extra]))
-    assert section_of(html, TODAY, True) == '<ul><li><a href="https://example.com/cache-widgets">Cache parsed widgets</a></li></ul>'
-    assert section_of(md, TODAY, False) == "- [Cache parsed widgets](https://example.com/cache-widgets)"
+    assert section_of(html, TODAY, True) == ('<h3>Example Weekly</h3>\n<ul><li>'
+                                             '<a href="https://example.com/cache-widgets">Cache parsed widgets</a></li></ul>')
+    assert section_of(md, TODAY, False) == ("### Example Weekly\n\n"
+                                            "- [Cache parsed widgets](https://example.com/cache-widgets)")
 
 
 @pytest.mark.parametrize("empty,shown,hidden", [("today", PREVIOUS, TODAY), ("previous", TODAY, PREVIOUS)])
@@ -687,8 +691,8 @@ def test_title_is_escaped(tmp_path, capsys):
 def test_http_link_renders_as_text(tmp_path, capsys):
     url = "http://example.com/plain"
     _, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[article("Plain one", url)], previous=[]))
-    assert section_of(html, TODAY, True) == "<ul><li>Plain one</li></ul>"
-    assert section_of(md, TODAY, False) == "- Plain one"
+    assert section_of(html, TODAY, True) == OTHER_HTML + "<ul><li>Plain one</li></ul>"
+    assert section_of(md, TODAY, False) == OTHER_MD + "- Plain one"
 
 
 def test_gmail_link_is_kept_whole(tmp_path, capsys):
@@ -718,6 +722,53 @@ def test_research_has_no_cap(tmp_path, capsys):
 def test_other_replies_keep_the_size_limit(tmp_path, capsys):
     _, _, md = render(tmp_path, capsys, newsletters_doc=" " * (MB + 1), research_doc=research_doc())
     assert "- newsletters: reply over 1 MB, not read" in problems_of(md)
+
+
+def sourced(title, source, n):
+    return {**article(title, f"https://example.com/{n}", n), "source": source}
+
+
+def grouped():
+    return [sourced("A1", "Example Weekly", 1), sourced("B1", "Example Labs", 2), sourced("A2", "Example Weekly", 3)]
+
+
+def assert_grouped(html, md, heading):
+    assert section_of(html, heading, True) == (
+        '<h3>Example Weekly</h3>\n<ul><li><a href="https://example.com/1">A1</a></li>'
+        '<li><a href="https://example.com/3">A2</a></li></ul>\n'
+        '<h3>Example Labs</h3>\n<ul><li><a href="https://example.com/2">B1</a></li></ul>')
+    assert section_of(md, heading, False) == (
+        "### Example Weekly\n\n- [A1](https://example.com/1)\n- [A2](https://example.com/3)\n\n"
+        "### Example Labs\n\n- [B1](https://example.com/2)")
+
+
+def test_topics_grouped_by_source(tmp_path, capsys):
+    _, html, md = render(tmp_path, capsys, research_doc=research_doc(today=grouped(), previous=[]))
+    assert_grouped(html, md, TODAY)
+
+
+def test_previous_topics_grouped_too(tmp_path, capsys):
+    _, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[], previous=grouped()))
+    assert_grouped(html, md, PREVIOUS)
+
+
+@pytest.mark.parametrize("unsourced", [{"source": None}, {"source": ""}, {"source": " \t "}, {}])
+def test_no_source_goes_last_under_other(unsourced, tmp_path, capsys):
+    first = {**article("Loose one", "https://example.com/loose", 9), **unsourced}
+    _, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[first, *grouped()], previous=[]))
+    body_html, body_md = section_of(html, TODAY, True), section_of(md, TODAY, False)
+    for body, names in ((body_html, ("<h3>Example Weekly</h3>", "<h3>Example Labs</h3>", "<h3>Other</h3>")),
+                        (body_md, ("### Example Weekly", "### Example Labs", "### Other"))):
+        order = [body.index(t) for t in (*names, "Loose one")]
+        assert order == sorted(order)
+
+
+def test_source_name_is_escaped(tmp_path, capsys):
+    item = sourced("A1", "<b>x</b> [y](https://evil.example)", 1)
+    _, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[item], previous=[]))
+    assert "<b>" not in html and "<h3>&lt;b&gt;x&lt;/b&gt; [y](https://evil.example)</h3>" in html
+    assert "<b>" not in md and "](https://evil.example)" not in md
+    assert "### &lt;b&gt;x&lt;/b&gt; \\[y\\]\\(https\\://evil.example\\)" in md
 
 
 def load_script(name, plugin, file):
@@ -757,3 +808,71 @@ def test_research_title_keeps_300_characters(tmp_path, capsys):
     _, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[article(title)], previous=[]))
     assert f">{title}</a>" in html
     assert f"- [{title}](" in md
+
+
+# --- the Gmail search line -----------------------------------------------------------------------------------
+
+MAIL_URL = "https://mail.google.com/mail/u/0/#all/abc"
+
+
+def mail_article(url=MAIL_URL, mail_from="news@example.com", mail_subject="Jev explained", title="Mail one"):
+    return {**article(title, url), "mail_from": mail_from, "mail_subject": mail_subject}
+
+
+def render_mail(tmp_path, capsys, item):
+    _, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[item], previous=[]))
+    return section_of(html, TODAY, True), section_of(md, TODAY, False)
+
+
+def test_mail_article_shows_a_search_line(tmp_path, capsys):
+    html, md = render_mail(tmp_path, capsys, mail_article())
+    assert html == (OTHER_HTML + f'<ul><li><a href="{MAIL_URL}">Mail one</a><br>On iPhone, search Gmail for: '
+                    '<code>from:news@example.com subject:&quot;Jev explained&quot;</code></li></ul>')
+    assert md == (OTHER_MD + f"- [Mail one]({MAIL_URL})\\\n"
+                  '  On iPhone, search Gmail for: `from:news@example.com subject:"Jev explained"`')
+
+
+def test_search_subject_is_escaped_in_html_and_raw_in_markdown(tmp_path, capsys):
+    html, md = render_mail(tmp_path, capsys, mail_article(mail_subject="<b> & more"))
+    assert 'subject:&quot;&lt;b&gt; &amp; more&quot;</code>' in html
+    assert '`from:news@example.com subject:"<b> & more"`' in md
+
+
+def test_search_subject_loses_quotes_backticks_and_extra_space(tmp_path, capsys):
+    _, md = render_mail(tmp_path, capsys, mail_article(mail_subject='  The "best"\n`new`\tway  '))
+    assert md.endswith('`from:news@example.com subject:"The best new way"`')
+
+
+def test_search_subject_keeps_500_characters(tmp_path, capsys):
+    _, md = render_mail(tmp_path, capsys, mail_article(mail_subject="a" * 600))
+    assert md.endswith(f'subject:"{"a" * 500}"`')
+
+
+@pytest.mark.parametrize("over", [
+    {"mail_from": None}, {"mail_subject": None}, {"mail_from": ""}, {"mail_subject": ' "` '}, {"mail_from": 5},
+    {"mail_subject": 5}, {"mail_subject": ["x"]}, {"mail_from": "Name <news@example.com>"},
+    {"mail_from": "a b@example.com"}, {"mail_from": "news@example.com\n"}, {"mail_from": "a`b@example.com"},
+    {"url": "https://example.com/p"}, {"url": "https://mail.google.com.example.com/p"}, {"url": "https://["},
+    {"url": None},
+])
+def test_no_search_line_for_missing_or_bad_values(tmp_path, capsys, over):
+    result, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[mail_article(**over)], previous=[]))
+    assert result["problems"] == 1  # status: no reply
+    assert "Mail one" in html and "Mail one" in md
+    assert "search Gmail" not in html + md
+
+
+def test_mail_fields_travel_from_the_articles_file_to_the_digest(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("CTA_RESEARCH_DIR", str(tmp_path / "research"))
+    monkeypatch.setenv("CTA_CONFIG", str(tmp_path / "no-config.toml"))
+    research = load_script("research_for_digest", "research", "research.py")
+    articles = write(tmp_path, "articles.json", {"schema": "cta.research.articles", "version": 1, "articles": [
+        {"title": "Mail one", "url": MAIL_URL, "source_type": "newsletter", "mail_from": "news@example.com",
+         "mail_subject": "Jev explained"}]})
+    assert research.main(["add", "--file", str(articles)]) == 0
+    listed = tmp_path / "listed.json"
+    assert research.main(["digest", "--out", str(listed), "--now", NOW]) == 0
+    capsys.readouterr()
+    _, html, md = render(tmp_path, capsys, research_doc=listed.read_text())
+    assert '<code>from:news@example.com subject:&quot;Jev explained&quot;</code>' in html
+    assert '`from:news@example.com subject:"Jev explained"`' in md

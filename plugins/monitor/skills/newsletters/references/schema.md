@@ -28,7 +28,7 @@ within a need. It keeps every item that passes. `score` must be a number from
 wrong file exits 2.
 
 `shortlist` writes `DIR/newsletters/shortlist.json` as `{"shortlist": [...], "errors": [...]}`. Each entry holds
-`id`, `url`, `title`, `source`, `need`, the best `score` and the triage `reason`. Each `errors`
+`id`, `url`, `title`, `source`, `source_type`, `need`, the best `score` and the triage `reason`. Each `errors`
 line names a triage file by its name stem and the problem kind, such as `triage reply triage-2: reply is not
 JSON`. Stdout holds only `{"shortlist": [...]}`. `merge` puts these lines first in the envelope `errors`.
 
@@ -62,7 +62,8 @@ kept as `repo_url`. A `teaser` keeps its link.
 
 ## Teaser read: `cta.monitor.newsletters.read` with `reads`
 
-One reply per `teaser-<n>.json`. `enrich` takes each entry with a `technique` for a `teaser` candidate: the
+One reply per `teaser-<n>.json`. Each item in that file holds `id`, `url`, `title` and `source_type`: `newsletter`
+or `feed`. A `feed` item is never opened in a browser; a failed feed page gets an empty `technique`. `enrich` takes each entry with a `technique` for a `teaser` candidate: the
 `technique` becomes its blurb, its `kind` becomes `full`, a plain https `final_url` replaces its URL,
 and it writes `read-<id>.json` in the single read shape below. A teaser whose fetch failed stays a teaser and is
 still triaged on its title.
@@ -84,13 +85,13 @@ One reply per read reply. `effort` is `small`, `medium` or `large`. `bullets` ho
 
 `merge` drops an item when `keep` is false, `already_built` is true, the need is no longer in `needs.json`,
 `evidence` is empty, or any evidence path is missing, outside the allowed roots, or under `gigatech-kb`.
-`title`, `url`, `source` and the need come from `shortlist.json` by `id`. A reply cannot change them. Only
+`title`, `url`, `source`, `source_type` and the need come from `shortlist.json` by `id`. A reply cannot change them. Only
 `bullets` and `repo_url` come from replies. A reply whose `id` is not in the shortlist is dropped.
 
 ## Collector envelope: `cta.monitor.newsletters`
 
 Written by `merge --out PATH`. The keys are exactly `schema`, `version`, `ok`, `errors` and `items`. The
-envelope holds no counts.
+envelope holds no counts. `errors` also holds the lines from `feeds.json`.
 
 ```json
 {"schema": "cta.monitor.newsletters", "version": 1, "ok": true, "errors": [],
@@ -108,6 +109,11 @@ Written by `merge --articles PATH`, with an empty list when nothing was kept. `m
 `DIR/newsletters/added.json`. `/research:add` stores this file. An article whose link is not printable is left
 out, with one line in the envelope `errors`.
 
+`source_type` is `feed` for a feed item, else `newsletter`. For a feed item, `source` is the feed's `name`.
+
+An article linked to its email also has `mail_from` (the sender's bare address) and `mail_subject`, from the
+thread's first message in `messages.jsonl`. It has both keys or neither. Other articles have neither.
+
 ```json
 {"schema": "cta.research.articles", "version": 1,
  "articles": [{"title": "Cache parsed widgets", "url": "https://example.com/cache-widgets",
@@ -116,6 +122,32 @@ out, with one line in the envelope `errors`.
                "reason": "Shows how to cache parsed widgets.",
                "suggestions": ["Serves the widget-parsing backlog item.", "The parser has no cache today."]}]}
 ```
+
+## Feed records
+
+`feeds --run DIR --known PATH` replaces the feed rows of `DIR/newsletters/items.jsonl` with the new entries of
+the last 30 days, at most 40, newest first. Each row has `kind` `teaser`, `source_type` `feed` and an empty
+`blurb`. It leaves out entries in the `--known` file or done in `seen.json`. It prints `{"feeds", "items"}`.
+
+It writes `DIR/newsletters/feeds.json`, one line per problem:
+
+```json
+{"errors": ["Example Labs: feed could not be read"]}
+```
+
+`seen.json` is in `~/.local/share/cta/monitor/newsletters/` (`CTA_MONITOR_DIR` overrides the `monitor` folder).
+Each key is an article key, as in the `--known` file. When it cannot be read, `feeds` reads no feed and says so
+in `feeds.json`.
+
+```json
+{"version": 1, "items": {"https://example.com/cache-widgets":
+  {"date": "2030-01-15", "tries": 1, "done": true}}}
+```
+
+`seen --run DIR --triage FILE... --fit FILE...` runs after the articles are stored, and exits 2 before that. A
+feed item is done when it was scored and not shortlisted, or when it was shortlisted, read and got a fit reply.
+An item whose page failed is left for another try. Each day adds at most one try; the third marks it done. Keys
+older than 90 days are dropped. It prints `{"done", "retry"}`.
 
 ## Filing records
 

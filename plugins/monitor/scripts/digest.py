@@ -14,9 +14,11 @@ it the old Packages section renders and Problems gets `status: no reply`. `--ref
 without it nothing is added; with it Problems gets a line naming every blocked row (or saying the browser was
 missing), and each blocked package row says "not refreshed" next to its date. `--newsletters` is the newsletters
 collector's envelope; it only adds Problems lines. `--research` is the research digest file; its unread articles
-render as linked titles under "Today's research topics" and "Previous research topics", each linked to any https
-host. That file has no size limit, because our own script writes it. Writes DIR/digest.html and DIR/digest.md and
-prints `{"subject", "html_path", "md_path", "problems"}`. It reads and writes files only; it never sends anything.
+render as linked titles under "Today's research topics" and "Previous research topics", grouped under a
+subheader for each source ("Other", last, for an article with none) and each linked to any https host. An article
+linked to its email also shows a Gmail search by sender and subject, for a phone that cannot open the link. The
+research file has no size limit, because our own script writes it. Writes DIR/digest.html and
+DIR/digest.md and prints `{"subject", "html_path", "md_path", "problems"}`. It reads and writes files only; it never sends anything.
 
 Exit 0 done; 2 bad input. An error is `{"error": "<message>"}` on stderr.
 """
@@ -66,6 +68,11 @@ COLUMNS = ("For", "Arrives", "Where", "Carrier", "Tracking")
 OUT_COLUMNS = ("To", "Arrives", "Where", "Carrier", "Tracking")
 CARRIER_NAMES = {"ups": "UPS", "fedex": "FedEx", "usps": "USPS", "dhl": "DHL", "ontrac": "OnTrac", "amazon": "Amazon"}
 BLOCKED_LISTED = 5
+MAIL_HOST = "mail.google.com"
+ADDRESS_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+")
+SUBJECT_CAP = 500
+SEARCH_LABEL = "On iPhone, search Gmail for: "
+NO_SOURCE = "Other"
 
 
 class DigestError(Exception):
@@ -313,8 +320,26 @@ def read_newsletters(doc) -> dict:
     return {}
 
 
+def mail_search(article: dict) -> str:
+    """The Gmail search that finds an article's email, for a phone that cannot open the mail link; "" when the
+    article has no mail link or no usable sender and subject."""
+    url, sender, subject = (article.get(key) for key in ("url", "mail_from", "mail_subject"))
+    if not (isinstance(url, str) and isinstance(sender, str) and isinstance(subject, str)):
+        return ""
+    try:
+        host = urlsplit(url).hostname
+    except ValueError:
+        return ""
+    # A quote would end the search term and a backtick the code span.
+    subject = clean(" ".join(subject.replace('"', "").replace("`", "").split()), SUBJECT_CAP)
+    if host != MAIL_HOST or not ADDRESS_RE.fullmatch(sender) or not subject:
+        return ""
+    return f'from:{sender} subject:"{subject}"'
+
+
 def read_research(doc) -> dict:
-    return {name: [{"title": clean(a.get("title"), TITLE_CAP), "url": a.get("url")}
+    return {name: [{"title": clean(a.get("title"), TITLE_CAP), "url": a.get("url"), "search": mail_search(a),
+                    "source": clean(a.get("source")).strip()}
                    for a in (as_dict(raw, "a research article") for raw in as_list(doc.get(name), name))]
             for name in ("today", "previous")}
 
@@ -425,12 +450,33 @@ def status_sections(status: dict, board) -> list[tuple]:
 RESEARCH_SECTIONS = (("Today's research topics", "today"), ("Previous research topics", "previous"))
 
 
+def search_html(search: str) -> str:
+    return f"<br>{SEARCH_LABEL}<code>{esc(search)}</code>" if search else ""
+
+
+def search_md(search: str) -> str:
+    """A backslash ends the title line with a line break; the code span keeps the search as typed."""
+    return f"\\\n  {SEARCH_LABEL}`{search}`" if search else ""
+
+
+def by_source(articles: list[dict]) -> list[tuple[str, list[dict]]]:
+    """(source, articles) groups in the order each source first appears; NO_SOURCE is always last."""
+    groups: dict[str, list[dict]] = {}
+    for a in articles:
+        groups.setdefault(a.get("source") or NO_SOURCE, []).append(a)
+    return sorted(groups.items(), key=lambda group: group[0] == NO_SOURCE)  # a stable sort keeps the rest
+
+
 def research_html(data) -> list[str]:
     out = []
     for title, key in RESEARCH_SECTIONS:
         if data and data[key]:
-            items = "".join(f"<li>{html_link(a['title'], a['url'], any_host=True)}</li>" for a in data[key])
-            out += [f"<h2>{title}</h2>", f"<ul>{items}</ul>"]
+            out.append(f"<h2>{title}</h2>")
+            for source, articles in by_source(data[key]):
+                items = "".join(
+                    f"<li>{html_link(a['title'], a['url'], any_host=True)}{search_html(a['search'])}</li>"
+                    for a in articles)
+                out += [f"<h3>{esc(source)}</h3>", f"<ul>{items}</ul>"]
     return out
 
 
@@ -443,8 +489,11 @@ def research_md(data) -> list[str]:
     out = []
     for title, key in RESEARCH_SECTIONS:
         if data and data[key]:
-            bullets = [f"- {md_link(a['title'], md_parens(a['url']), any_host=True)}" for a in data[key]]
-            out += [f"## {title}", ""] + bullets + [""]
+            out += [f"## {title}", ""]
+            for source, articles in by_source(data[key]):
+                bullets = [f"- {md_link(a['title'], md_parens(a['url']), any_host=True)}{search_md(a['search'])}"
+                           for a in articles]
+                out += [f"### {md_text(source)}", ""] + bullets + [""]
     return out
 
 

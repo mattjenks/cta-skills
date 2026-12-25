@@ -584,3 +584,58 @@ def test_link_with_a_space_is_encoded():
     for url in (spaced, "https://mail.google.com/mail/u/0/#label/My Letters/abc"):
         assert newsletters.article_key(url, "A title") == research.article_key(url, "A title")
     assert research.check_url("url", spaced) == encoded
+
+
+THREAD_URL = "https://mail.google.com/mail/u/0/#all/abc"
+SENDER = "Example Letter <News@Example.com>"
+
+
+def merge_mail(env, capsys, messages, urls=(THREAD_URL,)):
+    """Merge one kept article per url, with `messages` as the run's messages.jsonl."""
+    (env.run / "newsletters" / "messages.jsonl").write_text("".join(json.dumps(m) + "\n" for m in messages))
+    short = [{"id": f"id{i:02d}", "url": u, "title": f"Title {i}", "source": "Src", "need": env.needs[0], "score": 9}
+             for i, u in enumerate(urls)]
+    (env.run / "newsletters" / "shortlist.json").write_text(json.dumps({"shortlist": short}))
+    env.merge(capsys, [env.read(s["id"]) for s in short], [env.fit(s["id"]) for s in short])
+    return env.articles()["articles"]
+
+
+def message(**over):
+    return {"message_id": "msg-0001", "thread_id": "abc", "from": SENDER, "subject": "  Jev, explained  ",
+            "received": "", **over}
+
+
+def test_mail_article_gets_sender_and_subject(env, capsys):
+    [article] = merge_mail(env, capsys, [message()])
+    assert (article["mail_from"], article["mail_subject"]) == ("news@example.com", "Jev, explained")
+
+
+def test_two_articles_of_one_thread_both_get_the_mail_fields(env, capsys):
+    articles = merge_mail(env, capsys, [message()], urls=(THREAD_URL, THREAD_URL))
+    assert [a["mail_subject"] for a in articles] == ["Jev, explained"] * 2
+
+
+def test_first_message_of_a_thread_wins(env, capsys):
+    [article] = merge_mail(env, capsys, [message(), message(message_id="msg-0002", subject="Re: later")])
+    assert article["mail_subject"] == "Jev, explained"
+
+
+def test_mail_subject_is_cleaned_and_capped(env, capsys):
+    [article] = merge_mail(env, capsys, [message(subject="a\x00b" + "c" * 600)])
+    assert article["mail_subject"] == ("ab" + "c" * 600)[:500]
+
+
+@pytest.mark.parametrize("messages", [
+    [], [message(thread_id="other")], [message(thread_id=7)], [message(subject="   ")],
+    [message(subject=None)], [message(subject=5)], [message(**{"from": ""})], [message(**{"from": ["x"]})],
+    [message(subject=""), message(message_id="msg-0002")],
+])
+def test_no_mail_keys_without_both_values(env, capsys, messages):
+    [article] = merge_mail(env, capsys, messages)
+    assert "mail_from" not in article and "mail_subject" not in article
+
+
+def test_other_links_keep_their_keys(env, capsys):
+    [article] = merge_mail(env, capsys, [message()], urls=("https://example.com/p",))
+    assert set(article) == {"title", "url", "repo_url", "source_type", "source", "score", "need_id", "need_text",
+                            "project", "reason", "suggestions"}

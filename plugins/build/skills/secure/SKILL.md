@@ -57,7 +57,8 @@ not stop for it.
 
 1. Decide: real, or a false positive. Say why in one line; for a false positive see section 4.
 2. Real: write the failing test that shows the weakness, see it fail, fix the code, see it pass. Commit
-   (`fix(<scope>): ...`), then run the suite (`/build:validate`), so its PASS is recorded for that commit.
+   (`fix(<scope>): ...`), then run `/build:validate` with the test paths for the changed files.
+   With no such tests, run `/build:validate types` and `/build:validate lint`.
    Push the code branch.
 3. Update that entry in `security.json` with Edit: `status: fixed`, `test` (the test id), `fix_commit`.
 4. A fix that touches more than the finding's files, or that a test cannot cover (a config or a dependency

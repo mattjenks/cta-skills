@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.10.0](https://github.com/mattjenks/cta-skills/compare/build-v1.9.0...build-v1.10.0) (2026-12-25)
+
+
+### Features
+
+* **build:** project instructions win over CI in validate ([07eaf7e](https://github.com/mattjenks/cta-skills/commit/07eaf7eab435ae29cfed1b0f40f752f3b18ba4eb))
+* **build:** run the full suite once per build and cut repeat reviews ([be16b0a](https://github.com/mattjenks/cta-skills/commit/be16b0a3038285a32064f2f124a0470c8c59c436))
+* **build:** run the full suite once, beside the review ([a6dc4c0](https://github.com/mattjenks/cta-skills/commit/a6dc4c08f64079a8c884d24a0071c20109c14542))
+* **build:** skip re-reviews of test-only fixes and bound the checks ([e963eb1](https://github.com/mattjenks/cta-skills/commit/e963eb1f7d21a4aca02fd5b618f1a57eeecc54a6))
+
+
+### Bug Fixes
+
+* **build:** close the gaps in the test-only skip rule ([cbc335b](https://github.com/mattjenks/cta-skills/commit/cbc335b811d487909b953a67a5af0f8ec8b2a448))
+* **build:** report only the test cover a build really had ([032d60a](https://github.com/mattjenks/cta-skills/commit/032d60a5c16d8e75380cb970dc13579b608733ba))
+
 ## [1.9.0](https://github.com/mattjenks/cta-skills/compare/build-v1.8.1...build-v1.9.0) (2026-12-23)
 
 

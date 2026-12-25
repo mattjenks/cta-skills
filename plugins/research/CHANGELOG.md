@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.4.0](https://github.com/mattjenks/cta-skills/compare/research-v0.3.0...research-v0.4.0) (2026-12-25)
+
+
+### Features
+
+* **monitor,research:** group research topics by source ([d3d8517](https://github.com/mattjenks/cta-skills/commit/d3d8517e82478982db905160d0d467546e15e20b))
+* **monitor:** group research topics by source and read RSS and Atom feeds ([6abbf00](https://github.com/mattjenks/cta-skills/commit/6abbf006a6f9a2f29e17e2733651680708a888d3))
+
+## [0.3.0](https://github.com/mattjenks/cta-skills/compare/research-v0.2.0...research-v0.3.0) (2026-12-25)
+
+
+### Features
+
+* **monitor:** show a Gmail search under email-only articles in the digest ([e3b69bc](https://github.com/mattjenks/cta-skills/commit/e3b69bcbf8bb3fbca6b42165e3340ee6ba330fa9))
+* **research:** store the email sender and subject of an article ([39b78e7](https://github.com/mattjenks/cta-skills/commit/39b78e722f58e6ea3461c430d64e5b0ba915e8b0))
+
 ## [0.2.0](https://github.com/mattjenks/cta-skills/compare/research-v0.1.0...research-v0.2.0) (2026-12-22)
 
 

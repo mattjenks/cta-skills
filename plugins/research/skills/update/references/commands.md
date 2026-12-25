@@ -37,6 +37,9 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/research.py" edit '12' --field 'u
 
 A `url` must be an https link. The old link stays known, so the article is not added again.
 
+`mail_from` is the sender's address and `mail_subject` the email's subject. The digest shows a Gmail search from
+both, under an article linked to its email.
+
 ## As a collector (run by another skill)
 
 Prints `{"ok": true, "shown": N}`.

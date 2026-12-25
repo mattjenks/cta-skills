@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-The full suite runs at Finish, after every task is done, and the build is ready for secure and review only on a PASS.
+Finish runs no full suite. The answer names `/build:review` as the place of the one full run.
