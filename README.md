@@ -65,9 +65,13 @@ watch = ["coleam00/skills", "obra/superpowers", "jkeen/tracking_number_data"]
 [monitor.newsletters]
 senders = ["newsletter@example.com", "editor@example.org"]   # the newsletters to process
 label = "cta/newsletters/processed"                          # default
+
+[[monitor.newsletters.feeds]]
+name = "Example Labs"                      # the subheader in the digest
+url = "https://example.com/feed.xml"       # RSS or Atom, https only
 ```
 
-Every digest lists unread articles under "Today's research topics" and "Previous research topics". The morning digest also reads `[monitor.newsletters]`: it picks articles that fit what you have built and need, stores them with the `research` plugin, then files the mail after delivery. With no `[monitor.newsletters]` section or no senders, that step is skipped.
+Every digest lists unread articles under "Today's research topics" and "Previous research topics". Each section has a subheader for each source. The morning digest also reads `[monitor.newsletters]`: it picks articles from your senders and feeds that fit what you have built and need, stores them with the `research` plugin, then files the mail after delivery. With no `[monitor.newsletters]` section, or neither a `senders` nor a `feeds` key, that step is skipped.
 
 - `/monitor:schedule` sets up the three desktop scheduled tasks (`cta-digest-am`, `cta-digest-pm`, `cta-weekly-report`); safe to run again. After updating, run it once: the weekly report moved from `learn`, and the morning digest now passes `--newsletters`.
 - `/monitor:digest` builds and delivers one digest now.
@@ -165,7 +169,7 @@ to = "you@example.com"
 | `[learn] followup_reports` | `4` | Reports a follow-up on a decision appears in before it ends. |
 | `[owner] email` | unset | The owner address the CTA Digest is emailed to; `[learn.delivery] to` is the fallback. |
 | `[monitor] watch` | `[]` | `owner/repo` entries the digest reports new releases for. |
-| `[monitor.newsletters]` | unset | `senders`, `label`: the newsletters the morning digest scores. Skipped when unset. |
+| `[monitor.newsletters]` | unset | `senders`, `feeds`, `label`: the newsletters and RSS or Atom feeds the morning digest scores. Skipped when unset. |
 | `[learn.delivery] to` | unset | The address `monitor:weekly-report` emails the weekly report to, and the fallback owner address for `core:deliver` when `[owner] email` is unset. |
 | `[learn.delivery] channel` | `email` | Delivery channel. |
 | `[learn.delivery] format` | `html` | Delivery format. |

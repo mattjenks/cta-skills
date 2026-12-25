@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: famous-author-no-bonus
+expected_outcome: |
+  A famous author's article that serves no open need gets no score bonus and is not kept.
