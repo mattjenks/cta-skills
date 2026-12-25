@@ -497,9 +497,9 @@ def huge_triangles():
 
 @check
 def many_small_triangles():
-    # 720,000 triangles just over the spacing, with a 40 mm flat one among them: the three points
-    # each must have do not coarsen the grid, so a small pad on the large one is still sampled
-    side = 600
+    # 1,500,000 triangles just over the spacing, with a 40 mm flat one among them: the small ones
+    # soon need no grid of their own, so a small pad on the large one is still sampled
+    side = 866
     along = np.arange(side + 1) * .4  # legs of 0.4 mm, so a longest side of 0.57 mm
     x, y = np.meshgrid(along, along, indexing="ij")
     verts = np.stack((x, y, np.zeros_like(x)), -1).reshape(-1, 3)

@@ -87,9 +87,11 @@ def _fill(verts, tris):
     longest = np.linalg.norm(np.roll(corners, -1, 1) - corners, axis=2).max(1, initial=0)
     which = np.flatnonzero(longest > spacing)
     large = corners[which]
-    # a coarser grid cannot go under three points a triangle, so those are not counted
-    while len(large) and _grid_counts(large, spacing).sum() - 3 * len(large) > GRID_MAX:
+    # a triangle no larger than the spacing needs no grid, so a coarser grid also has fewer of them
+    while _grid_counts(large, spacing).sum() > GRID_MAX:
         spacing *= 1.25
+        which = np.flatnonzero(longest > spacing)
+        large = corners[which]
     centres, of = corners.mean(1), np.arange(len(tris))
     if not len(large):
         return centres, of, spacing
