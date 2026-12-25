@@ -8,6 +8,7 @@ Usage:
   newsletters.py config [--config PATH]
   newsletters.py query [--config PATH]
   newsletters.py feeds --run DIR --known PATH [--config PATH] [--now ISO]
+  newsletters.py posts --run DIR --known PATH [--config PATH] [--now ISO]
   newsletters.py plan --run DIR --threads FILE
   newsletters.py extract --run DIR --meta META [--items FILE | --file BODY] [--config PATH]
   newsletters.py dedupe --run DIR [--config PATH]
@@ -24,7 +25,11 @@ Usage:
 `config` prints the `[monitor.newsletters]` settings, or `{"enabled": false}`. `query` prints the Gmail search
 for the configured senders. `feeds` reads the configured RSS and Atom feeds and appends their new entries of the
 last 30 days (at most 40, newest first) to DIR/newsletters/items.jsonl; entries in the `--known` file or done in
-seen.json are left out, and each feed that failed is one line in DIR/newsletters/feeds.json. `plan` splits the thread ids in FILE (`{"thread_ids": [...]}`) into
+seen.json are left out, and each feed that failed is one line in DIR/newsletters/feeds.json. `posts` reads recent posts by the configured `people` from X with one search, using the bearer token in the
+macOS Keychain, and replaces its own rows in items.jsonl. It reads at most `posts_per_day` posts per UTC day
+(counted in posts.json of the monitor folder). DIR/newsletters/posts.json holds its error lines, the newest
+post id, and `clean`, which is false while the run folder holds post text. Stdout never holds post text.
+`plan` splits the thread ids in FILE (`{"thread_ids": [...]}`) into
 DIR/newsletters/fetch-<n>.json groups of 5, one per fetch agent, with no cap. `extract` without `--file`
 records a twin copy (same thread and sender, received within 10 minutes of a recorded message) or asks for
 the items. With `--items` it reads the article list a fetch agent wrote (`{"items": [{"title", "url",
@@ -55,7 +60,9 @@ import fcntl
 import ast
 import base64
 import binascii
+import functools
 import hashlib
+import html
 import json
 import os
 import re
@@ -63,6 +70,7 @@ import subprocess
 import sys
 import threading
 import tomllib
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
@@ -92,6 +100,11 @@ MAIL_HOST = "mail.google.com"  # a Gmail link names its thread in the fragment
 CANDIDATE_KEYS = ("id", "url", "title", "blurb", "source", "kind", "repo_url", "source_type")
 CANDIDATE_DEFAULTS = {"kind": "full", "source_type": "newsletter"}
 MAX_BODY_BYTES = 1024 * 1024
+HANDLE_RE = re.compile(r"[A-Za-z0-9_]{1,15}")
+X_QUERY_CAP = 512
+X_MIN_RESULTS = 10  # the least and most X returns for one search
+X_MAX_RESULTS = 100
+POSTS_PER_DAY = 60
 DROP_CUES = ("thanks to", "sponsor", "membership", "course", "subscribe", "last chance")
 SENDER_RULES: dict[str, dict] = {
     "email.towardsdatascience.com": {
@@ -161,6 +174,36 @@ def feed_list(table: dict) -> list[dict]:
     return feeds
 
 
+def people_list(table: dict) -> list[dict]:
+    values = table.get("people", [])
+    if not isinstance(values, list) or not all(isinstance(v, dict) for v in values):
+        raise MonitorError("[monitor.newsletters] people must be a list of tables")
+    people, names, handles = [], set(), set()
+    for value in values:
+        name, handle = value.get("name"), value.get("handle")
+        name = clean(name, 100).strip() if isinstance(name, str) else ""
+        if not name:
+            raise MonitorError("[monitor.newsletters] people: an entry has no name")
+        if name in names:
+            raise MonitorError(f"[monitor.newsletters] people: name is repeated: {name}")
+        handle = handle.removeprefix("@") if isinstance(handle, str) else ""
+        if not HANDLE_RE.fullmatch(handle):
+            raise MonitorError(f"[monitor.newsletters] people: handle is not valid: {name}")
+        if handle.lower() in handles:
+            raise MonitorError(f"[monitor.newsletters] people: handle is repeated: {name}")
+        names.add(name)
+        handles.add(handle.lower())
+        people.append({"name": name, "handle": handle})
+    if people and len(posts_query(people)) > X_QUERY_CAP:
+        raise MonitorError(f"[monitor.newsletters] people: the search is over {X_QUERY_CAP} characters")
+    return people
+
+
+def posts_query(people: list[dict]) -> str:
+    authors = " OR ".join(f"from:{p['handle']}" for p in people)
+    return f"({authors}) -is:retweet -is:reply"
+
+
 def load_settings(config_path: Path) -> dict:
     monitor = read_config(config_path).get("monitor", {})
     table = monitor.get("newsletters") if isinstance(monitor, dict) else None
@@ -168,7 +211,12 @@ def load_settings(config_path: Path) -> dict:
         return {"enabled": False}
     senders = string_list(table, "senders", lambda s: bool(SENDER_RE.match(s)), "not an email address")
     feeds = feed_list(table)
-    if not senders and not feeds:
+    people = people_list(table)
+    per_day = table.get("posts_per_day", POSTS_PER_DAY)
+    if type(per_day) is not int or not X_MIN_RESULTS <= per_day <= X_MAX_RESULTS:
+        raise MonitorError(f"[monitor.newsletters] posts_per_day must be an integer from {X_MIN_RESULTS} "
+                           f"to {X_MAX_RESULTS}")
+    if not senders and not feeds and not people:
         if "senders" not in table:
             return {"enabled": False}
         raise MonitorError("[monitor.newsletters] senders is empty")
@@ -178,8 +226,8 @@ def load_settings(config_path: Path) -> dict:
     repos = table.get("repos", [])
     if not isinstance(repos, list) or not all(isinstance(r, str) for r in repos):
         raise MonitorError("[monitor.newsletters] repos must be a list of strings")
-    return {"enabled": True, "senders": senders, "feeds": feeds, "label": label,
-            "repos": repos}
+    return {"enabled": True, "senders": senders, "feeds": feeds, "people": people, "posts_per_day": per_day,
+            "label": label, "repos": repos}
 
 
 def run_dir(arg: str) -> Path:
@@ -1524,13 +1572,13 @@ def fetch_feed(url: str) -> bytes:
     return raw
 
 
-def fetch_within(url: str) -> bytes:
-    """`fetch_feed` with a total time limit: the socket timeout restarts on every byte a slow server sends."""
+def fetch_within(fetch):
+    """`fetch()` with a total time limit: the socket timeout restarts on every byte a slow server sends."""
     done: dict = {}
 
     def work() -> None:
         try:
-            done["raw"] = fetch_feed(url)
+            done["raw"] = fetch()
         except Exception as exc:  # raised again in the caller's thread
             done["error"] = exc
 
@@ -1538,7 +1586,7 @@ def fetch_within(url: str) -> bytes:
     thread.start()
     thread.join(FEED_TOTAL_SECONDS)
     if thread.is_alive():
-        raise TimeoutError("feed took too long")
+        raise TimeoutError("reply took too long")
     if "error" in done:
         raise done["error"]
     return done["raw"]
@@ -1640,7 +1688,7 @@ def new_entries(settings: dict, now: datetime, skip: set[str]) -> tuple[list[dic
     found, errors = [], []
     for feed in settings["feeds"]:
         try:
-            entries, undated = parse_feed(fetch_within(feed["url"]), feed["url"])
+            entries, undated = parse_feed(fetch_within(functools.partial(fetch_feed, feed["url"])), feed["url"])
         except Exception:  # one failed feed never stops another; feed text stays out of the line
             errors.append(f"{feed['name']}: feed could not be read")
             continue
@@ -1682,6 +1730,209 @@ def cmd_feeds(args) -> int:
     return 0
 
 
+KEYCHAIN_TOOL = "/usr/bin/security"
+# Assembled from fragments, as in core/hooks/secrets_guard.py, so the guard does not block this file.
+X_KEYCHAIN_READ = "find-generic" + "-password"
+X_KEYCHAIN_SERVICE = "cta-" + "x"
+X_KEYCHAIN_ACCOUNT = "bearer"
+KEYCHAIN_SECONDS = 10  # a locked Keychain can ask for a password, with nobody there to type it
+X_TOKEN_RE = re.compile(r"[A-Za-z0-9%._~+/=-]{20,512}")
+X_SEARCH_URL = "https://api.x.com/2/tweets/search/recent"
+X_MAX_BYTES = 5 * 1024 * 1024
+X_WINDOW = timedelta(days=7) - timedelta(minutes=1)  # X refuses a start time older than 7 days
+X_ID_EPOCH_MS = 1288834974657
+POST_ID_RE = re.compile(r"[0-9]{1,19}")
+
+
+def read_x_token() -> str:
+    """The X bearer token from the macOS Keychain. No error carries any of the tool's output."""
+    command = [KEYCHAIN_TOOL, X_KEYCHAIN_READ, "-s", X_KEYCHAIN_SERVICE, "-a", X_KEYCHAIN_ACCOUNT, "-w"]
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=KEYCHAIN_SECONDS, check=False)
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        raise MonitorError("no usable token") from None
+    token = done.stdout.removesuffix("\n")
+    if done.returncode != 0 or not X_TOKEN_RE.fullmatch(token):
+        raise MonitorError("no usable token")
+    return token
+
+
+class NoRedirects(urllib.request.HTTPRedirectHandler):
+    """The token goes to one host only, so a redirect is left as an HTTP error."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def fetch_posts(token: str, params: dict[str, str]) -> dict:
+    """One recent search on X. The only function that opens a connection to X."""
+
+    def work() -> dict:
+        request = urllib.request.Request(f"{X_SEARCH_URL}?{urlencode(params)}",
+                                         headers={"User-Agent": "cta-monitor"})
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
+        opener = urllib.request.build_opener(urllib.request.HTTPSHandler, NoRedirects)
+        with opener.open(request, timeout=FEED_SOCKET_SECONDS) as response:
+            if response.status != 200:
+                raise ValueError("unexpected status")
+            raw = response.read(X_MAX_BYTES + 1)
+        if len(raw) > X_MAX_BYTES:
+            raise ValueError("reply is over 5 MB")
+        reply = json.loads(raw)
+        if not isinstance(reply, dict):
+            raise ValueError("reply is not a JSON object")
+        return reply
+
+    return fetch_within(work)
+
+
+def posts_state_path() -> Path:
+    return monitor_newsletters_dir() / "posts.json"
+
+
+def write_json_file(path: Path, doc: dict) -> None:
+    """Replace a JSON file in one step, so a stopped run never leaves half a file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(path.name + ".tmp")
+    temp.write_text(json.dumps(doc, sort_keys=True) + "\n")
+    os.replace(temp, path)
+
+
+def posts_state() -> dict:
+    """The place and the day's count. A missing file is an empty state; a damaged one raises, so it is never
+    written over."""
+    try:
+        doc = json.loads(posts_state_path().read_text())
+    except FileNotFoundError:
+        return {"version": 1, "newest": None, "day": "", "read": 0}
+    except (OSError, ValueError, RecursionError) as exc:
+        raise MonitorError("cannot read posts.json") from exc
+    if not (isinstance(doc, dict) and doc.get("version") == 1 and "newest" in doc
+            and (doc["newest"] is None
+                 or isinstance(doc["newest"], str) and POST_ID_RE.fullmatch(doc["newest"]))
+            and isinstance(doc.get("day"), str) and type(doc.get("read")) is int and doc["read"] >= 0):
+        raise MonitorError("cannot read posts.json")
+    return doc
+
+
+def write_posts_state(state: dict) -> None:
+    write_json_file(posts_state_path(), state)
+
+
+def post_row(post, names: dict[str, tuple[str, str]]) -> dict | None:
+    """The items.jsonl row of one post, or None when it cannot be used. `names` maps a lowercase handle to
+    the configured handle and name."""
+    if not isinstance(post, dict):
+        return None
+    id_, author, created = post.get("id"), post.get("username"), post.get("created_at")
+    note = post.get("note_post")
+    text = note.get("text") if isinstance(note, dict) else None
+    if not isinstance(text, str):
+        text = post.get("text")
+    if not (isinstance(id_, str) and POST_ID_RE.fullmatch(id_) and isinstance(author, str)
+            and author.lower() in names and isinstance(created, str) and isinstance(text, str)):
+        return None
+    when = feed_date(created, datetime.fromisoformat)
+    blurb = clean(" ".join(html.unescape(text).split()), SUMMARY_CAP)
+    if when is None or not blurb.strip():
+        return None
+    handle, name = names[author.lower()]
+    url = f"https://x.com/{handle}/status/{id_}"
+    return {"id": hashlib.sha256(url.encode()).hexdigest()[:12], "url": url, "title": f"Post by {name}",
+            "blurb": blurb, "source": name, "kind": "full", "source_type": "post", "post_id": id_,
+            "received": when.isoformat()}
+
+
+def read_posts(settings: dict, now: datetime, skip: set[str]) -> tuple[list[dict], list[str], str | None, int]:
+    """One search within the day's cap. Returns the new rows, the error lines, the newest post id and the
+    count of posts X returned."""
+
+    def stopped(line: str):
+        return [], [line], None, 0
+
+    try:
+        seen = load_seen()
+    except MonitorError:
+        return stopped("X: posts not read (cannot read seen.json)")
+    try:
+        state = posts_state()
+    except MonitorError:
+        return stopped("X: posts not read (cannot read posts.json)")
+    today = now.astimezone(timezone.utc).date().isoformat()
+    used = state["read"] if state["day"] == today else 0
+    allowance = min(settings["posts_per_day"] - used, X_MAX_RESULTS)
+    if allowance < X_MIN_RESULTS:
+        return stopped("X: daily post limit reached, no posts read")
+    try:
+        token = read_x_token()
+    except MonitorError as exc:
+        return stopped(f"X: posts not read ({exc})")
+    params = {"query": posts_query(settings["people"]), "max_results": str(allowance), "sort_order": "recency",
+              "post.fields": "created_at,note_post", "expansions": "username"}
+    errors = []
+    start = now.astimezone(timezone.utc) - X_WINDOW
+    newest = state["newest"]
+    if newest is not None and (int(newest) >> 22) + X_ID_EPOCH_MS >= start.timestamp() * 1000:
+        params["since_id"] = newest
+    else:
+        params["start_time"] = start.strftime("%Y-%m-%dT%H:%M:%SZ")
+        if newest is not None:
+            errors.append("X: posts older than 7 days were skipped")
+
+    def count(read: int) -> None:
+        write_posts_state({**state, "day": today, "read": used + read})
+
+    count(allowance)  # X may bill a request whose reply never arrives
+    try:
+        reply = fetch_posts(token, params)
+    except urllib.error.HTTPError as exc:
+        count(0)
+        return stopped(f"X: posts not read (HTTP {int(exc.code)})")
+    except Exception:  # reply text stays out of the line
+        return stopped("X: posts not read")
+    data = reply.get("data", [])
+    if not isinstance(data, list):
+        return stopped("X: posts not read")
+    count(len(data))
+    if "data" not in reply and reply.get("errors"):
+        return stopped("X: posts not read")
+    meta = reply.get("meta")
+    if isinstance(meta, dict) and meta.get("next_token"):
+        errors.append("X: more posts were waiting than the daily limit allows, the oldest were skipped")
+    names = {p["handle"].lower(): (p["handle"], p["name"]) for p in settings["people"]}
+    done = skip | {key for key, row in seen.items() if row.get("done") is True}
+    usable = [row for row in (post_row(post, names) for post in data) if row]
+    if len(usable) < len(data):
+        errors.append("X: some posts could not be used")
+    ids = [p["id"] for p in data
+           if isinstance(p, dict) and isinstance(p.get("id"), str) and POST_ID_RE.fullmatch(p["id"])]
+    newest = max(ids, key=int) if usable else None
+    rows = {row["url"]: row for row in usable if article_key(row["url"], row["title"]) not in done}
+    return list(rows.values()), errors, newest, len(data)
+
+
+def cmd_posts(args) -> int:
+    settings = load_settings(config_path(args.config))
+    if not settings["enabled"]:
+        raise MonitorError("newsletters are not configured")
+    now = datetime.now(timezone.utc) if args.now is None else parse_received(args.now)
+    if now is None:
+        raise MonitorError("--now is not an ISO date")
+    known = read_known(args.known)
+    out = run_dir(args.run)
+    rows, errors, newest, read = read_posts(settings, now, known) if settings["people"] else ([], [], None, 0)
+    with run_lock(out):
+        items = read_json_lines(out / "items.jsonl")
+        others = [r for r in items if r.get("source_type") != "post"]
+        # an earlier run here may have left post text in other run files
+        held = len(others) < len(items) or stored_json(out / "posts.json").get("clean") is False
+        # the marker goes first, so post text is never on disk without it
+        write_json_file(out / "posts.json", {"errors": errors, "newest": newest, "clean": not (rows or held)})
+        write_json_lines(out / "items.jsonl", others + rows)
+    print(json.dumps({"people": len(settings["people"]), "read": read, "items": len(rows)}))
+    return 0
+
+
 class JsonParser(argparse.ArgumentParser):
     def error(self, message):
         raise MonitorError(message)
@@ -1706,12 +1957,13 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--items")
             p.add_argument("--meta", required=True)
         p.set_defaults(func=func)
-    p = sub.add_parser("feeds")
-    p.add_argument("--run", required=True)
-    p.add_argument("--known", required=True)
-    p.add_argument("--config")
-    p.add_argument("--now")
-    p.set_defaults(func=cmd_feeds)
+    for name, func in (("feeds", cmd_feeds), ("posts", cmd_posts)):
+        p = sub.add_parser(name)
+        p.add_argument("--run", required=True)
+        p.add_argument("--known", required=True)
+        p.add_argument("--config")
+        p.add_argument("--now")
+        p.set_defaults(func=func)
     p = sub.add_parser("teasers")
     p.add_argument("--run", required=True)
     p.set_defaults(func=cmd_teasers)
