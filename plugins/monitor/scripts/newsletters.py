@@ -26,7 +26,8 @@ Usage:
 for the configured senders. `feeds` reads the configured RSS and Atom feeds and appends their new entries of the
 last 30 days (at most 40, newest first) to DIR/newsletters/items.jsonl; entries in the `--known` file or done in
 seen.json are left out, and each feed that failed is one line in DIR/newsletters/feeds.json. `posts` reads recent posts by the configured `people` from X with one search, using the bearer token in the
-macOS Keychain, and replaces its own rows in items.jsonl. It reads at most `posts_per_day` posts per UTC day
+macOS Keychain, and replaces its own rows in items.jsonl. It first looks up, once, the account id of each
+handle that has no saved id. It reads at most `posts_per_day` posts per UTC day
 (counted in posts.json of the monitor folder). DIR/newsletters/posts.json holds its error lines, the newest
 post id, and `clean`, which is false while the run folder holds post text. Stdout never holds post text.
 `plan` splits the thread ids in FILE (`{"thread_ids": [...]}`) into
@@ -1737,7 +1738,9 @@ X_KEYCHAIN_SERVICE = "cta-" + "x"
 X_KEYCHAIN_ACCOUNT = "bearer"
 KEYCHAIN_SECONDS = 10  # a locked Keychain can ask for a password, with nobody there to type it
 X_TOKEN_RE = re.compile(r"[A-Za-z0-9%._~+/=-]{20,512}")
-X_SEARCH_URL = "https://api.x.com/2/tweets/search/recent"
+X_API = "https://api.x.com"
+X_SEARCH_PATH = "/2/tweets/search/recent"
+X_USERS_PATH = "/2/users/by"
 X_MAX_BYTES = 5 * 1024 * 1024
 X_WINDOW = timedelta(days=7) - timedelta(minutes=1)  # X refuses a start time older than 7 days
 X_ID_EPOCH_MS = 1288834974657
@@ -1764,11 +1767,11 @@ class NoRedirects(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def fetch_posts(token: str, params: dict[str, str]) -> dict:
-    """One recent search on X. The only function that opens a connection to X."""
+def fetch_x(token: str, path: str, params: dict[str, str]) -> dict:
+    """One GET on X. The only function that opens a connection to X."""
 
     def work() -> dict:
-        request = urllib.request.Request(f"{X_SEARCH_URL}?{urlencode(params)}",
+        request = urllib.request.Request(f"{X_API}{path}?{urlencode(params)}",
                                          headers={"User-Agent": "cta-monitor"})
         request.add_unredirected_header("Authorization", f"Bearer {token}")
         opener = urllib.request.build_opener(urllib.request.HTTPSHandler, NoRedirects)
@@ -1799,12 +1802,12 @@ def write_json_file(path: Path, doc: dict) -> None:
 
 
 def posts_state() -> dict:
-    """The place and the day's count. A missing file is an empty state; a damaged one raises, so it is never
-    written over."""
+    """The place, the day's count and the account ids by lowercase handle. A missing file is an empty state;
+    a damaged one raises, so it is never written over."""
     try:
         doc = json.loads(posts_state_path().read_text())
     except FileNotFoundError:
-        return {"version": 1, "newest": None, "day": "", "read": 0}
+        return {"version": 1, "newest": None, "day": "", "read": 0, "ids": {}}
     except (OSError, ValueError, RecursionError) as exc:
         raise MonitorError("cannot read posts.json") from exc
     if not (isinstance(doc, dict) and doc.get("version") == 1 and "newest" in doc
@@ -1812,31 +1815,47 @@ def posts_state() -> dict:
                  or isinstance(doc["newest"], str) and POST_ID_RE.fullmatch(doc["newest"]))
             and isinstance(doc.get("day"), str) and type(doc.get("read")) is int and doc["read"] >= 0):
         raise MonitorError("cannot read posts.json")
-    return doc
+    ids = doc.get("ids", {})
+    if not isinstance(ids, dict) or not all(isinstance(v, str) and POST_ID_RE.fullmatch(v) for v in ids.values()):
+        raise MonitorError("cannot read posts.json")
+    return {**doc, "ids": ids}
 
 
 def write_posts_state(state: dict) -> None:
     write_json_file(posts_state_path(), state)
 
 
+def found_ids(reply: dict, handles: list[str]) -> dict[str, str] | None:
+    """The ids of the asked handles in a `/2/users/by` reply, by lowercase handle. None when the reply is
+    not an answer: X sends only `errors` when it finds none of them."""
+    data = reply.get("data", [])
+    if not isinstance(data, list) or ("data" not in reply and not reply.get("errors")):
+        return None
+    asked = {handle.lower() for handle in handles}
+    return {user["username"].lower(): user["id"] for user in data
+            if isinstance(user, dict) and isinstance(user.get("username"), str)
+            and user["username"].lower() in asked
+            and isinstance(user.get("id"), str) and POST_ID_RE.fullmatch(user["id"])}
+
+
 def post_row(post, names: dict[str, tuple[str, str]]) -> dict | None:
-    """The items.jsonl row of one post, or None when it cannot be used. `names` maps a lowercase handle to
-    the configured handle and name."""
+    """The items.jsonl row of one post, or None when it cannot be used. `names` maps an account id to the
+    configured handle and name."""
     if not isinstance(post, dict):
         return None
-    id_, author, created = post.get("id"), post.get("username"), post.get("created_at")
+    id_, author, created = post.get("id"), post.get("author_id"), post.get("created_at")
     note = post.get("note_post")
     text = note.get("text") if isinstance(note, dict) else None
     if not isinstance(text, str):
         text = post.get("text")
     if not (isinstance(id_, str) and POST_ID_RE.fullmatch(id_) and isinstance(author, str)
-            and author.lower() in names and isinstance(created, str) and isinstance(text, str)):
+            and author in names and isinstance(created, str) and isinstance(text, str)):
         return None
     when = feed_date(created, datetime.fromisoformat)
     blurb = clean(" ".join(html.unescape(text).split()), SUMMARY_CAP)
     if when is None or not blurb.strip():
         return None
-    handle, name = names[author.lower()]
+    handle, name = names[author]
     url = f"https://x.com/{handle}/status/{id_}"
     return {"id": hashlib.sha256(url.encode()).hexdigest()[:12], "url": url, "title": f"Post by {name}",
             "blurb": blurb, "source": name, "kind": "full", "source_type": "post", "post_id": id_,
@@ -1847,8 +1866,14 @@ def read_posts(settings: dict, now: datetime, skip: set[str]) -> tuple[list[dict
     """One search within the day's cap. Returns the new rows, the error lines, the newest post id and the
     count of posts X returned."""
 
-    def stopped(line: str):
-        return [], [line], None, 0
+    errors: list[str] = []
+
+    def stopped(*lines: str):
+        return [], errors + list(lines), None, 0
+
+    def failed(exc: Exception):  # reply text stays out of the line
+        status = f" (HTTP {int(exc.code)})" if isinstance(exc, urllib.error.HTTPError) else ""
+        return stopped(f"X: posts not read{status}")
 
     try:
         seen = load_seen()
@@ -1867,9 +1892,25 @@ def read_posts(settings: dict, now: datetime, skip: set[str]) -> tuple[list[dict
         token = read_x_token()
     except MonitorError as exc:
         return stopped(f"X: posts not read ({exc})")
-    params = {"query": posts_query(settings["people"]), "max_results": str(allowance), "sort_order": "recency",
-              "post.fields": "created_at,note_post", "expansions": "username"}
-    errors = []
+    ids = state["ids"]
+    missing = [p["handle"] for p in settings["people"] if p["handle"].lower() not in ids]
+    if missing:
+        try:
+            looked_up = found_ids(fetch_x(token, X_USERS_PATH, {"usernames": ",".join(missing)}), missing)
+        except Exception as exc:
+            return failed(exc)
+        if looked_up is None:
+            return stopped("X: posts not read")
+        state = {**state, "ids": {**ids, **looked_up}}
+        ids = state["ids"]
+        write_posts_state(state)
+    people = [p for p in settings["people"] if p["handle"].lower() in ids]
+    errors += [f"X: account not found: {p['name']}" for p in settings["people"] if p not in people]
+    if not people:
+        return stopped()
+    params = {"query": posts_query(people), "max_results": str(allowance), "sort_order": "recency",
+              "post.fields": "author_id,created_at,note_post"}
+    notes = []
     start = now.astimezone(timezone.utc) - X_WINDOW
     newest = state["newest"]
     if newest is not None and (int(newest) >> 22) + X_ID_EPOCH_MS >= start.timestamp() * 1000:
@@ -1877,19 +1918,18 @@ def read_posts(settings: dict, now: datetime, skip: set[str]) -> tuple[list[dict
     else:
         params["start_time"] = start.strftime("%Y-%m-%dT%H:%M:%SZ")
         if newest is not None:
-            errors.append("X: posts older than 7 days were skipped")
+            notes.append("X: posts older than 7 days were skipped")
 
     def count(read: int) -> None:
         write_posts_state({**state, "day": today, "read": used + read})
 
     count(allowance)  # X may bill a request whose reply never arrives
     try:
-        reply = fetch_posts(token, params)
-    except urllib.error.HTTPError as exc:
-        count(0)
-        return stopped(f"X: posts not read (HTTP {int(exc.code)})")
-    except Exception:  # reply text stays out of the line
-        return stopped("X: posts not read")
+        reply = fetch_x(token, X_SEARCH_PATH, params)
+    except Exception as exc:
+        if isinstance(exc, urllib.error.HTTPError):
+            count(0)
+        return failed(exc)
     data = reply.get("data", [])
     if not isinstance(data, list):
         return stopped("X: posts not read")
@@ -1898,17 +1938,17 @@ def read_posts(settings: dict, now: datetime, skip: set[str]) -> tuple[list[dict
         return stopped("X: posts not read")
     meta = reply.get("meta")
     if isinstance(meta, dict) and meta.get("next_token"):
-        errors.append("X: more posts were waiting than the daily limit allows, the oldest were skipped")
-    names = {p["handle"].lower(): (p["handle"], p["name"]) for p in settings["people"]}
+        notes.append("X: more posts were waiting than the daily limit allows, the oldest were skipped")
+    names = {ids[p["handle"].lower()]: (p["handle"], p["name"]) for p in people}
     done = skip | {key for key, row in seen.items() if row.get("done") is True}
     usable = [row for row in (post_row(post, names) for post in data) if row]
     if len(usable) < len(data):
-        errors.append("X: some posts could not be used")
-    ids = [p["id"] for p in data
-           if isinstance(p, dict) and isinstance(p.get("id"), str) and POST_ID_RE.fullmatch(p["id"])]
-    newest = max(ids, key=int) if usable else None
+        notes.append("X: some posts could not be used")
+    post_ids = [p["id"] for p in data
+                if isinstance(p, dict) and isinstance(p.get("id"), str) and POST_ID_RE.fullmatch(p["id"])]
+    newest = max(post_ids, key=int) if usable else None
     rows = {row["url"]: row for row in usable if article_key(row["url"], row["title"]) not in done}
-    return list(rows.values()), errors, newest, len(data)
+    return list(rows.values()), errors + notes, newest, len(data)
 
 
 def cmd_posts(args) -> int:
