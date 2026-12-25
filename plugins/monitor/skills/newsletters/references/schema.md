@@ -159,7 +159,7 @@ run's post text. It prints `{"done", "retry"}`.
 `posts --run DIR --known PATH` replaces the post rows of `DIR/newsletters/items.jsonl`. Each row has `kind`
 `full`, `source_type` `post`, the `title` `Post by <name>`, the post's text as `blurb` (up to 1500
 characters), the person's name as `source`, and `post_id`. It prints `{"people", "read", "items"}`, never
-post text.
+post text. When the folder's old post text cannot be removed, it reads nothing and leaves the rows as they are.
 
 It writes `DIR/newsletters/posts.json`. `errors` holds one line per problem. `newest` is the newest post id
 read, or `null`. `clean` is `false` while the run folder may hold post text.

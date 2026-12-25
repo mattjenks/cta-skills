@@ -169,7 +169,7 @@ to = "you@example.com"
 | `[learn] followup_reports` | `4` | Reports a follow-up on a decision appears in before it ends. |
 | `[owner] email` | unset | The owner address the CTA Digest is emailed to; `[learn.delivery] to` is the fallback. |
 | `[monitor] watch` | `[]` | `owner/repo` entries the digest reports new releases for. |
-| `[monitor.newsletters]` | unset | `senders`, `feeds`, `label`: the newsletters and RSS or Atom feeds the morning digest scores. Skipped when unset. |
+| `[monitor.newsletters]` | unset | `senders`, `feeds`, `people`, `posts_per_day`, `label`: the newsletters, RSS or Atom feeds and X posts the morning digest scores. Skipped when unset. |
 | `[learn.delivery] to` | unset | The address `monitor:weekly-report` emails the weekly report to, and the fallback owner address for `core:deliver` when `[owner] email` is unset. |
 | `[learn.delivery] channel` | `email` | Delivery channel. |
 | `[learn.delivery] format` | `html` | Delivery format. |

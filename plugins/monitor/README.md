@@ -91,19 +91,19 @@ command:
 security add-generic-password -s cta-x -a bearer -T /usr/bin/security -U -w
 ```
 
-`-T /usr/bin/security` lets the `security` tool read the item with no dialog, so the morning run cannot wait on
-one. It also lets any program you run read the item through that tool. The script sends the token only to
-`https://api.x.com`.
+`-T /usr/bin/security` lets the `security` tool read the item with no dialog. If the Keychain is locked, the read
+gives up after 10 seconds and the digest lists it under Problems. `-T` also lets any program you run read the
+item through that tool. The script sends the token only to `https://api.x.com`.
 
 ### Cost
 
 X's prices on 2026-12-25: $0.005 per post read. The account ids are looked up once and kept, at about $0.01
-per person. At 60 posts a day, a 31-day month costs at most about $9.30. Set a spending limit in X's console.
+per person. A handle X does not find is looked up again on every run. At 60 posts a day, a 31-day month costs at most about $9.30. Set a spending limit in X's console.
 
 ### What is kept
 
 - The research database keeps each kept post's link, the person's name, the need, the one-line title and two
-  bullets. It keeps none of the post's text.
+  bullets. The scoring agents write the title and bullets, and are told never to quote the post.
 - The run folder holds post text until the picks are stored, then the step removes it. When a run stops early,
   the next run removes it. That covers run folders under `runs/` in the `monitor` folder.
 - `newsletters/posts.json` keeps the newest post read, the day's count and the account ids.
