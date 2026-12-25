@@ -616,6 +616,51 @@ def paint_two_thin_strips():
     assert not slotted(cut.body, 2) and not slotted(cut.body, 3)
 
 
+def to_segment(point, a, b):
+    along = (point - a).dot(b - a) / max((b - a).length_squared, 1e-12)
+    return (point - a.lerp(b, min(max(along, 0), 1))).length
+
+
+@check
+def paint_strip_on_coarse_triangles():
+    # 0.8 mm by face centre on the figure: triangles of about 1 mm put corners out near 1.6 mm
+    edge = cuts._cut_faces(cuts.split(figure(), PLANE, PICK).body)[1]
+
+    def off(point):
+        return min(to_segment(point, a, b) for a, b in edge)
+
+    model = painted()
+    layer = model.faces.layers.int["fab_slot"]
+    for face in model.faces:
+        if face[layer] == 1 and off(face.calc_center_median()) < .8:
+            face[layer] = 2
+    cut = cuts.split(model, PLANE, PICK)
+    strip = slotted(cut.body, 2)
+    assert len(strip) > 100, len(strip)
+    assert max(off(v.co) for f in strip for v in f.verts) > 1.5
+    cuts.settle_paint(cut)
+    assert not slotted(cut.body, 2), f"{len(slotted(cut.body, 2))} strip faces stayed on the body"
+
+
+@check
+def paint_patch_reaching_past_the_band():
+    # one face of the patch has its centre 1.6 mm from the edge: the whole patch stays
+    model = painted_rod((-2.9, 1), (-1, 3))
+    layer = model.faces.layers.int["fab_slot"]
+    past = next(f for f in model.faces
+                if -1.7 < f.calc_center_median().x < -1.6 and max(v.co.x for v in f.verts) < -.9)
+    past[layer] = 3
+    cut = rod_cut(model)
+
+    def patch():
+        return {tuple(f.calc_center_median()) for f in slotted(cut.body, 3)}
+
+    before = patch()
+    assert len(before) > 64 and min(c[0] for c in before) < -1.6, len(before)
+    cuts.settle_paint(cut)
+    assert patch() == before, (len(before), len(patch()))
+
+
 @check
 def cap_color():
     cut = cuts.split(painted(), PLANE, PICK)

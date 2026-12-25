@@ -590,17 +590,21 @@ def drill(cut, holes, margin, cover, subtract):
     return found
 
 
-def _near_rim(bm, band):
-    """The vertices of `bm` within `band` of the edge of its cut faces."""
+def _near_rim(bm, faces, band):
+    """The faces with their centre within `band` of the cut faces' edge and every vertex within
+    twice that, so triangles that straddle the band count."""
     points = [a.lerp(b, i / steps)
               for a, b in _cut_faces(bm)[1]
               for steps in (max(1, math.ceil((b - a).length / .1)),)
               for i in range(steps + 1)]
+    if not points:
+        return []
     tree = KDTree(len(points))
     for i, point in enumerate(points):
         tree.insert(point, i)
     tree.balance()
-    return {v for v in bm.verts if points and tree.find(v.co)[2] <= band}
+    return [f for f in faces if tree.find(f.calc_center_median())[2] <= band
+            and all(tree.find(v.co)[2] <= 2 * band for v in f.verts)]
 
 
 def _group(seed, inside, slot):
@@ -656,8 +660,7 @@ def _settle(bm, band):
             left -= found
             groups.append(found)
     largest = max(groups, key=lambda g: sum(f.calc_area() for f in g))
-    verts = _near_rim(bm, band)
-    near = [f for f in surface if f not in largest and all(v in verts for v in f.verts)]
+    near = _near_rim(bm, [f for f in surface if f not in largest], band)
     while _move_patches(near, slot):
         pass
     moved, areas = 0, {}
