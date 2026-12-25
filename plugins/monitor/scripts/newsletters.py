@@ -1429,6 +1429,10 @@ def cmd_seen(args) -> int:
     if now is None:
         raise MonitorError("--now is not an ISO date")
     today = now.astimezone(timezone.utc).date()
+    rows = [r for r in read_json_lines(out / "items.jsonl") if r.get("source_type") == "feed"]
+    if not rows:  # nothing to record, so a damaged seen.json cannot stop the mail from being filed
+        print(json.dumps({"done": 0, "retry": 0}))
+        return 0
     seen = load_seen()
     kinds = {c.get("id"): c.get("kind") for c in load_candidates(out)}
     short = stored_json(out / "shortlist.json").get("shortlist")
@@ -1442,9 +1446,7 @@ def cmd_seen(args) -> int:
         if not problem:
             fitted.add(doc["id"])
     counts = {"done": 0, "retry": 0}
-    for row in read_json_lines(out / "items.jsonl"):
-        if row.get("source_type") != "feed":
-            continue
+    for row in rows:
         id_ = row["id"]
         if id_ in shortlisted:
             read, problem = checked_reply(str(out / f"read-{id_}.json"), "read")

@@ -291,6 +291,11 @@ def test_newsletters_files_only_on_file_call():
         assert filing.index("nl actions") < filing.index(call), call
 
 
+def test_newsletters_file_stops_with_no_mail():
+    filing = section(read("newsletters", "SKILL.md"), "File")
+    assert "With no `message_ids`, stop here." in " ".join(filing.split())
+
+
 def test_newsletters_gets_known_list_before_reading_mail():
     collect = section(read("newsletters", "SKILL.md"), "Collect")
     known = "/research:search known as a collector --out 'DIR/newsletters/known.json'"

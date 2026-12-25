@@ -113,7 +113,8 @@ Only when called with `file`, and only when `DIR/newsletters.json` exists and it
 Do nothing here otherwise.
 
 1. Run `nl actions --run 'DIR'` before any label call. It prints `label` and `message_ids`. It exits 2 when the
-   articles are not stored: report the message, file nothing and write no envelope.
+   articles are not stored: report the message, file nothing and write no envelope. With no `message_ids`,
+   stop here.
 2. Call `list_labels`. Create each missing parent (`cta`, `cta/newsletters`) and then the label (default
    `cta/newsletters/processed`) with `create_label`.
 3. For each id in `message_ids`, call `update_message_labels` to add the label and remove `INBOX` and `UNREAD`.

@@ -664,6 +664,18 @@ def test_seen_leaves_a_corrupt_file_alone(pipe):
     assert newsletters.seen_path().read_text() == "{"
 
 
+def test_seen_with_no_feed_items_ignores_a_corrupt_file(pipe):
+    """`feeds` already reported the file; failing here too would leave the mail unfiled every morning."""
+    pipe.feeds()
+    pipe.dedupe()
+    pipe.shortlist(pipe.triage({}))
+    pipe.merge()
+    newsletters.seen_path().parent.mkdir(parents=True, exist_ok=True)
+    newsletters.seen_path().write_text("{")
+    assert pipe.seen_ok() == {"done": 0, "retry": 0}
+    assert newsletters.seen_path().read_text() == "{"
+
+
 def seed_seen(**dates):
     newsletters.seen_path().parent.mkdir(parents=True, exist_ok=True)
     newsletters.seen_path().write_text(json.dumps({"version": 1, "items": {
@@ -671,13 +683,11 @@ def seed_seen(**dates):
 
 
 def test_seen_drops_keys_older_than_90_days(pipe):
-    pipe.feeds()
-    pipe.dedupe()
-    pipe.shortlist(pipe.triage({}))
+    scored_run(pipe, ["a"], ["a"], {"a": 2})
     pipe.merge()
     seed_seen(edge="2026-09-26", old="2026-09-25")
-    pipe.seen_ok()
-    assert list(seen_items()) == [link("edge")]
+    pipe.seen_ok([str(pipe.tmp / "triage-1.json")])
+    assert set(seen_items()) == {link("edge"), link("a")}
 
 
 def test_seen_replaces_the_file_in_one_step(pipe, monkeypatch):
