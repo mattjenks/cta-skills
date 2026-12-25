@@ -83,7 +83,7 @@ Write the JSON on one line. It holds numbers, booleans and view names only.
 | `pick` | A spot on the part that comes off: `{"view":..,"at":[x,y]}` or `{"point":[x,y,z]}` |
 | `moves` | `true` or `false`, required |
 | `gap_mm` | Moving: 0.1 to 2.0, default 0.4. Fixed: 0 to 0.5, default 0 |
-| `range` | Required for a moving joint: `[lower,upper]` degrees, with 0 inside |
+| `range` | Required for a moving joint: `[lower,upper]` degrees, with 0 inside and two different ends |
 | `pivot` | `{"point":[x,y,z],"axis":[x,y,z]}`. A moving joint needs it or a hole |
 | `holes` | Up to 8 of `{"face":1,"diameter":[part,body],"depth":[part,body]}`, with `"at":[x,y,z]` optional |
 | `margin`, `cover` | Wall kept beside and behind a hole, 0.4 to 10 mm; defaults 1.2 and 1.0 |

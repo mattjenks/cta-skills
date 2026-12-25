@@ -1260,12 +1260,14 @@ def _cut_pivot(value) -> dict | None:
             "axis": _cut_direction(value["axis"], "pivot.axis")}
 
 
-def _cut_range(value) -> list | None:
+def _cut_range(value, moves: bool) -> list | None:
     if value is None:
         return None
     lo, hi = _cut_numbers(value, "range", 2, -360, 360)
     if not lo <= 0 <= hi:
         raise FabError("range: must hold 0, the lower angle first")
+    if moves and lo == hi:  # the swing test would check the rest position alone
+        raise FabError("range: a moving joint needs two different ends")
     return [lo, hi]
 
 
@@ -1299,7 +1301,7 @@ def _cut_plan(data: dict, views: dict | None) -> dict:
     plan = {"faces": [_cut_face(f, f"faces[{n}]", views) for n, f in enumerate(faces)],
             "pick": _cut_pick(data.get("pick"), views), "moves": moves,
             "gap_mm": _cut_gap(data.get("gap_mm"), moves),
-            "pivot": _cut_pivot(data.get("pivot")), "range": _cut_range(data.get("range")),
+            "pivot": _cut_pivot(data.get("pivot")), "range": _cut_range(data.get("range"), moves),
             "holes": [_cut_hole(h, f"holes[{n}]", len(faces)) for n, h in enumerate(holes)],
             "margin": 1.2 if margin is None else _cut_number(margin, "margin", 0.4, 10),
             "cover": 1.0 if cover is None else _cut_number(cover, "cover", 0.4, 10)}
@@ -1354,7 +1356,7 @@ def _earlier_joint(data: dict) -> dict:
         joint = data.get("joint")
         _cut_keys(joint, "joint", ("gap_mm", "moves", "pivot", "range"))
         moves = joint["moves"]
-        swing = {"pivot": _cut_pivot(joint["pivot"]), "range": _cut_range(joint["range"])}
+        swing = {"pivot": _cut_pivot(joint["pivot"]), "range": _cut_range(joint["range"], bool(moves))}
         if (not isinstance(moves, bool) or joint["gap_mm"] is None
                 or any((value is not None) != moves for value in swing.values())):
             raise FabError("joint: its values do not agree")
@@ -1446,7 +1448,8 @@ def _cut_input(a, source: Path, root: Path) -> dict:
         swing = _earlier_joint(earlier)
         gap, faces = swing.pop("gap_mm"), None
     else:
-        swing = {"pivot": _cut_pivot(data.get("pivot")), "range": _cut_range(data.get("range"))}
+        swing = {"pivot": _cut_pivot(data.get("pivot")),
+                 "range": _cut_range(data.get("range"), data.get("pivot") is not None)}
         for key, other in (("pivot", "range"), ("range", "pivot")):
             if swing[key] is None and swing[other] is not None:
                 raise FabError(f"{key}: a swing test needs both pivot and range")

@@ -195,6 +195,7 @@ RANGES = {
     "range without 0": ({"range": [5, 90]}, "range"),
     "range below 0": ({"range": [-90, -5]}, "range"),
     "range backwards": ({"range": [9, -9]}, "range"),
+    "moving range no travel": ({"moves": True, "range": [0, 0], "pivot": PIVOT}, "range"),
     "range one": ({"range": [0]}, "range"),
     "range nan": ({"range": [float("nan"), 9]}, "range"),
     "no pivot, no hole": ({"moves": True, "range": [0, 9]}, "pivot"),
@@ -410,6 +411,8 @@ EDITS = {
     "gap": (plan_set("gap_mm", 3), "gap_mm"),
     "no gap key is fine but a text one is not": (plan_set("gap_mm", "0"), "gap_mm"),
     "range": (plan_set("range", [1, 2]), "range"),
+    "no travel": (lambda d: d["plan"].update(moves=True, gap_mm=0.4, range=[0, 0],
+                                             pivot=dict(PIVOT)), "range"),
     "pivot gone": (lambda d: d["plan"].update(moves=True, gap_mm=0.4, range=[0, 9], pivot=None,
                                               holes=[dict(HOLE)]), "pivot"),
     "view face": (plan_set("faces", [{"view": "front", "line": [[0, 0], [0, 99]]}]),
@@ -516,6 +519,7 @@ def test_check_takes_a_swing_on_stdin(capsys, monkeypatch, files, blender):
     ({"pivot": PIVOT}, "range"),
     ({"range": [-9, 9]}, "pivot"),
     ({"pivot": PIVOT, "range": [1, 9]}, "range"),
+    ({"pivot": PIVOT, "range": [0, 0]}, "range"),
     ({"pivot": {"point": [0, 0, 0], "axis": [0, 0, 0]}, "range": [0, 9]}, "pivot.axis"),
     ({"faces": []}, "the only keys are"),
 ])
@@ -764,7 +768,7 @@ def joint_set(**over):
     lambda d: d.pop("joint"), lambda d: d.__setitem__("joint", None),
     lambda d: d["joint"].pop("range"), joint_set(extra=1), joint_set(moves=1),
     joint_set(gap_mm=None), joint_set(gap_mm=3), joint_set(pivot=None), joint_set(range=None),
-    joint_set(range=[1, 9]), joint_set(moves=False),
+    joint_set(range=[1, 9]), joint_set(moves=False), joint_set(range=[0, 0]),
     joint_set(pivot={"point": [0, 0, 0], "axis": [0, 0, 0]}),
 ])
 def test_a_report_without_a_usable_joint_refused(change, capsys, monkeypatch, files, blender):
