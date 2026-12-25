@@ -1,7 +1,7 @@
 # monitor
 
 Watches the GitHub repos you list and reports releases that are new since the last check, and builds the CTA digest
-(packages, new releases, unread research topics and problems) twice a day, reads newsletters and feeds in the morning run only, and runs the weekly learn report every Monday. The collectors read data only and never send, notify or schedule
+(packages, new releases, unread research topics and problems) twice a day, reads newsletters, feeds and X posts in the morning run only, and runs the weekly learn report every Monday. The collectors read data only and never send, notify or schedule
 anything; `monitor:digest` and `monitor:weekly-report` send only through `core:deliver`, to the owner address.
 
 ## Install
@@ -14,7 +14,8 @@ anything; `monitor:digest` and `monitor:weekly-report` send only through `core:d
 ## Requirements
 
 - `uv` on your `PATH`; the script runs as `uv run --script`. Standard library only.
-- Network access to `api.github.com` and to each configured feed's host. No token and no account.
+- Network access to `api.github.com` and to each configured feed's host. These need no token and no account.
+- For X posts only: macOS, network access to `api.x.com`, and an X bearer token in the Keychain.
 
 ## Config
 
@@ -51,11 +52,64 @@ url = "https://example.com/feed.xml"       # RSS or Atom, https only
 
 `senders` lists the newsletters to process; mail from anyone else is ignored. Articles and repos they link to are
 read on whatever site they live. Add one `[[monitor.newsletters.feeds]]` table per feed. You can list senders,
-feeds or both. With no `[monitor.newsletters]` section, or neither a `senders` nor a `feeds` key, the step is
-skipped with no Problems line. An empty `senders` list with no feeds is an error.
+feeds, people (below) or any mix. With no `[monitor.newsletters]` section, or no `senders` key and no feeds or
+people, the step is skipped with no Problems line. An empty `senders` list with no feeds and no people is an
+error.
 
 The step takes feed entries from the last 30 days, at most 40 new ones per run. It never opens a feed item in a
 browser. A feed that fails adds one Problems line, and the other feeds still load.
+
+## X posts
+
+The morning run can also score posts by people you follow on X. Each post passes the same value check as an
+article. A kept post appears in the digest under the person's name, with a one-line title written by the
+scoring agent. Add one table per person:
+
+```toml
+[monitor.newsletters]
+posts_per_day = 60          # daily cap, 10 to 100; 60 is the default
+
+[[monitor.newsletters.people]]
+name = "Ada Example"        # the subheader in the digest
+handle = "ada_example"      # the X handle
+```
+
+A handle holds 1 to 15 letters, digits or underscores. The handles must fit in one search of 512 characters. A
+person with the same `name` as a feed shares its subheader.
+
+The step reads posts, and leaves out reposts and replies. The first run reads the last 7 days, up to the cap.
+Later runs read newer posts. When more posts wait than the cap allows, the oldest are skipped. A failure on X
+adds a Problems line, and mail and feeds carry on.
+
+### Token
+
+Make an app in X's developer console and copy its bearer token. The app must be on X's pay-per-use plan, else X
+answers 403. Then run this command yourself. It prompts for the value, so the token never appears in the
+command:
+
+```sh
+security add-generic-password -s cta-x -a bearer -T /usr/bin/security -U -w
+```
+
+`-T /usr/bin/security` lets the `security` tool read the item with no dialog, so the morning run cannot wait on
+one. It also lets any program you run read the item through that tool. The script sends the token only to
+`https://api.x.com`.
+
+### Cost
+
+X's prices on 2026-12-25: $0.005 per post read. The account ids are looked up once and kept, at about $0.01
+per person. At 60 posts a day, a 31-day month costs at most about $9.30. Set a spending limit in X's console.
+
+### What is kept
+
+- The research database keeps each kept post's link, the person's name, the need, the one-line title and two
+  bullets. It keeps none of the post's text.
+- The run folder holds post text until the picks are stored, then the step removes it. When a run stops early,
+  the next run removes it. That covers run folders under `runs/` in the `monitor` folder.
+- `newsletters/posts.json` keeps the newest post read, the day's count and the account ids.
+  `newsletters/seen.json` keeps the links of handled posts for 90 days.
+- Claude Code's own session transcripts hold the post text that the scoring agents read. Claude Code removes
+  them on its own schedule.
 
 ## Skills
 
@@ -63,7 +117,7 @@ browser. A feed that fails adds one Problems line, and the other feeds still loa
 |---|---|
 | `monitor:releases` | Reports new releases for the watch list as collector JSON, and adds repos to the list. |
 | `monitor:digest` | Collects mail scan, carrier refresh, package board and releases, then sends one email through `core:deliver`. It lists unread research topics. With `--newsletters` it first stores new picks and files the newsletters after delivery. |
-| `monitor:newsletters` | Scores newsletter and feed articles against your open needs and what you have built, stores the picks with `research:add`, and files the mail. The digest calls it. |
+| `monitor:newsletters` | Scores newsletter articles, feed articles and X posts against your open needs and what you have built, stores the picks with `research:add`, and files the mail. The digest calls it. |
 | `monitor:weekly-report` | Runs the KB audit, rules drift and the report, then emails the report through `core:deliver`. |
 | `monitor:tidy` | Called by a scheduled task after a delivery: moves older copies of the digest or the weekly report to Gmail's Trash and keeps the newest. Never a permanent delete. |
 | `monitor:schedule` | Sets up the two daily digest tasks (06:00 and 12:45) and the weekly report task (`cta-weekly-report`, Monday 07:00) as Claude desktop scheduled tasks. The morning task passes `--newsletters`; the afternoon task does not. After updating, run `/monitor:schedule` once so the morning task picks up the flag. |
