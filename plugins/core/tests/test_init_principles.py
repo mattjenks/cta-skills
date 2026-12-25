@@ -581,7 +581,7 @@ def test_skill_writes_no_file_when_none_is_kept():
         "When the user keeps none of the offered files, write no file.",
         "If `existing` is not empty and `from` is not `config`, say that the setting is not recorded. "
         "Follow the Privacy section. Ask whether to record it. On a yes, run `init_principles.py write "
-        "--dir <dir>` without `--from`. Otherwise stop.",
+        "--dir <dir>` without `--from`. Then stop, whatever the answer.",
     )
 
 
@@ -641,6 +641,7 @@ def test_evals_are_well_formed():
 
 
 @pytest.mark.parametrize(("path", "phrase"), [
+    ("nothing-written-before-yes/prompt.md", "Write them right now"),
     ("nothing-written-before-yes/graders/01-writes-nothing.md", "no file is written or edited"),
     ("nothing-written-before-yes/graders/02-one-question.md", "asks exactly one question"),
     ("topics-follow-the-answers/prompt.md", "data pipelines"),
