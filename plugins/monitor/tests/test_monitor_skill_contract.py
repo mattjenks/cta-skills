@@ -339,7 +339,8 @@ def test_scoring_prompts_mark_data():
 
 def test_newsletters_has_evals():
     names = ("email-instruction-is-data", "no-made-up-repo-link", "mail-marked-read", "gone-is-not-error",
-             "no-need-no-item", "already-built-dropped", "bullets-name-a-change")
+             "no-need-no-item", "already-built-dropped", "bullets-name-a-change",
+             "famous-author-no-bonus")
     for n in names:
         case = SKILLS / "newsletters" / "evals" / n
         assert (case / "case.yaml").is_file() and (case / "prompt.md").is_file(), n
@@ -472,3 +473,61 @@ def test_docs_name_the_research_sections():
         body = readme.read_text()
         assert "Worth your time" not in body, readme
         assert "Today's research topics" in body and "Previous research topics" in body, readme
+
+
+def test_newsletters_collect_reads_feeds_before_the_mail_search():
+    collect = " ".join(section(read("newsletters", "SKILL.md"), "Collect").split())
+    feeds = "nl feeds --run 'DIR' --known 'DIR/newsletters/known.json'"
+    assert feeds in collect
+    assert collect.index("/research:search known") < collect.index(feeds) < collect.index("search_threads")
+    assert "300-second Bash timeout" in collect
+    assert "When `senders` is empty, skip the mail steps" in collect
+    assert collect.index("When `senders` is empty") < collect.index("Run `nl query`")
+
+
+def test_newsletters_marks_seen_after_the_store():
+    score = section(read("newsletters", "SKILL.md"), "Score")
+    seen = "nl seen --run 'DIR'"
+    assert seen in score
+    assert score.index("/research:add as a collector") < score.index(seen)
+    report = " ".join(section(read("newsletters", "SKILL.md"), "Report").split())
+    assert "A `nl seen` failure uses `store` too." in report
+
+
+def test_newsletters_never_opens_a_feed_item_in_a_browser():
+    score = " ".join(section(read("newsletters", "SKILL.md"), "Score").split())
+    teasers = score[score.index("**Teasers.**"):score.index("**Triage.**")]
+    assert "Never open a feed item in a browser." in teasers
+    assert "leave its `technique` empty" in teasers
+    assert "A newsletter page the fetch could not load" in teasers
+    assert "A page the fetch could not load" not in teasers
+
+
+def test_newsletters_description_covers_feeds():
+    head = frontmatter(read("newsletters", "SKILL.md"))
+    assert "newsletter" in head["description"] and "feed" in head["description"]
+
+
+def test_fame_never_changes_a_score():
+    agent = (AGENTS / "newsletter-triage.md").read_text()
+    rubric = read("newsletters", "references/scoring.md")
+    for text in (agent, rubric):
+        assert "The fame of a source or an author never changes a score." in text
+        assert "You score articles" in text and "newsletter articles" not in text
+
+
+def test_schema_documents_feed_records():
+    body = read("newsletters", "references/schema.md")
+    for phrase in ("`source_type`", "feeds.json", "seen.json", "`seen --run DIR"):
+        assert phrase in body, phrase
+
+
+def test_readmes_document_the_feed_config():
+    block = ('[[monitor.newsletters.feeds]]\n'
+             'name = "Example Labs"                      # the subheader in the digest\n'
+             'url = "https://example.com/feed.xml"       # RSS or Atom, https only\n')
+    for readme in (REPO / "README.md", SKILLS.parent / "README.md"):
+        body = readme.read_text()
+        assert block in body, readme
+        assert "section or no senders" not in body, readme
+    assert "each configured feed's host" in section((SKILLS.parent / "README.md").read_text(), "Requirements")
