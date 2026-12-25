@@ -511,6 +511,7 @@ BLEND_INPUTS = {
     "export": {".blend"}, "analyze": {".blend", ".stl"}, "coupon": set(), "segment": {".blend"},
     "region-preview": {".blend"},
     "paint": {".blend"}, "feature-views": {".blend"}, "paint-features": {".blend"},
+    "cut-preview": {".blend"}, "cut": {".blend"}, "cut-check": {".blend"},
     "image-prep": {".png", ".jpg", ".jpeg", ".webp"},
 }
 BLEND_OUTPUTS = {  # op -> (kind, extension)

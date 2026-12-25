@@ -9,7 +9,9 @@ import hashlib
 import json
 import math
 import re
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import bmesh
@@ -563,6 +565,8 @@ def op_repair(p):
         import_file(path)
     if len(bpy.data.libraries):
         raise OpFailed("the file links other .blend files; refusing to keep them")
+    for mesh in bpy.data.meshes:
+        refuse_failed(mesh)
     info = {}
     bm = gather_bm(info)
     if not bm.faces:
@@ -684,6 +688,559 @@ def op_recess(p):
     result = metrics(obj)
     result["recess"] = {"x": x, "y": y, "diameter": diameter, "depth": depth}
     return {"metrics": result}
+
+
+# ------------------------------------------------------------------ cuts
+
+CUT_VIEWS = ("front", "back", "left", "right", "top")
+CUT_FAILED = "fab_cut_failed"  # mesh property of a piece: the SHA-256 of the plan it failed under
+COORD_MAX_MM = 1000.0
+OFF_MM = 2.0  # how far the pieces' joint box may sit from the uncut one
+ACCEPT_MM = 2.0  # how near an accepted spot an outline area must be
+CUT_MARGIN = 1.25  # a cut picture spans this many times the longest side, so marks fit
+MASK_PX_MM = 0.05
+MASK_MAX = 4096
+PATCH_PAD_MM = 0.5  # round a spot's size, so a flat spot still has a box
+PATCH_FACES_MAX = 20_000
+PART_BLUE, BODY_GREY, PART_GREY = (0.02, 0.12, 0.7), (0.5, 0.5, 0.52), (0.3, 0.3, 0.33)
+ADDED_RED, MISSING_BLUE, TOUCH_ORANGE = (0.75, 0.02, 0.02), (0.02, 0.12, 0.7), (0.9, 0.25, 0.01)
+
+
+def cut_modules():
+    sys.path.append(str(Path(__file__).resolve().parent))  # never insert(0)
+    import cut_check
+    import cuts
+    return cuts, cut_check
+
+
+def refuse_failed(mesh):
+    if CUT_FAILED in mesh:
+        raise OpFailed("this piece failed its cut check")
+
+
+def refuse_wild(bm):
+    """Before any geometry work: a huge coordinate would make huge sample grids."""
+    if not all(abs(c) <= COORD_MAX_MM for v in bm.verts for c in v.co):  # False for NaN too
+        raise OpFailed(f"a coordinate is not a number or is beyond {COORD_MAX_MM:g} mm")
+
+
+def mesh_to_bm(mesh):
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    refuse_wild(bm)
+    bm.normal_update()
+    return bm
+
+
+def load_piece(path):
+    """(BMesh, color names, failed mark) of a .blend or .stl."""
+    if path.lower().endswith(".blend"):
+        mesh = get_model({"input": path}).data
+        colors = [str(c) for c in mesh.get("fab_colors", ())]
+        return mesh_to_bm(mesh), colors, mesh.get(CUT_FAILED)
+    import_file(path)
+    bm = gather_bm()
+    refuse_wild(bm)
+    if not bm.faces:
+        raise OpFailed("a piece has no mesh faces")
+    bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=1.0e-4)  # an STL holds loose triangles
+    delete_loose(bm)
+    bm.normal_update()
+    return bm, [], None
+
+
+def save_piece(bm, colors, mark, path):
+    """Save `bm` as Model with its paint, and the failed mark when there is one."""
+    import numpy as np
+    mesh = model_from_bm(bm).data
+    slots = mesh.attributes.get(SLOT)
+    if colors and slots is not None:
+        for n in range(1, len(colors) + 1):
+            mesh.materials.append(flat_material(f"fab_slot_{n}",
+                                                REGION_PALETTE[(n - 1) % len(REGION_PALETTE)]))
+        values = np.empty(len(mesh.polygons), dtype=np.int32)
+        slots.data.foreach_get("value", values)
+        mesh.polygons.foreach_set("material_index", np.clip(values - 1, 0, len(colors) - 1))
+        mesh["fab_colors"] = colors
+    if mark:
+        mesh[CUT_FAILED] = mark
+    mesh.update()
+    save_blend(path)
+
+
+def subtract(bm, cutter_bm):
+    """`bm` with the cutter taken out, as a new BMesh; both arguments are spent."""
+    target, cutter = temp_object("fab_target", bm), temp_object("fab_cutter", cutter_bm)
+    try:
+        boolean(target, cutter, "DIFFERENCE")
+        out = bmesh.new()
+        out.from_mesh(target.data)
+    finally:
+        drop_object(cutter)
+        drop_object(target)
+        cutter_bm.free()
+        bm.free()
+    return out
+
+
+def cut_params(p):
+    return json.loads(Path(p["params"]["payload"]).read_text())
+
+
+def view_point(camera, pixel):
+    """The point of a view's target plane that `pixel` (x, y from the top left) shows."""
+    across = camera["scale"] / camera["size"]
+    x, y = pixel
+    return (Vector(camera["target"]) + Vector(camera["right"]) * ((x - camera["size"] / 2) * across)
+            - Vector(camera["up"]) * ((y - camera["size"] / 2) * across))
+
+
+def view_pixel(camera, point, size):
+    """Where a picture of the view, `size` pixels each way, shows `point`."""
+    offset = Vector(point) - Vector(camera["target"])
+    per_mm = size / camera["scale"]
+    return (size / 2 + offset.dot(Vector(camera["right"])) * per_mm,
+            size / 2 - offset.dot(Vector(camera["up"])) * per_mm)
+
+
+def named_view(prm, name):
+    camera = (prm["views"] or {}).get(name)
+    if camera is None:
+        raise OpFailed("the cut names a view that the views do not hold; run feature-views again")
+    return camera
+
+
+def resolve_faces(prm):
+    """The faces as (point, normal); a line on a view becomes the plane that holds it and the
+    view's direction."""
+    faces = []
+    for face in prm["faces"]:
+        if "line" not in face:
+            faces.append((Vector(face["point"]), Vector(face["normal"])))
+            continue
+        camera = named_view(prm, face["view"])
+        a, b = (view_point(camera, pixel) for pixel in face["line"])
+        normal = (b - a).cross(Vector(camera["look"]))
+        if normal.length < 1e-9:
+            raise OpFailed("the two points of a line are the same")
+        faces.append((a, normal.normalized()))
+    return faces
+
+
+def resolve_pick(prm, bm):
+    pick = prm["pick"]
+    if "at" not in pick:
+        return Vector(pick["point"])
+    camera = named_view(prm, pick["view"])
+    look = Vector(camera["look"])
+    start = view_point(camera, pick["at"]) - look * (4 * COORD_MAX_MM)
+    hit = BVHTree.FromBMesh(bm).ray_cast(start, look)[0]
+    if hit is None:
+        raise OpFailed("the pick misses the model")
+    return hit
+
+
+def run_cut(cuts, uncut, prm, faces, pick):
+    """Split and drill in memory: (Cut, the holes as drilled). A refusal is an OpFailed."""
+    holes = [cuts.Hole(h["face"], None if h["at"] is None else Vector(h["at"]),
+                       tuple(h["diameter"]), tuple(h["depth"])) for h in prm["holes"]]
+    try:
+        cut = cuts.split(uncut, faces, pick, prm["gap_mm"])
+        return cut, cuts.drill(cut, holes, prm["margin"], prm["cover"], subtract)
+    except cuts.CutFailed as exc:
+        raise OpFailed(str(exc)) from None
+
+
+def cut_model(p):
+    """(object, BMesh) of the model to cut. A piece that failed its check is not cut again: the
+    new pieces would not carry its mark."""
+    obj = get_model(p)
+    refuse_failed(obj.data)
+    return obj, mesh_to_bm(obj.data)
+
+
+def box_of(meshes):
+    """(low corner, high corner) of all the meshes."""
+    bounds = [bm_bounds(bm) for bm in meshes]
+    return (Vector([min(b[0][i] for b in bounds) for i in range(3)]),
+            Vector([max(b[1][i] for b in bounds) for i in range(3)]))
+
+
+# ---------------- cut pictures
+
+def cut_cameras(uncut, pieces):
+    """One camera per CUT_VIEWS, centred on the uncut model and wide enough for every piece."""
+    low, high = box_of([uncut])
+    centre = (low + high) / 2
+    every_low, every_high = box_of([uncut, *pieces])
+    span = max(max(every_high[i] - centre[i], centre[i] - every_low[i]) * 2 for i in range(3))
+    return {name: view_camera(FEATURE_VIEWS[name], centre, max(span, 1.0) * CUT_MARGIN)
+            for name in CUT_VIEWS}
+
+
+def mask_size(view):
+    return min(MASK_MAX, math.ceil(view["scale"] / MASK_PX_MM))
+
+
+def add_camera(scale):
+    scene = bpy.context.scene
+    data = bpy.data.cameras.new("fab_camera")
+    data.type = "ORTHO"
+    data.clip_start = 0.1
+    data.clip_end = scale * 20 + 100
+    camera = bpy.data.objects.new("fab_camera", data)
+    scene.collection.objects.link(camera)
+    scene.camera = camera
+    scene.render.engine = "BLENDER_WORKBENCH"
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.use_file_extension = False
+    scene.view_settings.view_transform = "Standard"
+    if scene.world is None:
+        scene.world = bpy.data.worlds.new("fab_world")
+    scene.world.color = (0.85, 0.85, 0.87)
+    return camera
+
+
+def shoot(camera, name, view, path, size):
+    scene = bpy.context.scene
+    camera.rotation_euler = FEATURE_VIEWS[name]
+    camera.location = Vector(view["target"]) - Vector(view["look"]) * (view["scale"] * 8 + 10)
+    camera.data.ortho_scale = view["scale"]
+    scene.render.resolution_x = scene.render.resolution_y = size
+    scene.render.filepath = path
+    bpy.context.view_layer.update()
+    bpy.ops.render.render(write_still=True)
+
+
+def show(bm, *colors):
+    """An object of a copy of `bm`; a face's material_index picks its color."""
+    obj = temp_object("fab_show", bm)
+    for rgb in colors:
+        obj.data.materials.append(flat_material("fab_shown", rgb))
+    return obj
+
+
+def tube(splines, radius, rgb):
+    """A round tube along each list of points."""
+    curve = bpy.data.curves.new("fab_tube", "CURVE")
+    curve.dimensions = "3D"
+    curve.bevel_depth = radius
+    curve.use_fill_caps = True
+    for points in splines:
+        spline = curve.splines.new("POLY")
+        spline.points.add(len(points) - 1)
+        for point, place in zip(spline.points, points):
+            point.co = (*place, 1.0)
+    curve.materials.append(flat_material("fab_tube", rgb))
+    obj = bpy.data.objects.new("fab_tube", curve)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def draw_marks(view, name, marks):
+    """A ring round each mark and its label beside the ring, moved toward the camera so that the
+    model never hides them. The ring leaves the spot itself open."""
+    scale = view["scale"]
+    right, up, look = (Vector(view[key]) for key in ("right", "up", "look"))
+    white = flat_material("fab_label_white", (1.0, 1.0, 1.0))
+    made, taken = [], []
+    for mark in marks:
+        at = Vector(mark["at"])
+        centre = at - look * ((at - Vector(view["target"])).dot(look) + scale * 3)
+        radius = mark["size"] / 2 + scale * 0.025
+        circle = [centre + (right * math.cos(math.tau * i / 48) + up * math.sin(math.tau * i / 48))
+                  * radius for i in range(49)]
+        made.append(tube([circle], scale * 0.0025, mark["color"]))
+        size = scale * 0.045
+        place = centre + right * (radius + size) + up * (radius + size * 0.3)
+        while any((place - other).length < size * 1.1 for other in taken):
+            place += up * size * 1.2
+        taken.append(place)
+        toward = (place - centre).normalized()
+        made.append(tube([[centre + toward * radius, place - toward * size * 0.55]], scale * 0.0012,
+                         mark["color"]))
+        for text in label_pair(mark["label"], size,
+                               (flat_material("fab_label", mark["color"]), white)):
+            text.rotation_euler = FEATURE_VIEWS[name]
+            text.location = place
+            made.append(text)
+    return made
+
+
+def render_pictures(outputs, cameras, marks=()):
+    """One picture per view of what the scene holds, with the marks."""
+    scene = bpy.context.scene
+    camera = add_camera(cameras["front"]["scale"])
+    scene.render.film_transparent = False
+    scene.render.image_settings.color_mode = "RGB"
+    scene.display.render_aa = "8"
+    shading = scene.display.shading
+    shading.light = "STUDIO"
+    shading.color_type = "MATERIAL"
+    shading.show_specular_highlight = False  # a glint would read as another color
+    shading.show_cavity = True
+    shading.cavity_type = "BOTH"
+    shading.show_object_outline = True
+    for name, view in cameras.items():
+        made = draw_marks(view, name, marks)
+        shoot(camera, name, view, outputs[name], view["size"])
+        for obj in made:
+            data = obj.data
+            bpy.data.objects.remove(obj, do_unlink=True)
+            bpy.data.curves.remove(data)
+
+
+def masks(objects, cameras, folder):
+    """For each view, which pixels `objects` cover (row 0 at the top), and the mm per pixel."""
+    import numpy as np
+    scene = bpy.context.scene
+    camera = add_camera(cameras["front"]["scale"])
+    scene.render.film_transparent = True
+    scene.render.image_settings.color_mode = "RGBA"
+    scene.display.render_aa = "OFF"
+    for obj in scene.collection.objects:
+        obj.hide_render = obj not in objects
+    out = {}
+    for name, view in cameras.items():
+        size = mask_size(view)
+        path = str(Path(folder) / f"{name}.png")
+        shoot(camera, name, view, path, size)
+        image = bpy.data.images.load(path)
+        pixels = np.empty(size * size * 4, dtype=np.float32)
+        image.pixels.foreach_get(pixels)
+        bpy.data.images.remove(image)
+        out[name] = (pixels.reshape(size, size, 4)[::-1, :, 3] > 0.5, view["scale"] / size)
+    for obj in scene.collection.objects:
+        obj.hide_render = False
+    return out
+
+
+# ---------------- the check
+
+def accept_spots(spots, accept, limit):
+    """(the ids of the accepted spots, their places). Each accepted spot covers one spot of the
+    same kind, at the same place and no worse."""
+    left, ids, places = list(spots), [], []
+    for given in accept:
+        for spot in left:
+            if (spot["kind"] == given["kind"]
+                    and (Vector(spot["at"]) - Vector(given["at"])).length <= limit
+                    and spot["worst_mm"] <= given["worst_mm"] + limit):
+                left.remove(spot)
+                ids.append(spot["id"])
+                places.append(spot["at"])
+                break
+    return sorted(ids), places
+
+
+def outlines(cut_check, uncut, pieces, gap, excused, cameras):
+    """cut_check.outline for every view. The masks go to a private folder that is then deleted."""
+    clear_scene()
+    whole = show(uncut)
+    shown = [show(bm) for bm in pieces]
+    folder = tempfile.mkdtemp(prefix="fab-masks-")  # mode 0700
+    try:
+        full = masks([whole], cameras, folder)
+        parts = masks(shown, cameras, folder)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    out = {}
+    for name, view in cameras.items():
+        mask, mm = full[name]
+        points = [view_pixel(view, point, mask.shape[0]) for point in excused]
+        out[name] = cut_check.outline(mask, parts[name][0], mm, gap, points)
+    return out
+
+
+def outline_accepted(found, view, places):
+    """Whether every area of a view lies within ACCEPT_MM of an accepted spot, in the picture."""
+    size = mask_size(view)
+    spots = [view_pixel(view, place, size) for place in places]
+    near = ACCEPT_MM * size / view["scale"]
+    return all(any(math.dist(area["at_px"], spot) <= near for spot in spots)
+               for area in found["areas"])
+
+
+def check_cut(uncut, pieces, prm, accept, cameras):
+    """The check of `pieces` against `uncut`. `prm` gives gap_mm, faces (points and normals, or
+    None), pivot and range; the first piece is the one that moves."""
+    _, cut_check = cut_modules()
+    gap = prm["gap_mm"]
+    surface = cut_check.surface(uncut, pieces, gap, prm["faces"])
+    excused = surface.pop("excused")
+    ids, places = accept_spots(surface["spots"], accept, cut_check.LIMIT_MM)
+    outline = outlines(cut_check, uncut, pieces, gap, excused, cameras)
+    solid = cut_check.solid(pieces, uncut)
+    overlap = cut_check.overlap(pieces)
+    swing = None
+    if prm["pivot"] and prm["range"]:
+        swing = cut_check.swing(pieces[0], pieces[1:], prm["pivot"]["point"],
+                                prm["pivot"]["axis"], *prm["range"])
+    passed = (len(ids) == surface["spots_total"]
+              and all(outline_accepted(outline[n], cameras[n], places) for n in cameras)
+              and all(piece["verdict"] == "pass" for piece in solid)
+              and overlap is None and (swing is None or swing["verdict"] == "pass"))
+    return {"verdict": "pass" if passed else "fail", "surface": surface, "outline": outline,
+            "pieces": solid, "overlap": overlap, "swing": swing, "accepted": ids}
+
+
+def clipped(source, low, high):
+    """The part of the surface of `source` inside the box, in small new triangles."""
+    out = bmesh.new()
+    verts = {}
+    for face in source.faces:
+        if all(any(v.co[i] <= high[i] for v in face.verts)
+               and any(v.co[i] >= low[i] for v in face.verts) for i in range(3)):
+            for v in face.verts:
+                if v not in verts:
+                    verts[v] = out.verts.new(v.co)
+            corners = [verts[v] for v in face.verts]
+            if out.faces.get(corners) is None:  # a broken mesh can hold one face twice
+                out.faces.new(corners)
+    for axis in range(3):
+        for sign, edge in ((1, high), (-1, low)):
+            normal = Vector([sign if i == axis else 0 for i in range(3)])
+            bmesh.ops.bisect_plane(out, geom=[*out.verts, *out.edges, *out.faces], dist=1e-6,
+                                   plane_co=edge, plane_no=normal, clear_outer=True)
+    bmesh.ops.triangulate(out, faces=out.faces[:])
+    step = max(max(b - a for a, b in zip(low, high)) / 24, 0.1)
+    for _ in range(12):  # each round halves the long edges, so this covers any spot
+        long = [e for e in out.edges if e.calc_length() > step]
+        if not long or len(out.faces) > PATCH_FACES_MAX:
+            break
+        bmesh.ops.subdivide_edges(out, edges=long, cuts=1)
+        bmesh.ops.triangulate(out, faces=out.faces[:])
+    out.normal_update()
+    return out
+
+
+def spot_patch(source, spot, wrong):
+    """The surface of `source` at a spot: the small faces near it whose centre `wrong` accepts,
+    lifted clear of the grey surface."""
+    reach = Vector(spot["size_mm"]) + Vector((PATCH_PAD_MM,) * 3)
+    patch = clipped(source, Vector(spot["at"]) - reach, Vector(spot["at"]) + reach)
+    bmesh.ops.delete(patch, geom=[f for f in patch.faces if not wrong(f.calc_center_median())],
+                     context="FACES")
+    patch.normal_update()
+    for v in patch.verts:
+        v.co += v.normal * 0.02
+    return patch
+
+
+def check_pictures(outputs, cameras, uncut, pieces, result):
+    """The pieces in grey, added surface red, missing surface blue, each spot ringed with its id."""
+    cuts, cut_check = cut_modules()
+    spots = result["surface"]["spots"]
+    whole = uncut.copy()
+    cuts.orient(whole)
+    solid = cuts.solid_of(whole)
+    clear_scene()
+    held = bmesh.new()  # every piece in one mesh, to measure what is missing
+    for n, bm in enumerate(pieces):
+        held.from_mesh(show(bm, PART_GREY if n == 0 else BODY_GREY).data)
+    tree = BVHTree.FromBMesh(held)
+
+    def off(surface, point):
+        return (surface.find_nearest(point)[3] or 0) > cut_check.LIMIT_MM
+
+    for spot in spots:
+        if spot["kind"] == "added":
+            show(spot_patch(held, spot, lambda q: off(solid.tree, q) and cuts.is_outside(solid, q)),
+                 ADDED_RED)
+        else:
+            show(spot_patch(uncut, spot, lambda q: off(tree, q)), MISSING_BLUE)
+    marks = [{"at": s["at"], "size": max(s["size_mm"]), "label": str(s["id"]),
+              "color": ADDED_RED if s["kind"] == "added" else MISSING_BLUE} for s in spots]
+    for name in ("swing", "overlap"):
+        if result[name] and result[name]["at"]:
+            marks.append({"at": result[name]["at"], "size": 0.0, "label": name,
+                          "color": TOUCH_ORANGE})
+    render_pictures(outputs, cameras, marks)
+
+
+# ---------------- the ops
+
+def op_cut_preview(p):
+    cuts, _ = cut_modules()
+    prm = cut_params(p)
+    obj, uncut = cut_model(p)
+    if (prm["views"] or prm["mesh"]) and mesh_digest(obj.data) != prm["mesh"]:
+        raise OpFailed("the mesh changed after these views; run feature-views again")
+    faces = resolve_faces(prm)
+    pick = resolve_pick(prm, uncut)
+    cut, holes = run_cut(cuts, uncut, prm, faces, pick)
+    pivot = prm["pivot"]
+    if prm["moves"]:
+        if pivot is None and holes:
+            pivot = {"point": holes[0]["at"], "axis": list(cut.faces[holes[0]["face"] - 1][1])}
+        if pivot is None:
+            raise OpFailed("a moving joint needs a pivot")
+        if prm["range"] is None:
+            raise OpFailed("a moving joint needs a range")
+    plan = {**{k: prm[k] for k in ("gap_mm", "moves", "range", "margin", "cover")},
+            "faces": [{"point": list(co), "normal": list(no)} for co, no in cut.faces],
+            "pick": {"point": list(pick)}, "pivot": pivot,
+            "holes": [{**h, "at": drilled["at"]} for h, drilled in zip(prm["holes"], holes)]}
+    cameras = cut_cameras(uncut, [cut.part, cut.body])
+    clear_scene()
+    show(cut.part, PART_BLUE)
+    show(cut.body, BODY_GREY)
+    if cut.rim:
+        tube(cut.rim, cameras["front"]["scale"] * 0.004, ADDED_RED)
+    render_pictures(p["outputs"], cameras)
+    sizes = {f"{name}_size_mm": metrics_bm(bm, [])["size_mm"]
+             for name, bm in (("part", cut.part), ("body", cut.body))}
+    return {"metrics": {"plan": plan, **sizes, "cap_area_mm2": cut.cap_area_mm2,
+                        "nudge_mm": cut.nudge_mm, "healed": cut.healed, "holes": holes}}
+
+
+def op_cut(p):
+    cuts, _ = cut_modules()
+    given = cut_params(p)
+    plan = given["plan"]
+    obj, uncut = cut_model(p)
+    colors = [str(c) for c in obj.data.get("fab_colors", ())]
+    faces = [(Vector(f["point"]), Vector(f["normal"])) for f in plan["faces"]]
+    cut, holes = run_cut(cuts, uncut, plan, faces, Vector(plan["pick"]["point"]))
+    paint = cuts.settle_paint(cut)
+    pieces = [cut.part, cut.body]
+    moving = {k: plan[k] if plan["moves"] else None for k in ("pivot", "range")}
+    cameras = cut_cameras(uncut, pieces)
+    check = check_cut(uncut, pieces, {**moving, "gap_mm": plan["gap_mm"], "faces": cut.faces},
+                      [], cameras)
+    check_pictures(p["outputs"], cameras, uncut, pieces, check)
+    mark = given["plan_sha256"] if check["verdict"] != "pass" else None
+    found = {}
+    for name, bm in zip(("part", "body"), pieces):
+        found[name] = metrics_bm(bm, [MODEL])
+        save_piece(bm, colors, mark, p["outputs"][name])
+    return {"metrics": {"check": check, **found, "holes": holes, "paint": paint,
+                        "nudge_mm": cut.nudge_mm, "healed": cut.healed}}
+
+
+def op_cut_check(p):
+    prm = cut_params(p)
+    uncut = mesh_to_bm(get_model(p).data)
+    loaded = [load_piece(path) for path in prm["pieces"]]
+    pieces = [bm for bm, _, _ in loaded]
+    low, high = box_of([uncut])
+    joint_low, joint_high = box_of(pieces)
+    if any(abs(a - b) > OFF_MM for a, b in zip((*joint_low, *joint_high), (*low, *high))):
+        raise OpFailed("the pieces are not where they were cut")
+    faces = prm["faces"] and [(Vector(f["point"]), Vector(f["normal"])) for f in prm["faces"]]
+    cameras = cut_cameras(uncut, pieces)
+    check = check_cut(uncut, pieces, {**prm, "faces": faces}, prm["accept"], cameras)
+    check_pictures(p["outputs"], cameras, uncut, pieces, check)
+    cleared = []
+    if check["verdict"] == "pass" and prm["plan_sha256"]:
+        for n, (path, (_, _, mark)) in enumerate(zip(prm["pieces"], loaded), 1):
+            if mark != prm["plan_sha256"] or f"piece-{n}" not in p["outputs"]:
+                continue
+            bm, colors, _ = load_piece(path)  # opened again, so its texture is the one saved
+            save_piece(bm, colors, None, p["outputs"][f"piece-{n}"])
+            cleared.append(n)
+    return {"metrics": {"check": check, "cleared": cleared}}
 
 
 def island_volume(faces):
@@ -817,6 +1374,7 @@ def painted_triangles(obj):
 
 def op_export(p):
     obj = get_model(p)
+    refuse_failed(obj.data)
     if p["params"].get("format") == "3mf":
         sys.path.append(str(Path(__file__).resolve().parent.parent))  # never insert(0)
         import fab_3mf
