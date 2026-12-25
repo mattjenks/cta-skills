@@ -1026,6 +1026,37 @@ def test_place_stays_when_the_articles_are_not_stored(pipe):
     assert not newsletters.seen_path().exists() and pipe.holding()
 
 
+def one_waiting(pipe):
+    """Eleven posts with one score, so one is left waiting. Returns the found posts, its candidate id, its
+    post id, the fits of the other ten and the triage reply."""
+    found_posts = [post(n, text=MARK) for n in range(1, 12)]
+    ids, triage = pipe.picked(*found_posts)
+    [waiting] = json.loads((pipe.out / "shortlist.json").read_text())["waiting"]
+    post_id = found_posts[ids.index(waiting)]["id"]
+    return found_posts, waiting, post_id, [pipe.fit(i) for i in ids if i != waiting], triage
+
+
+def test_waiting_post_gets_no_read_file(pipe):
+    _, waiting, _, _, _ = one_waiting(pipe)
+    assert not (pipe.out / f"read-{waiting}.json").exists()
+    assert len(list(pipe.out.glob("read-*.json"))) == 10
+
+
+def test_waiting_post_holds_the_saved_place(pipe):
+    _, _, post_id, fits, triage = one_waiting(pipe)
+    assert pipe.settle(triage, fits) == {"done": 10, "retry": 1}
+    assert newest_saved() == str(int(post_id) - 1)
+
+
+def test_place_moves_on_after_the_third_day(pipe):
+    found_posts, _, post_id, fits, triage = one_waiting(pipe)
+    pipe.settle(triage, fits)
+    pipe.seen_ok([triage], fits, now="2026-12-26T06:00:00+00:00")
+    assert newest_saved() == str(int(post_id) - 1)
+    assert pipe.seen_ok([triage], fits, now="2026-12-27T06:00:00+00:00") == {"done": 11, "retry": 0}
+    assert newest_saved() == found_posts[-1]["id"]
+
+
 def test_null_newest_does_not_open_the_state_file(pipe, monkeypatch):
     pipe.posts()
     pipe.dedupe()

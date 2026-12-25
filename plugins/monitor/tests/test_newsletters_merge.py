@@ -113,7 +113,7 @@ def test_shortlist_threshold_and_need(env, capsys):
     assert s["url"] == "https://example.com/p0" and s["title"] == "Title 0" and s["source"] == "Src"
     assert s["need"]["id"] == "n1"
     saved = json.loads((env.run / "newsletters" / "shortlist.json").read_text())
-    assert saved == {"shortlist": short, "errors": []}
+    assert saved == {"shortlist": short, "waiting": [], "errors": []}
 
 
 def test_shortlist_keeps_seven_and_up_with_no_cap(env, capsys):
@@ -639,3 +639,154 @@ def test_other_links_keep_their_keys(env, capsys):
     [article] = merge_mail(env, capsys, [message()], urls=("https://example.com/p",))
     assert set(article) == {"title", "url", "repo_url", "source_type", "source", "score", "need_id", "need_text",
                             "project", "reason", "suggestions"}
+
+
+@pytest.mark.parametrize("use, weight, score", [
+    ("apply", "top", 10), ("apply", "high", 8), ("apply", "medium", 7),
+    ("inform", "top", 8), ("inform", "high", 6), ("inform", "medium", 5),
+    ("mention", "top", 3), ("mention", "high", 2), ("mention", "medium", 1)])
+def test_topic_score_table(use, weight, score):
+    assert newsletters.pair_score({"use": use}, {"kind": "topic", "weight": weight}) == score
+
+
+@pytest.mark.parametrize("pair, need, score", [
+    ({"use": "apply"}, {"kind": "topic"}, None),
+    ({"use": "apply"}, {"kind": "topic", "weight": ["top"]}, None),
+    ({}, {"kind": "topic", "weight": "top"}, None),
+    ({"score": 0}, {"kind": "backlog"}, 0),
+    ({"score": 10}, {"kind": "backlog"}, 10),
+    ({"score": True}, {"kind": "backlog"}, None),
+    ({"score": 10.5}, {"kind": "backlog"}, None),
+    ({"score": -1}, {"kind": "backlog"}, None),
+    ({"score": "9"}, {"kind": "backlog"}, None),
+    ({"score": float("nan")}, {"kind": "backlog"}, None)])
+def test_pair_score_edges(pair, need, score):
+    assert newsletters.pair_score(pair, need) == score
+
+
+def add_topic(env, weight="top"):
+    env.needs.append({"id": "t1", "project": "", "kind": "topic", "text": "Testing: widgets", "weight": weight,
+                      "path": str(env.evidence), "line": 1, "priority": 1})
+    (env.idx / "needs.json").write_text(json.dumps({"needs": env.needs}))
+
+
+def pairs(id_, *rows):
+    return {"id": id_, "needs": list(rows), "reason": "r"}
+
+
+def test_topic_apply_on_top_is_shortlisted_with_ten(env, capsys):
+    add_topic(env)
+    [item] = env.shortlist([pairs("id00", {"need_id": "t1", "use": "apply"})], capsys)
+    assert (item["need"]["id"], item["score"]) == ("t1", 10)
+
+
+@pytest.mark.parametrize("pair", [{"score": 10}, {"use": "great"}, {"use": ["apply"]}])
+def test_topic_ignores_a_number_and_an_unknown_use(env, capsys, pair):
+    add_topic(env)
+    assert env.shortlist([pairs("id00", {"need_id": "t1", **pair})], capsys) == []
+
+
+def test_project_need_ignores_a_use(env, capsys):
+    short = env.shortlist([pairs("id00", {"need_id": "n1", "use": "apply"}),
+                           pairs("id01", {"need_id": "n1", "use": "mention", "score": 9})], capsys)
+    assert [(s["id"], s["score"]) for s in short] == [("id01", 9)]
+
+
+def test_bad_topic_pair_leaves_the_other_needs(env, capsys):
+    add_topic(env)
+    [item] = env.shortlist([pairs("id00", {"need_id": "t1", "use": "great", "score": 10},
+                                  {"need_id": "n2", "score": 8})], capsys)
+    assert item["need"]["id"] == "n2"
+
+
+def test_tie_prefers_planned_work_then_topic_then_question():
+    # Priority and id point the other way, so only the kind can give this order.
+    needs = [{"id": "a", "kind": "question", "priority": 1}, {"id": "b", "kind": "topic", "priority": 2},
+             {"id": "c", "kind": "focus", "priority": 3}, {"id": "d", "kind": "backlog", "priority": 4}]
+    assert [n["id"] for n in sorted(needs, key=lambda n: newsletters.need_rank(8, n))] == ["c", "d", "b", "a"]
+    assert newsletters.need_rank(9, needs[0]) < newsletters.need_rank(8, needs[3])
+
+
+def mixed_shortlist(env, capsys, rows, known=()):
+    """`rows` are (source_type, score, need_id); ids are id00 onward. Returns the saved shortlist file."""
+    env.candidates(len(rows))
+    path = env.run / "newsletters" / "candidates.json"
+    cands = json.loads(path.read_text())["candidates"]
+    for cand, (kind, _, _) in zip(cands, rows):
+        cand["source_type"] = kind
+    path.write_text(json.dumps({"candidates": cands}))
+    triage = env.triage([sc(f"id{i:02d}", score, need) for i, (_, score, need) in enumerate(rows)])
+    run_ok(["shortlist", "--run", str(env.run), "--index", str(env.idx), "--known", env.known(known),
+            "--triage", triage], capsys)
+    return json.loads((env.run / "newsletters" / "shortlist.json").read_text())
+
+
+def test_limit_keeps_the_ten_best_feed_items(env, capsys):
+    rows = [("feed", 9, "n1")] * 12
+    rows[3] = rows[7] = ("feed", 7, "n1")
+    saved = mixed_shortlist(env, capsys, rows)
+    assert len(saved["shortlist"]) == 10 and sorted(saved["waiting"]) == ["id03", "id07"]
+
+
+def test_limit_breaks_a_tie_by_need_then_id(env, capsys):
+    env.needs[0]["kind"] = "question"
+    (env.idx / "needs.json").write_text(json.dumps({"needs": env.needs}))
+    saved = mixed_shortlist(env, capsys, [("post", 9, "n1")] + [("feed", 9, "n2")] * 11)
+    assert sorted(saved["waiting"]) == ["id00", "id11"]
+
+
+def test_newsletter_items_are_never_left_waiting(env, capsys):
+    saved = mixed_shortlist(env, capsys, [("newsletter", 7, "n1")] * 11 + [("feed", 10, "n1"), ("post", 10, "n1")])
+    assert {s["id"] for s in saved["shortlist"]} == {f"id{i:02d}" for i in range(11)}
+    assert sorted(saved["waiting"]) == ["id11", "id12"]
+
+
+def test_newsletter_items_take_places_from_the_limit(env, capsys):
+    saved = mixed_shortlist(env, capsys, [("newsletter", 7, "n1")] * 8 + [("feed", 10, "n1")] * 3)
+    assert len(saved["shortlist"]) == 10 and saved["waiting"] == ["id10"]
+
+
+def test_known_articles_take_no_place(env, capsys):
+    saved = mixed_shortlist(env, capsys, [("feed", 9, "n1")] * 11, known=["https://example.com/p0"])
+    assert len(saved["shortlist"]) == 10 and saved["waiting"] == []
+
+
+@pytest.mark.parametrize("extra, count", [
+    ({"adds": "new"}, 1), ({"adds": "better"}, 1), ({"adds": "same"}, 0), ({}, 0), ({"adds": ["new"]}, 0),
+    ({"adds": "new", "keep": False}, 0)])
+def test_topic_fit_needs_adds(env, capsys, extra, count):
+    add_topic(env)
+    env.shortlist([pairs("id00", {"need_id": "t1", "use": "apply"})], capsys)
+    assert len(env.merge(capsys, [env.read("id00")], [env.fit("id00", **extra)])["items"]) == count
+
+
+@pytest.mark.parametrize("extra", [{}, {"adds": "same"}, {"adds": ["x"]}])
+def test_project_fit_ignores_adds(env, capsys, extra):
+    make_short(env, capsys)
+    assert len(env.merge(capsys, [env.read("id00")], [env.fit("id00", **extra)])["items"]) == 1
+
+
+def test_index_errors_reach_the_envelope(env, capsys):
+    env.candidates(2)
+    bad = env.reply("triage-bad.json", "not json {")
+    shortlist_raw(env, [bad, env.triage([sc("id00", 9, "n1")])], capsys)
+    (env.idx / "needs.json").write_text(json.dumps(
+        {"needs": env.needs, "errors": ["principles: bad\x00 row", 7, "y" * 400]}))
+    doc = env.merge(capsys, [env.read("id00")], [env.fit("id00"), env.reply("fit-id01.json", "bad")])
+    assert doc["errors"] == ["triage reply triage-bad: reply is not JSON", "principles: bad row", "y" * 300,
+                             "fit reply fit-id01: reply is not JSON"]
+
+
+@pytest.mark.parametrize("errors", ["oops", 5, {"a": "b"}])
+def test_index_errors_that_are_not_a_list_are_ignored(env, capsys, errors):
+    make_short(env, capsys)
+    (env.idx / "needs.json").write_text(json.dumps({"needs": env.needs, "errors": errors}))
+    assert env.merge(capsys, [env.read("id00")], [env.fit("id00")])["errors"] == []
+
+
+def test_topic_removed_after_shortlist_drops_the_item(env, capsys):
+    add_topic(env)
+    env.shortlist([pairs("id00", {"need_id": "t1", "use": "apply"})], capsys)
+    env.needs.pop()
+    (env.idx / "needs.json").write_text(json.dumps({"needs": env.needs}))
+    assert env.merge(capsys, [env.read("id00")], [env.fit("id00", adds="new")])["items"] == []
