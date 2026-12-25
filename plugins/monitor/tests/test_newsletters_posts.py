@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 import newsletters
+from test_newsletters_feeds import Pipe
 
 NOW = "2026-12-25T06:00:00+00:00"
 TODAY = "2026-12-25"
@@ -799,10 +800,7 @@ def test_stopped_rerun_leaves_no_post_row(tmp_path, capsys, monkeypatch, stop):
         answer_token(monkeypatch, code=44)
     posts(tmp_path, capsys)
     assert rows(tmp_path) == kept
-    # an earlier step may have copied the post text to other run files
-    assert report(tmp_path)["clean"] is False
-    posts(tmp_path, capsys)
-    assert report(tmp_path)["clean"] is False
+    assert report(tmp_path)["clean"] is True
 
 
 # marker
@@ -870,3 +868,363 @@ def test_bad_arguments_exit_2(tmp_path, capsys, extra):
     code, _, _ = run(["posts", "--run", str(tmp_path / "run"), "--known", str(known),
                       "--config", str(write_config(tmp_path)), *extra], capsys)
     assert code == 2
+
+
+def test_lookup_id_that_is_not_digits_is_not_saved(tmp_path, capsys, monkeypatch):
+    answer_token(monkeypatch)
+    serve(monkeypatch, found(), accounts={**ACCOUNTS, "samexample": ("abc", "samexample")})
+    posts(tmp_path, capsys)
+    assert newsletters.posts_state()["ids"] == {"alexexample": ALEX}
+    assert errors(tmp_path) == [NOT_FOUND_SAM]
+
+
+# posts through the whole run
+
+MARK = "MARKERTEXT"
+CLEAN_FAILED = "X: old post text could not be removed"
+
+
+class PostPipe(Pipe):
+    """The feed and mail pipe with one configured person."""
+
+    def __init__(self, tmp_path, capsys, monkeypatch):
+        super().__init__(tmp_path, capsys, monkeypatch)
+        with self.config.open("a") as fh:
+            fh.write(people_toml(PEOPLE[:1]))
+        answer_token(monkeypatch)
+
+    def posts(self, *found_posts, **meta):
+        serve(self.monkeypatch, found(*found_posts, **meta))
+        return posts(self.tmp, self.capsys, self.config)
+
+    def post_ids(self):
+        """Candidate id by post id."""
+        by_url = {c["url"].rsplit("/", 1)[-1]: c["id"] for c in self.candidates() if c["source_type"] == "post"}
+        return by_url
+
+    def scores(self, scores, reason="Worth a look"):
+        return self.write("triage-1.json", {"schema": "cta.monitor.newsletters.triage", "version": 1, "scores": [
+            {"id": i, "needs": [{"need_id": "n1", "score": s}], "reason": reason} for i, s in scores.items()]})
+
+    def picked(self, *found_posts, reason="Worth a look"):
+        """Posts read, deduped and all shortlisted. Returns candidate ids in the given order, and the triage."""
+        self.posts(*found_posts)
+        self.dedupe()
+        ids = [self.post_ids()[p["id"]] for p in found_posts]
+        triage = self.scores({i: 9 for i in ids}, reason)
+        self.shortlist(triage)
+        return ids, triage
+
+    def settle(self, triage, fits=()):
+        self.merge(fits)
+        self.stored()
+        return self.seen_ok([triage], fits)
+
+    def holding(self):
+        """The run files that hold post text."""
+        return sorted(p.name for p in self.out.rglob("*") if p.is_file() and MARK in p.read_text())
+
+
+@pytest.fixture
+def pipe(tmp_path, capsys, monkeypatch):
+    return PostPipe(tmp_path, capsys, monkeypatch)
+
+
+def newest_saved():
+    return newsletters.posts_state()["newest"]
+
+
+def test_shortlist_writes_the_read_file_from_the_blurb(pipe):
+    pipe.posts(post(1, text=MARK))
+    pipe.dedupe()
+    [id_] = pipe.post_ids().values()
+    code, out, err = run(["shortlist", "--run", str(pipe.tmp / "run"), "--index", str(pipe.idx), "--known",
+                          str(pipe.tmp / "known.json"), "--triage", pipe.scores({id_: 9})], pipe.capsys)
+    assert code == 0, err
+    assert "Post by Alex Example" in out and MARK not in out + err
+    read = json.loads((pipe.out / f"read-{id_}.json").read_text())
+    assert read["technique"] == MARK and read["id"] == id_ and read["repo_url"] is None
+
+
+@pytest.mark.parametrize("reason, title", [("Worth a look", "Worth a look"), ("", "Post by Alex Example"),
+                                           ("  ", "Post by Alex Example")])
+def test_merge_titles_a_post_with_the_triage_reason(pipe, reason, title):
+    pipe.posts(post(1, text=MARK), next_token="more")
+    pipe.dedupe()
+    [id_] = pipe.post_ids().values()
+    pipe.shortlist(pipe.scores({id_: 9}, reason))
+    envelope = pipe.merge([pipe.fit(id_)])
+    assert [i["title"] for i in envelope["items"]] == [title]
+    assert envelope["errors"] == [MORE]
+    [article] = pipe.articles()
+    assert (article["title"], article["source_type"], article["source"]) == (title, "post", "Alex Example")
+    assert MARK not in (pipe.out / "articles.json").read_text() + json.dumps(envelope)
+
+
+def test_seen_twice_gives_the_same_seen_file_and_place(pipe):
+    first, second = post(1, text=MARK), post(2, text=MARK)
+    ids, triage = pipe.picked(first, second)
+    fits = [pipe.fit(ids[0])]
+    assert pipe.settle(triage, fits) == {"done": 1, "retry": 1}
+    before = (newsletters.seen_path().read_text(), newsletters.posts_state())
+    assert before[1]["newest"] == str(int(second["id"]) - 1)
+    assert pipe.seen_ok([triage], fits) == {"done": 1, "retry": 1}
+    assert (newsletters.seen_path().read_text(), newsletters.posts_state()) == before
+
+
+def test_place_moves_to_newest_when_nothing_is_left_to_retry(pipe):
+    first, second = post(1), post(2)
+    ids, triage = pipe.picked(first, second)
+    assert pipe.settle(triage, [pipe.fit(i) for i in ids]) == {"done": 2, "retry": 0}
+    assert newest_saved() == second["id"]
+    assert newsletters.posts_state()["ids"] == {"alexexample": ALEX}
+
+
+def test_place_moves_to_below_the_lowest_post_to_retry(pipe):
+    first, second, third = post(1), post(2), post(3)
+    ids, triage = pipe.picked(third, second, first)
+    assert pipe.settle(triage, [pipe.fit(ids[2])]) == {"done": 1, "retry": 2}
+    assert newest_saved() == str(int(second["id"]) - 1)
+
+
+@pytest.mark.parametrize("fitted", [True, False])
+def test_place_never_moves_back(pipe, fitted):
+    ids, triage = pipe.picked(post(1))
+    later = str(int(post(1)["id"]) + 100)
+    newsletters.write_posts_state({**newsletters.posts_state(), "newest": later})
+    pipe.settle(triage, [pipe.fit(ids[0])] if fitted else [])
+    assert newest_saved() == later
+
+
+def test_place_is_compared_as_a_number(pipe):
+    ids, triage = pipe.picked(post(1))
+    newsletters.write_posts_state({**newsletters.posts_state(), "newest": "9"})
+    pipe.settle(triage, [pipe.fit(ids[0])])
+    assert newest_saved() == post(1)["id"]
+
+
+def test_place_moves_when_every_post_was_already_done(pipe):
+    newsletters.seen_path().parent.mkdir(parents=True, exist_ok=True)
+    key = f"https://x.com/alexexample/status/{post(1)['id']}"
+    newsletters.seen_path().write_text(json.dumps(
+        {"version": 1, "items": {key: {"date": TODAY, "tries": 1, "done": True}}}))
+    assert pipe.posts(post(1))["items"] == 0
+    pipe.dedupe()
+    triage = pipe.scores({})
+    pipe.shortlist(triage)
+    pipe.settle(triage)
+    assert newest_saved() == post(1)["id"]
+
+
+def test_place_stays_when_the_articles_are_not_stored(pipe):
+    ids, triage = pipe.picked(post(1, text=MARK))
+    fits = [pipe.fit(ids[0])]
+    pipe.merge(fits)
+    code, _, _ = pipe.seen([triage], fits)
+    assert code == 2 and newest_saved() is None
+    assert not newsletters.seen_path().exists() and pipe.holding()
+
+
+def test_null_newest_does_not_open_the_state_file(pipe, monkeypatch):
+    pipe.posts()
+    pipe.dedupe()
+    triage = pipe.scores({})
+    pipe.shortlist(triage)
+    pipe.merge()
+
+    def refuse(*_args):
+        raise AssertionError("the state file was opened")
+
+    monkeypatch.setattr(newsletters, "posts_state", refuse)
+    monkeypatch.setattr(newsletters, "write_posts_state", refuse)
+    pipe.seen_ok([triage])
+
+
+def test_seen_settles_then_moves_the_place_then_scrubs(pipe, monkeypatch):
+    ids, triage = pipe.picked(post(1))
+    fits = [pipe.fit(ids[0])]
+    pipe.merge(fits)
+    pipe.stored()
+    order = []
+    for name in ("write_seen", "write_posts_state", "scrub_posts"):
+        real = getattr(newsletters, name)
+        monkeypatch.setattr(newsletters, name,
+                            lambda *a, name=name, real=real: (order.append(name), real(*a)))
+    pipe.seen_ok([triage], fits)
+    assert order == ["write_seen", "write_posts_state", "scrub_posts"]
+
+
+@pytest.mark.parametrize("broken", ["read", "write"])
+def test_state_file_failure_still_exits_0_and_scrubs(pipe, monkeypatch, broken):
+    ids, triage = pipe.picked(post(1, text=MARK))
+    if broken == "read":
+        newsletters.posts_state_path().write_text("{")
+    else:
+        def fail(_state):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(newsletters, "write_posts_state", fail)
+    assert pipe.settle(triage, [pipe.fit(ids[0])]) == {"done": 1, "retry": 0}
+    assert seen_keys() and pipe.holding() == []
+    if broken == "read":
+        assert newsletters.posts_state_path().read_text() == "{"
+
+
+def seen_keys():
+    return list(newsletters.load_seen())
+
+
+def test_failed_scrub_exits_0_and_stays_not_clean(pipe, monkeypatch):
+    ids, triage = pipe.picked(post(1, text=MARK))
+    real = newsletters.replace_file
+
+    def fail(path, text):
+        if path.name == "candidates.json":
+            raise OSError("disk full")
+        real(path, text)
+
+    monkeypatch.setattr(newsletters, "replace_file", fail)
+    assert pipe.settle(triage, [pipe.fit(ids[0])]) == {"done": 1, "retry": 0}
+    assert seen_keys() and newest_saved() == post(1)["id"]
+    assert report(pipe.tmp)["clean"] is False and pipe.holding()
+    monkeypatch.setattr(newsletters, "replace_file", real)
+    newsletters.scrub_posts(pipe.out)
+    assert report(pipe.tmp)["clean"] is True and pipe.holding() == []
+
+
+def test_no_post_text_is_left_after_seen(pipe):
+    pipe.posts(post(1, text=MARK + " one"), post(2, text=MARK + " two"))
+    pipe.feeds("feed")
+    pipe.mail("Title mail", "https://example.org/mail")
+    pipe.dedupe()
+    posted = pipe.post_ids()
+    others = {c["source_type"]: c["id"] for c in pipe.candidates() if c["source_type"] != "post"}
+    pipe.enrich(others["feed"])
+    triage = pipe.scores({**{i: 9 for i in posted.values()}, **{i: 8 for i in others.values()}})
+    pipe.shortlist(triage)
+    pipe.read(others["newsletter"])
+    batches = sorted(pipe.out.glob("batch-*.json"))
+    assert {"items.jsonl", "candidates.json", batches[0].name} <= set(pipe.holding())
+    fits = [pipe.fit(i) for i in (*posted.values(), *others.values())]
+    pipe.merge(fits)
+    pipe.stored()
+
+    def kept():
+        files = [pipe.out / "candidates.json", *batches]
+        found_rows = [r for f in files for r in json.loads(f.read_text())["candidates"]] + rows(pipe.tmp)
+        return [r for r in found_rows if r.get("source_type") != "post"], len(found_rows)
+
+    before = kept()
+    reads = {i: (pipe.out / f"read-{i}.json").read_text() for i in others.values()}
+    pipe.seen_ok([triage], fits)
+    assert pipe.holding() == []
+    assert kept() == before
+    assert {i: (pipe.out / f"read-{i}.json").read_text() for i in others.values()} == reads
+    assert not any((pipe.out / f"read-{i}.json").exists() for i in posted.values())
+    assert [r["blurb"] for r in rows(pipe.tmp) if r.get("source_type") == "post"] == ["", ""]
+    assert report(pipe.tmp)["clean"] is True and report(pipe.tmp)["newest"] == post(2)["id"]
+
+
+def test_rerun_with_the_cap_reached_leaves_no_post_text(pipe):
+    pipe.picked(post(1, text=MARK))
+    assert pipe.holding()
+    save_state(read=60)
+    pipe.posts()
+    assert pipe.holding() == [] and report(pipe.tmp)["clean"] is True and errors(pipe.tmp) == [LIMIT]
+
+
+def test_damaged_seen_file_with_only_mail_still_exits_0(pipe):
+    pipe.posts()
+    pipe.mail("Title mail", "https://example.org/mail")
+    pipe.dedupe()
+    triage = pipe.scores({})
+    pipe.shortlist(triage)
+    pipe.merge()
+    pipe.stored()
+    newsletters.seen_path().parent.mkdir(parents=True, exist_ok=True)
+    newsletters.seen_path().write_text("{")
+    assert pipe.seen_ok([triage]) == {"done": 0, "retry": 0}
+
+
+# removing post text
+
+
+def old_run(name, clean=False):
+    """An earlier run folder that stopped before `seen`, with every file that can hold post text."""
+    out = newsletters.monitor_newsletters_dir().parent / "runs" / name / "newsletters"
+    out.mkdir(parents=True)
+    row = {"id": "aaaaaaaaaaaa", "source_type": "post", "blurb": MARK}
+    newsletters.write_json_lines(out / "items.jsonl", [row])
+    newsletters.write_candidates(out, [row])
+    (out / "read-aaaaaaaaaaaa.json").write_text(json.dumps({"technique": MARK}))
+    newsletters.write_json_file(out / "posts.json", {"errors": ["old"], "newest": "5", "clean": clean})
+    return out
+
+
+def holds(out):
+    return any(MARK in p.read_text() for p in out.rglob("*") if p.is_file())
+
+
+def clean_of(out):
+    return json.loads((out / "posts.json").read_text())
+
+
+def test_posts_removes_the_text_of_old_runs_with_no_people(tmp_path, capsys, monkeypatch):
+    dead, done = old_run("2026-12-24-0600"), old_run("2026-12-23-0600", clean=True)
+    config = write_config(tmp_path, 'senders = ["a@example.com"]\n', people=[])
+    posts(tmp_path, capsys, config)
+    assert not holds(dead) and not (dead / "read-aaaaaaaaaaaa.json").exists()
+    assert clean_of(dead) == {"errors": ["old"], "newest": "5", "clean": True}
+    assert holds(done) and errors(tmp_path) == []
+
+
+def test_one_old_run_that_cannot_be_cleaned_does_not_stop_the_others(tmp_path, capsys, monkeypatch):
+    stuck, stuck_too, dead = old_run("a"), old_run("b"), old_run("c")
+    for out in (stuck, stuck_too):
+        (out / "read-aaaaaaaaaaaa.json").unlink()
+        (out / "read-aaaaaaaaaaaa.json").mkdir()  # cannot be unlinked
+    answer_token(monkeypatch)
+    serve(monkeypatch, found(post(1)))
+    assert posts(tmp_path, capsys)["items"] == 1
+    assert errors(tmp_path) == [CLEAN_FAILED]
+    assert not holds(dead) and clean_of(stuck)["clean"] is False
+
+
+def test_scrub_is_safe_to_repeat(tmp_path):
+    out = old_run("a")
+    newsletters.scrub_posts(out)
+    first = {p.name: p.read_text() for p in out.iterdir()}
+    newsletters.scrub_posts(out)
+    assert {p.name: p.read_text() for p in out.iterdir()} == first
+    assert not holds(out)
+
+
+@pytest.mark.parametrize("missing", ["items.jsonl", "candidates.json"])
+def test_scrub_with_a_file_missing(tmp_path, missing):
+    out = old_run("a")
+    (out / missing).unlink()
+    newsletters.scrub_posts(out)
+    assert not holds(out) and not (out / missing).exists() and clean_of(out)["clean"] is True
+
+
+@pytest.mark.parametrize("name", ["items.jsonl", "candidates.json", "batch-1.json"])
+def test_scrub_removes_text_cut_off_by_a_stopped_write(tmp_path, name):
+    out = old_run("a")
+    (out / name).write_text((out / name).read_text().split(MARK)[0] + MARK)
+    newsletters.scrub_posts(out)
+    assert not holds(out) and clean_of(out)["clean"] is True
+
+
+def test_stopped_scrub_leaves_clean_false(tmp_path, monkeypatch):
+    out = old_run("a")
+    real = newsletters.replace_file
+
+    def stop(path, text):
+        if path.name.startswith("batch-"):
+            raise KeyboardInterrupt
+        real(path, text)
+
+    monkeypatch.setattr(newsletters, "replace_file", stop)
+    with pytest.raises(KeyboardInterrupt):
+        newsletters.scrub_posts(out)
+    assert holds(out) and clean_of(out)["clean"] is False
