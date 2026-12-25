@@ -121,7 +121,7 @@ def test_each_piece_records_its_role(whole, failed, tmp_path):
 def test_unmarked_pieces_are_not_written_again(whole, model, tmp_path):
     metrics, outputs = whole
     found, written = check(model, [outputs["part"], outputs["body"]], tmp_path, marked=2,
-                           **plan_checks(metrics))
+                           plan_sha256="a" * 64, **plan_checks(metrics))
     assert found["check"]["verdict"] == "pass" and found["cleared"] == []
     assert not Path(written["piece-1"]).exists() and not Path(written["piece-2"]).exists()
 
@@ -150,3 +150,35 @@ def test_piece_with_no_role_is_never_cleared(failed, model, tmp_path):
     assert found["cleared"] == [2]
     assert not Path(written["piece-1"]).exists()
     refused(export(bare, tmp_path), FAILED)
+
+
+# ------------------------------------------------------------------ what accept cannot cover
+
+def accepted_all(model, pieces, folder):
+    """cut-check with every spot it reports accepted."""
+    first, _ = check(model, pieces, folder / "first")
+    spots = first["check"]["surface"]["spots"]
+    found, _ = check(model, pieces, folder / "again", accept=spots)
+    result = found["check"]
+    assert len(result["accepted"]) == result["surface"]["spots_total"]
+    return result
+
+
+def test_overlap_cannot_be_accepted(model, tmp_path):
+    part = stl(tmp_path, "part.stl", (18.7, -4, 36, 40, 4, 44))  # 0.3 mm into the body
+    body = stl(tmp_path, "body.stl", BODY, STUB)
+    result = accepted_all(model, [part, body], tmp_path)
+    assert result["overlap"] is not None and result["verdict"] == "fail"
+
+
+def test_crumb_cannot_be_accepted(model, tmp_path):
+    # 0.125 mm3, loose just off the arm: its spot and outline can be accepted, the crumb cannot.
+    # One inside the arm would count as a cavity, which is not a body.
+    arm, crumb = union(PART), union((30, -4.9, 40, 30.5, -4.4, 40.5))
+    first = len(arm.vertices)
+    both = Mesh(arm.vertices + crumb.vertices,
+                arm.faces + [tuple(first + i for i in face) for face in crumb.faces])
+    fab_mesh.write_stl(tmp_path / "part.stl", both)
+    body = stl(tmp_path, "body.stl", BODY, STUB)
+    result = accepted_all(model, [str(tmp_path / "part.stl"), body], tmp_path)
+    assert result["pieces"][0]["verdict"] == "fail" and result["verdict"] == "fail"

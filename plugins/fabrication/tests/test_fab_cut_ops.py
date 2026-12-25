@@ -342,7 +342,15 @@ def test_failed_check_blocks_export_and_repair(failed, tmp_path):
         for blend in (outputs[name], based):
             refused(export(blend, tmp_path, name), FAILED)
             refused(plain("repair", blend, {"blend": str(tmp_path / "again.blend")}), FAILED)
+    sized = str(tmp_path / "sized.blend")
+    good(plain("size", outputs["part"], {"blend": sized}, {"size_mm": 30}))
+    refused(export(sized, tmp_path), FAILED)
     assert not list(tmp_path.glob("*.stl")) and not (tmp_path / "again.blend").exists()
+    again = {**pictures(tmp_path), "part": str(tmp_path / "part2.blend"),
+             "body": str(tmp_path / "body2.blend")}
+    refused(blender("cut", outputs["body"], again,
+                    {"plan": metrics["plan"], "plan_sha256": "a" * 64}, tmp_path), FAILED)
+    assert not [path for path in again.values() if Path(path).exists()]
     refused(blender("cut-preview", outputs["body"], pictures(tmp_path), cut_params(), tmp_path),
             FAILED)
 
