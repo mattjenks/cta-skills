@@ -78,8 +78,9 @@ A handle holds 1 to 15 letters, digits or underscores. The handles must fit in o
 person with the same `name` as a feed shares its subheader.
 
 The step reads posts, and leaves out reposts and replies. The first run reads the last 7 days, up to the cap.
-Later runs read newer posts. When more posts wait than the cap allows, the oldest are skipped. A failure on X
-adds a Problems line, and mail and feeds carry on.
+Later runs read newer posts. A person you add later starts from there too, not from the last 7 days. When more
+posts wait than the cap allows, the oldest are skipped. A failure on X adds a Problems line, and mail and feeds
+carry on. If a person changes handle, change it in the config: the old handle finds no new posts.
 
 ### Token
 

@@ -2028,8 +2028,6 @@ def read_posts(settings: dict, now: datetime, skip: set[str]) -> tuple[list[dict
         params["since_id"] = newest
     else:
         params["start_time"] = start.strftime("%Y-%m-%dT%H:%M:%SZ")
-        if newest is not None:
-            notes.append("X: posts older than 7 days were skipped")
 
     def count(read: int) -> None:
         write_posts_state({**state, "day": today, "read": used + read})
@@ -2047,6 +2045,8 @@ def read_posts(settings: dict, now: datetime, skip: set[str]) -> tuple[list[dict
     count(len(data))
     if "data" not in reply and reply.get("errors"):
         return stopped("X: posts not read")
+    if data and newest is not None and "since_id" not in params:  # no line for a week with no posts
+        notes.append("X: posts older than 7 days were skipped")
     meta = reply.get("meta")
     if isinstance(meta, dict) and meta.get("next_token"):
         notes.append("X: more posts were waiting than the daily limit allows, the oldest were skipped")
@@ -2078,7 +2078,12 @@ def cmd_posts(args) -> int:
         print(json.dumps({"people": len(settings["people"]), "read": 0, "items": 0}))
         return 0
     removal = scrub_old_runs(out)
-    rows, errors, newest, read = read_posts(settings, now, known) if settings["people"] else ([], [], None, 0)
+    rows, errors, newest, read = [], [], None, 0
+    if settings["people"]:
+        try:
+            rows, errors, newest, read = read_posts(settings, now, known)
+        except OSError:  # the day's count or the ids could not be saved
+            errors = ["X: posts not read (cannot write posts.json)"]
     with run_lock(out):
         items = read_json_lines(out / "items.jsonl")
         others = [r for r in items if r.get("source_type") != "post"]
