@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Example Journal</title>
+  <entry>
+    <title type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml">Tool <b>routing</b> notes</div></title>
+    <link rel="self" href="https://example.org/feed/1.xml"/>
+    <link rel="alternate" href="https://example.org/tool-routing"/>
+    <published>2026-12-22T09:30:00Z</published>
+    <updated>2026-12-23T09:30:00Z</updated>
+  </entry>
+  <entry>
+    <title>Context windows</title>
+    <link href="https://example.org/context-windows"/>
+    <updated>2026-12-19T12:00:00+01:00</updated>
+  </entry>
+</feed>

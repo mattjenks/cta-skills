@@ -616,6 +616,8 @@ def test_other_links_keep_fixed_hosts(tmp_path, capsys):
 
 TODAY = "Today's research topics"
 PREVIOUS = "Previous research topics"
+OTHER_HTML = "<h3>Other</h3>\n"
+OTHER_MD = "### Other\n\n"
 
 
 def article(title="Cache parsed widgets", url="https://example.com/cache-widgets", n=1):
@@ -649,8 +651,10 @@ def section_of(text, heading, html_text):
 def test_bullet_is_only_the_linked_title(tmp_path, capsys):
     extra = {**article(), "score": 9.5, "need": "Speed up widget parsing", "source": "Example Weekly", "count": 3}
     _, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[extra]))
-    assert section_of(html, TODAY, True) == '<ul><li><a href="https://example.com/cache-widgets">Cache parsed widgets</a></li></ul>'
-    assert section_of(md, TODAY, False) == "- [Cache parsed widgets](https://example.com/cache-widgets)"
+    assert section_of(html, TODAY, True) == ('<h3>Example Weekly</h3>\n<ul><li>'
+                                             '<a href="https://example.com/cache-widgets">Cache parsed widgets</a></li></ul>')
+    assert section_of(md, TODAY, False) == ("### Example Weekly\n\n"
+                                            "- [Cache parsed widgets](https://example.com/cache-widgets)")
 
 
 @pytest.mark.parametrize("empty,shown,hidden", [("today", PREVIOUS, TODAY), ("previous", TODAY, PREVIOUS)])
@@ -687,8 +691,8 @@ def test_title_is_escaped(tmp_path, capsys):
 def test_http_link_renders_as_text(tmp_path, capsys):
     url = "http://example.com/plain"
     _, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[article("Plain one", url)], previous=[]))
-    assert section_of(html, TODAY, True) == "<ul><li>Plain one</li></ul>"
-    assert section_of(md, TODAY, False) == "- Plain one"
+    assert section_of(html, TODAY, True) == OTHER_HTML + "<ul><li>Plain one</li></ul>"
+    assert section_of(md, TODAY, False) == OTHER_MD + "- Plain one"
 
 
 def test_gmail_link_is_kept_whole(tmp_path, capsys):
@@ -718,6 +722,53 @@ def test_research_has_no_cap(tmp_path, capsys):
 def test_other_replies_keep_the_size_limit(tmp_path, capsys):
     _, _, md = render(tmp_path, capsys, newsletters_doc=" " * (MB + 1), research_doc=research_doc())
     assert "- newsletters: reply over 1 MB, not read" in problems_of(md)
+
+
+def sourced(title, source, n):
+    return {**article(title, f"https://example.com/{n}", n), "source": source}
+
+
+def grouped():
+    return [sourced("A1", "Example Weekly", 1), sourced("B1", "Example Labs", 2), sourced("A2", "Example Weekly", 3)]
+
+
+def assert_grouped(html, md, heading):
+    assert section_of(html, heading, True) == (
+        '<h3>Example Weekly</h3>\n<ul><li><a href="https://example.com/1">A1</a></li>'
+        '<li><a href="https://example.com/3">A2</a></li></ul>\n'
+        '<h3>Example Labs</h3>\n<ul><li><a href="https://example.com/2">B1</a></li></ul>')
+    assert section_of(md, heading, False) == (
+        "### Example Weekly\n\n- [A1](https://example.com/1)\n- [A2](https://example.com/3)\n\n"
+        "### Example Labs\n\n- [B1](https://example.com/2)")
+
+
+def test_topics_grouped_by_source(tmp_path, capsys):
+    _, html, md = render(tmp_path, capsys, research_doc=research_doc(today=grouped(), previous=[]))
+    assert_grouped(html, md, TODAY)
+
+
+def test_previous_topics_grouped_too(tmp_path, capsys):
+    _, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[], previous=grouped()))
+    assert_grouped(html, md, PREVIOUS)
+
+
+@pytest.mark.parametrize("unsourced", [{"source": None}, {"source": ""}, {"source": " \t "}, {}])
+def test_no_source_goes_last_under_other(unsourced, tmp_path, capsys):
+    first = {**article("Loose one", "https://example.com/loose", 9), **unsourced}
+    _, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[first, *grouped()], previous=[]))
+    body_html, body_md = section_of(html, TODAY, True), section_of(md, TODAY, False)
+    for body, names in ((body_html, ("<h3>Example Weekly</h3>", "<h3>Example Labs</h3>", "<h3>Other</h3>")),
+                        (body_md, ("### Example Weekly", "### Example Labs", "### Other"))):
+        order = [body.index(t) for t in (*names, "Loose one")]
+        assert order == sorted(order)
+
+
+def test_source_name_is_escaped(tmp_path, capsys):
+    item = sourced("A1", "<b>x</b> [y](https://evil.example)", 1)
+    _, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[item], previous=[]))
+    assert "<b>" not in html and "<h3>&lt;b&gt;x&lt;/b&gt; [y](https://evil.example)</h3>" in html
+    assert "<b>" not in md and "](https://evil.example)" not in md
+    assert "### &lt;b&gt;x&lt;/b&gt; \\[y\\]\\(https\\://evil.example\\)" in md
 
 
 def load_script(name, plugin, file):
@@ -775,9 +826,9 @@ def render_mail(tmp_path, capsys, item):
 
 def test_mail_article_shows_a_search_line(tmp_path, capsys):
     html, md = render_mail(tmp_path, capsys, mail_article())
-    assert html == (f'<ul><li><a href="{MAIL_URL}">Mail one</a><br>On iPhone, search Gmail for: '
+    assert html == (OTHER_HTML + f'<ul><li><a href="{MAIL_URL}">Mail one</a><br>On iPhone, search Gmail for: '
                     '<code>from:news@example.com subject:&quot;Jev explained&quot;</code></li></ul>')
-    assert md == (f"- [Mail one]({MAIL_URL})\\\n"
+    assert md == (OTHER_MD + f"- [Mail one]({MAIL_URL})\\\n"
                   '  On iPhone, search Gmail for: `from:news@example.com subject:"Jev explained"`')
 
 

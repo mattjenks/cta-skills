@@ -425,7 +425,7 @@ def cmd_show(args: argparse.Namespace) -> dict:
 
 def digest_entry(row: sqlite3.Row) -> dict:
     """The sender and subject go with a mail link only, and only as a pair: the digest builds a search from them."""
-    entry = {"id": row["id"], "title": row["title"], "url": row["url"]}
+    entry = {"id": row["id"], "title": row["title"], "url": row["url"], "source": row["source"]}
     mail = {name: row[name] for name in ("mail_from", "mail_subject")}
     if is_mail_link(row["url"]) and all((value or "").strip() for value in mail.values()):
         entry.update(mail)

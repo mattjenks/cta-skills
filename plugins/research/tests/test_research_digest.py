@@ -32,8 +32,14 @@ def ids(doc):
 def test_never_shown_is_today(add, digest):  # noqa: F811
     add(entry(1))
     assert digest() == {"schema": "cta.research.digest", "version": 1, "ok": True, "errors": [],
-                        "today": [{"id": 1, "title": "Story 1", "url": "https://example.com/p/1"}],
+                        "today": [{"id": 1, "title": "Story 1", "url": "https://example.com/p/1",
+                                   "source": "Example Letter"}],
                         "previous": []}
+
+
+def test_digest_entry_has_source(add, digest):  # noqa: F811
+    add(entry(1, source="Example Weekly"), entry(2, source=None))
+    assert [a["source"] for a in digest()["today"]] == ["Example Weekly", None]
 
 
 def set_shown(row_id, day):
@@ -155,8 +161,8 @@ MAIL = "https://mail.google.com/mail/u/0/#all/abc"
 
 def test_mail_article_carries_sender_and_subject(add, digest):  # noqa: F811
     add(entry(1, url=MAIL, mail_from="news@example.com", mail_subject="Jev explained"))
-    assert digest()["today"] == [{"id": 1, "title": "Story 1", "url": MAIL, "mail_from": "news@example.com",
-                                  "mail_subject": "Jev explained"}]
+    assert digest()["today"] == [{"id": 1, "title": "Story 1", "url": MAIL, "source": "Example Letter",
+                                  "mail_from": "news@example.com", "mail_subject": "Jev explained"}]
 
 
 @pytest.mark.parametrize("over", [
@@ -166,4 +172,4 @@ def test_mail_article_carries_sender_and_subject(add, digest):  # noqa: F811
 ])
 def test_no_mail_keys_without_a_mail_link_and_both_values(add, digest, over):  # noqa: F811
     add(entry(1, **over))
-    assert set(digest()["today"][0]) == {"id", "title", "url"}
+    assert set(digest()["today"][0]) == {"id", "title", "url", "source"}
