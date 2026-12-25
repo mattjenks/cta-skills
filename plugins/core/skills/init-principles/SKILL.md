@@ -15,7 +15,7 @@ Commands below are `uv run --script "${CLAUDE_SKILL_DIR}/scripts/init_principles
 
 1. **Look.** Run `init_principles.py check`. Add `--dir <folder>` when the user named a folder. Use the first
    case that applies:
-   - `problem` is set: say it and stop.
+   - `problem` is set: say it and stop. Step 2 has the one exception.
    - Nothing is in `missing` and `from` is `config`: say that the files are in place, name the folder and stop.
    - Nothing is in `missing` and `from` is any other value: say that the setting is not recorded. Follow
      the Privacy section. Ask whether to record it. On a yes, run `init_principles.py write --dir <dir>`
@@ -27,7 +27,8 @@ Commands below are `uv run --script "${CLAUDE_SKILL_DIR}/scripts/init_principles
    - What goes wrong most often?
 
    Skip a question that the conversation already answers. Ask for the folder only when `dir` is null. Then run
-   `init_principles.py check --dir <folder>` and apply step 1 again.
+   `init_principles.py check --dir <folder>`. When `problem` is about the folder the user just gave, say it
+   and ask for the folder again. Do not stop. Otherwise apply step 1 again.
 3. **Suggest.** Read `${CLAUDE_SKILL_DIR}/templates/<name>.md` for each name in `missing`. For each file:
    - Set the topics and their weights from the answers. A weight is `top`, `high` or `medium`.
    - Write two to five topics a file, at most two of them `top`.

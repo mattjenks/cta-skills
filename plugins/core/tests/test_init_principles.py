@@ -556,6 +556,7 @@ def test_skill_asks_three_questions_one_at_a_time():
         "What goes wrong most often?",
         "Skip a question that the conversation already answers.",
         "Ask for the folder only when `dir` is null. Then run `init_principles.py check --dir <folder>`",
+        "Otherwise apply step 1 again.",
     )
 
 
@@ -581,6 +582,13 @@ def test_skill_writes_no_file_when_none_is_kept():
         "If `existing` is not empty and `from` is not `config`, say that the setting is not recorded. "
         "Follow the Privacy section. Ask whether to record it. On a yes, run `init_principles.py write "
         "--dir <dir>` without `--from`. Otherwise stop.",
+    )
+
+
+def test_skill_asks_again_for_a_bad_folder():
+    skill_says(
+        "`problem` is set: say it and stop. Step 2 has the one exception.",
+        "When `problem` is about the folder the user just gave, say it and ask for the folder again. Do not stop.",
     )
 
 
