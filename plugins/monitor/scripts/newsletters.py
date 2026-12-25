@@ -23,38 +23,39 @@ Usage:
   newsletters.py done --run DIR --message-id ID --result filed|gone|failed
 
 `config` prints the `[monitor.newsletters]` settings, or `{"enabled": false}`. `query` prints the Gmail search
-for the configured senders. `feeds` reads the configured RSS and Atom feeds and appends their new entries of the
-last 30 days (at most 40, newest first) to DIR/newsletters/items.jsonl; entries in the `--known` file or done in
-seen.json are left out, and each feed that failed is one line in DIR/newsletters/feeds.json. `posts` reads recent posts by the configured `people` from X with one search, using the bearer token in the
-macOS Keychain, and replaces its own rows in items.jsonl. It first removes the post text of its own run folder,
-then of each run folder under `runs/` in the monitor folder that still holds some. It first looks up, once, the account id of each
-handle that has no saved id. It reads at most `posts_per_day` posts per UTC day
-(counted in posts.json of the monitor folder). DIR/newsletters/posts.json holds its error lines, the newest
-post id, and `clean`, which is false while the run folder may hold post text. Stdout never holds post text.
-`plan` splits the thread ids in FILE (`{"thread_ids": [...]}`) into
-DIR/newsletters/fetch-<n>.json groups of 5, one per fetch agent, with no cap. `extract` without `--file`
-records a twin copy (same thread and sender, received within 10 minutes of a recorded message) or asks for
-the items. With `--items` it reads the article list a fetch agent wrote (`{"items": [{"title", "url",
-"summary", "kind"}]}`), decodes tracking links, and keeps the entries whose link is on a configured domain or
-on the sender's own redirect host. `teasers` splits the candidates whose `kind` is `teaser` into
-DIR/newsletters/teaser-<n>.json groups of 5 for web-fetch agents. `enrich` folds their read replies into the
-candidates and writes read-<id>.json for each. With `--file` it reads one mail body and its META json (message_id, thread_id, from,
-subject, received), keeps the items whose link is on a configured domain, and appends them to
-DIR/newsletters/items.jsonl. `dedupe` merges repeats into DIR/newsletters/candidates.json and writes
-batch-<n>.json files of 20 for triage. It reads and writes files only; it never fetches a link. A click-tracking
-link is decoded from its own text and never opened. `index` writes needs.json (open needs), built.json (what
-exists) and triage-view.md from the KB, the CTA plugins, allowed local repos and `gh`. It never reads
-gigatech-kb or any path under it. `shortlist` picks the scored items that serve an open need and are not in the
-`--known` file from the research database. An article linked to its email and a post have no page to read, so
-`shortlist` writes their read-<id>.json from the blurb. `merge` joins the read and fit replies to them, writes the collector
-envelope and the `--articles` file the research database stores. The envelope also lists the feeds that failed
-and the error lines of `posts`. A post's title is the triage reason. Each candidate, teaser and article carries
-`source_type`: `newsletter`, `feed` or `post`. `seen`
-runs after the articles are stored. It marks each feed item and post done in seen.json, or counts one try a day
-up to three, and drops keys older than 90 days. It then moves the saved place in posts.json of the monitor
-folder forward, to the run's newest post or to just below the oldest post left to retry. Last, it removes the
-run's post text: it empties each post's blurb and deletes its read-<id>.json. `actions` and `done` track which mail is
-filed; `actions` refuses until the articles are stored.
+for the configured senders. `feeds` reads the configured RSS and Atom feeds and appends their new entries of
+the last 30 days (at most 40, newest first) to DIR/newsletters/items.jsonl; entries in the `--known` file or
+done in seen.json are left out, and each feed that failed is one line in DIR/newsletters/feeds.json. `posts`
+reads recent posts by the configured `people` from X with one search, using the bearer token in the macOS
+Keychain, and replaces its own rows in items.jsonl. It first removes the post text of its own run folder, then
+of each run folder under `runs/` in the monitor folder that still holds some. It first looks up, once, the
+account id of each handle that has no saved id. It reads at most `posts_per_day` posts per UTC day (counted in
+posts.json of the monitor folder). DIR/newsletters/posts.json holds its error lines, the newest post id, and
+`clean`, which is false while the run folder may hold post text. Stdout never holds post text. `plan` splits
+the thread ids in FILE (`{"thread_ids": [...]}`) into DIR/newsletters/fetch-<n>.json groups of 5, one per
+fetch agent, with no cap. `extract` without `--file` records a twin copy (same thread and sender, received
+within 10 minutes of a recorded message) or asks for the items. With `--items` it reads the article list a
+fetch agent wrote (`{"items": [{"title", "url", "summary", "kind"}]}`), decodes tracking links, and keeps the
+entries whose link is on a configured domain or on the sender's own redirect host. `teasers` splits the
+candidates whose `kind` is `teaser` into DIR/newsletters/teaser-<n>.json groups of 5 for web-fetch agents.
+`enrich` folds their read replies into the candidates and writes read-<id>.json for each. With `--file` it
+reads one mail body and its META json (message_id, thread_id, from, subject, received), keeps the items whose
+link is on a configured domain, and appends them to DIR/newsletters/items.jsonl. `dedupe` merges repeats into
+DIR/newsletters/candidates.json and writes batch-<n>.json files of 20 for triage. It reads and writes files
+only; it never fetches a link. A click-tracking link is decoded from its own text and never opened. `index`
+writes needs.json (open needs), built.json (what exists) and triage-view.md from the KB, the CTA plugins,
+allowed local repos and `gh`. It never reads gigatech-kb or any path under it. `shortlist` picks the scored
+items that serve an open need and are not in the `--known` file from the research database. An article linked
+to its email and a post have no page to read, so `shortlist` writes their read-<id>.json from the blurb.
+`merge` joins the read and fit replies to them, writes the collector envelope and the `--articles` file the
+research database stores. The envelope also lists the feeds that failed and the error lines of `posts`. A
+post's title is the triage reason. Each candidate, teaser and article carries `source_type`: `newsletter`,
+`feed` or `post`. `seen` runs after the articles are stored. It marks each feed item and post done in
+seen.json, or counts one try a day up to three, and drops keys older than 90 days. It then moves the saved
+place in posts.json of the monitor folder forward, to the run's newest post or to just below the oldest post
+left to retry. Last, it removes the run's post text: it empties each post's blurb and deletes its
+read-<id>.json. `actions` and `done` track which mail is filed; `actions` refuses until the articles are
+stored.
 
 Exit 0 done; 2 bad input. An error is `{"error": "<message>"}` on stderr.
 """
