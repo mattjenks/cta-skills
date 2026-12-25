@@ -97,9 +97,9 @@ the new file's name. Every `blender` command needs the design id and writes a ne
    line runs past the part onto the body, move the cut a little and preview again. Do this yourself, up to five tries,
    before you show pictures. With no clean cut after that, show the best one, name what fails, and stop. A `missing`
    spot at the cut often means that a tuft or fold on the cut line belongs to neither piece.
-5. Show all five pictures and stop. Run `blender cut` only after the owner says yes to those pictures. A change in
-   words means a new preview. When only the swing touches, do not hide it: show the pictures, say the angle and the
-   place, and offer a smaller range, another cut place or a hand trim. The owner chooses.
+5. Show all five pictures and stop. Run `blender cut` only after the owner says yes to those pictures. Pass the report
+   of that same preview as `--plan`. A change in words means a new preview. When only the swing touches, do not hide
+   it: show the pictures, say the angle and the place, and offer a smaller range, another cut place or a hand trim. The owner chooses.
 6. Read `metrics.check.verdict` of the cut too, because an approved preview can still fail in `cut` on an outline. A
    failed check also exits 0. On `fail`, show the marked pictures, say each spot's size and place, and stop. Never
    export a failed piece. For a swing that touches, offer the choices in step 5.

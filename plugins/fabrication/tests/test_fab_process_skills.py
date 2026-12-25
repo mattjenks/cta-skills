@@ -400,6 +400,7 @@ def test_refine_cut_rules():
                    "`blender cut-check`", "whether the part moves", "its range in degrees",
                    "look up a stored gap", "0.4 mm, marked `assumed`",
                    "show all five pictures and stop", "only after the owner says yes to those pictures",
+                   "pass the report of that same preview as `--plan`",
                    "means a new preview", "past the part onto the body",
                    "come from `fabrication:fit`", "from `fabrication:assembly`",
                    "`fabrication:color` on the sized model first", "`metrics.check.verdict`",
@@ -454,7 +455,9 @@ def test_refine_cut_references():
     commands = norm((SKILLS / "refine" / "references" / "commands.md").read_text())
     for phrase in ("use a straight view (front, back, left, right or top). it sets two directions.",
                    "stdin then holds only `accept`", "takes the joint from that report",
-                   "for cut pieces, use `--stem 'revision-part'` and `--stem 'revision-body'`"):
+                   "for cut pieces, use `--stem 'revision-part'` and `--stem 'revision-body'`",
+                   "each a workspace-relative path, copied in through `fabrication:capture`.",
+                   "report the output size and the values used; the answer prints them."):
         assert phrase in commands, phrase
     revisions = norm((SKILLS / "refine" / "references" / "revisions.md").read_text())
     assert "holds only that one mesh object, and keep it where it was cut" in revisions

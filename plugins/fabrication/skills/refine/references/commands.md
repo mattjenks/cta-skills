@@ -17,13 +17,13 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" design show '<id>'
 
 Run this before any mesh step. `--ratio`, `--flip` and `--contrast` are all required and have no defaults:
 take them from the owner, a stored lesson or a test, and say which. `--ratio` is two numbers up to 100
-joined by ':'; `--contrast` is 0.5 to 3.0. `--flip` is `none`, `vertical` or `horizontal`. Repeat `--input` for one to four images, each a workspace-relative path.
+joined by ':'; `--contrast` is 0.5 to 3.0. `--flip` is `none`, `vertical` or `horizontal`. Repeat `--input` for one to four images, each a workspace-relative path, copied in through `fabrication:capture`.
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender image-prep --design '<id>' --input 'reference-images/<id>/<image>.png' --ratio '<W:H>' --flip '<none|vertical|horizontal>' --contrast '<value>'
 ```
 
-The answer prints the output size and the values used. Hand the output to `fabrication:capture` as a
+Report the output size and the values used; the answer prints them. Hand the output to `fabrication:capture` as a
 `reference` asset with the ratio, flip and contrast in its `prompt` field.
 
 ## The steps

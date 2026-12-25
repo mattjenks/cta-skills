@@ -1413,7 +1413,7 @@ def _cut_input(a, source: Path, root: Path) -> dict:
     if a.sub == "cut":
         _need(a, "plan")
         plan, digest = _stored_plan(a, source_rel, source_sha, root)
-        return {"report": {**report, "plan": plan},
+        return {"report": {**report, "plan": plan, "plan_sha256": digest},
                 "params": {"plan": plan, "plan_sha256": digest}}
 
     pieces = _cut_pieces(a, root)
@@ -1433,6 +1433,10 @@ def _cut_input(a, source: Path, root: Path) -> dict:
         if a.previous is None:
             raise FabError("accept needs --previous")
         earlier = _earlier_report(a, source_rel, source_sha, hashes, root)
+        # another plan could drop the swing test under which the spot was seen
+        if plan is not None and earlier.get("plan_sha256") != digest:
+            raise FabError("--previous: that report was not made with this --plan; "
+                           "give the --plan it used")
     elif a.previous is not None:
         raise FabError("--previous needs accept on --stdin-json")
     if plan is not None:

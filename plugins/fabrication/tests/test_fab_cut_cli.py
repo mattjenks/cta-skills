@@ -333,7 +333,9 @@ def test_cut_writes_pieces_pictures_and_report(capsys, monkeypatch, files, blend
     seen = out["metrics"]["seen"]
     assert seen == {"plan": read(plan)["plan"], "plan_sha256": sha(plan)}
     report = read(out["outputs"]["report"])
-    assert set(report) == {"kind", "input", "input_sha256", "plan", "pieces", "check"}
+    assert set(report) == {"kind", "input", "input_sha256", "plan", "plan_sha256", "pieces",
+                           "check"}
+    assert report["plan_sha256"] == sha(plan)
     assert report["kind"] == "cut" and report["input_sha256"] == sha(MODEL)
     assert report["pieces"] == [{"path": out["outputs"][n], "sha256": sha(out["outputs"][n])}
                                 for n in ("part", "body")]
@@ -725,6 +727,33 @@ def test_a_report_made_with_a_plan_needs_it_again(op, capsys, monkeypatch, files
     stored = read(plan)["plan"]
     assert joint_of(out["metrics"]["seen"]) == joint_of(stored)
     assert read(out["outputs"]["report"])["joint"] == {**joint_of(stored), "moves": True}
+
+
+@pytest.mark.parametrize("op", ["cut", "cut-check"])
+def test_accept_with_another_plan_refused(op, capsys, monkeypatch, files, blender):
+    _, previous, pieces = planned_report(capsys, monkeypatch, blender, op)
+    other = preview(capsys, monkeypatch, moves=False)
+    feed(monkeypatch, {"accept": [1]})
+    refused(capsys, check_argv("--plan", other, "--previous", previous, "--stdin-json",
+                               pieces=pieces), "was not made with this --plan")
+
+
+@pytest.mark.parametrize("op", ["cut", "cut-check"])
+def test_accept_from_a_report_without_the_plan_hash_refused(op, capsys, monkeypatch, files,
+                                                            blender):
+    plan, previous, pieces = planned_report(capsys, monkeypatch, blender, op)
+    rewrite(previous, lambda d: d.pop("plan_sha256"))
+    feed(monkeypatch, {"accept": [1]})
+    refused(capsys, check_argv("--plan", plan, "--previous", previous, "--stdin-json",
+                               pieces=pieces), "was not made with this --plan")
+
+
+def test_accept_with_a_plan_from_a_check_without_one_refused(capsys, monkeypatch, files, blender):
+    plan = preview(capsys, monkeypatch)
+    previous = checked(capsys, blender)
+    feed(monkeypatch, {"accept": [1]})
+    refused(capsys, check_argv("--plan", plan, "--previous", previous, "--stdin-json"),
+            "was not made with this --plan")
 
 
 def joint_set(**over):
