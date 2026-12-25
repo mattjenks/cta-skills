@@ -1153,13 +1153,21 @@ def test_test_only_fixes_skip_the_re_review():
     assert "git diff --no-renames --name-only <pre-fix-sha> HEAD" in loop
     assert re.search(r"is not empty and lists test files only", loop)
     assert re.search(r"for every finding, the new test failing with the rule broken", loop)
-    assert re.search(r"disputed or unfixed finding always gets the re-review", loop)
+    assert re.search(r"A finding the builder disputes or leaves unfixed, or a re-reviewer left open, "
+                     r"always gets the re-review", loop)
     assert re.search(r"Only the reviewer sets the mark", loop)
     assert re.search(r"full-run failure and any finding recorded in `security\.json` are never `test-only`", loop)
-    assert re.search(r"no existing check is removed or loosened", loop)
+    assert re.search(r"controller read `git diff <pre-fix-sha> HEAD` and no existing check is removed or loosened", loop)
+    assert re.search(r"`git status --porcelain` prints nothing", loop)
+    assert re.search(r"then fix[^.]*\. A `test-only` finding follows its own line in `implementer-prompt\.md`", loop)
     assert re.search(r"[Oo]therwise[^.]*re-review", loop)
     assert "test-only fix, no re-review" in loop
     assert "fix-loop.md" in one_line("review", "SKILL.md")
+    assert re.search(r"findings file[^.]*keeps? (any|each) `test-only` mark", one_line("review", "SKILL.md"))
+    step = _implement_part("**Fix loop.**", "**Validate.**")
+    assert re.search(r'unless "Test-only rounds" in `fix-loop\.md` skips it', step)
+    models = one_line("implement", "references/models.md")
+    assert re.search(r"a re-review runs where[^.]*unless 'Test-only rounds' in `fix-loop\.md` skips it", models)
 
 
 def test_builder_proves_a_test_only_fix():

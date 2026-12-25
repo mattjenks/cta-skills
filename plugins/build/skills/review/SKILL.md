@@ -54,11 +54,12 @@ Wait for the reviewer and the full run. No fix starts until both are in, so the 
 tests run. A failure that is not a known failure joins the findings as High.
 
 Collect every Critical and High finding into one findings file; add a Medium only when the fix is in code the
-round already touches. Dispatch one builder per `../implement/references/models.md` (haiku for one or two files
-with exact fixes, else sonnet) with `../implement/references/implementer-prompt.md`, tests first, one commit per
-logical fix, never rewriting history. Record the pre-fix sha (current HEAD) in the ledger before the builder
-starts. A fix that adds a production dependency stops for the owner as in `/build:implement`. Mark fixed
-security entries `fixed` in `security.json`.
+round already touches. The findings file keeps any `test-only` mark. Dispatch one builder per
+`../implement/references/models.md` (haiku for one or two files with exact fixes, else sonnet) with
+`../implement/references/implementer-prompt.md`, tests first, one commit per logical fix, never rewriting
+history. Record the pre-fix sha (current HEAD) in the ledger before the builder starts. A fix that adds a
+production dependency stops for the owner as in `/build:implement`. Mark fixed security entries `fixed` in
+`security.json`.
 
 After the fixes, run `/build:validate` with the test paths for the changed files. Run the full suite again only
 when the first full run failed, or the repo has no CI that runs its tests on a pull request. When you cannot

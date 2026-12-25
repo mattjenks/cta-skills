@@ -18,7 +18,8 @@ into the PR description's **Open findings** section, where the owner decides bef
 1. Write the open findings to `<workspace>/findings-<task>-<round>.md` (file, line, issue, smallest fix, and
    any `test-only` mark).
 2. Record the pre-fix sha (current HEAD) in the ledger, then dispatch the fixer with `implementer-prompt.md`, passing the findings path in place of the brief and the
-   instruction: write the failing test for each finding first, then fix, and report as before.
+   instruction: write the failing test for each finding first, then fix. A `test-only` finding follows its own
+   line in `implementer-prompt.md`. Report as before.
 3. The fixer commits on top (never rewriting history). Write the fix diff from the commit range, never a
    working-tree `git diff` (it would be empty): `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.py" 
    package PLAN <pre-fix-sha> HEAD`. Record the round and the new head in the ledger.
@@ -33,13 +34,15 @@ This section applies to task fix rounds and to the fix rounds in `review`. Skip 
 four hold:
 
 1. every finding in the round is marked `test-only`;
-2. `git diff --no-renames --name-only <pre-fix-sha> HEAD` is not empty and lists test files only;
-3. the controller read that diff and no existing check is removed or loosened;
+2. `git status --porcelain` prints nothing, and `git diff --no-renames --name-only <pre-fix-sha> HEAD`
+   is not empty and lists test files only;
+3. the controller read `git diff <pre-fix-sha> HEAD` and no existing check is removed or loosened;
 4. the builder's report shows, for every finding, the new test failing with the rule broken and passing
    with the code restored.
 
-Otherwise the re-review runs as before. A disputed or unfixed finding always gets the re-review. Only the
-reviewer sets the mark. A full-run failure and any finding recorded in `security.json` are never `test-only`.
+Otherwise the re-review runs as before. A finding the builder disputes or leaves unfixed, or a re-reviewer
+left open, always gets the re-review. Only the reviewer sets the mark. A full-run failure and any finding
+recorded in `security.json` are never `test-only`.
 
 A skip drops only the re-review. Every test run still happens, and the round still counts as one of the two.
 Write `test-only fix, no re-review` in the ledger row's notes. In `review`, write it beside the verdict.
