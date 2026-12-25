@@ -26,10 +26,11 @@ Usage:
 for the configured senders. `feeds` reads the configured RSS and Atom feeds and appends their new entries of the
 last 30 days (at most 40, newest first) to DIR/newsletters/items.jsonl; entries in the `--known` file or done in
 seen.json are left out, and each feed that failed is one line in DIR/newsletters/feeds.json. `posts` reads recent posts by the configured `people` from X with one search, using the bearer token in the
-macOS Keychain, and replaces its own rows in items.jsonl. It first looks up, once, the account id of each
+macOS Keychain, and replaces its own rows in items.jsonl. It first removes the post text of its own run folder,
+then of each run folder under `runs/` in the monitor folder that still holds some. It first looks up, once, the account id of each
 handle that has no saved id. It reads at most `posts_per_day` posts per UTC day
 (counted in posts.json of the monitor folder). DIR/newsletters/posts.json holds its error lines, the newest
-post id, and `clean`, which is false while the run folder holds post text. Stdout never holds post text.
+post id, and `clean`, which is false while the run folder may hold post text. Stdout never holds post text.
 `plan` splits the thread ids in FILE (`{"thread_ids": [...]}`) into
 DIR/newsletters/fetch-<n>.json groups of 5, one per fetch agent, with no cap. `extract` without `--file`
 records a twin copy (same thread and sender, received within 10 minutes of a recorded message) or asks for
@@ -44,11 +45,15 @@ batch-<n>.json files of 20 for triage. It reads and writes files only; it never 
 link is decoded from its own text and never opened. `index` writes needs.json (open needs), built.json (what
 exists) and triage-view.md from the KB, the CTA plugins, allowed local repos and `gh`. It never reads
 gigatech-kb or any path under it. `shortlist` picks the scored items that serve an open need and are not in the
-`--known` file from the research database. `merge` joins the read and fit replies to them, writes the collector
-envelope and the `--articles` file the research database stores. The envelope also lists the feeds that failed.
-Each candidate, teaser and article carries `source_type`, `newsletter` unless the item came from a feed. `seen`
-runs after the articles are stored. It marks each feed item done in seen.json, or counts one try a day up to
-three, and drops keys older than 90 days. `actions` and `done` track which mail is
+`--known` file from the research database. An article linked to its email and a post have no page to read, so
+`shortlist` writes their read-<id>.json from the blurb. `merge` joins the read and fit replies to them, writes the collector
+envelope and the `--articles` file the research database stores. The envelope also lists the feeds that failed
+and the error lines of `posts`. A post's title is the triage reason. Each candidate, teaser and article carries
+`source_type`: `newsletter`, `feed` or `post`. `seen`
+runs after the articles are stored. It marks each feed item and post done in seen.json, or counts one try a day
+up to three, and drops keys older than 90 days. It then moves the saved place in posts.json of the monitor
+folder forward, to the run's newest post or to just below the oldest post left to retry. Last, it removes the
+run's post text: it empties each post's blurb and deletes its read-<id>.json. `actions` and `done` track which mail is
 filed; `actions` refuses until the articles are stored.
 
 Exit 0 done; 2 bad input. An error is `{"error": "<message>"}` on stderr.
@@ -1298,9 +1303,10 @@ def cmd_shortlist(args) -> int:
                   "source": by_id[id_].get("source", ""), "source_type": source_type(by_id[id_]),
                   "need": need_row, "score": score, "reason": reason}
                  for id_, score, need_row, reason in kept]
-    for item in shortlist:  # an article linked to its email has no page to read: its summary is the read
+    for item in shortlist:  # a mail-linked article or a post has no page to read: its blurb is the read
         cand = by_id[item["id"]]
-        if (urlsplit(str(cand.get("url", ""))).hostname == MAIL_HOST and cand.get("kind") == "full"
+        if ((urlsplit(str(cand.get("url", ""))).hostname == MAIL_HOST or source_type(cand) == "post")
+                and cand.get("kind") == "full"
                 and isinstance(cand.get("blurb"), str) and cand["blurb"].strip()):
             (out / f"read-{item['id']}.json").write_text(json.dumps(
                 {"schema": f"{ENVELOPE}.read", "version": 1, "id": item["id"], "technique": cand["blurb"],
@@ -1419,7 +1425,10 @@ def cmd_merge(args) -> int:
         if (not isinstance(bullets, list) or len(bullets) != 2
                 or not all(isinstance(b, str) and b.strip() for b in bullets)):
             continue
-        items.append({"title": clean(entry.get("title"), 300), "project": clean(need_row.get("project"), 100),
+        title = clean(entry.get("title"), 300)
+        if source_type(entry) == "post":  # "Post by <name>" says nothing about the post
+            title = text_of(entry.get("reason")).strip() or title
+        items.append({"title": title, "project": clean(need_row.get("project"), 100),
                       "need": {"text": clean(need_row.get("text"), TEXT_CAP), "path": str(need_row.get("path", ""))},
                       "bullets": [clean(b, BULLET_CAP) for b in bullets], "url": entry.get("url", ""),
                       "repo_url": repo_urls.get(id_), "source": clean(entry.get("source"), 100)})
@@ -1432,9 +1441,10 @@ def cmd_merge(args) -> int:
     stored.parent.mkdir(parents=True, exist_ok=True)
     stored.write_text(json.dumps({"schema": "cta.research.articles", "version": 1, "articles": articles},
                                  indent=2) + "\n")
-    feed_errors = stored_json(out_dir / "feeds.json").get("errors")
-    if isinstance(feed_errors, list):
-        errors += [clean(e, 300) for e in feed_errors if isinstance(e, str)]
+    for name in ("feeds.json", "posts.json"):
+        step_errors = stored_json(out_dir / name).get("errors")
+        if isinstance(step_errors, list):
+            errors += [clean(e, 300) for e in step_errors if isinstance(e, str)]
     envelope = {"schema": ENVELOPE, "version": 1, "ok": True, "errors": errors, "items": items}
     out = Path(args.out).expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -1464,14 +1474,19 @@ def write_seen(items: dict[str, dict]) -> None:
     """Replace seen.json in one step, so a stopped run never leaves half a file."""
     path = seen_path()
     path.parent.mkdir(parents=True, exist_ok=True)
+    replace_file(path, json.dumps({"version": 1, "items": items}, indent=2, sort_keys=True) + "\n")
+
+
+def replace_file(path: Path, text: str) -> None:
+    """Replace a file in one step, so a stopped run never leaves half a file."""
     temp = path.with_name(path.name + ".tmp")
-    temp.write_text(json.dumps({"version": 1, "items": items}, indent=2, sort_keys=True) + "\n")
+    temp.write_text(text)
     os.replace(temp, path)
 
 
 def cmd_seen(args) -> int:
-    """Settle this run's feed items. A feed item is done once it got its full chance: a fit answer on a
-    read page, or a score that did not shortlist it."""
+    """Settle this run's feed items and posts, move the saved post place, then remove the post text. A failure
+    after seen.json still exits 0, so the mail is filed."""
     out = run_dir(args.run)
     check_stored(out)
     now = datetime.now(timezone.utc) if args.now is None else parse_received(args.now)
@@ -1481,10 +1496,23 @@ def cmd_seen(args) -> int:
     short = stored_json(out / "shortlist.json").get("shortlist")
     if not isinstance(short, list):
         raise MonitorError("cannot read shortlist.json")
-    rows = [r for r in read_json_lines(out / "items.jsonl") if r.get("source_type") == "feed"]
-    if not rows:  # nothing to record, so a damaged seen.json cannot stop the mail from being filed
-        print(json.dumps({"done": 0, "retry": 0}))
-        return 0
+    rows = [r for r in read_json_lines(out / "items.jsonl") if r.get("source_type") in ("feed", "post")]
+    counts, retry = {"done": 0, "retry": 0}, []
+    if rows:  # else nothing to record, so a damaged seen.json cannot stop the mail from being filed
+        counts, retry = settle(out, rows, short, args, today)
+    newest = stored_json(out / "posts.json").get("newest")
+    if isinstance(newest, str) and POST_ID_RE.fullmatch(newest):
+        with contextlib.suppress(MonitorError, OSError):  # the next `posts` reports a damaged state file
+            move_place(newest, retry)
+    with contextlib.suppress(OSError, ValueError):  # `clean` stays false, so the next `posts` tries again
+        scrub_posts(out)
+    print(json.dumps(counts))
+    return 0
+
+
+def settle(out: Path, rows: list[dict], short: list, args, today) -> tuple[dict[str, int], list[dict]]:
+    """Record each feed item and post in seen.json. One is done once it got its full chance: a fit answer on a
+    read page, or a score that did not shortlist it. Returns the counts and the rows left to retry."""
     seen = load_seen()
     kinds = {c.get("id"): c.get("kind") for c in load_candidates(out)}
     shortlisted = {s.get("id") for s in short if isinstance(s, dict)}
@@ -1494,7 +1522,7 @@ def cmd_seen(args) -> int:
         doc, problem = checked_reply(path, "fit")
         if not problem:
             fitted.add(doc["id"])
-    counts = {"done": 0, "retry": 0}
+    counts, retry = {"done": 0, "retry": 0}, []
     for row in rows:
         id_ = row["id"]
         if id_ in shortlisted:
@@ -1506,13 +1534,91 @@ def cmd_seen(args) -> int:
         key = article_key(row["url"], row["title"])
         before = seen.get(key, {})
         tries = before.get("tries", 0) + (before.get("date") != today.isoformat())
-        done = done or tries >= SEEN_TRIES
+        # an earlier `seen` here removed the read file of a done post, so done stays done
+        done = done or tries >= SEEN_TRIES or before.get("done") is True
         seen[key] = {"date": today.isoformat(), "tries": tries, "done": done}
         counts["done" if done else "retry"] += 1
+        if not done:
+            retry.append(row)
     cutoff = (today - SEEN_KEEP).isoformat()
     write_seen({key: row for key, row in seen.items() if str(row.get("date", "")) >= cutoff})
-    print(json.dumps(counts))
-    return 0
+    return counts, retry
+
+
+def move_place(newest: str, retry: list[dict]) -> None:
+    """Move the saved place to `newest`, or to just below the oldest post left to retry. Never back."""
+    ids = [int(r["post_id"]) for r in retry
+           if r.get("source_type") == "post" and POST_ID_RE.fullmatch(str(r.get("post_id", "")))]
+    place = min(ids) - 1 if ids else int(newest)
+    state = posts_state()
+    if place > int(state["newest"] or 0):
+        write_posts_state({**state, "newest": str(place)})
+
+
+def post_ids_of(rows: list) -> set[str]:
+    """The item ids of the post rows, safe to use in a file name."""
+    return {r["id"] for r in rows if isinstance(r, dict) and r.get("source_type") == "post"
+            and isinstance(r.get("id"), str) and THREAD_ID_RE.fullmatch(r["id"])}
+
+
+def without_text(rows: list) -> list:
+    return [{**r, "blurb": ""} if isinstance(r, dict) and r.get("source_type") == "post" else r for r in rows]
+
+
+def scrub_posts(out: Path) -> None:
+    """Remove the post text from one run folder, then set `clean` to true. Safe to repeat. A candidates or
+    batch file cut off by a stopped write is deleted, as it cannot be used and may hold post text."""
+    def rewrite(path: Path, old: str, new: str) -> None:
+        if new != old:
+            replace_file(path, new)
+
+    with run_lock(out):
+        found: set[str] = set()
+        items = out / "items.jsonl"
+        rows = read_json_lines(items)
+        found |= post_ids_of(rows)
+        lists = []
+        for path in [out / "candidates.json", *sorted(out.glob("batch-*.json"))]:
+            if not path.exists():
+                continue
+            old = path.read_text(errors="replace")
+            try:
+                candidates = json.loads(old)["candidates"]
+                found |= post_ids_of(candidates)
+            except (ValueError, KeyError, TypeError, RecursionError):
+                path.unlink()
+                continue
+            lists.append((path, old, candidates))
+        # the read files go first: the rows that name them keep their `source_type`, so a repeat finds them
+        for id_ in found:
+            (out / f"read-{id_}.json").unlink(missing_ok=True)
+        if items.exists():  # a line cut off by a stopped write is dropped here
+            rewrite(items, items.read_text(errors="replace"),
+                    "".join(json.dumps(r, sort_keys=True) + "\n" for r in without_text(rows)))
+        for path, old, candidates in lists:
+            rewrite(path, old, json.dumps({"candidates": without_text(candidates)}, indent=2) + "\n")
+        marker = out / "posts.json"
+        if marker.exists() or found:
+            doc = stored_json(marker) or {"errors": [], "newest": None}
+            if doc.get("clean") is not True:
+                write_json_file(marker, {**doc, "clean": True})
+
+
+def scrub_old_runs(own: Path) -> list[str]:
+    """Remove the post text of this run folder and of every earlier one that stopped before `seen`. Returns
+    one error line when a folder could not be cleaned."""
+    runs = monitor_newsletters_dir().parent / "runs"
+    folders = [own] + [p for p in sorted(runs.glob("*/newsletters"))
+                       if p.resolve() != own.resolve() and stored_json(p / "posts.json").get("clean") is False]
+    failed = False
+    for folder in folders:
+        try:
+            scrub_posts(folder)
+        except (OSError, ValueError):
+            failed = True
+    return ["X: old post text could not be removed"] if failed else []
+
+
 
 
 def cmd_actions(args) -> int:
@@ -1794,11 +1900,9 @@ def posts_state_path() -> Path:
 
 
 def write_json_file(path: Path, doc: dict) -> None:
-    """Replace a JSON file in one step, so a stopped run never leaves half a file."""
+    """Replace a JSON file in one step."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_name(path.name + ".tmp")
-    temp.write_text(json.dumps(doc, sort_keys=True) + "\n")
-    os.replace(temp, path)
+    replace_file(path, json.dumps(doc, sort_keys=True) + "\n")
 
 
 def posts_state() -> dict:
@@ -1960,14 +2064,17 @@ def cmd_posts(args) -> int:
         raise MonitorError("--now is not an ISO date")
     known = read_known(args.known)
     out = run_dir(args.run)
+    # before the new rows are written: the old rows name the read files to delete
+    removal = scrub_old_runs(out)
     rows, errors, newest, read = read_posts(settings, now, known) if settings["people"] else ([], [], None, 0)
     with run_lock(out):
         items = read_json_lines(out / "items.jsonl")
         others = [r for r in items if r.get("source_type") != "post"]
-        # an earlier run here may have left post text in other run files
-        held = len(others) < len(items) or stored_json(out / "posts.json").get("clean") is False
+        # false only when the removal above failed for this folder
+        held = stored_json(out / "posts.json").get("clean") is False
         # the marker goes first, so post text is never on disk without it
-        write_json_file(out / "posts.json", {"errors": errors, "newest": newest, "clean": not (rows or held)})
+        write_json_file(out / "posts.json", {"errors": errors + removal, "newest": newest,
+                                             "clean": not (rows or held)})
         write_json_lines(out / "items.jsonl", others + rows)
     print(json.dumps({"people": len(settings["people"]), "read": read, "items": len(rows)}))
     return 0
