@@ -69,8 +69,8 @@ closes false positives; this skill never writes `false-positive` or `accepted-ri
    body gives the why, the changes, the validation and security result, the Open findings, closures, New waivers, Known gaps and Proposed requirements
    (section 2), and a link to the design.
    The validation line gives the commit of the full run, from the ledger's `Full run: PASS <sha>` line.
-   With commits after it, give their count and say named tests and CI cover them. With no recorded PASS,
-   say so first.
+   With commits after it, give their count and the result of the named tests run on them. Name CI only when
+   the repo runs its tests on a pull request. With no recorded PASS, say so first.
 2. Knowledge-base PR: `gh pr create` in the worktree against the knowledge base's default branch, titled
    `docs(<slug>): <topic> build record`.
 3. Edit each PR body (`gh pr edit --body-file`) so each links the other. Report both URLs.

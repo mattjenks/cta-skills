@@ -61,10 +61,11 @@ history. Record the pre-fix sha (current HEAD) in the ledger before the builder 
 production dependency stops for the owner as in `/build:implement`. Mark fixed security entries `fixed` in
 `security.json`.
 
-After the fixes, run `/build:validate` with the test paths for the changed files. Run the full suite again only
-when the first full run failed, or the repo has no CI that runs its tests on a pull request. When you cannot
-tell, treat it as no CI. A failure in either run that is not a known failure counts as an open High for the next
-round. After round two it goes to the PR.
+After the fixes, run `/build:validate` with the test paths for the changed files. With no such tests, run
+`/build:validate types` and `/build:validate lint`. Run the full suite again only when the first full run
+failed, or the repo has no CI that runs its tests on a pull request. When you cannot tell, treat it as no CI. A
+failure in either run that is not a known failure counts as an open High for the next round. After round two it
+goes to the PR.
 
 Then one scoped re-review, unless "Test-only rounds" in `../implement/references/fix-loop.md` skips it: write
 the fix diff from the commit range (`workspace.py package PLAN <pre-fix-sha> HEAD`) and dispatch one re-reviewer

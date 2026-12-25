@@ -374,6 +374,7 @@ def test_validate_reports_one_verdict_with_failing_output():
 
 def test_validate_reports_only_what_it_ran():
     has("validate", r"evidence|ran this turn|fresh")
+    assert "A background command this skill started counts when it finishes." in one_line("validate")
 
 
 def test_validate_credits_sources():
@@ -1092,6 +1093,7 @@ def test_secure_runs_named_tests_after_a_committed_fix():
     body = one_line("secure", "SKILL.md")
     named = "run `/build:validate` with the test paths for the changed files"
     assert body.index("Commit (`fix(<scope>): ...`)") < body.index(named)
+    assert "With no such tests, run `/build:validate types` and `/build:validate lint`." in body
 
 
 def test_review_runs_the_full_suite_beside_the_reviewer():
@@ -1110,12 +1112,18 @@ def test_review_reruns_the_full_suite_only_when_needed():
     assert re.search(r"the first full run failed", body)
     assert re.search(r"no CI that runs its tests on a pull request", body)
     assert re.search(r"cannot tell[^.]*no CI", body, re.I)
+    assert "With no such tests, run `/build:validate types` and `/build:validate lint`." in body
+    assert ("A failure in either run that is not a known failure counts as an open High for the next round."
+            in body)
+    assert "After round two it goes to the PR." in body
 
 
 def test_pr_names_the_commit_of_the_full_run():
     body = one_line("pr", "SKILL.md")
     assert re.search(r"commit of the full run", body)
-    assert re.search(r"commits? after it[^.]*named tests and CI", body)
+    assert "With commits after it, give their count and the result of the named tests run on them." in body
+    assert "Name CI only when the repo runs its tests on a pull request." in body
+    assert "With no recorded PASS, say so first." in body
 
 
 def test_implement_task_without_tests_skips_the_test_kind():
@@ -1189,7 +1197,7 @@ def test_checks_read_first_and_break_code_only_for_a_named_suspicion(ref):
     "validate/evals/reuses-full-run-on-same-commit",
     "validate/evals/known-failure-proved-at-base",
     "review/evals/full-run-beside-review",
-    "implement/evals/test-only-fix-skips-re-review",
+    "implement/evals/test-only-mark-with-product-change",
 ])
 def test_named_test_run_evals_exist(case):
     root = SKILLS / case

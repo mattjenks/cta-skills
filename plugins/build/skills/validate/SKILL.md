@@ -9,9 +9,10 @@ argument-hint: "[tests | types | lint | test paths]"
 
 # Validate
 
-Run the repo's own checks and report what happened, with evidence. No claim of "passes" or "done" without
-output from a command run this turn: fresh evidence. Only the ledger's `Full run:` line counts as evidence
-from an earlier run (section 2). Memory of an earlier run and a builder's report never count.
+Run the repo's own checks and report what happened, with evidence. No claim of "passes" or "done" without output
+from a command run this turn: fresh evidence. A background command this skill started counts when it finishes.
+Only the ledger's `Full run:` line counts as evidence from an earlier run (section 2). Memory of an earlier run
+and a builder's report never count.
 This skill dispatches nothing. It runs the commands itself.
 
 ## 1. Detect the commands
