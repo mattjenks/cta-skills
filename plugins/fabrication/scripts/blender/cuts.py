@@ -24,6 +24,7 @@ CAP = "fab_cap"  # per face: 0 is original surface, 1 to 3 is cut face n
 SLOT = "fab_slot"  # per face: the filament slot, on a painted mesh
 HOLE_STEP = .5  # between the wall samples along a hole's depth and across its end
 HOLE_ANGLES = 24
+HOLE_SIDES = 64
 
 Face = tuple[Vector, Vector]
 
@@ -553,27 +554,44 @@ def _refuse_thin(bm, name, bores, margin, cover):
                             f"{where} in the {name}; it needs {need:g} mm")
 
 
-def _cutter(bore):
-    """A 64-sided prism of the hole, starting just outside the cut face."""
-    bm = bmesh.new()
-    cap = bm.faces.layers.int.new(CAP)
-    length = bore.depth + .1
-    place = (Matrix.Translation(bore.start)
-             @ bore.axis.to_track_quat("Z", "Y").to_matrix().to_4x4()
-             @ Matrix.Translation((0, 0, length / 2 - .1)))
-    bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=64, radius1=bore.radius,
-                          radius2=bore.radius, depth=length, matrix=place)
-    for face in bm.faces:
-        face[cap] = bore.face
-    bm.normal_update()
-    return bm
+def _bored(bm, number, bores):
+    """A copy of the piece with the bores of cut face `number` built into that flat face.
 
-
-def drill(cut, holes, margin, cover, subtract):
-    """Drill the holes into both pieces of `cut`; a refusal leaves both pieces as they were.
-
-    `subtract(bm, cutter_bm)` returns `bm` with the cutter taken out, as a new mesh.
+    The face is filled again around a circle for each bore, so its rim stays as it is and nothing
+    away from the face is touched. Raises ValueError when the loops cross.
     """
+    out = bm.copy()
+    cap = out.faces.layers.int[CAP]
+    face = set(_numbered(out, number))
+    edges = {e for f in face for e in f.edges}
+    rim = [e for e in edges if sum(g in face for g in e.link_faces) % 2]
+    bmesh.ops.delete(out, geom=list(face), context="FACES_ONLY")
+    bmesh.ops.delete(out, geom=[e for e in edges if not e.link_faces], context="EDGES")
+    mouth = -bores[0].axis  # the cut face's own normal, out of the piece
+    u = mouth.orthogonal().normalized()
+    w = mouth.cross(u)
+    loops, circles = [], []
+    for bore in bores:
+        around = [out.verts.new(bore.start + (u * math.cos(a) + w * math.sin(a)) * bore.radius)
+                  for a in (math.tau * i / HOLE_SIDES for i in range(HOLE_SIDES))]
+        loops.append(around)
+        circles += [out.edges.new(pair) for pair in zip(around, around[1:] + around[:1])]
+    new = _fill(out, rim + circles, bores[0].start, mouth)
+    for bore, around in zip(bores, loops):
+        end = [out.verts.new(v.co + bore.axis * bore.depth) for v in around]
+        for i in range(HOLE_SIDES):
+            j = (i + 1) % HOLE_SIDES
+            new.append(out.faces.new((around[i], around[j], end[j], end[i])))
+        new.append(out.faces.new(end))
+    for one in new:
+        one[cap] = number
+    bmesh.ops.triangulate(out, faces=out.faces[:])
+    out.normal_update()
+    return out
+
+
+def drill(cut, holes, margin, cover):
+    """Drill the holes into both pieces of `cut`; a refusal leaves both pieces as they were."""
     found, places = [], []
     for hole in holes:
         at, bores = _bores(cut, hole)
@@ -585,12 +603,14 @@ def drill(cut, holes, margin, cover, subtract):
         _refuse_thin(bm, name, bores, margin, cover)
     drilled = []
     for name, bm, bores in zip(("part", "body"), (cut.part, cut.body), per_piece):
-        for bore in bores:
-            bm = subtract(bm, _cutter(bore))
-            bmesh.ops.triangulate(bm, faces=bm.faces[:])
-            bm.normal_update()
+        left_open = CutFailed(f"a hole leaves the {name} open; move the hole a little")
+        for number in sorted({bore.face for bore in bores}):
+            try:
+                bm = _bored(bm, number, [bore for bore in bores if bore.face == number])
+            except ValueError:  # loops that cross, or a face made twice
+                raise left_open from None
             if not closed(bm):
-                raise CutFailed(f"a hole leaves the {name} open; move the hole a little")
+                raise left_open
         drilled.append(bm)
     cut.part, cut.body = drilled
     return found

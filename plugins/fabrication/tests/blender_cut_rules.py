@@ -523,7 +523,7 @@ def hole(at, diameter=(5, 5), depth=(6, 8), face=1):
 
 
 def drill(cut, *holes, margin=1.2, cover=1.0):
-    return cuts.drill(cut, list(holes), margin, cover, subtract)
+    return cuts.drill(cut, list(holes), margin, cover)
 
 
 def box_cut(normal=(0, 0, 1), size=20, pick=(0, 0, 10), **kwargs):
@@ -618,6 +618,66 @@ def hole_refused():
     for place in ((0, 0, 3), (15, 0, 0)):
         hole_says(("not on cut face 1",), box_cut(), hole(place))
     hole_says(("cut face 2",), box_cut(), hole((0, 0, 0), face=2))
+
+
+def points(bm):
+    return {tuple(v.co) for v in bm.verts}
+
+
+def drilled_clean(cut, holes, **kwargs):
+    """Drill, then check each piece: closed, its old vertices where they were, its old shells and
+    edge counts kept, and only the bores' volume gone."""
+    pieces = (cut.part, cut.body)
+    before = [(points(bm), volume(bm), len(cuts._shells(list(bm.faces))),
+               sum(len(e.link_faces) != 2 for e in bm.edges)) for bm in pieces]
+    drill(cut, *holes, **kwargs)
+    for side, (bm, (old, was, shells, bad)) in enumerate(zip((cut.part, cut.body), before)):
+        assert shut(bm) == (bad == 0) and even(bm), "a drilled piece is open"
+        assert old <= points(bm), "a vertex moved or went"
+        assert len(cuts._shells(list(bm.faces))) == shells, "a shell was added or lost"
+        assert sum(len(e.link_faces) != 2 for e in bm.edges) == bad, "new bad edges"
+        bores = sum(prism(h.diameter[side], h.depth[side]) for h in holes)
+        assert abs(was - volume(bm) - bores) <= .01 * bores, (side, was - volume(bm), bores)
+
+
+@check
+def two_holes_in_one_face():
+    drilled_clean(box_cut(size=30, pick=(0, 0, 15)),
+                  [hole((-6, 0, 0)), hole((6, 2, 0), (4, 6), (3, 9))])
+
+
+@check
+def holes_on_two_faces():
+    cut = cuts.split(box(30), [(Vector(), Vector((0, 0, 1))), (Vector(), Vector((1, 0, 0)))],
+                     Vector((15, 0, 7)))
+    drilled_clean(cut, [hole((7.5, 0, 0), depth=(3, 3)), hole((0, 0, 7.5), depth=(3, 3), face=2)])
+
+
+@check
+def hole_in_a_ring():
+    ring = cuts.split(join(box(30), inward(box(10))), [(Vector(), Vector((0, 0, 1)))],
+                      Vector((0, 0, 15)))
+    drilled_clean(ring, [hole((10, 0, 0))])
+    assert abs(sum(f.calc_area() for f in cap_faces(ring.part)
+                   if all(abs(v.co.z) < 1e-4 for v in f.verts)) - (800 - prism(5, 1))) < .01
+
+
+@check
+def hole_beside_crossing_folds():
+    # two shells that pass through each other, well below the cut
+    model = join(box(30), box(8, (0, 0, -15)))
+    drilled_clean(cuts.split(model, [(Vector((0, 0, 5)), Vector((0, 0, 1)))], Vector((0, 0, 15))),
+                  [hole((0, 0, 5))])
+
+
+@check
+def hole_far_from_the_origin():
+    move = Vector((500, -500, 500))
+    model = box(20)
+    model.transform(Matrix.Translation(move))
+    cut = cuts.split(model, [(move.copy(), Vector((.2, .1, 1)).normalized())],
+                     move + Vector((0, 0, 10)))
+    drilled_clean(cut, [hole(move)])
 
 
 PLANE = [(Vector((19, 0, 40)), Vector((1, 0, 0)))]

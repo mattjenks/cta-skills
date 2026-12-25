@@ -774,21 +774,6 @@ def save_piece(bm, colors, mark, role, path):
     save_blend(path)
 
 
-def subtract(bm, cutter_bm):
-    """`bm` with the cutter taken out, as a new BMesh; both arguments are spent."""
-    target, cutter = temp_object("fab_target", bm), temp_object("fab_cutter", cutter_bm)
-    try:
-        boolean(target, cutter, "DIFFERENCE")
-        out = bmesh.new()
-        out.from_mesh(target.data)
-    finally:
-        drop_object(cutter)
-        drop_object(target)
-        cutter_bm.free()
-        bm.free()
-    return out
-
-
 def cut_params(p):
     return json.loads(Path(p["params"]["payload"]).read_text())
 
@@ -852,7 +837,7 @@ def run_cut(cuts, uncut, prm, faces, pick):
                        tuple(h["diameter"]), tuple(h["depth"])) for h in prm["holes"]]
     try:
         cut = cuts.split(uncut, faces, pick, prm["gap_mm"])
-        return cut, cuts.drill(cut, holes, prm["margin"], prm["cover"], subtract)
+        return cut, cuts.drill(cut, holes, prm["margin"], prm["cover"])
     except cuts.CutFailed as exc:
         raise OpFailed(str(exc)) from None
 
