@@ -737,10 +737,19 @@ def mesh_to_bm(mesh):
     return bm
 
 
+def stored_model(p):
+    """get_model for a cut or its check, which read the mesh as stored. Export applies modifiers,
+    so a live one would make the exported shape differ from the one checked."""
+    obj = get_model(p)
+    if obj.modifiers:
+        raise OpFailed("a .blend has unapplied modifiers; apply the modifiers first, then save it")
+    return obj
+
+
 def load_piece(path):
     """(BMesh, color names, failed mark, role) of a .blend or .stl."""
     if path.lower().endswith(".blend"):
-        mesh = get_model({"input": path}).data
+        mesh = stored_model({"input": path}).data
         colors = [str(c) for c in mesh.get("fab_colors", ())]
         return mesh_to_bm(mesh), colors, mesh.get(CUT_FAILED), mesh.get(CUT_ROLE)
     import_file(path)
@@ -845,7 +854,7 @@ def run_cut(cuts, uncut, prm, faces, pick):
 def cut_model(p):
     """(object, BMesh) of the model to cut. A piece that failed its check is not cut again: the
     new pieces would not carry its mark."""
-    obj = get_model(p)
+    obj = stored_model(p)
     refuse_failed(obj.data)
     return obj, mesh_to_bm(obj.data)
 
@@ -1246,7 +1255,7 @@ def op_cut(p):
 
 def op_cut_check(p):
     prm = cut_params(p)
-    uncut = mesh_to_bm(get_model(p).data)
+    uncut = mesh_to_bm(stored_model(p).data)
     loaded = [load_piece(path) for path in prm["pieces"]]
     pieces = [bm for bm, _, _, _ in loaded]
     if prm["plan_sha256"]:  # the swing turns the first piece, so a plan needs them in order

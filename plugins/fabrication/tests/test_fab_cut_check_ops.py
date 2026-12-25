@@ -206,6 +206,36 @@ def test_pinched_edges_are_cut_and_checked_from_blend_and_stl(tmp_path):
         assert [p["closed"] for p in found["check"]["pieces"]] == [True, True]
 
 
+# ------------------------------------------------------------------ modifiers not yet applied
+
+UNAPPLIED = "apply the modifiers first"
+
+
+def modified(blend, saved):
+    """A copy of `blend` with a live modifier, which export would apply and a check would not."""
+    return edited(blend, saved, "bpy.data.objects['Model'].modifiers.new('m', 'DISPLACE')")
+
+
+def test_a_piece_with_an_unapplied_modifier_is_refused(whole, model, tmp_path):
+    part = modified(whole[1]["part"], str(tmp_path / "part.blend"))
+    params = {"pieces": [part, whole[1]["body"]], "plan_sha256": None, "gap_mm": 0.4,
+              "faces": None, "pivot": None, "range": None, "accept": []}
+    refused(blender("cut-check", model, pictures(tmp_path), params, tmp_path), UNAPPLIED)
+    assert not list(tmp_path.glob("*.png"))
+
+
+def test_a_model_with_an_unapplied_modifier_is_not_cut_or_checked(whole, model, tmp_path):
+    source = modified(model, str(tmp_path / "modified.blend"))
+    params = {"pieces": [whole[1]["part"], whole[1]["body"]], "plan_sha256": None, "gap_mm": 0.4,
+              "faces": None, "pivot": None, "range": None, "accept": []}
+    written = {**pictures(tmp_path), "part": str(tmp_path / "part.blend"),
+               "body": str(tmp_path / "body.blend")}
+    for op, given in (("cut-preview", cut_params()), ("cut-check", params),
+                      ("cut", {"plan": whole[0]["plan"], "plan_sha256": "a" * 64})):
+        refused(blender(op, source, written, given, tmp_path), UNAPPLIED)
+    assert not [path for path in written.values() if Path(path).exists()]
+
+
 # ------------------------------------------------------------------ what a preview already shows
 
 # A tuft on the arm whose stem stands inside the 0.4 mm gap: its head is on neither piece.
