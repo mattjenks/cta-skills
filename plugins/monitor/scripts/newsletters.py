@@ -24,7 +24,7 @@ Usage:
 
 `config` prints the `[monitor.newsletters]` settings, or `{"enabled": false}`. `query` prints the Gmail search
 for the configured senders. `feeds` reads the configured RSS and Atom feeds and appends their new entries of
-the last 30 days (at most 40, newest first) to DIR/newsletters/items.jsonl; entries in the `--known` file or
+the last 30 days (at most 10 a feed, newest first) to DIR/newsletters/items.jsonl; entries in the `--known` file or
 done in seen.json are left out, and each feed that failed is one line in DIR/newsletters/feeds.json. `posts`
 reads recent posts by the configured `people` from X with one search, using the bearer token in the macOS
 Keychain, and replaces its own rows in items.jsonl. It first removes the post text of its own run folder; when
@@ -49,8 +49,9 @@ allowed local repos and `gh`. With `[principles] dir` set, each topic row of tha
 and needs.json lists what is wrong with the folder in `errors`. It never reads gigatech-kb or any path under
 it. `shortlist` picks the scored items that serve an open need and are not in the `--known` file from the
 research database. A topic is scored from the pair's `use` and the topic's weight, any other need from the
-pair's number. Newsletter items all pass; feed items and posts fill what is left of 10, best first, and the rest
-are listed in `waiting`. An article linked to its email and a post have no page to read, so `shortlist` writes
+pair's number. Newsletter items all pass; each feed and each person has 10 places, best first, up to 50 items
+in all, shared evenly. The rest are listed in `waiting`. An article linked to its email and a post have no
+page to read, so `shortlist` writes
 their read-<id>.json from the blurb. `merge` joins the read and fit replies to them, writes the collector
 envelope and the `--articles` file the research database stores. An item for a topic is kept only when its fit
 reply says it `adds` something new or better. The envelope also lists the error lines of the index, the feeds
@@ -1309,7 +1310,8 @@ SHORTLIST_MIN_SCORE = 7
 # A topic's score comes from how the article serves it and the weight the owner gave it.
 TOPIC_SCORES = {"apply": {"top": 10, "high": 8, "medium": 7}, "inform": {"top": 8, "high": 6, "medium": 5},
                 "mention": {"top": 3, "high": 2, "medium": 1}}
-FIT_CAP = 10  # fit checks a run, feed items and posts taking what newsletter items leave
+FIT_CAP = 10  # fit checks a run for each feed and each person; newsletter items have no limit
+FIT_TOTAL = 50  # fit checks a run in all, shared evenly between the feeds and people
 BULLET_CAP = 300
 REPLY_MAX_BYTES = 1024 * 1024
 REPO_URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/?$")
@@ -1444,8 +1446,18 @@ def cmd_shortlist(args) -> int:
     mail_ids |= {i for i, c in by_id.items() if source_type(c) == "newsletter"}
     mailed = [k for k in kept if k[0] in mail_ids]
     others = sorted((k for k in kept if k[0] not in mail_ids), key=lambda k: (need_rank(k[1], k[2]), k[0]))
-    room = max(0, FIT_CAP - len(mailed))
-    kept, waiting = mailed + others[:room], [k[0] for k in others[room:]]
+    ranked, taken = [], {}
+    for row in others:
+        cand = by_id[row[0]]
+        origin = (source_type(cand), str(cand.get("source", "")))  # a feed and a person can share a name
+        taken[origin] = taken.get(origin, 0) + 1
+        ranked.append((taken[origin], row))
+    # Every source's best item goes first, then every second best, so a busy source crowds out no other.
+    ranked.sort(key=lambda r: r[0])
+    room = max(0, FIT_TOTAL - len(mailed))
+    chosen = [row for place, row in ranked if place <= FIT_CAP][:room]
+    kept, picked = mailed + chosen, {row[0] for row in chosen}
+    waiting = [row[0] for row in others if row[0] not in picked]
     top: dict[str, float] = {}
     for _, score, need_row, _ in kept:
         top[need_row["id"]] = max(score, top.get(need_row["id"], 0))
@@ -1816,7 +1828,7 @@ def cmd_done(args) -> int:
 
 FEED_WINDOW = timedelta(days=30)
 FEED_FUTURE = timedelta(hours=24)
-FEED_CAP = 40
+FEED_CAP = 10  # new entries a run for each feed; older ones come in on later runs
 FEED_URL_CAP = 2000
 FEED_MAX_BYTES = 5 * 1024 * 1024
 FEED_SOCKET_SECONDS = 20
@@ -1959,7 +1971,7 @@ def load_seen() -> dict[str, dict]:
 
 
 def new_entries(settings: dict, now: datetime, skip: set[str]) -> tuple[list[dict], list[str]]:
-    """The newest unskipped entries in the window over all feeds, and one error line per failed feed."""
+    """The newest unskipped entries of each feed in the window, and one error line per failed feed."""
     found, errors = [], []
     for feed in settings["feeds"]:
         try:
@@ -1972,10 +1984,14 @@ def new_entries(settings: dict, now: datetime, skip: set[str]) -> tuple[list[dic
         found += [{**entry, "source": feed["name"]} for entry in entries
                   if now - FEED_WINDOW <= entry["when"] <= now + FEED_FUTURE]
     kept: dict[str, dict] = {}
+    taken: dict[str, int] = {}
     for entry in sorted(found, key=lambda e: e["when"], reverse=True):
-        if article_key(entry["url"], entry["title"]) not in skip:
-            kept.setdefault(entry["url"], entry)
-    return list(kept.values())[:FEED_CAP], errors
+        if entry["url"] in kept or article_key(entry["url"], entry["title"]) in skip:
+            continue
+        taken[entry["source"]] = taken.get(entry["source"], 0) + 1
+        if taken[entry["source"]] <= FEED_CAP:
+            kept[entry["url"]] = entry
+    return list(kept.values()), errors
 
 
 def cmd_feeds(args) -> int:

@@ -655,14 +655,15 @@ def test_newsletters_skill_names_the_topics_and_the_limit():
     index = score[score.index("**Index.**"):score.index("**Teasers.**")]
     assert "owner's topics" in index and "`[principles] dir`" in index
     limit = score[score.index("nl shortlist"):score.index("**Read.**")]
-    for phrase in ("At most 10", "newsletter article", "later run"):
+    for phrase in ("At most 10 items of each feed or person", "50 in all", "newsletter article", "later run"):
         assert phrase in limit, phrase
 
 
 def test_schema_documents_topics_and_the_limit():
     body = read("newsletters", "references/schema.md")
     flat = joined(body)
-    for phrase in ("`use`", "`waiting`", "`adds`", "`needs.json` holds `errors`", "At most 10"):
+    for phrase in ("`use`", "`waiting`", "`adds`", "`needs.json` holds `errors`",
+                   "At most 10 passing items of each feed or person", "50 in all"):
         assert phrase in flat, phrase
     for use, scores in (("apply", (10, 8, 7)), ("inform", (8, 6, 5)), ("mention", (3, 2, 1))):
         row = r"^\| `%s` \| %d \| %d \| %d \|$" % (use, *scores)

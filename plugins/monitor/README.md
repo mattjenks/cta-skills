@@ -56,8 +56,9 @@ feeds, people (below) or any mix. With no `[monitor.newsletters]` section, or no
 people, the step is skipped with no Problems line. An empty `senders` list with no feeds and no people is an
 error.
 
-The step takes feed entries from the last 30 days, at most 40 new ones per run. It never opens a feed item in a
-browser. A feed that fails adds one Problems line, and the other feeds still load.
+The step takes feed entries from the last 30 days, at most 10 new ones per feed in a run. Older ones come in on
+later runs. It never opens a feed item in a browser. A feed that fails adds one Problems line, and the other
+feeds still load.
 
 ## X posts
 
@@ -152,7 +153,8 @@ and the weight together give the score. An article passes at 7.
 | `mention` | only names the topic, such as a launch notice or sales pitch | 3 | 2 | 1 |
 
 An article that passes on a topic is kept only when it adds something new or better to what you already do. At
-most 10 items go on to that check each run. Newsletter articles always do, and other items wait for a later run.
+most 10 items of each feed or person go on to that check in a run, and at most 50 in all, shared evenly between
+the sources. The rest wait for a later run. Newsletter articles always go on, and count toward the 50.
 A missing folder or a bad row adds a Problems line. Only you change these files.
 
 ## Skills

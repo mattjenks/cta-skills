@@ -40,9 +40,10 @@ whose key is in the `--known` file and groups the rest by need: needs by `priori
 articles by score within a need. `score` must be a number from 0 to 10; `id` and `need_id` must be text. A topic
 entry needs a known `use`. A need that breaks these rules is skipped.
 
-At most 10 passing items go on to the read and fit steps. Every `newsletter` item goes on, even past 10,
-because its mail is filed today. Feed items and posts take the places left, best first. The rest are listed by
-`id` in `waiting`. `seen` leaves a waiting item for a later run; the third day marks it done.
+At most 10 passing items of each feed or person go on to the read and fit steps, best first, and at most
+50 in all. The places are shared evenly: every source's best item, then every second best. The rest are listed by
+`id` in `waiting`. Every `newsletter` item goes on, because its mail is filed today, and counts toward the 50.
+`seen` leaves a waiting item for a later run; the third day marks it done.
 
 `--known PATH` is the file `/research:search known` wrote: `{"schema": "cta.research.known", "version": 1,
 "ok": true, "keys": [...]}`. A key is the canonical link; for a Gmail link it also holds the title. A missing or
@@ -154,7 +155,7 @@ thread's first message in `messages.jsonl`. It has both keys or neither. Other a
 ## Feed records
 
 `feeds --run DIR --known PATH` replaces the feed rows of `DIR/newsletters/items.jsonl` with the new entries of
-the last 30 days, at most 40, newest first. Each row has `kind` `teaser`, `source_type` `feed` and an empty
+the last 30 days, at most 10 a feed, newest first. Each row has `kind` `teaser`, `source_type` `feed` and an empty
 `blurb`. It leaves out entries in the `--known` file or done in `seen.json`. It prints `{"feeds", "items"}`.
 
 It writes `DIR/newsletters/feeds.json`, one line per problem:

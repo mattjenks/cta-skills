@@ -707,13 +707,15 @@ def test_tie_prefers_planned_work_then_topic_then_question():
     assert newsletters.need_rank(9, needs[0]) < newsletters.need_rank(8, needs[3])
 
 
-def mixed_shortlist(env, capsys, rows, known=()):
-    """`rows` are (source_type, score, need_id); ids are id00 onward. Returns the saved shortlist file."""
+def mixed_shortlist(env, capsys, rows, known=(), sources=None):
+    """`rows` are (source_type, score, need_id); ids are id00 onward. `sources` names each row's source, one
+    name for all by default. Returns the saved shortlist file."""
     env.candidates(len(rows))
     path = env.run / "newsletters" / "candidates.json"
     cands = json.loads(path.read_text())["candidates"]
-    for cand, (kind, _, _) in zip(cands, rows):
+    for n, (cand, (kind, _, _)) in enumerate(zip(cands, rows)):
         cand["source_type"] = kind
+        cand["source"] = sources[n] if sources else "Src"
     path.write_text(json.dumps({"candidates": cands}))
     triage = env.triage([sc(f"id{i:02d}", score, need) for i, (_, score, need) in enumerate(rows)])
     run_ok(["shortlist", "--run", str(env.run), "--index", str(env.idx), "--known", env.known(known),
@@ -721,7 +723,7 @@ def mixed_shortlist(env, capsys, rows, known=()):
     return json.loads((env.run / "newsletters" / "shortlist.json").read_text())
 
 
-def test_limit_keeps_the_ten_best_feed_items(env, capsys):
+def test_limit_keeps_the_ten_best_items_of_a_source(env, capsys):
     rows = [("feed", 9, "n1")] * 12
     rows[3] = rows[7] = ("feed", 7, "n1")
     saved = mixed_shortlist(env, capsys, rows)
@@ -731,19 +733,48 @@ def test_limit_keeps_the_ten_best_feed_items(env, capsys):
 def test_limit_breaks_a_tie_by_need_then_id(env, capsys):
     env.needs[0]["kind"] = "question"
     (env.idx / "needs.json").write_text(json.dumps({"needs": env.needs}))
-    saved = mixed_shortlist(env, capsys, [("post", 9, "n1")] + [("feed", 9, "n2")] * 11)
+    saved = mixed_shortlist(env, capsys, [("feed", 9, "n1")] + [("feed", 9, "n2")] * 11)
     assert sorted(saved["waiting"]) == ["id00", "id11"]
 
 
 def test_newsletter_items_are_never_left_waiting(env, capsys):
-    saved = mixed_shortlist(env, capsys, [("newsletter", 7, "n1")] * 11 + [("feed", 10, "n1"), ("post", 10, "n1")])
-    assert {s["id"] for s in saved["shortlist"]} == {f"id{i:02d}" for i in range(11)}
-    assert sorted(saved["waiting"]) == ["id11", "id12"]
+    saved = mixed_shortlist(env, capsys, [("newsletter", 7, "n1")] * 12)
+    assert len(saved["shortlist"]) == 12 and saved["waiting"] == []
 
 
-def test_newsletter_items_take_places_from_the_limit(env, capsys):
-    saved = mixed_shortlist(env, capsys, [("newsletter", 7, "n1")] * 8 + [("feed", 10, "n1")] * 3)
-    assert len(saved["shortlist"]) == 10 and saved["waiting"] == ["id10"]
+def test_one_source_takes_no_place_from_another(env, capsys):
+    rows = [("newsletter", 9, "n1")] * 11 + [("feed", 9, "n1")] * 11 + [("feed", 7, "n1")] * 10 + [("post", 7, "n1")]
+    sources = ["Mail"] * 11 + ["Busy"] * 11 + ["Quiet"] * 10 + ["Ada"]
+    saved = mixed_shortlist(env, capsys, rows, sources=sources)
+    assert len(saved["shortlist"]) == 32 and saved["waiting"] == ["id21"]
+
+
+def test_a_full_run_shares_its_50_places_between_the_sources(env, capsys):
+    # Six feeds of ten and one person with one low post: the feeds score higher, and the person keeps a place.
+    rows = [("feed", 9, "n1")] * 60 + [("post", 7, "n1")]
+    sources = [f"Feed {i // 10}" for i in range(60)] + ["Ada"]
+    saved = mixed_shortlist(env, capsys, rows, sources=sources)
+    counts = {}
+    for item in saved["shortlist"]:
+        counts[item["source"]] = counts.get(item["source"], 0) + 1
+    assert len(saved["shortlist"]) == 50 and len(saved["waiting"]) == 11
+    assert counts["Ada"] == 1 and sorted(counts[f"Feed {i}"] for i in range(6)) == [8, 8, 8, 8, 8, 9]
+
+
+def test_newsletter_items_count_toward_the_50(env, capsys):
+    rows = [("newsletter", 7, "n1")] * 45 + [("feed", 9, "n1")] * 8
+    saved = mixed_shortlist(env, capsys, rows)
+    assert len(saved["shortlist"]) == 50 and sorted(saved["waiting"]) == ["id50", "id51", "id52"]
+
+
+def test_newsletter_items_past_the_50_still_go_on(env, capsys):
+    saved = mixed_shortlist(env, capsys, [("newsletter", 7, "n1")] * 51 + [("feed", 9, "n1")])
+    assert len(saved["shortlist"]) == 51 and saved["waiting"] == ["id51"]
+
+
+def test_a_feed_and_a_person_with_one_name_are_two_sources(env, capsys):
+    saved = mixed_shortlist(env, capsys, [("feed", 9, "n1")] * 10 + [("post", 7, "n1")] * 10)
+    assert len(saved["shortlist"]) == 20 and saved["waiting"] == []
 
 
 def test_article_in_a_feed_and_a_newsletter_is_never_left_waiting(env, capsys):
@@ -759,7 +790,7 @@ def test_article_in_a_feed_and_a_newsletter_is_never_left_waiting(env, capsys):
             "--triage", triage], capsys)
     saved = json.loads((env.run / "newsletters" / "shortlist.json").read_text())
     assert "dup" in {s["id"] for s in saved["shortlist"]}
-    assert "dup" not in saved["waiting"] and len(saved["waiting"]) == 1
+    assert len(saved["shortlist"]) == 11 and saved["waiting"] == []
 
 
 def test_known_articles_take_no_place(env, capsys):

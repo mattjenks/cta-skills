@@ -94,8 +94,8 @@ Keep the scoring prompts in `references/scoring.md`; the agents carry them. Read
    batch file. Give each the `view_path` and its batch path. Write each answer to
    `DIR/newsletters/triage-<n>.json`.
 4. Run `nl shortlist --run 'DIR' --known 'DIR/newsletters/known.json' --triage 'DIR/newsletters/triage-1.json' ...`,
-   one triage path per file. It leaves out articles already stored. At most 10 items go on, but every
-   newsletter article does, even past 10. The rest wait for a later run.
+   one triage path per file. It leaves out articles already stored. At most 10 items of each feed or person
+   go on, 50 in all; the rest wait for a later run. Every newsletter article goes on.
 5. **Read.** Skip an item whose `DIR/newsletters/read-<id>.json` exists: `enrich` or `shortlist` wrote it. In one message,
    start one `web-fetch` agent (sonnet) per other shortlisted item.
    Skip a `post` item with no read file; never fetch it. The prompt is the read
