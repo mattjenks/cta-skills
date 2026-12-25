@@ -757,3 +757,71 @@ def test_research_title_keeps_300_characters(tmp_path, capsys):
     _, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[article(title)], previous=[]))
     assert f">{title}</a>" in html
     assert f"- [{title}](" in md
+
+
+# --- the Gmail search line -----------------------------------------------------------------------------------
+
+MAIL_URL = "https://mail.google.com/mail/u/0/#all/abc"
+
+
+def mail_article(url=MAIL_URL, mail_from="news@example.com", mail_subject="Jev explained", title="Mail one"):
+    return {**article(title, url), "mail_from": mail_from, "mail_subject": mail_subject}
+
+
+def render_mail(tmp_path, capsys, item):
+    _, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[item], previous=[]))
+    return section_of(html, TODAY, True), section_of(md, TODAY, False)
+
+
+def test_mail_article_shows_a_search_line(tmp_path, capsys):
+    html, md = render_mail(tmp_path, capsys, mail_article())
+    assert html == (f'<ul><li><a href="{MAIL_URL}">Mail one</a><br>On iPhone, search Gmail for: '
+                    '<code>from:news@example.com subject:&quot;Jev explained&quot;</code></li></ul>')
+    assert md == (f"- [Mail one]({MAIL_URL})\\\n"
+                  '  On iPhone, search Gmail for: `from:news@example.com subject:"Jev explained"`')
+
+
+def test_search_subject_is_escaped_in_html_and_raw_in_markdown(tmp_path, capsys):
+    html, md = render_mail(tmp_path, capsys, mail_article(mail_subject="<b> & more"))
+    assert 'subject:&quot;&lt;b&gt; &amp; more&quot;</code>' in html
+    assert '`from:news@example.com subject:"<b> & more"`' in md
+
+
+def test_search_subject_loses_quotes_backticks_and_extra_space(tmp_path, capsys):
+    _, md = render_mail(tmp_path, capsys, mail_article(mail_subject='  The "best"\n`new`\tway  '))
+    assert md.endswith('`from:news@example.com subject:"The best new way"`')
+
+
+def test_search_subject_keeps_500_characters(tmp_path, capsys):
+    _, md = render_mail(tmp_path, capsys, mail_article(mail_subject="a" * 600))
+    assert md.endswith(f'subject:"{"a" * 500}"`')
+
+
+@pytest.mark.parametrize("over", [
+    {"mail_from": None}, {"mail_subject": None}, {"mail_from": ""}, {"mail_subject": ' "` '}, {"mail_from": 5},
+    {"mail_subject": 5}, {"mail_subject": ["x"]}, {"mail_from": "Name <news@example.com>"},
+    {"mail_from": "a b@example.com"}, {"mail_from": "news@example.com\n"}, {"mail_from": "a`b@example.com"},
+    {"url": "https://example.com/p"}, {"url": "https://mail.google.com.example.com/p"}, {"url": "https://["},
+    {"url": None},
+])
+def test_no_search_line_for_missing_or_bad_values(tmp_path, capsys, over):
+    result, html, md = render(tmp_path, capsys, research_doc=research_doc(today=[mail_article(**over)], previous=[]))
+    assert result["problems"] == 1  # status: no reply
+    assert "Mail one" in html and "Mail one" in md
+    assert "search Gmail" not in html + md
+
+
+def test_mail_fields_travel_from_the_articles_file_to_the_digest(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("CTA_RESEARCH_DIR", str(tmp_path / "research"))
+    monkeypatch.setenv("CTA_CONFIG", str(tmp_path / "no-config.toml"))
+    research = load_script("research_for_digest", "research", "research.py")
+    articles = write(tmp_path, "articles.json", {"schema": "cta.research.articles", "version": 1, "articles": [
+        {"title": "Mail one", "url": MAIL_URL, "source_type": "newsletter", "mail_from": "news@example.com",
+         "mail_subject": "Jev explained"}]})
+    assert research.main(["add", "--file", str(articles)]) == 0
+    listed = tmp_path / "listed.json"
+    assert research.main(["digest", "--out", str(listed), "--now", NOW]) == 0
+    capsys.readouterr()
+    _, html, md = render(tmp_path, capsys, research_doc=listed.read_text())
+    assert '<code>from:news@example.com subject:&quot;Jev explained&quot;</code>' in html
+    assert '`from:news@example.com subject:"Jev explained"`' in md
