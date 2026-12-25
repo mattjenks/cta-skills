@@ -181,6 +181,20 @@ The local telemetry stack (OpenTelemetry Collector, Prometheus, Loki, Tempo, Gra
 backup and how to turn on Claude Code's telemetry export are in
 [`telemetry/README.md`](telemetry/README.md).
 
+## Tests
+
+Run the full suite locally, in parallel:
+
+```sh
+uv run --with pytest --with pytest-xdist pytest -q -n 14
+```
+
+CI runs the same tests in one process. To run a few named files, leave out `-n`:
+
+```sh
+uv run --with pytest pytest -q tests/test_skill_budgets.py
+```
+
 ## Contributing / releases
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`,
