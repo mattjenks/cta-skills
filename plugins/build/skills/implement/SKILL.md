@@ -79,9 +79,9 @@ Repeat for each task in order, never in parallel.
    (diff, brief, Review Focus). Dispatch a reviewer subagent on sonnet (map: `references/models.md`) with
    `references/reviewer-prompt.md`: a spec check only, not spec and quality, which the code review covers.
 6. **Fix loop.** Critical or Important findings go through `references/fix-loop.md`: at most 2 rounds,
-   re-review with `references/re-review-prompt.md` on sonnet. After round 2 the build does not stop: what
-   is still open is recorded as `open at PR` in the ledger and goes into the PR description for the owner
-   to decide before merge (`references/fix-loop.md`, `references/models.md`).
+   re-review with `references/re-review-prompt.md` on sonnet, unless "Test-only rounds" in `fix-loop.md`
+   skips it. After round 2 the build does not stop: what is still open is recorded as `open at PR` in the
+   ledger and goes into the PR description for the owner to decide before merge (`references/fix-loop.md`, `references/models.md`).
 7. **Validate.** Run `/build:validate` with the task's test paths: the brief's tests and the tests for the
    files the task changed. For a task with no tests, run `/build:validate types` and `/build:validate lint`.
    A FAIL goes back to the builder as a fix round.
@@ -101,11 +101,9 @@ Repeat for each task in order, never in parallel.
 
 ## 3. Finish
 
-When every task is `done`: run `/build:validate` with no argument over the whole branch. This is the build's
-one full run. A FAIL goes to a builder as a fix, then do the full run again. Check and push each fix commit as
-in section 2 steps 8 and 9, over the range since the last task's head. The build is ready for `/build:secure`
-(scanners) and `/build:review` (the one code review) only on a PASS. After two failed fixes, stop and tell the
-owner. Commit the ledger as in step 9, then tell the owner. Do not start them uninvited.
+When every task is `done`, the build is ready for `/build:secure`: each task passed its named tests, the type
+check and lint. The one full run happens in `/build:review`. Commit the ledger as in step 9, then tell the
+owner. Do not start them uninvited.
 
 ## Resources
 

@@ -98,6 +98,6 @@ independently testable deliverable and a commit.
 - **Production dependencies:** each new one with name, version, license, reason (verified by the owner before
   approval), or the line "none".
 - **Validation commands:** the repo's lint, type, unit and integration commands, exactly as run: the
-  full run at the end of implement.
+  full run during the review.
 - **Open questions and assumptions:** every `Assumed:` line and any question that would change the plan.
 - **Amendments:** append-only dated list of changes after approval; empty at creation.
