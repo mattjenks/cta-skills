@@ -236,6 +236,16 @@ def test_a_model_with_an_unapplied_modifier_is_not_cut_or_checked(whole, model, 
     assert not [path for path in written.values() if Path(path).exists()]
 
 
+def test_a_piece_with_shape_keys_is_refused(whole, model, tmp_path):
+    part = edited(whole[1]["part"], str(tmp_path / "part.blend"),
+                  "o = bpy.data.objects['Model']; o.shape_key_add(name='Basis'); "
+                  "o.shape_key_add(name='Flare').value = 1")
+    params = {"pieces": [part, whole[1]["body"]], "plan_sha256": None, "gap_mm": 0.4,
+              "faces": None, "pivot": None, "range": None, "accept": []}
+    refused(blender("cut-check", model, pictures(tmp_path), params, tmp_path), "shape keys")
+    assert not list(tmp_path.glob("*.png"))
+
+
 # ------------------------------------------------------------------ what a preview already shows
 
 # A tuft on the arm whose stem stands inside the 0.4 mm gap: its head is on neither piece.

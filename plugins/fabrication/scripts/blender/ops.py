@@ -736,11 +736,13 @@ def mesh_to_bm(mesh):
 
 
 def stored_model(p):
-    """get_model for a cut or its check, which read the mesh as stored. Export applies modifiers,
-    so a live one would make the exported shape differ from the one checked."""
+    """get_model for a cut or its check, which read the mesh as stored. Export applies modifiers
+    and shape keys, so a live one would make the exported shape differ from the one checked."""
     obj = get_model(p)
     if obj.modifiers:
         raise OpFailed("a .blend has unapplied modifiers; apply the modifiers first, then save it")
+    if obj.data.shape_keys:
+        raise OpFailed("a .blend has shape keys; apply the shape keys first, then save it")
     return obj
 
 
