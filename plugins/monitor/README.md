@@ -151,9 +151,9 @@ and the weight together give the score. An article passes at 7.
 | `inform` | gives a finding, lesson, comparison or argument | 8 | 6 | 5 |
 | `mention` | only names the topic, such as a launch notice or sales pitch | 3 | 2 | 1 |
 
-An article that passes on a topic is kept only when it adds something new or better to what you already do. At most 10 items
-go on to that check each run. Newsletter articles always do, and other items wait for a later run. A missing
-folder or a bad row adds a Problems line. Only you change these files.
+An article that passes on a topic is kept only when it adds something new or better to what you already do. At
+most 10 items go on to that check each run. Newsletter articles always do, and other items wait for a later run.
+A missing folder or a bad row adds a Problems line. Only you change these files.
 
 ## Skills
 

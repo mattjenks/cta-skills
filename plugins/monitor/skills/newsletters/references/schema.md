@@ -20,7 +20,8 @@ One reply per `batch-<n>.json`. `needs` lists every need the article serves, eac
 ```json
 {"schema": "cta.monitor.newsletters.triage", "version": 1,
  "scores": [{"id": "a1b2c3d4e5f6",
-             "needs": [{"need_id": "alpha:backlog:1", "score": 8}, {"need_id": "topic:gardening:2", "use": "inform"}],
+             "needs": [{"need_id": "alpha:backlog:1", "score": 8},
+                       {"need_id": "topic:gardening:2", "use": "inform"}],
              "reason": "Shows how to cache parsed widgets."}]}
 ```
 
@@ -32,12 +33,12 @@ One reply per `batch-<n>.json`. `needs` lists every need the article serves, eac
 | `inform` | 8 | 6 | 5 |
 | `mention` | 3 | 2 | 1 |
 
-`shortlist` takes each article's best need: the highest score, then planned work, a topic and an open
-question in that order, then the lower `priority`. A row with a top-level `score` and `need_id` is read as one need. `shortlist` keeps an
-item when that best `score` is 7 or more and its `need_id` is in `needs.json`. It drops items whose key is in
-the `--known` file and groups the rest by need: needs by `priority`, then by their best score, and articles by score
-within a need. `score` must be a number from 0 to 10; `id` and `need_id` must be text. A topic entry needs a
-known `use`. A need that breaks these rules is skipped.
+`shortlist` takes each article's best need: the highest score, then planned work, a topic and an open question in
+that order, then the lower `priority`. A row with a top-level `score` and `need_id` is read as one need.
+`shortlist` keeps an item when that best `score` is 7 or more and its `need_id` is in `needs.json`. It drops items
+whose key is in the `--known` file and groups the rest by need: needs by `priority`, then by their best score, and
+articles by score within a need. `score` must be a number from 0 to 10; `id` and `need_id` must be text. A topic
+entry needs a known `use`. A need that breaks these rules is skipped.
 
 At most 10 passing items go on to the read and fit steps. Every `newsletter` item goes on, even past 10,
 because its mail is filed today. Feed items and posts take the places left, best first. The rest are listed by
@@ -47,11 +48,11 @@ because its mail is filed today. Feed items and posts take the places left, best
 "ok": true, "keys": [...]}`. A key is the canonical link; for a Gmail link it also holds the title. A missing or
 wrong file exits 2.
 
-`shortlist` writes `DIR/newsletters/shortlist.json` as `{"shortlist": [...], "waiting": [...], "errors": [...]}`. Each entry holds
-`id`, `url`, `title`, `source`, `source_type`, `need`, the best `score` and the triage `reason`. Each `errors`
-line names a triage file by its name stem and the problem kind, such as `triage reply triage-2: reply is not
-JSON`. Stdout holds only `{"shortlist": [...]}`. `merge` puts these lines first in the envelope `errors`, then
-the `errors` of `needs.json`.
+`shortlist` writes `DIR/newsletters/shortlist.json` as `{"shortlist": [...], "waiting": [...], "errors": [...]}`.
+Each entry holds `id`, `url`, `title`, `source`, `source_type`, `need`, the best `score` and the triage `reason`.
+Each `errors` line names a triage file by its name stem and the problem kind, such as
+`triage reply triage-2: reply is not JSON`. Stdout holds only `{"shortlist": [...]}`. `merge` puts these lines
+first in the envelope `errors`, then the `errors` of `needs.json`.
 
 ## Read: `cta.monitor.newsletters.read`
 
@@ -86,15 +87,16 @@ kept as `repo_url`. A `teaser` keeps its link.
 ## Teaser read: `cta.monitor.newsletters.read` with `reads`
 
 One reply per `teaser-<n>.json`. Each item in that file holds `id`, `url`, `title` and `source_type`: `newsletter`
-or `feed`. A `feed` item is never opened in a browser; a failed feed page gets an empty `technique`. `enrich` takes each entry with a `technique` for a `teaser` candidate: the
-`technique` becomes its blurb, its `kind` becomes `full`, a plain https `final_url` replaces its URL,
-and it writes `read-<id>.json` in the single read shape below. A teaser whose fetch failed stays a teaser and is
-still triaged on its title.
+or `feed`. A `feed` item is never opened in a browser; a failed feed page gets an empty `technique`. `enrich` takes
+each entry with a `technique` for a `teaser` candidate: the `technique` becomes its blurb, its `kind` becomes
+`full`, a plain https `final_url` replaces its URL, and it writes `read-<id>.json` in the single read shape below.
+A teaser whose fetch failed stays a teaser and is still triaged on its title.
 
 ## Fit: `cta.monitor.newsletters.fit`
 
-One reply per read reply. `effort` is `small`, `medium` or `large`. `bullets` holds exactly two strings, cut to
-300 characters. A topic need also has `adds`: `new`, `better` or `same`. Each `evidence` entry is a path that exists under an allowed root and not under `gigatech-kb`.
+One reply per read reply. `effort` is `small`, `medium` or `large`. `bullets` holds exactly two strings, cut to 300
+characters. A topic need also has `adds`: `new`, `better` or `same`. Each `evidence` entry is a path that exists
+under an allowed root and not under `gigatech-kb`.
 
 ```json
 {"schema": "cta.monitor.newsletters.fit", "version": 1, "id": "a1b2c3d4e5f6",
@@ -108,9 +110,9 @@ One reply per read reply. `effort` is `small`, `medium` or `large`. `bullets` ho
 
 `merge` drops an item when `keep` is false, `already_built` is true, the need is no longer in `needs.json`,
 `evidence` is empty, or any evidence path is missing, outside the allowed roots, or under `gigatech-kb`. It also
-drops a topic item unless `adds` is `new` or `better`.
-`title`, `url`, `source`, `source_type` and the need come from `shortlist.json` by `id`. A reply cannot change them. Only
-`bullets` and `repo_url` come from replies. A reply whose `id` is not in the shortlist is dropped.
+drops a topic item unless `adds` is `new` or `better`. `title`, `url`, `source`, `source_type` and the need come
+from `shortlist.json` by `id`. A reply cannot change them. Only `bullets` and `repo_url` come from replies. A reply
+whose `id` is not in the shortlist is dropped.
 
 ## Collector envelope: `cta.monitor.newsletters`
 
@@ -170,10 +172,10 @@ in `feeds.json`.
   {"date": "2030-01-15", "tries": 1, "done": true}}}
 ```
 
-`seen --run DIR --triage FILE... --fit FILE...` runs after the articles are stored, and exits 2 before that. A
-feed item or post is done when it was scored, not shortlisted and not in `waiting`, or when it was shortlisted, read and got a fit
-reply. An item whose page or scoring failed is left for another try. Each day adds at most one try; the third
-marks it done. Keys older than 90 days are dropped. It then moves the saved place for posts and removes the
+`seen --run DIR --triage FILE... --fit FILE...` runs after the articles are stored, and exits 2 before that. A feed
+item or post is done when it was scored, not shortlisted and not in `waiting`, or when it was shortlisted, read and
+got a fit reply. An item whose page or scoring failed is left for another try. Each day adds at most one try; the
+third marks it done. Keys older than 90 days are dropped. It then moves the saved place for posts and removes the
 run's post text. It prints `{"done", "retry"}`.
 
 ## Post records
