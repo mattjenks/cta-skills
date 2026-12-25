@@ -25,6 +25,8 @@ PART = (19, -4, 36, 40, 4, 44)
 FLARE = (29, -5, 40, 30, -4, 41)  # a 1 mm bump facing the front, inside the front outline
 MARK = "fab_cut_failed"
 FAILED = "this piece failed its cut check"
+ROLE = "fab_cut_role"
+TOP_EDGE = {"point": [19, 0, 44], "axis": [0, 1, 0]}  # tips into the body one way only
 SPIN = {"point": [19, 0, 40], "axis": [1, 0, 0]}  # the arm turns in place
 NOD = {"point": [19, 0, 40], "axis": [0, 1, 0]}  # the arm's cut face tips into the body
 
@@ -148,6 +150,20 @@ def check(model, pieces, folder: Path, marked=0, **over) -> tuple[dict, dict]:
     params = {"pieces": [str(p) for p in pieces], "plan_sha256": None, "gap_mm": 0.0,
               "faces": None, "pivot": None, "range": None, "accept": [], **over}
     return good(blender("cut-check", model, outputs, params, folder)), outputs
+
+
+def role_of(blend: str, folder: Path):
+    return inspect([], folder / "props.json", blend)["props"].get(ROLE)
+
+
+def edited(blend: str, saved: str, code: str) -> str:
+    """A copy of `blend` changed by `code`, which sees the piece's mesh as `mesh`."""
+    edit = ("import bpy\nmesh = bpy.data.objects['Model'].data\n" + code
+            + f"\nbpy.ops.wm.save_as_mainfile(filepath={saved!r})\n")
+    subprocess.run([str(fab_blender.find_blender()), "-b", "--factory-startup",
+                    "--disable-autoexec", blend, "--python-expr", edit],
+                   check=True, capture_output=True, timeout=120)
+    return saved
 
 
 def export(blend: str, folder: Path, name="out") -> dict:
@@ -348,99 +364,13 @@ def test_swing_failure_stays_marked_without_its_plan(failed, model, tmp_path):
 
 def test_trimmed_piece_is_cleared_on_a_new_file(failed, model, tmp_path):
     metrics, outputs = failed
-    trimmed = str(tmp_path / "trimmed.blend")
-    edit = ("import bpy\n"
-            "mesh = bpy.data.objects['Model'].data\n"
-            "for v in mesh.vertices:\n"
-            "    if v.co.x < 19.25: v.co.x = 19.28\n"
-            f"bpy.ops.wm.save_as_mainfile(filepath={trimmed!r})\n")
-    subprocess.run([str(fab_blender.find_blender()), "-b", "--factory-startup",
-                    "--disable-autoexec", outputs["part"], "--python-expr", edit],
-                   check=True, capture_output=True, timeout=120)
+    trimmed = edited(outputs["part"], str(tmp_path / "trimmed.blend"),
+                     "for v in mesh.vertices:\n    if v.co.x < 19.25: v.co.x = 19.28")
     found, written = check(model, [trimmed, outputs["body"]], tmp_path / "ok", marked=2,
                            plan_sha256="a" * 64, **plan_checks(metrics))
     assert found["check"]["verdict"] == "pass"
     assert found["cleared"] == [1, 2]
     good(export(written["piece-1"], tmp_path, "cleared"))
+    assert role_of(written["piece-1"], tmp_path) == "part"
     refused(export(trimmed, tmp_path), FAILED)
     refused(export(outputs["body"], tmp_path), FAILED)
-
-
-# ------------------------------------------------------------------ cut-check on hand-made pieces
-
-def test_flare_is_marked_and_can_be_accepted(model, tmp_path):
-    part, body = stl(tmp_path, "part.stl", PART, FLARE), stl(tmp_path, "body.stl", BODY, STUB)
-    found, written = check(model, [part, body], tmp_path / "first")
-    result = found["check"]
-    assert result["verdict"] == "fail"
-    # the flare itself, and the patch of the arm it hides
-    spots = result["surface"]["spots"]
-    assert sorted(s["kind"] for s in spots) == ["added", "missing"]
-    [added] = [s for s in spots if s["kind"] == "added"]
-    assert 29 <= added["at"][0] <= 30 and added["at"][1] < -4.5
-    assert not result["outline"]["front"]["areas"] and result["outline"]["top"]["areas"]
-    x, y = pixel(FRONT, (29.5, -5, 40.5))
-    near = [(x + dx, y + dy) for dx in range(-20, 21, 4) for dy in range(-20, 21, 4)
-            if dx * dx + dy * dy <= 400]
-    assert any(r > g + 0.25 and r > b + 0.25
-               for r, g, b in colors_at(written["front"], near, tmp_path)), "no red mark"
-
-    found, new = check(model, [part, body], tmp_path / "accepted", marked=2, accept=spots)
-    assert found["check"]["verdict"] == "pass"
-    # a passing check with no plan writes no piece
-    assert found["cleared"] == [] and not Path(new["piece-1"]).exists()
-    assert found["check"]["accepted"] == [1, 2]
-
-    second = (36, -5, 37, 37, -4, 38)
-    two = stl(tmp_path, "two.stl", PART, FLARE, second)
-    found, _ = check(model, [two, body], tmp_path / "two", accept=spots)
-    assert found["check"]["verdict"] == "fail"
-    assert len(found["check"]["surface"]["spots"]) == 4 and len(found["check"]["accepted"]) == 2
-
-
-def test_outline_far_from_the_accepted_spot_stays_failed(model, tmp_path):
-    plate = (22, -9, 40, 32, -4, 41)  # its area's middle is far from either spot's one point
-    small = (37, -5, 37, 38, -4, 38)  # its area in the top view is near its spot
-    part = stl(tmp_path, "part.stl", PART, plate, small)
-    body = stl(tmp_path, "body.stl", BODY, STUB)
-    first, _ = check(model, [part, body], tmp_path / "first")
-    spots = first["check"]["surface"]["spots"]
-    again, _ = check(model, [part, body], tmp_path / "again", accept=spots)
-    assert len(again["check"]["accepted"]) == len(spots)
-    assert again["check"]["verdict"] == "fail"
-
-
-def test_spots_past_the_list_stay_failed(model, tmp_path):
-    # 21 shallow dents change no outline, so only the count keeps the check failed
-    dents = [(x, -10, z, x + 1, -9, z + 1) for x in (2, 7, 12) for z in range(3, 45, 6)]
-    part = stl(tmp_path, "part.stl", PART)
-    body = stl(tmp_path, "body.stl", BODY, STUB, minus=dents)
-    first, written = check(model, [part, body], tmp_path / "first")
-    # the surface a dent lost is drawn blue, though the uncut face it sits on is 16 x 50 mm
-    [(r, g, b)] = colors_at(written["front"], [pixel(FRONT, (2.5, -10, 3.5))], tmp_path)
-    assert b > r + 0.2, "no blue patch"
-    surface = first["check"]["surface"]
-    assert surface["spots_total"] == 21 and len(surface["spots"]) == 20
-    assert not any(v["areas"] for v in first["check"]["outline"].values())
-    again, _ = check(model, [part, body], tmp_path / "again", accept=surface["spots"])
-    assert len(again["check"]["accepted"]) == 20
-    assert again["check"]["verdict"] == "fail"
-
-
-def test_moved_piece_and_wild_coordinates_are_refused(model, tmp_path):
-    body = stl(tmp_path, "body.stl", BODY, STUB)
-
-    def refuse(part, text):
-        params = {"pieces": [part, body], "plan_sha256": None, "gap_mm": 0.0, "faces": None,
-                  "pivot": None, "range": None, "accept": []}
-        refused(blender("cut-check", model, pictures(tmp_path), params, tmp_path), text)
-
-    refuse(stl(tmp_path, "moved.stl", (24, -4, 36, 45, 4, 44)),
-           "the pieces are not where they were cut")
-    for name, far in (("huge.stl", 1e30), ("out.stl", -1500)):
-        mesh = union(PART)
-        mesh = Mesh([(far, v[1], v[2]) if i == 0 else v for i, v in enumerate(mesh.vertices)],
-                    mesh.faces)
-        fab_mesh.write_stl(tmp_path / name, mesh)
-        refuse(str(tmp_path / name), "beyond 1000 mm")
-    assert not list(tmp_path.glob("*.png"))

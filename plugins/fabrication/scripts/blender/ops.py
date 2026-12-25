@@ -694,6 +694,7 @@ def op_recess(p):
 
 CUT_VIEWS = ("front", "back", "left", "right", "top")
 CUT_FAILED = "fab_cut_failed"  # mesh property of a piece: the SHA-256 of the plan it failed under
+CUT_ROLE = "fab_cut_role"  # mesh property of a piece: "part", which moves, or "body"
 COORD_MAX_MM = 1000.0
 OFF_MM = 2.0  # how far the pieces' joint box may sit from the uncut one
 ACCEPT_MM = 2.0  # how near an accepted spot an outline area must be
@@ -733,11 +734,11 @@ def mesh_to_bm(mesh):
 
 
 def load_piece(path):
-    """(BMesh, color names, failed mark) of a .blend or .stl."""
+    """(BMesh, color names, failed mark, role) of a .blend or .stl."""
     if path.lower().endswith(".blend"):
         mesh = get_model({"input": path}).data
         colors = [str(c) for c in mesh.get("fab_colors", ())]
-        return mesh_to_bm(mesh), colors, mesh.get(CUT_FAILED)
+        return mesh_to_bm(mesh), colors, mesh.get(CUT_FAILED), mesh.get(CUT_ROLE)
     import_file(path)
     bm = gather_bm()
     refuse_wild(bm)
@@ -746,11 +747,11 @@ def load_piece(path):
     bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=1.0e-4)  # an STL holds loose triangles
     delete_loose(bm)
     bm.normal_update()
-    return bm, [], None
+    return bm, [], None, None
 
 
-def save_piece(bm, colors, mark, path):
-    """Save `bm` as Model with its paint, and the failed mark when there is one."""
+def save_piece(bm, colors, mark, role, path):
+    """Save `bm` as Model with its paint, its role, and the failed mark when there is one."""
     import numpy as np
     mesh = model_from_bm(bm).data
     slots = mesh.attributes.get(SLOT)
@@ -764,6 +765,7 @@ def save_piece(bm, colors, mark, path):
         mesh["fab_colors"] = colors
     if mark:
         mesh[CUT_FAILED] = mark
+    mesh[CUT_ROLE] = role
     mesh.update()
     save_blend(path)
 
@@ -1128,6 +1130,19 @@ def spot_patch(source, spot, wrong):
     return patch
 
 
+def spot_marks(result):
+    """A ring and a label for each spot, and for the places where a swing or an overlap touches."""
+    # "#1", since a bare 1 renders as a bar
+    marks = [{"at": s["at"], "size": max(s["size_mm"]), "label": f"#{s['id']}",
+              "color": ADDED_RED if s["kind"] == "added" else MISSING_BLUE}
+             for s in result["surface"]["spots"]]
+    for name in ("swing", "overlap"):
+        if result[name] and result[name]["at"]:
+            marks.append({"at": result[name]["at"], "size": 0.0, "label": name,
+                          "color": TOUCH_ORANGE})
+    return marks
+
+
 def check_pictures(outputs, cameras, uncut, pieces, result):
     """The pieces in grey, added surface red, missing surface blue, each spot ringed with its id."""
     cuts, cut_check = cut_modules()
@@ -1150,12 +1165,7 @@ def check_pictures(outputs, cameras, uncut, pieces, result):
                  ADDED_RED)
         else:
             show(spot_patch(uncut, spot, lambda q: off(tree, q)), MISSING_BLUE)
-    marks = [{"at": s["at"], "size": max(s["size_mm"]), "label": str(s["id"]),
-              "color": ADDED_RED if s["kind"] == "added" else MISSING_BLUE} for s in spots]
-    for name in ("swing", "overlap"):
-        if result[name] and result[name]["at"]:
-            marks.append({"at": result[name]["at"], "size": 0.0, "label": name,
-                          "color": TOUCH_ORANGE})
+    marks = spot_marks(result)
     render_pictures(outputs, cameras, marks)
 
 
@@ -1214,7 +1224,7 @@ def op_cut(p):
     found = {}
     for name, bm in zip(("part", "body"), pieces):
         found[name] = metrics_bm(bm, [MODEL])
-        save_piece(bm, colors, mark, p["outputs"][name])
+        save_piece(bm, colors, mark, name, p["outputs"][name])
     return {"metrics": {"check": check, **found, "holes": holes, "paint": paint,
                         "nudge_mm": cut.nudge_mm, "healed": cut.healed}}
 
@@ -1223,7 +1233,11 @@ def op_cut_check(p):
     prm = cut_params(p)
     uncut = mesh_to_bm(get_model(p).data)
     loaded = [load_piece(path) for path in prm["pieces"]]
-    pieces = [bm for bm, _, _ in loaded]
+    pieces = [bm for bm, _, _, _ in loaded]
+    if prm["plan_sha256"]:  # the swing turns the first piece, so a plan needs them in order
+        for n, (_, _, _, role) in enumerate(loaded, 1):
+            if role and role != ("part" if n == 1 else "body"):
+                raise OpFailed(f"pass the part first, then the body: piece {n} is the {role}")
     low, high = box_of([uncut])
     joint_low, joint_high = box_of(pieces)
     if any(abs(a - b) > OFF_MM for a, b in zip((*joint_low, *joint_high), (*low, *high))):
@@ -1234,11 +1248,12 @@ def op_cut_check(p):
     check_pictures(p["outputs"], cameras, uncut, pieces, check)
     cleared = []
     if check["verdict"] == "pass" and prm["plan_sha256"]:
-        for n, (path, (_, _, mark)) in enumerate(zip(prm["pieces"], loaded), 1):
-            if mark != prm["plan_sha256"] or f"piece-{n}" not in p["outputs"]:
+        for n, (path, (_, _, mark, role)) in enumerate(zip(prm["pieces"], loaded), 1):
+            # a marked piece with no role may have been checked in the wrong place: it stays marked
+            if not role or mark != prm["plan_sha256"] or f"piece-{n}" not in p["outputs"]:
                 continue
-            bm, colors, _ = load_piece(path)  # opened again, so its texture is the one saved
-            save_piece(bm, colors, None, p["outputs"][f"piece-{n}"])
+            bm, colors, _, _ = load_piece(path)  # opened again, so its texture is the one saved
+            save_piece(bm, colors, None, role, p["outputs"][f"piece-{n}"])
             cleared.append(n)
     return {"metrics": {"check": check, "cleared": cleared}}
 
