@@ -309,10 +309,13 @@ def coarser_grid():
 def added_faces():
     bm = tufted_ball()
     start = len(bm.calc_loop_triangles())
-    assert len(find(bm).fine[1]) - start > 2000  # so the cap below is reached
+    full = find(bm)
+    assert len(full.fine[1]) - start > 2000  # so the cap below is reached
+    assert "fine detail" not in full.skipped, full.skipped
     with patched("ADDED_MAX", 2000):
         found = find(bm)
     assert len(found.fine[1]) - start <= 2000, len(found.fine[1]) - start
+    assert "fine detail" in found.skipped, found.skipped
 
 
 @check
