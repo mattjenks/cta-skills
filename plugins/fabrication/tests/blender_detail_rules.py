@@ -21,6 +21,7 @@ import bmesh
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
 
 sys.path.append(str(Path(__file__).resolve().parent))
@@ -859,6 +860,40 @@ def remove_finger():
     assert above < .45, above
     assert cuts.closed(out.bm) and kept_all(before[~where(before)], after)
     assert out.rows[0]["removed_mm3"] > 20, out.rows
+
+
+def holds_point(bm, point):
+    """Whether the point is inside the closed mesh: a ray from it leaves an odd number of times."""
+    tree = BVHTree.FromBMesh(bm)
+    way = Vector((.3571, .4832, .7994)).normalized()
+    at, count = Vector(point), 0
+    while (hit := tree.ray_cast(at, way))[0] is not None:
+        at, count = hit[0] + way * 1e-5, count + 1
+    return count % 2 == 1
+
+
+def faces_and_points(bm):
+    return ([v.co[:] for v in bm.verts], [[v.index for v in f.verts] for f in bm.faces])
+
+
+@check
+def solid_tip():
+    bm, found = toy(), toy_found()
+    neck = of_kind(found, "neck")[0]
+    bm.verts.index_update()
+    before = faces_and_points(bm)
+    out = apply(bm, found, [(neck, "solid")])
+    out.bm.verts.index_update()
+    assert faces_and_points(out.bm) == before and faces_and_points(bm) == before
+    assert out.solid is not None and cuts.closed(out.solid)
+    # the neck is 1 mm in radius and shows from the ball at z 12 to the ball at z 15
+    for z in (12.2, 13, 14, 14.8):
+        for x, y in ((0, 0), (.95, 0), (-.95, 0), (0, .95), (0, -.95)):
+            assert holds_point(out.solid, (x, y, z)), (x, y, z)
+    for far in ((0, 0, 0), (0, 0, 21), (13, 0, 0), (0, 15, 0)):
+        assert not holds_point(out.solid, far), far
+    row, = out.rows
+    assert row["removed_mm3"] == row["added_mm3"] == 0, row
 
 
 @check
