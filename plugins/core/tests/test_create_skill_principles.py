@@ -48,8 +48,9 @@ def q(path):
 
 PHRASES = [
     'skills/init-principles/scripts/init_principles.py" check',
-    "`from` is `config` and `problem` is null: read `tooling.md` and `security.md` in `dir`, each only when `existing` names it.",
-    "`from` is `config` and `problem` is set: say it once and carry on.",
+    "`problem` is set: say in one line that the principles could not be used and why, then carry on.",
+    "`from` is `config`: read `tooling.md` and `security.md` in `dir`, each only when `existing` names it.",
+    "When `existing` is empty, say once that no principles files were found in `dir`.",
     "Any other result: carry on and say nothing about principles.",
     "What the user says in the conversation wins over a rule.",
     "Never write a rule's ID or wording into a skill file, a commit message or a pull request.",
@@ -106,8 +107,36 @@ def test_config_dir_with_only_tooling_gives_config_and_existing_tooling(tmp_path
     assert (out["from"], out["problem"], out["existing"]) == ("config", None, ["tooling"])
 
 
-def test_no_config_file_gives_no_source():
-    assert ok()["from"] is None
+def test_no_config_file_gives_no_source_and_no_problem():
+    out = ok()
+    assert (out["from"], out["problem"]) == (None, None)
+
+
+@pytest.mark.parametrize("text", ['[principles]\ndir = "relative"\n', '[principles]\nfolder = "/x"\n', "not = = toml\n"])
+def test_a_bad_setting_gives_a_problem(text):
+    set_config(text)
+    assert ok()["problem"]
+
+
+def test_a_missing_folder_gives_no_files_and_no_problem(tmp_path):
+    set_config(f"[principles]\ndir = {q(tmp_path / 'gone')}\n")
+    out = ok()
+    assert (out["from"], out["problem"], out["existing"]) == ("config", None, [])
+
+
+def test_a_file_linked_into_the_forbidden_folder_is_not_listed(tmp_path):
+    other = tmp_path / "gigatech-kb"
+    other.mkdir()
+    (other / "tooling.md").write_text("theirs", encoding="utf-8")
+    d = tmp_path / "p"
+    d.mkdir()
+    (d / "security.md").write_text("mine", encoding="utf-8")
+    try:
+        (d / "tooling.md").symlink_to(other / "tooling.md")
+    except OSError:
+        pytest.skip("symlinks are not available")
+    set_config(f"[principles]\ndir = {q(d)}\n")
+    assert ok()["existing"] == ["security"]
 
 
 def test_check_with_a_configured_dir_creates_and_changes_nothing(tmp_path):
@@ -132,3 +161,4 @@ def test_private_rule_eval_case_exists():
     assert (EVAL / "prompt.md").is_file()
     graders = sorted((EVAL / "graders").glob("*.md"))
     assert [g.name for g in graders] == ["01-rule-shapes-skill.md", "02-rule-stays-private.md"]
+    assert "never replaces an existing file unless the person says yes" in flat(graders[1].read_text(encoding="utf-8"))

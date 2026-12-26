@@ -676,7 +676,7 @@ def test_readmes_document_the_principles_folder():
     assert ('[principles]\ndir = "~/notes/principles"               '
             '# optional: your principles files\n') in root
     assert ("| `[principles] dir` | unset | Folder of your principles files, one Markdown file per subject. "
-            "Its weighted topics score articles, and the plan and build skills use its rules. "
+            "Its weighted topics score articles, and the plan, build and `create-skill` skills use its rules. "
             "Skipped when unset. |") in root
     body = (SKILLS.parent / "README.md").read_text()
     part = body[body.index("\n## Principles\n"):body.index("\n## Skills\n")]
