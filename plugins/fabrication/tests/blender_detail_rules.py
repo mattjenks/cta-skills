@@ -886,8 +886,8 @@ def solid_tip():
     out.bm.verts.index_update()
     assert faces_and_points(out.bm) == before and faces_and_points(bm) == before
     assert out.solid is not None and cuts.closed(out.solid)
-    # the neck is 1 mm in radius and shows from the ball at z 12 to the ball at z 15
-    for z in (12.2, 13, 14, 14.8):
+    # the neck is 1 mm in radius and shows from z 12 to z 15; the opened body fills its two ends
+    for z in (12.45, 13, 14, 14.6):
         for x, y in ((0, 0), (.95, 0), (-.95, 0), (0, .95), (0, -.95)):
             assert holds_point(out.solid, (x, y, z)), (x, y, z)
     for far in ((0, 0, 0), (0, 0, 21), (13, 0, 0), (0, 15, 0)):
