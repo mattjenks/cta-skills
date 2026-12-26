@@ -21,7 +21,7 @@ GROUPS = (
      "walls_stay_apart", "order_by_stands",
      "nearest_join_first", "thin_places_stay_two"),
     ("join_as_plain", "join_many_fast", "gap_stops_when_near"),
-    ("not_allowed", "flatten_tufts", "flatten_spares_finger", "flatten_on_thin_model", "flatten_spares_ridge", "flatten_on_fin", "face_keeps_more_on_fin", "no_fix_is_ignored", "face_keeps_more", "keep_ball", "remove_finger", "solid_tip", "thicken_finger", "taper"),
+    ("not_allowed", "flatten_tufts", "flatten_spares_finger", "flatten_on_thin_model", "flatten_spares_ridge", "flatten_on_fin", "face_keeps_more_on_fin", "no_fix_is_ignored", "face_keeps_more", "keep_ball", "remove_finger", "solid_tip", "thicken_finger", "taper", "hollow_trim", "hollow_thicken"),
 )
 CHECKS = tuple(name for group in GROUPS for name in group)
 

@@ -943,6 +943,59 @@ def taper():
     assert cuts.closed(out.bm) and bodies(out.bm) == 1
 
 
+def cavity_volume(bm):
+    """The volume of the mesh's cavity shells, as a positive number."""
+    verts, tris = cut_check._arrays(bm)
+    shell = details.label(len(verts), tris.ravel(), np.roll(tris, -1, 1).ravel())[tris[:, 0]]
+    volumes = np.bincount(shell, details._volume(verts, tris))
+    return -volumes[volumes < 0].sum()
+
+
+def furry_shell():
+    """A hollow ball with walls 1.5 mm thick and two tufts."""
+    out = ico((0, 0, 0), 12)
+    for part in (tuft((11, 0, 0), (1, 0, 0)), tuft((11, 0, 2.5), (1, 0, 0))):
+        out = combine(out, part)
+    inside = ico((0, 0, 0), 10.5)
+    bmesh.ops.reverse_faces(inside, faces=inside.faces[:])
+    return join(out, inside)
+
+
+def wall(bm):
+    """The least distance from the outer surface to the middle, less the cavity's 10.5 mm."""
+    verts, tris = cut_check._arrays(bm)
+    points = np.concatenate((verts, verts[tris].mean(1)))
+    far = np.linalg.norm(points, axis=1)
+    return far[far > 11].min() - 10.5, len(far[(far > 10.51) & (far < 11.9)])
+
+
+def hollow_keeps(fix):
+    bm = furry_shell()
+    found = find(bm)
+    tip, = of_kind(found, "tip")
+    out = apply(bm, found, [(tip, fix)])
+    before, after = cavity_volume(bm), cavity_volume(out.bm)
+    assert abs(after - before) < .001 * before, (fix, before, after)
+    points = points_of(bm)
+    assert kept_all(points[np.linalg.norm(points, axis=1) < 10.6], points_of(out.bm)), fix
+    thin, between = wall(out.bm)
+    assert thin > wall(bm)[0] - .02 and not between, (fix, thin, wall(bm), between)
+    assert cuts.closed(out.bm) and bodies(out.bm) == 2, (fix, bodies(out.bm))
+    return out
+
+
+@check
+def hollow_trim():
+    out = hollow_keeps("flatten")
+    assert height_at_tufts(out.bm) < .55
+
+
+@check
+def hollow_thicken():
+    out = hollow_keeps("thicken")
+    assert out.rows[0]["added_mm3"] > 1, out.rows
+
+
 @check
 def large():
     def no_grid(*_):
