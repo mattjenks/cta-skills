@@ -1031,6 +1031,62 @@ def hollow_fill():
 
 
 @check
+def fill_is_smooth():
+    # a straight ledge that runs at a slant to the fill grid
+    turn = Matrix.Rotation(math.radians(20), 4, "Z")
+    bm = bar_block()
+    bm.transform(turn)
+    bm.normal_update()
+    found = find(bm)
+    ledge_spot, = of_kind(found, "hanging")
+    out = apply(bm, found, [(ledge_spot, "fill")]).bm
+    out.normal_update()
+    was, back = BVHTree.FromBMesh(bm), turn.inverted()
+
+    def new(face):  # the fill's own surface, along the straight part of the ledge
+        middle = face.calc_center_median()
+        return abs((back @ middle).y) < 2.5 and was.find_nearest(middle)[3] > .15
+
+    faces = {f for f in out.faces if new(f) and f.calc_area() > 1e-5}
+    assert len(faces) > 200, len(faces)
+    angles = [math.degrees(a.normal.angle(b.normal))
+              for a, b in (e.link_faces for e in out.edges) if a in faces and b in faces]
+    assert max(angles) < 15, (max(angles), float(np.mean(np.array(angles) >= 15)))
+
+
+@check
+def flatten_spares_joint_face():
+    # a cap of a ball: the flat face and its sharp edge are a joint; one tuft is beside the edge
+    bm = subdivided(combine(ico((0, 0, 0), 12), brick((-8, -13, -13), (13, 13, 13)),
+                            operation="DIFFERENCE"))
+    for x in (-8.7, -11):
+        out_ = Vector((x, 0, math.sqrt(144 - x * x))).normalized()
+        bm = combine(bm, tuft(out_ * 11.6, out_))
+    found = find(bm)
+    tips = of_kind(found, "tip")
+    before = points_of(bm)
+    face = before[before[:, 0] > -8 - 1e-5]
+    assert len(face) > 100, len(face)
+    out = apply(bm, found, [(s, "flatten") for s in tips])
+    after = points_of(out.bm)
+    assert kept_all(face, after), "the joint face or its edge moved"
+    changed = np.concatenate((moved(out.bm, bm), moved(bm, out.bm)))
+    assert changed[:, 0].max() < -8 - 1.5 + .15, changed[:, 0].max()
+    far = after[(after[:, 0] < -10.2) & (after[:, 2] > 3) & (np.abs(after[:, 1]) < 1.5)]
+    above = np.linalg.norm(far, axis=1).max() - 12
+    assert above < .55, above
+
+
+@check
+def flat_sided_bar_thickens():
+    bm = combine(ico((0, 0, 0), 12), brick((11, -.7, -.7), (31, .7, .7)))
+    found = find(bm)
+    bar, = of_kind(found, "slender")
+    out = apply(bm, found, [(bar, "thicken")])
+    assert width(out.bm, (22, 0, 0), (0, 0, 1)) > 2.5, width(out.bm, (22, 0, 0), (0, 0, 1))
+
+
+@check
 def touching():
     # a finger to thicken and, .2 mm from it, a tuft to flatten: thickened, the finger takes the gap
     out = combine(ico((0, 0, 0), 12), cone((11, 0, 0), (1, 0, 0), 1, 1, 9))
