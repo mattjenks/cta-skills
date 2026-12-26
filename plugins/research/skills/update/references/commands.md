@@ -26,6 +26,17 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/research.py" mark unread '12'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/research.py" delete '12'
 ```
 
+## Suggested rule
+
+`decide` sets the status of an article's suggested rule and prints `{"id", "title", "rule_status"}`. The same
+status twice is fine. An article with no suggestion exits 2.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/research.py" decide accepted '12'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/research.py" decide declined '12'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/research.py" decide open '12'
+```
+
 ## Edit one field
 
 Make the value file with the Write tool. It holds the new value and nothing else. `edit` prints the full row.
