@@ -1519,5 +1519,25 @@ def main():
     Path(out).write_text(json.dumps(results))
 
 
+@check
+def boolean_that_did_not_run_raises():
+    body, miss = ico((0, 0, 0), 8), ico((30, 0, 0), 1)
+    faces = len(body.faces)
+    assert len(ops.manifold_boolean(body, miss, "DIFFERENCE").faces) == faces  # ran, cut nothing
+    flipped, opened = body.copy(), ico((8, 0, 0), 3)
+    flipped.faces.ensure_lookup_table()
+    flipped.faces[0].normal_flip()
+    opened.faces.ensure_lookup_table()
+    bmesh.ops.delete(opened, geom=[opened.faces[0]], context="FACES")
+    for mesh, cutter in ((flipped, ico((8, 0, 0), 3)), (flipped, miss), (body, opened)):
+        for operation in ("DIFFERENCE", "UNION"):
+            try:
+                ops.manifold_boolean(mesh, cutter, operation)
+            except ops.OpFailed as error:
+                assert "did not run" in str(error), str(error)
+            else:
+                raise AssertionError(f"not raised: {operation}")
+
+
 if __name__ == "__main__":
     main()

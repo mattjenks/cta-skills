@@ -14,7 +14,8 @@ from test_fab_blender_ops import no_blender
 GROUPS = (
     ("toy_kinds", "measures", "coarse", "same_twice", "bead", "small_bead", "bead_beside_tuft",
      "speck_is_no_neck", "specks_make_no_neck", "slender_under_tip", "large", "open_mesh",
-     "measuring_mesh", "row_shape"),
+     "measuring_mesh", "row_shape",
+     "boolean_that_did_not_run_raises"),
     ("corners", "plain", "too_thin", "thin_body", "shortcut_as_full", "coarser_grid",
      "added_faces", "hanging_needs_air", "hanging_needs_area", "hanging_needs_width"),
     ("fur_by_neck", "long_fur", "span_limit", "thin_ledge", "ledge", "hollow_box", "cup", "many",

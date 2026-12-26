@@ -1342,7 +1342,20 @@ def detail_model(p):
     """(object, BMesh, params) of the model whose details are found or fixed."""
     obj = stored_model(p)
     refuse_failed(obj.data)
-    return obj, mesh_to_bm(obj.data), cut_params(p)
+    bm = mesh_to_bm(obj.data)
+    refuse_wrong_way(bm)
+    return obj, bm, cut_params(p)
+
+
+def refuse_wrong_way(bm):
+    """Refuse faces that point the wrong way: the find would see nothing and the solver would not
+    run. A cavity is legal, so only the volume of the whole mesh counts."""
+    mixed = any(len(e.link_loops) % 2 == 0
+                and sum(1 if loop.vert == e.verts[0] else -1 for loop in e.link_loops)
+                for e in bm.edges)
+    if mixed or bm.calc_volume(signed=True) <= 0:
+        raise OpFailed("some faces point the wrong way or the model is inside out; "
+                       "run repair first")
 
 
 def find_details(details, bm, prm):
@@ -1480,7 +1493,26 @@ def fixed_surface(details, bm, found, regions):
 
 
 def manifold_boolean(bm, cutter, operation):
-    """A new mesh: the MANIFOLD boolean of `cutter` with `bm`."""
+    """A new mesh: the MANIFOLD boolean of `cutter` with `bm`.
+
+    The solver refuses a mesh that is not manifold: it logs a warning and hands `bm` back. A
+    result of the same size is so tried again, as a union with a cube far off beside the cutter,
+    which must grow `bm` whenever the solver runs."""
+    out = _manifold(bm, cutter, operation)
+    if _size(out) == _size(bm):
+        probe = cutter.copy()
+        far = max(v.co.x for each in (bm, cutter) for v in each.verts) + 10
+        bmesh.ops.create_cube(probe, size=1, matrix=Matrix.Translation((far, 0, 0)))
+        if _size(_manifold(bm, probe, "UNION")) == _size(bm):
+            raise OpFailed("the Boolean solver did not run on this mesh; run repair first")
+    return out
+
+
+def _size(bm):
+    return len(bm.verts), len(bm.faces)
+
+
+def _manifold(bm, cutter, operation):
     target, tool = temp_object("fab_body", bm), temp_object("fab_tool", cutter)
     try:
         modifier = target.modifiers.new("fab_bool", "BOOLEAN")

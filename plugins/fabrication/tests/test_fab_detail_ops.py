@@ -78,6 +78,14 @@ def painted(obj):
     image.use_fake_user = True
 
 
+def mirrored(obj):
+    obj.scale.x = -1  # the baked mesh is inside out
+
+
+def flipped(obj):
+    obj.data.polygons[0].flip()
+
+
 def marked(key):
     def change(obj):
         obj.data[key] = "x"
@@ -99,6 +107,8 @@ save("cut_marked", ball(), marked("fab_cut_failed"))
 save("detail_marked", ball(), marked("fab_detail_failed"))
 save("modifier", ball(), modifier)
 save("nan", ball(), nan)
+save("mirrored", ball(), mirrored)
+save("flipped", ball(), flipped)
 shelf = combine(brick((0, -5, 0), (10, 5, 20)), brick((9, -3, 18.5), (12, 3, 20)))
 save("shelf", shelf)
 
@@ -307,6 +317,17 @@ def test_fix_refuses_rows_that_differ(models, found, tmp_path):
     result, outputs = fix(models["model"], tmp_path, found, {1: "leave"}, spots=rows)
     refused(result, "the details changed; run detail-find again")
     assert not Path(outputs["blend"]).exists()
+
+
+@pytest.mark.parametrize("name", ["mirrored", "flipped"])
+def test_faces_the_wrong_way_are_refused_until_repaired(models, found, name, tmp_path):
+    refused(find(models[name], tmp_path / "find"), "run repair first")
+    result, outputs = fix(models[name], tmp_path / "fix", found, {1: "leave"})
+    refused(result, "run repair first")
+    assert not Path(outputs["blend"]).exists()
+    repaired = str(tmp_path / "repaired.blend")
+    good(plain("repair", models[name], {"blend": repaired}))
+    assert good(find(repaired, tmp_path / "again"))["spots"]
 
 
 PATCH = """
