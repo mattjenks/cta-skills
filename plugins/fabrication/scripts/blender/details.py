@@ -1054,20 +1054,18 @@ def _region(tool, step):
     return level(*cut_check._arrays(tool), step, (REGION_STEPS + 2) * step)
 
 
-def _drop_specks(bm, regions):
-    """Delete the loose bits up to SPECK_MM3 that lie where a trim was, and count them. A cavity,
-    whose volume is negative, stays."""
+def _loose_bits(bm):
+    """{points: vertex indices} of each separate shell that holds up to SPECK_MM3, a cavity or a
+    void counted by its size."""
     verts, tris = cut_check._arrays(bm)
     shell = label(len(verts), tris.ravel(), np.roll(tris, -1, 1).ravel())
     volumes = np.bincount(shell[tris[:, 0]], _volume(verts, tris), shell.max() + 1)
-    small = np.flatnonzero((volumes > -STEP_MM) & (volumes <= SPECK_MM3))
+    small = np.flatnonzero(np.abs(volumes) <= SPECK_MM3)
     of_small = np.flatnonzero(np.isin(shell, small))
-    loose = np.unique(shell[of_small[inside(regions, verts[of_small])]])
-    if len(loose):
-        bm.verts.ensure_lookup_table()
-        bmesh.ops.delete(bm, context="VERTS",
-                         geom=[bm.verts[i] for i in np.flatnonzero(np.isin(shell, loose))])
-    return len(loose)
+    of_small = of_small[np.argsort(shell[of_small], kind="stable")]
+    _, starts = np.unique(shell[of_small], return_index=True)
+    return {frozenset(map(tuple, verts[part].tolist())): part.tolist()
+            for part in np.split(of_small, starts[1:]) if len(part)}
 
 
 def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
@@ -1111,8 +1109,7 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
 
     out, tool, specks = bm.copy(), cutter.mesh(), 0
     if tool is not None:
-        out = _combined(boolean, out, tool, "DIFFERENCE")
-        specks = _drop_specks(out, regions)  # only the trims have regions so far
+        out, specks = _combined(boolean, out, tool, "DIFFERENCE")
     # additions come from the trimmed model, so they never bring a trimmed tuft back
     solid, added = _Tool(step), dict.fromkeys((c.spot.id for c in choices), 0.0)
     adds = [c for c in choices if c.fix in ("fill", "thicken", "solid")]
@@ -1158,7 +1155,7 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
                 regions.append((spot.id, _region(tool, step)))
         for grown in (skin.mesh(), slopes.mesh(fills)):
             if grown is not None:
-                out = _combined(boolean, out, grown, "UNION")
+                out, _ = _combined(boolean, out, grown, "UNION")
     rows = [{"id": c.spot.id, "fix": c.fix, "face": c.face,
              "removed_mm3": round(removed[c.spot.id], 2), "added_mm3": round(added[c.spot.id], 2)}
             for c in choices]
@@ -1166,7 +1163,17 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
 
 
 def _combined(boolean, bm, tool, operation):
+    """(the boolean of the two, how many loose bits it made and were deleted).
+
+    A bit up to SPECK_MM3 that was not a shell of its own before is deleted: a speck that a trim
+    cuts loose, a sliver that hung by a point, or a void that an added skin closed off."""
+    before = _loose_bits(bm)
     out = boolean(bm, tool, operation)
+    made = [part for points, part in _loose_bits(out).items() if points not in before]
+    if made:
+        out.verts.ensure_lookup_table()
+        bmesh.ops.delete(out, context="VERTS",
+                         geom=[out.verts[i] for part in made for i in part])
     if not cuts.closed(out):
         raise DetailFailed("a fix left the mesh open")
-    return out
+    return out, len(made)
