@@ -24,6 +24,7 @@ GRID_MM = 0.12
 JOIN_MM = 2.0
 SPOT_SPAN_MM = 20.0
 VOXELS_MAX = 150_000_000
+CELLS_MAX = 20_000_000  # of a dense grid for one patch or spot
 KINDS = ("neck", "tip", "slender", "hanging", "wall")  # in the order they are listed
 
 GRID_LIMIT_MM = 0.2
@@ -774,6 +775,13 @@ def _dense(grid, first, shape):
     return out
 
 
+def _bounded(shape, spot):
+    """Refuse a spot whose dense grid would be too large, before it is made."""
+    if math.prod(shape) > CELLS_MAX:
+        raise DetailFailed(f"spot {spot}: it is too large to work on; cut the model or leave "
+                           "the spot")
+
+
 class _Model:
     """A mesh as a level set, and its body opened by any radius. A cavity reads as solid."""
 
@@ -911,8 +919,12 @@ class _Slopes:
             first = np.floor((local.min(0) - pad - (0, 0, fill)) / self.cell).astype(int)
             shape = tuple((np.ceil((local.max(0) + pad) / self.cell).astype(int)
                            - first + 1).tolist())
+            corners = (first + np.array(list(np.ndindex(2, 2, 2)))
+                       * (np.array(shape) - 1)) * self.cell @ self.frame
+            low, box = _lattice(corners.min(0) - step, corners.max(0) + step, step)
+            _bounded(shape, spot.id)
+            _bounded(box, spot.id)
             points = self.points(first, shape)
-            low, box = _lattice(points.min(0) - step, points.max(0) + step, step)
             depth = _sample(_dense(model.grid, low, box), low, step, points).reshape(shape)
             new = _layers(depth < 0, depth < .7 * self.cell[0], int(fill / self.cell[2] + 1e-6))
             ask = np.flatnonzero(new)
@@ -952,12 +964,14 @@ class _Tool:
         np.minimum(have, np.clip(values, -limit, limit), out=have, casting="unsafe")
         self.grid.copyFromArray(have, ijk=tuple(int(i) for i in first))
 
-    def volume(self, model, inside):
-        """The volume of the tool that lies inside `model`, or outside it."""
+    def volume(self, model, inside, spot):
+        """The volume of the tool that lies inside `model`, or outside it, for the spot of that
+        number."""
         if not self.grid.activeVoxelCount():
             return 0.0
         low, high = (np.array(c) for c in self.grid.evalActiveVoxelBoundingBox())
         shape = tuple((high - low + 1).tolist())
+        _bounded(shape, spot)
         chosen = _dense(self.grid, low, shape) < 0
         chosen &= (_dense(model.grid, low, shape) < 0) == inside
         return float(chosen.sum()) * self.step ** 3
@@ -1124,7 +1138,7 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
                 values = np.maximum(np.maximum(region, relief - smooth), guard - stand)
             own.add(first, values)
             cutter.add(first, values)
-        removed[spot.id] = own.volume(model, inside=True)
+        removed[spot.id] = own.volume(model, True, spot.id)
         if (tool := own.mesh()) is not None:
             regions.append((spot.id, _region(tool, step)))
 
@@ -1173,7 +1187,7 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
                 values = np.maximum(values, -_dense(cutter.grid, first, region.shape))
                 own.add(first, values)
                 skin.add(first, values)
-            added[spot.id] = own.volume(trimmed, inside=False)
+            added[spot.id] = own.volume(trimmed, False, spot.id)
             if choice.fix == "thicken" and (tool := own.mesh()) is not None:
                 regions.append((spot.id, _region(tool, step)))
         for grown, fix in ((skin.mesh(), "thicken"), (slopes.mesh(fills), "fill")):
