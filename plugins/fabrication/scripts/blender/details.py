@@ -51,6 +51,7 @@ CUT_GROW_MM = 0.6  # of a region that is trimmed
 REMOVE_RELIEF_MM = .05  # what a removed detail may leave above the body
 SMOOTH_MM = 1.5  # opens the shrunken body, to drop the bump a detail leaves at its foot
 BUMP_MM = .2  # a flatten only cuts what stands this close to its relief off the opened body
+REGION_STEPS = 2  # how many grid steps a changed region is larger than its tool
 LEAST_GROW_MM = .05  # a place that would grow less than this does not grow
 FILL_SLOPE = .9  # across for each mm down: a fill is steeper than 45 degrees, so it prints
 
@@ -1033,6 +1034,25 @@ def _opening(spot, sizes):
     return sizes.slender if spot.kind in ("slender", "neck") else sizes.tip
 
 
+def inside(regions, points):
+    """Which of the points (n, 3) lie where a spot may have changed the surface."""
+    points = np.asarray(points, float)
+    out = np.zeros(len(points), bool)
+    for _, grid in regions:
+        step = grid.transform.voxelSize()[0]
+        low, high = (np.array(c) for c in grid.evalActiveVoxelBoundingBox())
+        near = np.flatnonzero(((points >= low * step) & (points <= high * step)).all(1))
+        if len(near):
+            values = _dense(grid, low, tuple((high - low + 1).tolist()))
+            out[near] |= _sample(values, low, step, points[near]) < REGION_STEPS * step
+    return out
+
+
+def _region(tool, step):
+    """The level set of a tool's mesh. `inside` reads it as two steps larger."""
+    return level(*cut_check._arrays(tool), step, (REGION_STEPS + 2) * step)
+
+
 def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
     """The mesh with each chosen fix, as a `Fixed`. `bm` is not changed, and nothing changes in
     a ball of `keeps`. `boolean(bm, cutter_bm, operation)` returns the new mesh."""
@@ -1047,7 +1067,7 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
     cuts_to = [c for c in choices if c.fix in ("flatten", "remove")]
     model = _Model(bm, step, reach)
     removed = dict.fromkeys((c.spot.id for c in choices), 0.0)
-    cutter = _Tool(step)
+    cutter, regions = _Tool(step), []
     for choice in cuts_to:
         spot, own = choice.spot, _Tool(step)
         if choice.fix == "remove":
@@ -1069,6 +1089,8 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
             own.add(first, values)
             cutter.add(first, values)
         removed[spot.id] = own.volume(model, inside=True)
+        if (tool := own.mesh()) is not None:
+            regions.append((spot.id, _region(tool, step)))
 
     out, tool = bm.copy(), cutter.mesh()
     if tool is not None:
@@ -1083,6 +1105,7 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
         for choice in adds:
             spot, own = choice.spot, _Tool(step)
             if choice.fix == "fill":
+                mine = vdb.FloatGrid(1.0)
                 for first, new, filled in slopes.fills(trimmed, found.fine, spot, sizes.fill,
                                                        keeps, cutter):
                     # a cell into the model, so the union leaves no skin between them
@@ -1092,10 +1115,13 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
                         under[:, :, 1:] |= under[:, :, :-1].copy()  # and up, never down
                     under &= (filled < 0) & (filled > -3 * step)
                     values = np.where(new | under, -.5, .5)
-                    have = _dense(fills, first, values.shape)
-                    np.minimum(have, values, out=have, casting="unsafe")
-                    fills.copyFromArray(have, ijk=tuple(int(i) for i in first))
-                    added[spot.id] += float(new.sum()) * slopes.cell.prod()
+                    for grid in (fills, mine):
+                        have = _dense(grid, first, values.shape)
+                        np.minimum(have, values, out=have, casting="unsafe")
+                        grid.copyFromArray(have, ijk=tuple(int(i) for i in first))
+                    added[spot.id] += float(new.sum() * slopes.cell.prod())
+                if (tool := slopes.mesh(mine)) is not None:
+                    regions.append((spot.id, _region(tool, step)))
                 continue
             grow = CUT_GROW_MM
             if choice.fix == "thicken":
@@ -1110,13 +1136,15 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
                 own.add(first, values)
                 skin.add(first, values)
             added[spot.id] = own.volume(trimmed, inside=False)
+            if choice.fix == "thicken" and (tool := own.mesh()) is not None:
+                regions.append((spot.id, _region(tool, step)))
         for grown in (skin.mesh(), slopes.mesh(fills)):
             if grown is not None:
                 out = _combined(boolean, out, grown, "UNION")
     rows = [{"id": c.spot.id, "fix": c.fix, "face": c.face,
              "removed_mm3": round(removed[c.spot.id], 2), "added_mm3": round(added[c.spot.id], 2)}
             for c in choices]
-    return Fixed(out, solid.mesh(), [], rows, 0)
+    return Fixed(out, solid.mesh(), regions, rows, 0)
 
 
 def _combined(boolean, bm, tool, operation):
