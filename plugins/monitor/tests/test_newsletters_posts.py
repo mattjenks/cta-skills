@@ -1371,7 +1371,7 @@ def test_thread_search(tmp_path, capsys, monkeypatch):
     calls = threaded(tmp_path, capsys, monkeypatch, firsts=(other, ROOT))
     [params] = calls.threads
     assert params == {"query": "(from:alexexample to:alexexample) OR (from:samexample to:samexample)",
-                      "max_results": "29", "sort_order": "recency", "start_time": calls[0]["start_time"],
+                      "max_results": "19", "sort_order": "recency", "start_time": calls[0]["start_time"],
                       "post.fields": "author_id,conversation_id,created_at,note_post",
                       "expansions": "referenced_posts"}
 
@@ -1453,8 +1453,8 @@ def test_thread_text_is_cut_at_12000_characters(tmp_path, capsys, monkeypatch):
     assert len(blurb) == 12000 and blurb.startswith("first a & xxx") and blurb.endswith("yyy")
 
 
-@pytest.mark.parametrize("read, asked", [(39, "10"), (40, None)])
-def test_thread_search_needs_20_left(tmp_path, capsys, monkeypatch, read, asked):
+@pytest.mark.parametrize("read, asked", [(29, "10"), (30, None)])
+def test_thread_search_needs_30_left(tmp_path, capsys, monkeypatch, read, asked):
     save_state(read=read)
     calls = threaded(tmp_path, capsys, monkeypatch)
     assert [p["max_results"] for p in calls.threads] == ([asked] if asked else [])
@@ -1484,28 +1484,23 @@ def thread_count(tmp_path, capsys, monkeypatch, answer):
 def test_thread_count_is_saved_at_its_highest_then_corrected(tmp_path, capsys, monkeypatch):
     second = reply(2, ROOT)
     answer = {**found(second, reply(3, second)), "includes": {"posts": [ROOT, second]}}
-    # 1 first post, then 29 replies and 29 parents at most; 3 different posts came back
-    assert thread_count(tmp_path, capsys, monkeypatch, answer) == ([59], 4, 4)
+    # 1 first post, then at most 19 replies and two posts for each; 3 different posts came back
+    assert thread_count(tmp_path, capsys, monkeypatch, answer) == ([58], 4, 4)
 
 
 @pytest.mark.parametrize("answer, count, line", [
     (found(), 1, None),
     (http_error(429), 1, FAILED + " (HTTP 429)"),
     ({"errors": [{"title": "secret text"}]}, 1, FAILED),
-    (TimeoutError("secret text"), 59, FAILED),
-    (ValueError("secret text"), 59, FAILED),
-    ({"data": "secret text"}, 59, FAILED),
+    (TimeoutError("secret text"), 58, FAILED),
+    (ValueError("secret text"), 58, FAILED),
+    ({"data": "secret text"}, 58, FAILED),
 ], ids=["empty", "status", "errors-only", "timeout", "unreadable", "data-not-a-list"])
 def test_failed_thread_search_keeps_the_first_posts(tmp_path, capsys, monkeypatch, answer, count, line):
     during, after, _ = thread_count(tmp_path, capsys, monkeypatch, answer)
-    assert during == [59] and after == count
+    assert during == [58] and after == count
     assert errors(tmp_path) == ([line] if line else []) and blurbs(tmp_path) == ["first"]
     assert report(tmp_path)["newest"] == ROOT["id"]
-
-
-def test_more_replies_than_asked_for_is_reported(tmp_path, capsys, monkeypatch):
-    threaded(tmp_path, capsys, monkeypatch, reply(2, ROOT), next_token="abc")
-    assert errors(tmp_path) == [CUT] and blurbs(tmp_path) == ["first part 2"]
 
 
 def test_thread_search_over_512_characters(tmp_path, capsys, monkeypatch):
@@ -1532,3 +1527,149 @@ def test_no_thread_text_is_left_after_seen(pipe):
     assert {"items.jsonl", "candidates.json", f"read-{id_}.json"} <= set(pipe.holding())
     pipe.settle(triage, [pipe.fit(id_)])
     assert pipe.holding() == []
+
+
+# threads over more than one page
+
+CUT_SHORT = "X: some threads may be cut short"
+
+
+def chain(*numbers):
+    """The author's replies `numbers`, each answering the one before, the first answering the first post."""
+    out, parent = {}, ROOT
+    for n in numbers:
+        out[n] = parent = reply(n, parent)
+    return out
+
+
+def paged(tmp_path, capsys, monkeypatch, *pages, config=None):
+    """One run that finds the first post, then these pages of replies. Returns the calls, with the day's count
+    at each search for threads in `calls.counts`."""
+    answer_token(monkeypatch)
+    calls, queue = Calls(), list(pages)
+    calls.counts = []
+
+    def fake(_token, path, params):
+        if path == USERS_PATH:
+            return users(params, ACCOUNTS)
+        if "expansions" not in params:
+            return found(ROOT)
+        calls.threads.append(params)
+        calls.counts.append(newsletters.posts_state()["read"])
+        answer = queue.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(newsletters, "fetch_x", fake)
+    calls.printed = posts(tmp_path, capsys, config)
+    return calls
+
+
+def page(*replies, token=None, included=()):
+    answer = found(*replies, **({} if token is None else {"next_token": token}))
+    return {**answer, "includes": {"posts": list(included)}} if included else answer
+
+
+@pytest.mark.parametrize("cap", [31, 60, 99, 100])
+@pytest.mark.parametrize("timeout_on", [None, 1, 2])
+def test_replies_that_quote_never_pass_the_cap(tmp_path, capsys, monkeypatch, cap, timeout_on):
+    answer_token(monkeypatch)
+    made = []
+
+    def fake(_token, path, params):
+        if path == USERS_PATH:
+            return users(params, ACCOUNTS)
+        if "expansions" not in params:
+            return found(ROOT)
+        made.append(int(params["max_results"]))
+        if len(made) == timeout_on:
+            raise TimeoutError("slow")
+        replies, extra = [], []
+        for n in range(made[-1]):
+            base = 100 * len(made) + n
+            parent, quoted = post(1000 + base), post(5000 + base, author=OTHER)
+            replies.append(reply(base, parent, referenced_posts=[
+                {"type": "replied_to", "id": parent["id"]}, {"type": "quoted", "id": quoted["id"]}]))
+            extra += [parent, quoted]
+        return page(*replies, token=f"t{len(made)}", included=extra)
+
+    monkeypatch.setattr(newsletters, "fetch_x", fake)
+    posts(tmp_path, capsys, write_config(tmp_path, f"posts_per_day = {cap}\n"))
+    assert made and newsletters.posts_state()["read"] <= cap
+
+
+@pytest.mark.parametrize("count", [2, 3])
+def test_thread_over_pages(tmp_path, capsys, monkeypatch, count):
+    replies = chain(*range(2, 2 + count))
+    newest_first = [replies[n] for n in sorted(replies, reverse=True)]
+    pages = [page(r, token=None if i == count - 1 else f"t{i}", included=[ROOT])
+             for i, r in enumerate(newest_first)]
+    calls = paged(tmp_path, capsys, monkeypatch, *pages)
+    assert blurbs(tmp_path) == [" ".join(["first", *(f"part {n}" for n in replies)])]
+    assert len(calls.threads) == count and errors(tmp_path) == []
+    assert calls.printed["read"] == newsletters.posts_state()["read"] == 2 + count
+
+
+def test_next_page_parameters_and_counts(tmp_path, capsys, monkeypatch):
+    r = chain(2, 3, 4)
+    calls = paged(tmp_path, capsys, monkeypatch, page(r[4], r[3], token="Ab_-9", included=[ROOT]),
+                  page(r[2], r[3]))
+    first, second = calls.threads
+    assert second == {**first, "next_token": "Ab_-9", "max_results": "18"}
+    # 1 + 3 * 19, then 1 + 3 read on page 1 + 3 * 18; 4 different posts over both pages
+    assert calls.counts == [58, 58] and newsletters.posts_state()["read"] == 5
+
+
+def test_count_after_the_first_of_two_pages(tmp_path, capsys, monkeypatch):
+    r = chain(2)
+    calls = paged(tmp_path, capsys, monkeypatch, page(r[2], token="t1"),
+                  page(*(reply(n, ROOT) for n in range(3, 13))))
+    assert calls.counts == [58, 1 + 1 + 3 * 19]
+    assert newsletters.posts_state()["read"] == 12
+
+
+def test_a_page_left_when_under_30_remain_is_reported(tmp_path, capsys, monkeypatch):
+    save_state(read=29)
+    calls = paged(tmp_path, capsys, monkeypatch, page(reply(2, ROOT), token="t1"))
+    assert len(calls.threads) == 1 and errors(tmp_path) == [CUT] and blurbs(tmp_path) == ["first part 2"]
+
+
+@pytest.mark.parametrize("answer, suffix, high", [
+    (http_error(503), " (HTTP 503)", False),
+    (TimeoutError("secret text"), "", True),
+    ({"data": "secret text"}, "", True),
+    ({"errors": [{"title": "secret text"}]}, "", False),
+], ids=["status", "timeout", "data-not-a-list", "errors-only"])
+def test_failed_second_page_keeps_the_replies_read(tmp_path, capsys, monkeypatch, answer, suffix, high):
+    r = chain(2, 3)
+    calls = paged(tmp_path, capsys, monkeypatch, page(r[3], r[2], token="t1"), answer)
+    assert blurbs(tmp_path) == ["first part 2 part 3"] and errors(tmp_path) == [CUT_SHORT + suffix]
+    assert newsletters.posts_state()["read"] == (calls.counts[1] if high else 3)
+    assert calls.counts[1] > 3
+
+
+@pytest.mark.parametrize("token", ["", "a b", "x" * 201, 7, ["t"], "t1\n"])
+def test_bad_next_token_ends_the_pages(tmp_path, capsys, monkeypatch, token):
+    answer = found(reply(2, ROOT), next_token=token)
+    calls = paged(tmp_path, capsys, monkeypatch, answer)
+    assert len(calls.threads) == 1 and errors(tmp_path) == [CUT] and blurbs(tmp_path) == ["first part 2"]
+
+
+def test_next_token_of_200_characters_is_followed(tmp_path, capsys, monkeypatch):
+    calls = paged(tmp_path, capsys, monkeypatch, page(reply(2, ROOT), token="x" * 200), page(reply(3, ROOT)))
+    assert len(calls.threads) == 2 and errors(tmp_path) == []
+
+
+def test_repeated_token_ends_the_pages(tmp_path, capsys, monkeypatch):
+    calls = paged(tmp_path, capsys, monkeypatch, page(reply(2, ROOT), token="t1"),
+                  page(reply(3, ROOT), token="t1"))
+    assert len(calls.threads) == 2 and errors(tmp_path) == [CUT]
+    assert blurbs(tmp_path) == ["first part 2 part 3"]
+
+
+@pytest.mark.parametrize("second", [page(token="t2"), page(reply(2, ROOT), token="t2")],
+                         ids=["no-posts", "only-posts-already-returned"])
+def test_page_with_nothing_new_ends_the_pages(tmp_path, capsys, monkeypatch, second):
+    calls = paged(tmp_path, capsys, monkeypatch, page(reply(2, ROOT), token="t1"), second)
+    assert len(calls.threads) == 2 and errors(tmp_path) == [CUT] and blurbs(tmp_path) == ["first part 2"]

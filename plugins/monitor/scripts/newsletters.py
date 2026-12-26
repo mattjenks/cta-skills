@@ -121,7 +121,8 @@ X_MAX_RESULTS = 100
 POSTS_PER_DAY = 60
 POST_CAP = 12000  # the text of one post row, its author's thread included
 THREAD_REPLIES = 25
-THREAD_MIN_LEFT = 20  # a reply can bring its parent, so half is asked for, and X gives at least 10
+THREAD_MIN_LEFT = 30  # a reply can bring two more posts, so a third is asked for, and X gives at least 10
+X_PAGE_TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{1,200}")
 DROP_CUES = ("thanks to", "sponsor", "membership", "course", "subscribe", "last chance")
 SENDER_RULES: dict[str, dict] = {
     "email.towardsdatascience.com": {
@@ -2190,9 +2191,9 @@ def thread_texts(roots: dict[str, str], posts: list) -> dict[str, list[str]]:
 
 def read_threads(token: str, people: list[dict], roots: dict[str, str], window: dict[str, str], left: int,
                  count) -> tuple[dict[str, list[str]], list[str], int]:
-    """One search for what the authors of the new posts wrote under them. `left` is what the day's cap still
-    allows and `count` saves the posts this search read. Returns the replies' texts by first post, the error
-    lines and the count of posts X returned. A failed search raises nothing: the first posts are kept."""
+    """A search, page by page, for what the authors of the new posts wrote under them. `left` is what the day's
+    cap still allows and `count` saves the posts read so far. Returns the replies' texts by first post, the
+    error lines and the count of posts X returned. A failed request raises nothing: what was read is kept."""
     if left < THREAD_MIN_LEFT:
         return {}, ["X: daily post limit reached, threads not read"], 0
     asked: list[dict] = []
@@ -2202,34 +2203,60 @@ def read_threads(token: str, people: list[dict], roots: dict[str, str], window: 
         asked.append(person)
     notes = [] if len(asked) == len(people) else \
         ["X: threads not read for some people (the search is too long)"]
-    size = min(left // 2, X_MAX_RESULTS)
-    params = {"query": thread_query(asked), "max_results": str(size), "sort_order": "recency",
+    params = {"query": thread_query(asked), "sort_order": "recency",
               "post.fields": "author_id,conversation_id,created_at,note_post",
               "expansions": "referenced_posts", **window}
-    count(2 * size)  # each reply and one parent for it
-    try:
-        reply = fetch_x(token, X_SEARCH_PATH, params)
-    except Exception as exc:  # reply text stays out of the line
-        status = ""
-        if isinstance(exc, urllib.error.HTTPError):
-            count(0)
-            status = f" (HTTP {int(exc.code)})"
-        return {}, notes + [f"X: threads not read{status}"], 0
-    data = reply.get("data", [])
-    if not isinstance(data, list):
-        return {}, notes + ["X: threads not read"], 0
-    includes = reply.get("includes")
-    parents = includes.get("posts") if isinstance(includes, dict) else None
-    returned = (parents if isinstance(parents, list) else []) + data  # a reply in `data` wins over its copy
-    ids = [p.get("id") if isinstance(p, dict) else None for p in returned]
-    read = len({i for i in ids if isinstance(i, str)}) + sum(not isinstance(i, str) for i in ids)
-    count(read)
-    if "data" not in reply and reply.get("errors"):
-        return {}, notes + ["X: threads not read"], read
-    meta = reply.get("meta")
-    if isinstance(meta, dict) and meta.get("next_token"):
-        notes.append("X: some threads may be cut short by the daily limit")
-    return thread_texts(roots, returned), notes, read
+    page: dict[str, str] = {}  # the token of the page asked for, after the first
+    parents, replies, tokens = [], [], set()
+    ids, answers, unnamed, read = set(), set(), 0, 0
+    failed = None  # the status part of the line when a request failed
+    while True:
+        size = min((left - read) // 3, X_MAX_RESULTS)
+        count(read + 3 * size)  # each reply, the post it answers and one it quotes
+        try:
+            reply = fetch_x(token, X_SEARCH_PATH, {**params, **page, "max_results": str(size)})
+        except Exception as exc:  # reply text stays out of the line
+            failed = ""
+            if isinstance(exc, urllib.error.HTTPError):
+                count(read)
+                failed = f" (HTTP {int(exc.code)})"
+            break
+        data = reply.get("data", [])
+        if not isinstance(data, list):
+            failed = ""
+            break
+        includes = reply.get("includes")
+        brought = includes.get("posts") if isinstance(includes, dict) else None
+        brought = brought if isinstance(brought, list) else []
+        for post in brought + data:
+            id_ = post.get("id") if isinstance(post, dict) else None
+            if isinstance(id_, str):
+                ids.add(id_)
+            else:
+                unnamed += 1
+        read = len(ids) + unnamed
+        count(read)
+        if "data" not in reply and reply.get("errors"):
+            failed = ""
+            break
+        parents += brought
+        replies += data
+        new = {p["id"] for p in data if isinstance(p, dict) and isinstance(p.get("id"), str)} - answers
+        meta = reply.get("meta")
+        more = meta.get("next_token") if isinstance(meta, dict) else None
+        if more is None:
+            break
+        # a page with nothing new would repeat for ever without reaching the cap
+        if not (isinstance(more, str) and X_PAGE_TOKEN_RE.fullmatch(more)) or more in tokens or not new \
+                or left - read < THREAD_MIN_LEFT:
+            notes.append("X: some threads may be cut short by the daily limit")
+            break
+        tokens.add(more)
+        answers |= new
+        page = {"next_token": more}
+    if failed is not None:
+        notes.append(("X: some threads may be cut short" if page else "X: threads not read") + failed)
+    return thread_texts(roots, parents + replies), notes, read  # a reply in `data` wins over its copy
 
 
 def read_posts(settings: dict, now: datetime, skip: set[str]) -> tuple[list[dict], list[str], str | None, int]:
