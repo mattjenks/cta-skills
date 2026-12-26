@@ -752,13 +752,49 @@ def flatten_spares_finger():
 
 @check
 def flatten_on_thin_model():
-    # the smoother body erases the whole plate, so the first opened body sets the height
+    # the smoother body erases the whole plate, so the guard alone sets the height
     bm = combine(brick((-20, -20, 0), (20, 20, 2.4)), tuft((0, 0, 2), (0, 0, 1)))
     found = find(bm)
     tip, = of_kind(found, "tip")
     out = apply(bm, found, [(tip, "flatten")])
     above = points_of(out.bm)[:, 2].max() - 2.4
-    assert .45 < above < .5 + .16 + .04, above  # .5 and the bump at the tuft's foot
+    assert .25 < above < .55, above
+
+
+@check
+def flatten_spares_ridge():
+    # the ridge is 2.4 mm thick, stands 2.3 mm and is .2 mm from the tuft
+    beside(brick((11, -4, -1.2), (14.3, 4, 1.2)), (11, 0, 1.9),
+           lambda p: (p[:, 0] > 12.2) & (p[:, 2] < 1.201))
+
+
+def on_fin(part, face):
+    """Flatten a tuft on a 2.4 mm fin that stands off a ball, and return the height left on the
+    fin. No vertex of the fin away from the tuft moves."""
+    fin = subdivided(brick((11, -6, -1.2), (20, 6, 1.2)))
+    bm = combine(combine(ico((0, 0, 0), 12), fin), part)
+    found = find(bm)
+    tip = of_kind(found, "tip")[0]
+    before = points_of(bm)
+    away = np.hypot(before[:, 0] - 15, before[:, 1]) > 1
+    mine = before[away & (before[:, 0] > 13) & (np.abs(before[:, 2]) < 1.201)]
+    assert len(mine) > 500, len(mine)
+    after = points_of(apply(bm, found, [(tip, "flatten", face)]).bm)
+    assert kept_all(mine, after), "the fin was cut"
+    near = (np.hypot(after[:, 0] - 15, after[:, 1]) < .8) & (after[:, 2] > 0)
+    return after[near][:, 2].max() - 1.2
+
+
+@check
+def flatten_on_fin():
+    above = on_fin(tuft((15, 0, .9), (0, 0, 1)), face=False)
+    assert .25 < above < .55, above
+
+
+@check
+def face_keeps_more_on_fin():
+    above = on_fin(cone((15, 0, 1), (0, 0, 1), .35, .35, 4), face=True)
+    assert abs(above - 1.2) < .1, above
 
 
 @check
