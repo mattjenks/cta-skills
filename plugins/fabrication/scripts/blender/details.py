@@ -1068,9 +1068,30 @@ def _loose_bits(bm):
             for part in np.split(of_small, starts[1:]) if len(part)}
 
 
+def _owner(points, choices, fine, regions):
+    """The spot that set a loose bit free: the one whose regions hold most of its points, and
+    when none holds any, the nearest one."""
+    ids = [c.spot.id for c in choices]
+    held = [inside([r for r in regions if r[0] == i], points).sum() for i in ids]
+    if max(held):
+        return ids[int(np.argmax(held))]
+    verts, tris = fine
+    middle = points.mean(0)
+    apart = [np.linalg.norm(verts[tris[c.spot.faces]] - middle, axis=2).min() for c in choices]
+    return ids[int(np.argmin(apart))]
+
+
+def _note_bits(regions, bits, choices, fine, step):
+    """Give each deleted bit a region of its own, so that what it took away is accounted for."""
+    for verts, tris in bits:
+        spot = _owner(verts, choices, fine, regions)
+        regions.append((spot, level(verts, tris, step, (REGION_STEPS + 2) * step)))
+
+
 def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
-    """The mesh with each chosen fix, as a `Fixed`. `bm` is not changed, and nothing changes in
-    a ball of `keeps`. `boolean(bm, cutter_bm, operation)` returns the new mesh."""
+    """The mesh with each chosen fix, as a `Fixed`. `bm` is not changed. In a ball of `keeps`
+    nothing changes, but a loose bit that a fix sets free is deleted there too: it cannot print.
+    `boolean(bm, cutter_bm, operation)` returns the new mesh."""
     for choice in choices:
         reason = allowed(choice.spot, choice.fix)
         if reason is None and choice.fix == "fill" and choice.face:
@@ -1109,7 +1130,9 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
 
     out, tool, specks = bm.copy(), cutter.mesh(), 0
     if tool is not None:
-        out, specks = _combined(boolean, out, tool, "DIFFERENCE")
+        out, bits = _combined(boolean, out, tool, "DIFFERENCE")
+        _note_bits(regions, bits, cuts_to, found.fine, step)
+        specks = len(bits)
     # additions come from the trimmed model, so they never bring a trimmed tuft back
     solid, added = _Tool(step), dict.fromkeys((c.spot.id for c in choices), 0.0)
     adds = [c for c in choices if c.fix in ("fill", "thicken", "solid")]
@@ -1153,9 +1176,10 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
             added[spot.id] = own.volume(trimmed, inside=False)
             if choice.fix == "thicken" and (tool := own.mesh()) is not None:
                 regions.append((spot.id, _region(tool, step)))
-        for grown in (skin.mesh(), slopes.mesh(fills)):
+        for grown, fix in ((skin.mesh(), "thicken"), (slopes.mesh(fills), "fill")):
             if grown is not None:
-                out, _ = _combined(boolean, out, grown, "UNION")
+                out, bits = _combined(boolean, out, grown, "UNION")
+                _note_bits(regions, bits, [c for c in adds if c.fix == fix], found.fine, step)
     rows = [{"id": c.spot.id, "fix": c.fix, "face": c.face,
              "removed_mm3": round(removed[c.spot.id], 2), "added_mm3": round(added[c.spot.id], 2)}
             for c in choices]
@@ -1163,17 +1187,23 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
 
 
 def _combined(boolean, bm, tool, operation):
-    """(the boolean of the two, how many loose bits it made and were deleted).
+    """(the boolean of the two, the (vertices, triangles) of each loose bit it made, which are
+    deleted from it).
 
     A bit up to SPECK_MM3 that was not a shell of its own before is deleted: a speck that a trim
     cuts loose, a sliver that hung by a point, or a void that an added skin closed off."""
     before = _loose_bits(bm)
     out = boolean(bm, tool, operation)
     made = [part for points, part in _loose_bits(out).items() if points not in before]
+    bits = []
     if made:
+        verts, tris = cut_check._arrays(out)
+        for part in made:
+            used, local = np.unique(tris[np.isin(tris[:, 0], part)], return_inverse=True)
+            bits.append((verts[used], local.reshape(-1, 3)))
         out.verts.ensure_lookup_table()
         bmesh.ops.delete(out, context="VERTS",
                          geom=[out.verts[i] for part in made for i in part])
     if not cuts.closed(out):
         raise DetailFailed("a fix left the mesh open")
-    return out, len(made)
+    return out, bits
