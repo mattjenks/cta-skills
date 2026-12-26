@@ -28,6 +28,7 @@ sys.path.append(str(Path(__file__).resolve().parent))
 
 from blender_cut_rules import box, ico, join, ops  # noqa: E402
 
+import cut_check  # noqa: E402
 import cuts  # noqa: E402
 import details  # noqa: E402
 
@@ -894,6 +895,52 @@ def solid_tip():
         assert not holds_point(out.solid, far), far
     row, = out.rows
     assert row["removed_mm3"] == row["added_mm3"] == 0, row
+
+
+def width(bm, point, way):
+    """How wide the mesh is at `point`, measured along `way` from outside."""
+    tree = BVHTree.FromBMesh(bm)
+    point, way = Vector(point), Vector(way).normalized()
+    near = tree.ray_cast(point - way * 4, way)[0]
+    far = tree.ray_cast(point + way * 4, -way)[0]
+    return (far - near).length
+
+
+def bodies(bm):
+    """How many separate shells the mesh has."""
+    verts, tris = cut_check._arrays(bm)
+    return len(np.unique(details.label(len(verts), tris.ravel(), np.roll(tris, -1, 1).ravel())))
+
+
+@check
+def thicken_finger():
+    bm, found = toy(), toy_found()
+    finger = of_kind(found, "slender")[0]
+    out = apply(bm, found, [(finger, "thicken")])
+    for way in ((1, 0, 0), (0, 0, 1), (1, 0, 1)):  # the finger shows from y 12 to y 21
+        wide = width(out.bm, (0, 16.5, 0), way)
+        assert abs(wide - 3) < .2, (way, wide)
+    assert cuts.closed(out.bm) and bodies(out.bm) == 1
+    row, = out.rows
+    assert row["added_mm3"] > 25 and row["removed_mm3"] == 0, row  # 3 mm for 2 over 9 mm
+
+
+@check
+def taper():
+    # a claw 2.8 mm wide where it leaves the ball at x 11.9, and .3 mm at its tip
+    bm = combine(ico((0, 0, 0), 12), cone((11, 0, 0), (1, 0, 0), 1.53, .15, 9.92))
+    found = find(bm)
+    claw = of_kind(found, "slender")[0]
+    out = apply(bm, found, [(claw, "thicken")])
+    points = points_of(out.bm)
+    along = points[points[:, 0] > 12.3]
+    widest = 2 * np.hypot(along[:, 1], along[:, 2]).max()
+    assert widest < 3.2, widest
+    for way in ((0, 1, 0), (0, 0, 1)):
+        base = width(out.bm, (12.3, 0, 0), way), width(bm, (12.3, 0, 0), way)
+        assert abs(base[0] - base[1]) < .2, base
+    assert width(out.bm, (19.5, 0, 0), (0, 1, 0)) > 1.6  # it grew where it was thin
+    assert cuts.closed(out.bm) and bodies(out.bm) == 1
 
 
 @check
