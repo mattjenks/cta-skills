@@ -1678,12 +1678,13 @@ def op_detail_fix(p):
     for name in (*CUT_VIEWS, *(f"closeup-{n}" for n in closeups)):
         side_by_side(sides[0][name], sides[1][name], p["outputs"][name])
 
-    if fixed.solid is not None:
+    solid = fixed.solid is not None and check["verdict"] == "pass"
+    if solid:
         clear_scene()
         temp_object("fab_solid", fixed.solid)
         export_stl(p["outputs"]["solid"])
     return {"metrics": {"check": check, "fixed": fixed.rows, "weak": weak,
-                        "solid": fixed.solid is not None, "closeups": closeups,
+                        "solid": solid, "closeups": closeups,
                         "specks": fixed.specks, "faces": faces}}
 
 

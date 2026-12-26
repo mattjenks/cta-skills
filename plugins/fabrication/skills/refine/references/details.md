@@ -119,7 +119,7 @@ On a piece from `blender cut`, use only `flatten` and `leave`. Nothing within 1.
 
 ## The solid shape
 
-A `solid` fix writes `outputs.solid`, an STL under `exports/<id>/`.
+A `solid` fix writes `outputs.solid`, an STL under `exports/<id>/`, when the check passes.
 
 1. Pass it to `base` as `--solid`. `base` writes the moved copy under `outputs.solid`. When `base` is skipped,
    keep the `detail-fix` STL.

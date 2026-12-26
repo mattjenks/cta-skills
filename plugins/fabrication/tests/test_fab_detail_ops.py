@@ -399,6 +399,17 @@ def test_failed_check_marks_the_file_and_export_refuses(models, found, tmp_path,
     refused(plain("export", moved, {"stl": str(tmp_path / "y.stl")}), FAILED)
 
 
+def test_a_failed_check_writes_no_solid_shape(models, found, tmp_path, monkeypatch):
+    wrapper = tmp_path / "wrapper.py"
+    wrapper.write_text(PATCH.format(folder=str(fab_blender.OPS_SCRIPT.parent)))
+    monkeypatch.setattr(fab_blender, "OPS_SCRIPT", wrapper)
+    (finger,) = ids(found, "slender")
+    result, outputs = fix(models["model"], tmp_path, found, {finger: "solid"})
+    metrics = good(result)
+    assert metrics["check"]["verdict"] == "fail"
+    assert metrics["solid"] is False and not Path(outputs["solid"]).exists()
+
+
 @pytest.mark.parametrize("name, text", [
     ("cut_marked", "failed its cut check"), ("detail_marked", FAILED),
     ("modifier", "apply the modifiers"), ("nan", "not a number")])
