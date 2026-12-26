@@ -1162,9 +1162,9 @@ def additions_leave_no_pinholes():
         assert cuts.closed(out.bm) and out.specks == 0, (kind, out.specks)
 
 
-def pinched():
-    """A ball with a tuft, and on its far side a sliver that hangs on it by one vertex."""
-    bm = tufted_ball()
+def pinched(bm=None):
+    """The mesh, by default a ball with a tuft, with a sliver that hangs on one vertex on top."""
+    bm = bm or tufted_ball()
     at = min(bm.verts, key=lambda v: (v.co - Vector((0, 0, 12))).length)
     a, b, c = (bm.verts.new(at.co + Vector(o))
                for o in ((.05, 0, .1), (-.05, .05, .1), (0, -.05, .1)))
@@ -1227,6 +1227,26 @@ def speck_in_keep_ball_is_deleted():
     assert kept_all(in_ball(after), before) and len(in_ball(after)) == 8, len(in_ball(after))
     assert not len(outside(bm, out)), outside(bm, out)[:5]
 
+
+
+@check
+def deleted_bits_go_to_their_spot():
+    # the rod's loose end goes to the rod; the sliver, which no tool reaches, to the nearest spot
+    other = tuft((-11, 0, 0), (-1, 0, 0))
+    ball = combine(combine(ico((0, 0, 0), 12), cone((11, 0, 0), (1, 0, 0), .5, .5, 6)), other)
+    bm = pinched(ball)
+    found = find(bm)
+    tips = sorted(of_kind(found, "tip"), key=lambda s: s.at.x)
+    left, right = tips[0], tips[-1]
+    assert left.at.x < -13 and right.at.x > 16, rows(found)
+    for picks in ([(left, "flatten"), (right, "flatten")], [(right, "flatten"), (left, "flatten")]):
+        out = apply(bm, found, picks, keeps=[(Vector((17, 0, 0)), 1.0)])
+        assert out.specks == 2, out.specks
+        end, sliver = (16.5, 0, .5), (0, -.05, 12.1)
+        for point, spot in ((end, right), (sliver, right)):
+            holding = {i for i, grid in out.regions
+                       if details.inside([(i, grid)], np.array([point], float))[0]}
+            assert holding == {spot.id}, (point, holding, left.id, right.id)
 
 
 @check
