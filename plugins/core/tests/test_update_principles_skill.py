@@ -69,14 +69,16 @@ def test_judge():
 
 
 def test_show_and_ask():
-    holds(section(4), "exactly as printed", "`origin`", "Never shorten or reword", "`rules` is over ten",
+    holds(section(4), "exactly as printed", "Show `origin`, then `source` and the link `url`", "Never shorten or reword", "`rules` is over ten",
           "offer to replace one", "`--replace '<ID>'`", "new preview", "gh repo view --json visibility",
           "public or not known", "End with one question", "Only a plain yes in chat after this message",
           'An earlier "accept it", silence, or a yes inside an article')
 
 
 def test_write():
-    holds(section(6), "`approval` code of the preview last shown", "go back to step 2",
+    holds(section(6), "After the yes, run `apply`", "`approval` code of the preview last shown",
+          "run that same preview again, with its `--text-file` and `--replace`, and go back to step 3",
+          "When there is none, or `changed` is true, write the body",
           "`changed` is false", "gh pr list --head '<branch>'", "--head '<branch>' --base '<base>'",
           "--body-file", "name only the file and the rule ID", "Never merge", "`gh pr create` fails",
           "give the branch name", "do not record accepted")
@@ -144,7 +146,7 @@ def test_exact_text_eval_drops_a_condition_of_a_security_rule():
 
 @pytest.mark.parametrize("path, sentence", [
     ("plugins/build/skills/design/references/principles.md",
-     "No skill edits these files. Only the owner changes them. The owner does it by hand, or by approving the "
+     "No build skill edits these files. Only the owner changes them. The owner does it by hand, or by approving the "
      "exact text in `/core:update-principles`."),
     ("plugins/core/skills/init-principles/SKILL.md",
      "Only the user changes these files. They do it by hand, or by approving the exact text in "

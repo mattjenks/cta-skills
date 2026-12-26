@@ -89,11 +89,12 @@ Commands below are `uv run --script "${CLAUDE_SKILL_DIR}/scripts/update_principl
    update_principles.py apply --request '<path>' --text-file '<text path>' --replace '<ID>' --approved '<approval>'
    ```
 
-   When it refuses because something changed, go back to step 2 and ask again. When `mode` is `in_place`, the
+   When it refuses because something changed, run that same preview again, with its `--text-file` and
+   `--replace`, and go back to step 3. When `mode` is `in_place`, the
    file is written: go to step 7. When `mode` is `pull_request`, work from `repo`:
    - When `changed` is false, the branch is already on the remote. Run `gh pr list --head '<branch>'` and use
      its pull request when there is one.
-   - Otherwise write the body with the Write tool. Then run
+   - When there is none, or `changed` is true, write the body with the Write tool. Then run
      `gh pr create --head '<branch>' --base '<base>' --title 'docs(principles): <file> <rule_id>' --body-file '<body path>'`.
      The title and body name only the file and the rule ID.
    - Never merge it.
