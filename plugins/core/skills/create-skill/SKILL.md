@@ -55,11 +55,15 @@ The user can keep their own rules for how things are built. Before you ask or dr
 
 It only reads, and it prints JSON. Use the first case that applies:
 
-- `from` is `config` and `problem` is null: read `tooling.md` and `security.md` in `dir`, each only when `existing` names it. They are the user's own rules, so the ones that fit shape the skill.
-- `from` is `config` and `problem` is set: say it once and carry on.
+- `problem` is set: say in one line that the principles could not be used and why, then carry on.
+- `from` is `config`: read `tooling.md` and `security.md` in `dir`, each only when `existing` names it. They
+  are the user's own rules, so the ones that fit shape the skill. When `existing` is empty, say once that no
+  principles files were found in `dir`.
 - Any other result: carry on and say nothing about principles.
 
-What the user says in the conversation wins over a rule. Never edit these files. Never write a rule's ID or wording into a skill file, a commit message or a pull request. Name the rules that shaped the skill in the chat only.
+What the user says in the conversation wins over a rule. Never edit these files. Never write a rule's ID or
+wording into a skill file, a commit message or a pull request. Name the rules that shaped the skill in the
+chat only.
 
 ## Workflow
 

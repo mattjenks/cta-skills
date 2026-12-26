@@ -96,6 +96,14 @@ def match_setting(data: dict, folder: Path | None) -> None:
         raise Refused(OTHER_SETTING)
 
 
+def usable(path: Path) -> bool:
+    """A topic file that does not link into the forbidden folder."""
+    try:
+        return path.is_file() and not forbidden(path.resolve())
+    except (OSError, RuntimeError):
+        return False
+
+
 def check(value: str | None, option: str | None) -> dict:
     problem = None
     try:
@@ -126,7 +134,7 @@ def check(value: str | None, option: str | None) -> dict:
             match_setting(data, folder)
         except Refused as exc:
             problem = str(exc)
-    existing = [n for n in NAMES if folder and (folder / f"{n}.md").is_file()]
+    existing = [n for n in NAMES if folder and usable(folder / f"{n}.md")]
     return {"config": str(config_file(option)), "dir": shown, "from": source, "existing": existing,
             "missing": [n for n in NAMES if n not in existing], "problem": problem}
 
