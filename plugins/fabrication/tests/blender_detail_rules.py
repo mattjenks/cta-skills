@@ -395,12 +395,100 @@ def many():
         tufts.append(tuft(out * 29.5, out))
     found = find(combine(ico((0, 0, 0), 30, subdivisions=6), *tufts, solver="MANIFOLD"))
     assert len(found.spots) <= details.SPOTS_MAX, len(found.spots)
+    for kind in details.KINDS:
+        stands = [s.stands for s in of_kind(found, kind)]
+        assert stands == sorted(stands, reverse=True), (kind, stands)
     assert sum(s.count for s in found.spots) == 200, [(s.kind, s.count) for s in found.spots]
 
 
 @check
 def same_twice():
     assert rows(find(toy())) == rows(toy_found())
+
+
+@check
+def measuring_mesh():
+    bm = combine(box(10), tuft((4, 0, 0), (1, 0, 0), length=5, segments=6))
+    before = [tuple(v.co) for v in bm.verts], len(bm.faces)
+    found = find(bm)
+    assert ([tuple(v.co) for v in bm.verts], len(bm.faces)) == before
+    verts, tris = found.fine
+    tips = of_kind(found, "tip")
+    assert tips, rows(found)
+    for tip in tips:
+        corners = verts[tris[tip.faces]].tolist()
+        longest = max((Vector(c[i]) - Vector(c[i - 1])).length for c in corners for i in range(3))
+        assert longest <= .5 + 1e-6, longest
+
+
+@check
+def row_shape():
+    for row in rows(toy_found()):
+        assert set(row) == {"id", "kind", "at", "size_mm", "thinnest_mm", "stands_mm", "count",
+                            "holds_mm3"}, row
+        numbers = [*row["at"], *row["size_mm"], row["thinnest_mm"], row["stands_mm"],
+                   row["holds_mm3"]]
+        assert all(n == round(n, 2) for n in numbers), row
+
+
+@check
+def walls_stay_apart():
+    found = find(combine(hollow(1), tuft((9.5, 0, 0), (1, 0, 0))))
+    kinds = [s.kind for s in found.spots]
+    assert kinds[0] == "tip" and set(kinds[1:]) == {"wall"}, rows(found)
+    assert found.spots[0].count == 1 and found.spots[0].size.x < 5, rows(found)
+    verts, tris = found.fine
+    for wall in of_kind(found, "wall"):
+        assert verts[tris[wall.faces]][..., 0].max() < 10.01, rows(found)
+
+
+def on_block(low, high, *more):
+    """The hanging spots of a block with a ledge from `low` to `high` on its +x side."""
+    out = combine(box(20), brick(low, high))
+    for part in more:
+        out = combine(out, brick(*part))
+    found = find(out)
+    assert found.broad == 0, found.broad
+    return of_kind(found, "hanging")
+
+
+@check
+def hanging_needs_air():
+    bar = (9.5, -4, -1), (11, 4, 1)
+
+    def below(gap):
+        return (9.5, -5, -10), (11.5, 5, -1 - gap)
+
+    assert not on_block(*bar, below(.4))
+    assert len(on_block(*bar, below(.8))) == 1
+
+
+@check
+def hanging_needs_area():
+    def peg(width):  # its underside is .45 mm out and `width` wide
+        return on_block((9.5, -width / 2, -.5), (10.45, width / 2, .5))
+
+    assert not peg(.45)  # .2 mm2
+    assert len(peg(1)) == 1  # .45 mm2
+
+
+@check
+def hanging_needs_width():
+    def rib(out):  # its underside is 4 mm long and `out` wide
+        return on_block((9.5, -2, -.5), (10 + out, 2, .5))
+
+    assert not rib(.2)
+    assert len(rib(.5)) == 1
+
+
+@check
+def order_by_stands():
+    # `many` joins into one spot, so the order within a kind needs spots that stay apart
+    out = box(20)
+    for y, length in ((-6, 3), (0, 6), (6, 4.5)):
+        out = combine(out, tuft((9.5, y, 0), (1, 0, 0), length=length))
+    found = find(out)
+    assert [round(s.at.y) for s in of_kind(found, "tip")] == [0, 6, -6], rows(found)
 
 
 @check
