@@ -1107,7 +1107,7 @@ def flatten_spares_small_joint_face():
     # a joint face of 12 mm2 at the end of a stub that widens outward; a tuft is beside its edge
     bm = combine(ico((0, 0, 0), 12), cone((11, 0, 0), (1, 0, 0), .7, 1.96, 3))
     bm = subdivided(bm)
-    bm = combine(bm, tuft((13.7, 0, 1.45), (0, 0, 1), length=2.5))
+    bm = combine(bm, tuft((13.7, 0, 1.45), (0, 0, 1), length=4))
     found = find(bm)
     before = points_of(bm)
     face = before[before[:, 0] > 14 - 1e-4]
