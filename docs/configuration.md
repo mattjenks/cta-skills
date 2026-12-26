@@ -19,7 +19,7 @@ kb = "~/notes"                         # knowledge base
 email = "you@example.com"              # where the digest and the weekly report go
 
 [principles]
-dir = "~/notes/principles"
+dir = "~/notes/principles"               # optional: your principles files
 
 [notify]
 min_turn_seconds = 300
@@ -49,7 +49,7 @@ Each plugin's settings are described in its own README.
 
 | Section | Described in |
 |---|---|
-| `[monitor]`, `[monitor.newsletters]` | [monitor](../plugins/monitor/README.md#config) |
+| `[monitor] watch`, `[monitor.newsletters]` | [monitor](../plugins/monitor/README.md#config) |
 | `[learn]`, `[learn.kb_audit]`, `[learn.delivery]` | [learn](../plugins/learn/README.md#config) |
 | `[logistics]` | [logistics](../plugins/logistics/README.md#config) |
 | `[fabrication]` | [fabrication](../plugins/fabrication/README.md#config) |

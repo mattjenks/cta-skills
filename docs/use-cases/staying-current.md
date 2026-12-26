@@ -33,8 +33,8 @@ watch = ["obra/superpowers"]                 # GitHub repos to watch for release
 senders = ["newsletter@example.com"]         # newsletters in your inbox
 
 [[monitor.newsletters.feeds]]
-name = "Example Labs"                        # RSS or Atom
-url = "https://example.com/feed.xml"
+name = "Example Labs"                      # the subheader in the digest
+url = "https://example.com/feed.xml"       # RSS or Atom, https only
 
 [[monitor.newsletters.people]]
 name = "Ada Example"                         # X posts
@@ -58,7 +58,7 @@ The digest shows:
 
 - packages on their way and arrived, when [logistics](logistics.md) is installed
 - new releases from the repos you watch
-- unread articles, grouped by source
+- unread articles, under "Today's research topics" and "Previous research topics"
 - problems the run hit
 
 ## Use what you read

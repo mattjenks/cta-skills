@@ -68,7 +68,7 @@ rules, and writes only what you approve.
 - The planning and build skills follow the **rules**.
 - The morning digest scores articles against the **topics**.
 
-Change one rule later with `/core:update-principles`.
+Run `/core:update-principles` to add or change one rule. It writes only after you approve the exact text.
 
 ### 5. Set the writing style
 
