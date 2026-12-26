@@ -1095,6 +1095,37 @@ def regions_reach_past_the_tool():
     assert details.inside(out.regions, at + way * 5 * step).mean() < .1
 
 
+def rod_cut_loose(kept, *more):
+    """A rod 1 mm thick on a ball, trimmed but for a ball of `kept` mm at its end, so the end
+    comes loose."""
+    bm = combine(ico((0, 0, 0), 12), cone((11, 0, 0), (1, 0, 0), .5, .5, 6))
+    if more:
+        bm = join(bm, *more)
+    found = find(bm)
+    rod = max(of_kind(found, "tip"), key=lambda s: s.at.x)
+    return apply(bm, found, [(rod, "flatten")], keeps=[(Vector((17, 0, 0)), kept)])
+
+
+@check
+def specks_are_deleted():
+    out = rod_cut_loose(1.0)  # an end of .8 mm3
+    assert out.specks == 1 and bodies(out.bm) == 1, (out.specks, bodies(out.bm))
+    assert cuts.closed(out.bm) and points_of(out.bm)[:, 0].max() < 12.6
+
+
+@check
+def larger_loose_pieces_stay():
+    out = rod_cut_loose(2.5)  # an end of 2 mm3, which the check is to fail
+    assert out.specks == 0 and bodies(out.bm) == 2, (out.specks, bodies(out.bm))
+
+
+@check
+def a_speck_that_was_there_stays():
+    out = rod_cut_loose(1.0, box(.6, (0, 0, 30)))
+    assert out.specks == 1 and bodies(out.bm) == 2, (out.specks, bodies(out.bm))
+    assert points_of(out.bm)[:, 2].max() > 30
+
+
 @check
 def large():
     def no_grid(*_):
