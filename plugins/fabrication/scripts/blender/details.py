@@ -903,6 +903,9 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
             reason = "no fill goes under a face"
         if reason:
             raise DetailFailed(f"spot {choice.spot.id}: {reason}")
+    for choice in choices:
+        if choice.fix not in ("flatten", "remove", "leave"):
+            raise DetailFailed(f"spot {choice.spot.id}: {choice.fix} is not built yet")
     step = found.grid_mm
     reach = max(sizes.tip, sizes.slender, sizes.thick) / 2 + 3 * step
     cuts_to = [c for c in choices if c.fix in ("flatten", "remove")]
