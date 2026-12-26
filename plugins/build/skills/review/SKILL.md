@@ -52,7 +52,8 @@ commands. With no affected tests, run `/build:validate types` and `/build:valida
 merge. Its reuse rule applies, so a recorded PASS for this commit runs nothing.
 
 After each run with test paths, here and in section 3, add a line to the ledger header:
-`Local tests: <PASS or FAIL> <sha> <test paths>`. `/build:pr` reads these lines.
+`Local tests: <PASS or FAIL> <sha> <test paths>`. A full run gets its `Full run:` line from `/build:validate`
+instead. `/build:pr` reads these lines.
 
 Then, without waiting for that run, dispatch one reviewer subagent on opus (model map: `../implement/references/models.md`) with the prompt in
 `references/final-review.md`, passing the package, the design (its `## Accepted gaps` are the one list; its
