@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.16.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.15.0...monitor-v0.16.0) (2026-12-26)
+
+
+### Features
+
+* **monitor:** document thread pages and the limit of a third ([a0fd9ec](https://github.com/mattjenks/cta-skills/commit/a0fd9eca21f7001ba25cc5b3bf2928faf2e16e40))
+
+
+### Bug Fixes
+
+* **monitor:** drop a post whose text cannot be decoded ([c7e548c](https://github.com/mattjenks/cta-skills/commit/c7e548c62bb5691ef3d66d968de6fdbfa1cdb640))
+* **monitor:** join a reply only when it answers one post ([0be899c](https://github.com/mattjenks/cta-skills/commit/0be899c6d4e4a9f9c03d6841acf3e06a371352ee))
+* **monitor:** keep first posts when the thread count cannot be saved ([fe62873](https://github.com/mattjenks/cta-skills/commit/fe62873cbab2b785d93c9c864b26f4e659dab464))
+* **monitor:** keep thread reading inside the daily cap and follow pages ([f2f205c](https://github.com/mattjenks/cta-skills/commit/f2f205c5562ace0302e889b04bad913a183e0250))
+
 ## [0.15.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.14.0...monitor-v0.15.0) (2026-12-26)
 
 
