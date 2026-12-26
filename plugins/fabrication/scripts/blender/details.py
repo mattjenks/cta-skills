@@ -51,6 +51,7 @@ CUT_GROW_MM = 0.6  # of a region that is trimmed
 REMOVE_RELIEF_MM = .05  # what a removed detail may leave above the body
 SMOOTH_MM = 1.5  # opens the shrunken body, to drop the bump a detail leaves at its foot
 BUMP_MM = .2  # a flatten only cuts what stands this close to its relief off the opened body
+SPECK_MM3 = 1.0  # a loose bit no larger than this is deleted
 REGION_STEPS = 2  # how many grid steps a changed region is larger than its tool
 LEAST_GROW_MM = .05  # a place that would grow less than this does not grow
 FILL_SLOPE = .9  # across for each mm down: a fill is steeper than 45 degrees, so it prints
@@ -1053,6 +1054,22 @@ def _region(tool, step):
     return level(*cut_check._arrays(tool), step, (REGION_STEPS + 2) * step)
 
 
+def _drop_specks(bm, regions):
+    """Delete the loose bits up to SPECK_MM3 that lie where a trim was, and count them. A cavity,
+    whose volume is negative, stays."""
+    verts, tris = cut_check._arrays(bm)
+    shell = label(len(verts), tris.ravel(), np.roll(tris, -1, 1).ravel())
+    volumes = np.bincount(shell[tris[:, 0]], _volume(verts, tris), shell.max() + 1)
+    small = np.flatnonzero((volumes > -STEP_MM) & (volumes <= SPECK_MM3))
+    of_small = np.flatnonzero(np.isin(shell, small))
+    loose = np.unique(shell[of_small[inside(regions, verts[of_small])]])
+    if len(loose):
+        bm.verts.ensure_lookup_table()
+        bmesh.ops.delete(bm, context="VERTS",
+                         geom=[bm.verts[i] for i in np.flatnonzero(np.isin(shell, loose))])
+    return len(loose)
+
+
 def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
     """The mesh with each chosen fix, as a `Fixed`. `bm` is not changed, and nothing changes in
     a ball of `keeps`. `boolean(bm, cutter_bm, operation)` returns the new mesh."""
@@ -1092,9 +1109,10 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
         if (tool := own.mesh()) is not None:
             regions.append((spot.id, _region(tool, step)))
 
-    out, tool = bm.copy(), cutter.mesh()
+    out, tool, specks = bm.copy(), cutter.mesh(), 0
     if tool is not None:
         out = _combined(boolean, out, tool, "DIFFERENCE")
+        specks = _drop_specks(out, regions)  # only the trims have regions so far
     # additions come from the trimmed model, so they never bring a trimmed tuft back
     solid, added = _Tool(step), dict.fromkeys((c.spot.id for c in choices), 0.0)
     adds = [c for c in choices if c.fix in ("fill", "thicken", "solid")]
@@ -1144,7 +1162,7 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
     rows = [{"id": c.spot.id, "fix": c.fix, "face": c.face,
              "removed_mm3": round(removed[c.spot.id], 2), "added_mm3": round(added[c.spot.id], 2)}
             for c in choices]
-    return Fixed(out, solid.mesh(), regions, rows, 0)
+    return Fixed(out, solid.mesh(), regions, rows, specks)
 
 
 def _combined(boolean, bm, tool, operation):
