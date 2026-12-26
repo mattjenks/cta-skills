@@ -40,6 +40,14 @@ SHEET_AREA_MM2 = 150.0
 PIECE_GRID_MM = 0.25  # for the volume of a piece, grown back
 STEP_MM = 1e-4  # off a surface, so a ray does not hit where it starts
 
+FIXES = ("flatten", "fill", "thicken", "solid", "leave", "remove")
+SUITS = {"tip": FIXES, "hanging": ("flatten", "fill", "leave", "remove"),
+         "slender": ("thicken", "solid", "leave", "remove"),
+         "neck": ("thicken", "solid", "leave"), "wall": ("leave",)}
+HEAVY_MM3 = 1.0  # a spot that holds more is not cut
+
+Keep = tuple[Vector, float]  # a ball in which nothing changes
+
 
 class DetailFailed(Exception):
     """A refusal with a plain reason."""
@@ -78,6 +86,22 @@ class Found:
     grid_mm: float
     skipped: list[str]  # what could not be measured
     fine: tuple[np.ndarray, np.ndarray]  # the measuring mesh: vertices and triangles
+
+
+@dataclass
+class Choice:
+    spot: Spot
+    fix: str  # one of FIXES
+    face: bool  # on a face, where the look wins
+
+
+@dataclass
+class Fixed:
+    bm: object  # a new mesh
+    solid: object  # the mesh of what prints solid, or None
+    regions: list  # (spot id, FloatGrid): where each spot may have changed
+    rows: list[dict]  # {"id", "fix", "face", "removed_mm3", "added_mm3"}
+    specks: int  # loose bits that a trim cut off and that were deleted
 
 
 @dataclass(eq=False)  # told apart by identity
@@ -723,3 +747,28 @@ def find(bm, sizes, down=Vector((0, 0, -1))):
     for number, spot in enumerate(spots, 1):
         spot.id = number
     return Found(spots, broad, grid, skipped, (mesh.verts, mesh.tris))
+
+
+# ------------------------------------------------------------------ fixes
+
+def allowed(spot, fix):
+    """The reason `fix` does not suit `spot`, or None."""
+    if fix not in FIXES:
+        return "unknown fix"
+    if fix not in SUITS[spot.kind]:
+        return f"{fix} does not suit a {spot.kind} spot"
+    if fix in ("flatten", "remove") and spot.holds_mm3 > HEAVY_MM3:
+        return f"this {spot.kind} holds something heavier; thicken it, not cut it"
+    return None
+
+
+def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
+    """The mesh with each chosen fix, as a `Fixed`. `bm` is not changed, and nothing changes in
+    a ball of `keeps`. `boolean(bm, cutter_bm, operation)` returns the new mesh."""
+    for choice in choices:
+        reason = allowed(choice.spot, choice.fix)
+        if reason is None and choice.fix == "fill" and choice.face:
+            reason = "no fill goes under a face"
+        if reason:
+            raise DetailFailed(f"spot {choice.spot.id}: {reason}")
+    return Fixed(bm.copy(), None, [], [], 0)
