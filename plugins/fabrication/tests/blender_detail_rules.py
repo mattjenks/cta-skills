@@ -1285,6 +1285,37 @@ def tool_volume_is_bounded():
 
 
 @check
+def remove_tufts():
+    bm, found = toy(), toy_found()
+    tip = of_kind(found, "tip")[0]
+    out = apply(bm, found, [(tip, "remove")])
+    assert height_at_tufts(out.bm) < .25, height_at_tufts(out.bm)
+    assert cuts.closed(out.bm) and bodies(out.bm) == 1
+    before, after = points_of(bm), points_of(out.bm)
+    assert kept_all(before[~at_tufts(before)], after)
+    assert out.rows[0]["removed_mm3"] > .5, out.rows
+
+
+@check
+def remove_hanging():
+    # the bar is 2 mm thick, so the rule keeps it: only its sharp lower edges lose a little
+    bm = bar_block()
+    found = find(bm)
+    ledge_spot, = of_kind(found, "hanging")
+    out = apply(bm, found, [(ledge_spot, "remove")])
+    assert cuts.closed(out.bm) and bodies(out.bm) == 1
+    changed = np.concatenate((moved(out.bm, bm), moved(bm, out.bm)))
+    assert len(changed), "nothing was removed"
+    # the rule keeps everything over .6 mm from the underside, which curves up at the bar's ends
+    verts, tris = found.fine
+    reach = verts[tris[ledge_spot.faces]][..., 2].max() + .6
+    assert reach < 0 and changed[:, 2].max() < reach + .05, (changed[:, 2].max(), reach)
+    above = points_of(bm)
+    assert kept_all(above[above[:, 2] > 0], points_of(out.bm))
+    assert 0 < out.rows[0]["removed_mm3"] < 1, out.rows
+
+
+@check
 def large():
     def no_grid(*_):
         raise AssertionError("a grid was built")
