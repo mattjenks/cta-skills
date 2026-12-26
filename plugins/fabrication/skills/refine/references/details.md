@@ -81,7 +81,7 @@ list.
 |---|---|
 | `changed` | The surface moved over 0.1 mm outside the chosen spots; `changed.at` says where |
 | `open` | The model is no longer watertight |
-| `pieces` | The number of separate pieces changed |
+| `pieces` | The number of separate pieces changed, or a cavity changed its volume, or one piece was swapped for another |
 | `hole` | A new hole goes through the model |
 | `loose` | A piece over 1 mm³ came off |
 
