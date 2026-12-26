@@ -34,7 +34,8 @@ the file work and prints JSON; this skill holds the questions.
    that too. If they decline, say a remote is optional and stop.
 7. **Hand over.** Tell the user which files to fill in first (`USER.md`, `SOUL.md`, `BOUNDARIES.md`),
    that `projects/README.md` states the project standard, and that the lint and secret-scan workflows
-   only run once a remote exists.
+   only run once a remote exists. Mention that
+   `/core:init-principles` can suggest starter principles files.
 
 ## Rules
 
