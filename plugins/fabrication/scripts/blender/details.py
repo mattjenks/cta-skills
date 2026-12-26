@@ -4,6 +4,7 @@ A detail is thin where the body shrunk by a radius and grown back again no longe
 
 1 Blender unit = 1 mm. Meshes are BMesh and are not changed.
 """
+import heapq
 import math
 from dataclasses import dataclass, field
 
@@ -325,6 +326,13 @@ class _Mesh:
         out[chosen] = label(len(chosen), a[both], b[both])[chosen]
         return out
 
+    def patches(self, faces):
+        """A number for each of `faces`, the same for two that are connected through these
+        faces alone."""
+        corners = self.tris[faces]
+        return label(len(self.verts), corners.ravel(),
+                     np.roll(corners, -1, 1).ravel())[corners[:, 0]]
+
     def largest(self, part):
         """The number of the group with the most surface: the body."""
         of = part[self.tris[:, 0]]
@@ -444,11 +452,8 @@ def _walls(mesh, sizes):
         if hit is not None and mesh.hollow[mesh.tris[hit][0]]:
             thin.append(face)
             mesh.thickness[face] = distance + STEP_MM
-    chosen = np.zeros(len(mesh.verts), bool)
-    chosen[mesh.tris[thin]] = True
-    part = mesh.parts(chosen)
     thin = np.array(thin, int)
-    numbers = part[mesh.tris[thin][:, 0]]
+    numbers = mesh.patches(thin)
     return [_Detail("wall", thin[numbers == n]) for n in np.unique(numbers)]
 
 
@@ -465,10 +470,7 @@ def _hanging(mesh, down):
     clear = np.fromiter((cast(s, down.tolist(), AIR_MM)[0] is None for s in starts), bool,
                         len(starts))
     under = under[clear]
-    chosen = np.zeros(len(mesh.verts), bool)
-    chosen[mesh.tris[under]] = True
-    part = mesh.parts(chosen)
-    numbers = part[mesh.tris[under][:, 0]]
+    numbers = mesh.patches(under)
     # two directions across `down`
     across = np.linalg.svd(down[None])[2][1:]
     small, broad = [], 0
@@ -488,8 +490,10 @@ def _hanging(mesh, down):
 
 # ------------------------------------------------------------------ joining
 
-def _join(mesh, details, reach, span):
-    """Join details of one kind that are within `reach` mm, while their box stays under `span`."""
+def _join(mesh, details):
+    """Join details of one kind that are within JOIN_MM, while their box stays under
+    SPOT_SPAN_MM."""
+    reach, span = JOIN_MM, SPOT_SPAN_MM
     lows = np.array([mesh.verts[d.verts].min(0) for d in details])
     highs = np.array([mesh.verts[d.verts].max(0) for d in details])
     apart = np.maximum(lows[:, None] - highs[None], lows[None] - highs[:, None]).clip(0)
@@ -505,23 +509,13 @@ def _join(mesh, details, reach, span):
             i = root[i]
         return i
 
-    def close(i, j):
-        if i not in trees:
-            trees[i] = KDTree(len(details[i].verts))
-            for n, point in enumerate(mesh.verts[details[i].verts].tolist()):
-                trees[i].insert(point, n)
-            trees[i].balance()
-        points = mesh.verts[details[j].verts]
-        inside = ((points >= lows[i] - reach) & (points <= highs[i] + reach)).all(1)
-        return any(trees[i].find(p)[2] <= reach for p in points[inside].tolist())
-
     box_low, box_high = lows.copy(), highs.copy()
     for i, j in pairs.tolist():
         a, b = top(i), top(j)
         if a == b:
             continue
         low, high = np.minimum(box_low[a], box_low[b]), np.maximum(box_high[a], box_high[b])
-        if (high - low).max() > span or not close(i, j):
+        if (high - low).max() > span or _gap(mesh, details[i], details[j], trees) > reach:
             continue
         root[b] = a
         box_low[a], box_high[a] = low, high
@@ -537,18 +531,60 @@ def _merged(mesh, group):
                    np.unique(mesh.tris[faces]))
 
 
+def _gap(mesh, a, b, trees):
+    """The distance between the nearest points of two details."""
+    if id(a) not in trees:
+        points = mesh.verts[a.verts]
+        tree = KDTree(len(points))
+        for n, point in enumerate(points.tolist()):
+            tree.insert(point, n)
+        tree.balance()
+        trees[id(a)] = tree, points.min(0), points.max(0)
+    tree, low, high = trees[id(a)]
+    points = mesh.verts[b.verts]
+    bound = np.linalg.norm(np.maximum(low - points, points - high).clip(0), axis=1)
+    best = math.inf
+    for i in np.argsort(bound, kind="stable").tolist():
+        if bound[i] >= best:
+            break
+        best = min(best, tree.find(points[i].tolist())[2])
+    return best
+
+
+def _fewest(mesh, details):
+    """Join the nearest two of one kind, again and again, until SPOTS_MAX remain.
+
+    Two spots are as near as the middles of their boxes: by their nearest points, a row of even
+    gaps would run into one long spot. Ties go by position."""
+    boxes, alive, queue = [], {}, []
+
+    def add(detail, low, high):
+        number, middle = len(boxes), tuple(((low + high) / 2).tolist())
+        boxes.append((low, high, middle))
+        for other, there in alive.items():
+            if there.kind == detail.kind:
+                pair = sorted(((middle, number), (boxes[other][2], other)))
+                heapq.heappush(queue, (math.dist(middle, boxes[other][2]), *pair))
+        alive[number] = detail
+
+    for detail in details:
+        points = mesh.verts[detail.verts]
+        add(detail, points.min(0), points.max(0))
+    while queue and len(alive) > SPOTS_MAX:
+        _, (_, a), (_, b) = heapq.heappop(queue)
+        if a in alive and b in alive:
+            add(_merged(mesh, [alive.pop(a), alive.pop(b)]),
+                np.minimum(boxes[a][0], boxes[b][0]), np.maximum(boxes[a][1], boxes[b][1]))
+    return list(alive.values())
+
+
 def _joined(mesh, details):
-    """Join near details of one kind, then join farther until SPOTS_MAX or fewer remain."""
-    kinds = {kind: [d for d in details if d.kind == kind] for kind in KINDS}
-    reach, span = JOIN_MM, SPOT_SPAN_MM
-    while True:
-        for kind, group in kinds.items():
-            if len(group) > 1:
-                kinds[kind] = _join(mesh, group, reach, span)
-        out = [d for group in kinds.values() for d in group]
-        if len(out) <= SPOTS_MAX:
-            return out
-        reach, span = reach * 2, math.inf
+    """Join near details of one kind, then the nearest ones until SPOTS_MAX or fewer remain."""
+    out = []
+    for kind in KINDS:
+        group = [d for d in details if d.kind == kind]
+        out += _join(mesh, group) if len(group) > 1 else group
+    return _fewest(mesh, out) if len(out) > SPOTS_MAX else out
 
 
 def _spot(mesh, detail, height):
@@ -644,7 +680,7 @@ def find(bm, sizes, down=Vector((0, 0, -1))):
         detail.verts = np.unique(mesh.tris[detail.faces])
     spots = [_spot(mesh, d, tip_height if d.kind == "tip" else height)
              for d in _joined(mesh, details)]
-    spots.sort(key=lambda s: (KINDS.index(s.kind), -round(s.stands, 4), tuple(s.at)))
+    spots.sort(key=lambda s: (KINDS.index(s.kind), -s.stands, tuple(s.at)))
     for number, spot in enumerate(spots, 1):
         spot.id = number
     return Found(spots, broad, grid, skipped, (mesh.verts, mesh.tris))
