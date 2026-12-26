@@ -52,7 +52,7 @@ CUT_GROW_MM = 0.6  # of a region that is trimmed
 REMOVE_RELIEF_MM = .05  # what a removed detail may leave above the body
 SMOOTH_MM = 1.5  # opens the shrunken body, to drop the bump a detail leaves at its foot
 BUMP_MM = .2  # a flatten only cuts what stands this close to its relief off the opened body
-FLAT_AREA_MM2 = 25.0  # faces this large within FLAT_DEG of one plane are a flat face
+FLAT_AREA_MM2 = 10.0  # this much within FLAT_DEG of one plane, with material behind, is a flat face
 FLAT_DEG = 1.0
 FLAT_CLEAR_MM = 1.5  # this close to a flat face, a flatten cuts only what stands on the face
 FILL_BLUR = .85  # cells: rounds a fill's stairs off before it is meshed
@@ -767,8 +767,40 @@ def find(bm, sizes, down=Vector((0, 0, -1))):
 
 # ------------------------------------------------------------------ what a fix works with
 
-def _flat_faces(bm):
-    """A tree of the mesh's flat faces, or None when it has none."""
+def _backed(tree, corners, thick):
+    """The pieces of a flat patch's triangles (n, 3, 3), none longer than EDGE_MM, that have at
+    least `thick` of material behind them, and the rim: those within `thick` of one that has. A
+    face thins out toward a sharp edge. A thin fin and the thin end of a spike have no such part."""
+    while True:
+        lengths = np.linalg.norm(corners - np.roll(corners, -1, 1), axis=2)
+        long = lengths.max(1) > EDGE_MM
+        if not long.any():
+            break
+        # halve the longest edge of each long one: turn it so that edge comes first
+        turn = (lengths[long].argmax(1)[:, None] + np.arange(3)) % 3
+        a, b, c = np.take_along_axis(corners[long], turn[:, :, None], 1).transpose(1, 0, 2)
+        middle = (a + b) / 2
+        corners = np.concatenate((corners[~long], np.stack((a, middle, c), 1),
+                                  np.stack((middle, b, c), 1)))
+    normal = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    normal /= np.maximum(np.linalg.norm(normal, axis=1), 1e-12)[:, None]
+    starts = corners.mean(1) - STEP_MM * normal
+    reach = thick - 2 * STEP_MM
+    # a ray that hits nothing started outside, right beside a sharp edge: nothing is behind that
+    hits = (tree.ray_cast(at, way)[3] for at, way in zip(starts.tolist(), (-normal).tolist()))
+    keep = [far is not None and far >= reach for far in hits]
+    middles = corners.mean(1).tolist()
+    backed = [at for at, good in zip(middles, keep) if good]
+    near = KDTree(len(backed))
+    for number, at in enumerate(backed):
+        near.insert(at, number)
+    near.balance()
+    return corners[np.array([bool(backed) and near.find(at)[2] <= thick for at in middles], bool)]
+
+
+def _flat_faces(bm, thick):
+    """A tree of the mesh's flat faces, or None when it has none. A part of a face counts only
+    with `thick` of material behind it."""
     verts, tris = cut_check._arrays(bm)
     corners = verts[tris]
     normal = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
@@ -788,7 +820,7 @@ def _flat_faces(bm):
     for one, other in zip(a[todo[a]].tolist(), b[todo[a]].tolist()):
         beside.setdefault(one, []).append(other)
         beside.setdefault(other, []).append(one)
-    flat = []
+    flat, whole = [], cut_check._tree(verts, tris)
     chosen = np.flatnonzero(todo)
     for seed in chosen[np.argsort(-double[chosen], kind="stable")].tolist():
         if not todo[seed]:
@@ -801,8 +833,15 @@ def _flat_faces(bm):
                     todo[other] = False
                     patch.append(other)
         if double[patch].sum() / 2 >= FLAT_AREA_MM2:
-            flat += patch
-    return cut_check._tree(verts, tris[flat]) if flat else None
+            pieces = _backed(whole, corners[patch], thick)
+            area = np.linalg.norm(np.cross(pieces[:, 1] - pieces[:, 0],
+                                           pieces[:, 2] - pieces[:, 0]), axis=1).sum() / 2
+            if area >= FLAT_AREA_MM2:
+                flat.append(pieces)
+    if not flat:
+        return None
+    points = np.concatenate(flat).reshape(-1, 3)
+    return cut_check._tree(points, np.arange(len(points)).reshape(-1, 3))
 
 
 def _clear_of(tree, first, values, step):
@@ -1192,7 +1231,7 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
     model = _Model(bm, step, reach)
     removed = dict.fromkeys((c.spot.id for c in choices), 0.0)
     cutter, regions = _Tool(step), []
-    flat = _flat_faces(bm) if any(c.fix == "flatten" for c in cuts_to) else None
+    flat = _flat_faces(bm, sizes.tip) if any(c.fix == "flatten" for c in cuts_to) else None
     for choice in cuts_to:
         spot, own = choice.spot, _Tool(step)
         if choice.fix == "remove":
