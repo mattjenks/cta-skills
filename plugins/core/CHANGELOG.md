@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.16.0](https://github.com/mattjenks/cta-skills/compare/core-v0.15.0...core-v0.16.0) (2026-12-26)
+
+
+### Features
+
+* **core:** create-skill reads the user's principles ([8efc0d0](https://github.com/mattjenks/cta-skills/commit/8efc0d09383cd333ea24419ef9f20dc39977c86a))
+* **core:** create-skill reads the user's principles ([9f8c765](https://github.com/mattjenks/cta-skills/commit/9f8c765f50ed4a15c4e55040a31e864bd61491dd))
+
+
+### Bug Fixes
+
+* **core:** report unusable principles settings in create-skill ([32c0da3](https://github.com/mattjenks/cta-skills/commit/32c0da3f7b9a768a7f49ec07d7d700639ceaf44e))
+
 ## [0.15.0](https://github.com/mattjenks/cta-skills/compare/core-v0.14.0...core-v0.15.0) (2026-12-26)
 
 
