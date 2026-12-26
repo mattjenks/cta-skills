@@ -996,6 +996,40 @@ def hollow_thicken():
     assert out.rows[0]["added_mm3"] > 1, out.rows
 
 
+def under_bar(bm):
+    """The area that faces down, within 45 degrees, under the bar of `bar_block`."""
+    bm.normal_update()
+    return sum(f.calc_area() for f in bm.faces
+               if f.normal.z <= -details.HANG_COS and f.calc_center_median().x > 10.001
+               and -3 < f.calc_center_median().z < -.9)
+
+
+@check
+def fill_ledge():
+    bm = bar_block()
+    found = find(bm)
+    ledge_spot, = of_kind(found, "hanging")
+    before = under_bar(bm)
+    assert before > 6, before
+    out = apply(bm, found, [(ledge_spot, "fill")])
+    assert under_bar(out.bm) < .2 * before, (under_bar(out.bm), before)
+    points = points_of(out.bm)
+    low = points[points[:, 0] > 10.001][:, 2].min()
+    assert low > -1 - 1.05, low
+    assert low < -1.6, low  # a slope, not a skin
+    assert cuts.closed(out.bm) and bodies(out.bm) == 1
+    assert kept_all(points_of(bm)[points_of(bm)[:, 0] < 9], points)
+    row, = out.rows
+    assert 1 < row["added_mm3"] < 8 and row["removed_mm3"] == 0, row
+    assert not of_kind(find(out.bm), "hanging"), rows(find(out.bm))
+
+
+@check
+def hollow_fill():
+    out = hollow_keeps("fill")
+    assert out.rows[0]["added_mm3"] > .2, out.rows
+
+
 @check
 def large():
     def no_grid(*_):
