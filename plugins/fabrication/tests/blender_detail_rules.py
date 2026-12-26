@@ -798,6 +798,20 @@ def face_keeps_more_on_fin():
 
 
 @check
+def no_fix_is_ignored():
+    # a fix that was asked for changes something, or says why not
+    found = toy_found()
+    tip, finger = of_kind(found, "tip")[0], of_kind(found, "slender")[0]
+    for spot, fix in ((tip, "fill"), (finger, "thicken"), (finger, "solid")):
+        try:
+            out = apply(toy(), found, [(spot, fix)])
+        except details.DetailFailed:
+            continue
+        assert out.solid is not None or not np.array_equal(points_of(out.bm),
+                                                           points_of(toy())), fix
+
+
+@check
 def large():
     def no_grid(*_):
         raise AssertionError("a grid was built")
