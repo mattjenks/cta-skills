@@ -174,6 +174,26 @@ def refused(bm, *words):
         raise AssertionError("not refused")
 
 
+def manifold(bm, cutter, operation):
+    return combine(bm, cutter, operation=operation, solver="MANIFOLD")
+
+
+def apply(bm, found, picks, keeps=(), down=(0, 0, -1), **sizes):
+    """Fix the picked spots: each pick is (spot, fix) or (spot, fix, on a face)."""
+    choices = [details.Choice(spot, fix, bool(face and face[0])) for spot, fix, *face in picks]
+    return details.apply(bm, found, choices, details.Sizes(**sizes), Vector(down), keeps,
+                         manifold)
+
+
+def refused_fix(bm, found, picks, word):
+    try:
+        apply(bm, found, picks)
+    except details.DetailFailed as error:
+        assert word in str(error), str(error)
+    else:
+        raise AssertionError("not refused")
+
+
 def toy_counts(found):
     tips, slender, necks = (of_kind(found, k) for k in ("tip", "slender", "neck"))
     assert [s.count for s in tips] == [2], rows(found)
@@ -620,6 +640,37 @@ def gap_stops_when_near():
         near = details._gap(mesh, *rows_of, {}, details.JOIN_MM)
         assert near <= details.JOIN_MM and len(asked) == 1, (near, len(asked))
         assert details._gap(mesh, *rows_of, {}) == 1
+
+
+def spot_of(kind, holds=0.0):
+    return details.Spot(1, kind, Vector(), Vector(), 1.0, 1.0, 1.0, 1, np.zeros(0, int), holds)
+
+
+SUITS = {"tip": {"flatten", "fill", "thicken", "solid", "leave", "remove"},
+         "hanging": {"flatten", "fill", "leave", "remove"},
+         "slender": {"thicken", "solid", "leave", "remove"},
+         "neck": {"thicken", "solid", "leave"},
+         "wall": {"leave"}}
+
+
+@check
+def not_allowed():
+    assert details.FIXES == ("flatten", "fill", "thicken", "solid", "leave", "remove")
+    for kind, suits in SUITS.items():
+        for fix in details.FIXES:
+            reason = details.allowed(spot_of(kind), fix)
+            assert (reason is None) == (fix in suits), (kind, fix, reason)
+            assert reason is None or kind in reason, reason
+    assert "unknown" in details.allowed(spot_of("tip"), "sand")
+    for fix in ("flatten", "remove"):
+        assert "thicken it" in details.allowed(spot_of("tip", 1.5), fix)
+        assert details.allowed(spot_of("tip", 1.0), fix) is None
+    found = find(beaded(1))
+    bead_tip = of_kind(found, "tip")[0]
+    for fix in ("flatten", "remove"):
+        assert details.allowed(bead_tip, fix), bead_tip.holds_mm3
+    refused_fix(beaded(1), found, [(bead_tip, "flatten")], "thicken it")
+    refused_fix(toy(), toy_found(), [(of_kind(toy_found(), "tip")[0], "fill", True)], "face")
 
 
 @check
