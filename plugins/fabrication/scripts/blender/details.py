@@ -894,6 +894,11 @@ def allowed(spot, fix):
     return None
 
 
+def _opening(spot, sizes):
+    """The size that the body is opened by for a spot: what is thinner is the detail."""
+    return sizes.slender if spot.kind in ("slender", "neck") else sizes.tip
+
+
 def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
     """The mesh with each chosen fix, as a `Fixed`. `bm` is not changed, and nothing changes in
     a ball of `keeps`. `boolean(bm, cutter_bm, operation)` returns the new mesh."""
@@ -904,18 +909,18 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
         if reason:
             raise DetailFailed(f"spot {choice.spot.id}: {reason}")
     for choice in choices:
-        if choice.fix not in ("flatten", "remove", "leave"):
+        if choice.fix not in ("flatten", "remove", "solid", "leave"):
             raise DetailFailed(f"spot {choice.spot.id}: {choice.fix} is not built yet")
     step = found.grid_mm
     reach = max(sizes.tip, sizes.slender, sizes.thick) / 2 + 3 * step
     cuts_to = [c for c in choices if c.fix in ("flatten", "remove")]
-    model = _Model(bm, step, reach) if cuts_to else None
+    model = _Model(bm, step, reach)
     removed = dict.fromkeys((c.spot.id for c in choices), 0.0)
     cutter = _Tool(step)
     for choice in cuts_to:
         spot, own = choice.spot, _Tool(step)
         if choice.fix == "remove":
-            opening = sizes.slender if spot.kind == "slender" else sizes.tip
+            opening = _opening(spot, sizes)
             relief = REMOVE_RELIEF_MM
         elif choice.face:
             opening, relief = sizes.face_tip, sizes.face_relief
@@ -937,10 +942,18 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
     out, tool = bm.copy(), cutter.mesh()
     if tool is not None:
         out = _combined(boolean, out, tool, "DIFFERENCE")
+    solid = _Tool(step)
+    stiffened = [c.spot for c in choices if c.fix == "solid"]
+    if stiffened:
+        trimmed = model if tool is None else _Model(out, step, reach)
+        for spot in stiffened:
+            for first, region, _ in _regions(trimmed, found.fine, spot,
+                                             _opening(spot, sizes) / 2, CUT_GROW_MM, keeps):
+                solid.add(first, region)
     rows = [{"id": c.spot.id, "fix": c.fix, "face": c.face,
              "removed_mm3": round(removed[c.spot.id], 2), "added_mm3": 0.0}
             for c in choices]
-    return Fixed(out, None, [], rows, 0)
+    return Fixed(out, solid.mesh(), [], rows, 0)
 
 
 def _combined(boolean, bm, tool, operation):
