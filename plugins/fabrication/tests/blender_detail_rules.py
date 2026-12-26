@@ -1049,6 +1049,52 @@ def touching():
     assert width(fixed.bm, (16, 0, 0), (0, 0, 1)) > 2.8
 
 
+def moved(one, other):
+    """The vertices and face middles of `one` that lie over .02 mm off the surface of `other`."""
+    tree = BVHTree.FromBMesh(other)
+    verts, tris = cut_check._arrays(one)
+    points = np.concatenate((verts, verts[tris].mean(1)))
+    return points[[tree.find_nearest(p)[3] > .02 for p in points.tolist()]]
+
+
+@check
+def regions_hold_every_change():
+    bm, found = toy(), toy_found()
+    tip, finger = of_kind(found, "tip")[0], of_kind(found, "slender")[0]
+    neck = of_kind(found, "neck")[0]
+    for picks in ([(tip, "flatten"), (finger, "thicken"), (neck, "solid")], [(tip, "fill")]):
+        out = apply(bm, found, picks)
+        changed = np.concatenate((moved(out.bm, bm), moved(bm, out.bm)))
+        assert len(changed) > 20 and details.inside(out.regions, changed).all(), (
+            picks[0][1], len(changed), changed[~details.inside(out.regions, changed)][:5])
+        # the bump, the ridge and the far side of the ball; and the neck, which keeps its shape
+        far = np.array([(-14.5, 0, 0), (0, -14.3, 0), (0, 0, -12), (1, 0, 13)], float)
+        assert not details.inside(out.regions, far).any(), picks[0][1]
+    assert [spot for spot, _ in apply(bm, found, [(finger, "thicken")]).regions] == [finger.id]
+    assert apply(bm, found, [(finger, "solid")]).regions == []
+
+
+@check
+def regions_reach_past_the_tool():
+    bm, found = toy(), toy_found()
+    tip = of_kind(found, "tip")[0]
+    tools = []
+
+    def keeping(mesh, tool, operation):
+        tools.append(tool.copy())
+        return manifold(mesh, tool, operation)
+
+    out = details.apply(bm, found, [details.Choice(tip, "flatten", False)], details.Sizes(),
+                        Vector((0, 0, -1)), (), keeping)
+    tool, = tools
+    tool.normal_update()
+    at = np.array([v.co for v in tool.verts])
+    way = np.array([v.normal for v in tool.verts])
+    step = found.grid_mm
+    assert details.inside(out.regions, at + way * 1.2 * step).all()
+    assert details.inside(out.regions, at + way * 5 * step).mean() < .1
+
+
 @check
 def large():
     def no_grid(*_):
