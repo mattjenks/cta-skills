@@ -430,9 +430,9 @@ def _necks(mesh, core, height, piece, tip_height, tip_piece, tip_out):
         if len(pieces) < 2:
             continue
         largest = pieces[core.volumes[pieces].argmax()]
-        holds = sum(core.grown(int(p)) for p in pieces if p != largest)
-        if holds >= NECK_MM3:
-            found.append(_Detail("neck", faces, holds=holds))
+        beyond = [core.grown(int(p)) for p in pieces if p != largest]
+        if max(beyond) >= NECK_MM3:  # several specks do not add up to a neck
+            found.append(_Detail("neck", faces, holds=sum(beyond)))
     return found
 
 
