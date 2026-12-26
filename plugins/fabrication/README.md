@@ -20,7 +20,7 @@ outside git. Skills are invoked as `/fabrication:<skill>`.
 | `slice-review` | Reviews slicer settings and preview screenshots, quoting each setting as tab, section, field, value, unit. |
 | `troubleshoot` | Separates what was observed from what is inferred, names the top two causes and one smallest test. |
 | `calibrate` | Guides a Flow Rate or Flow Dynamics calibration one step at a time and records the result as assumed. |
-| `refine` | Repairs, sizes, cuts, bases and recesses a model in Blender, shows previews and exports the STL only after approval. |
+| `refine` | Repairs, sizes, fixes fragile details, cuts, bases and recesses a model in Blender, shows previews and exports the STL only after approval. |
 | `validate` | Checks an STL file for printability and lists what is not checked automatically. |
 | `generate` | Generates concept images and meshes with Meshy; each credit spend is quoted and called only after the owner types the approval. |
 | `fit` | Plans a magnet pocket, press fit, NFC recess or interlock with a stepped coupon before the full print. |
@@ -48,7 +48,9 @@ facts with no field of their own. `design update --clear <field>` sets an option
 - `blender <op>` runs Blender headless on a design's file: `repair`, `size`, `base`, `recess`, `analyze`,
   `preview`, `export`, `coupon` and `image-prep` (a lithophane image: crop, flip,
   contrast). `cut-preview` draws a proposed cut, `cut` splits a model into two pieces and checks them, and
-  `cut-check` checks pieces cut by any tool against the uncut model. It needs Blender 4.2 or later installed. It finds Blender from
+  `cut-check` checks pieces cut by any tool against the uncut model. `detail-find` lists thin and hanging details,
+  and `detail-fix` applies the chosen fixes and checks the result. It needs Blender 4.2 or later installed, and 4.5 or
+  later for the two detail commands. It finds Blender from
   `CTA_FABRICATION_BLENDER`, then `[fabrication] blender` in the CTA config, then `blender` on `PATH`, then
   `/Applications/Blender.app/Contents/MacOS/Blender`. Output goes under the workspace, never over an input.
 - `design link add|list|remove` keeps extra model links for a design. `add` takes a role (`original`, `part`,

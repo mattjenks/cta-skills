@@ -49,6 +49,39 @@ A painted design exports with `--format '3mf'` and prints `metrics.slots`; run `
 `--margin` and `--cover` tune `recess`. Omit `--diameter` and `--depth` to use the defaults in
 `references/defaults.md`.
 
+## Fragile details
+
+`references/details.md` says when to run these and how to judge. `--input` is the sized model, or a piece.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender detail-find --design '<id>' --input 'blender-projects/<id>/<id>-size-1.blend'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender detail-find --design '<id>' --input 'blender-projects/<id>/<id>-size-1.blend' --rotate '0,180,0' --tip-mm '1.2' --relief-mm '0.5' --face-tip-mm '0.8' --face-relief-mm '1.2' --thick-mm '3'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender detail-fix --design '<id>' --input 'blender-projects/<id>/<id>-size-1.blend' --plan 'validation-reports/<id>/<id>-detail-find-1.json' --stdin-json <<'FAB_EOF'
+{"fixes":[{"spot":1,"fix":"flatten","face":false},{"spot":2,"fix":"thicken"}],"keep":[{"at":[12,0,40],"radius":3}]}
+FAB_EOF
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" blender base --design '<id>' --input 'blender-projects/<id>/<id>-detail-fix-1.blend' --solid 'exports/<id>/<id>-detail-solid-1.stl'
+```
+
+| Option | Range in mm, degrees for `--rotate` |
+|---|---|
+| `--tip-mm` | 0.4 to 2 |
+| `--relief-mm` | 0.2 to 2 |
+| `--face-tip-mm` | 0.4 to the tip size |
+| `--face-relief-mm` | the relief to 3 |
+| `--thick-mm` | 1 to 5 |
+| `--rotate` | `x,y,z`, each -360 to 360 |
+
+`--plan` is the report that `detail-find` printed under `outputs.report`. It holds the sizes and the turn.
+
+| Key | Value |
+|---|---|
+| `fixes` | One or more of `{"spot", "fix", "face"}`. Each spot once. `face` is false when left out |
+| `fix` | `flatten`, `fill`, `thicken`, `solid`, `leave` or `remove` |
+| `owner_asked` | `true`, required in a `remove` entry, only when the owner asked |
+| `keep` | Optional. Up to 20 balls `{"at":[x,y,z],"radius":r}`; radius 0.5 to 50 |
+
+`--solid` takes an STL under `exports/<id>/`. Skip it when no spot was `solid`.
+
 ## Cut a part off
 
 Look for a stored gap first:
@@ -189,6 +222,8 @@ Every `blender` run prints `op`, `design_id`, `ok`, `outputs` (kind or view to w
 | cut-check | the five pictures and `report`; `metrics.check`, `metrics.cleared`, and `outputs.piece-1`, `piece-2` for each piece that a `--plan` pass cleared |
 | preview | `outputs.front`, `outputs.back`, `outputs.right`, `outputs.underside` |
 | export | `outputs.stl` |
+| detail-find | `outputs.front`, `back`, `left`, `right`, `top`, `closeup-1` to `closeup-6`, `report`; `metrics.spots`, `closeups`, `broad`, `skipped`, `piece` |
+| detail-fix | the same pictures, `outputs.blend`, `solid`, `report`; `metrics.check`, `fixed`, `weak`, `solid`, `specks` |
 
 `metrics.check` of a preview, a cut or a check:
 
