@@ -2181,9 +2181,9 @@ def thread_texts(roots: dict[str, str], posts: list) -> dict[str, list[str]]:
     for id_ in sorted(by_id.keys() - roots.keys(), key=int):  # an answer has a higher id than its parent
         post = by_id[id_]
         refs = post.get("referenced_posts")
-        root = next((chain[r["id"]] for r in (refs if isinstance(refs, list) else [])
-                     if isinstance(r, dict) and r.get("type") == "replied_to" and isinstance(r.get("id"), str)
-                     and r["id"] in chain), None)
+        parents = [r.get("id") for r in (refs if isinstance(refs, list) else [])
+                   if isinstance(r, dict) and r.get("type") == "replied_to"]
+        root = chain.get(parents[0]) if len(parents) == 1 and isinstance(parents[0], str) else None
         text = post_text(post)
         if root is None or text is None or post.get("author_id") != roots[root] \
                 or post.get("conversation_id") != root:

@@ -1712,3 +1712,12 @@ def test_very_long_entity_drops_the_post(tmp_path, capsys, monkeypatch):
 def test_very_long_entity_drops_the_reply(tmp_path, capsys, monkeypatch):
     threaded(tmp_path, capsys, monkeypatch, reply(2, ROOT, text=LONG_ENTITY), reply(3, ROOT))
     assert blurbs(tmp_path) == ["first part 3"] and errors(tmp_path) == []
+
+
+@pytest.mark.parametrize("second", ["root", "another"])
+def test_reply_with_two_parents_is_left_out(tmp_path, capsys, monkeypatch, second):
+    other = ROOT["id"] if second == "root" else post(9, author=OTHER)["id"]
+    two = reply(3, ROOT, referenced_posts=[{"type": "replied_to", "id": ROOT["id"]},
+                                           {"type": "replied_to", "id": other}])
+    threaded(tmp_path, capsys, monkeypatch, reply(2, ROOT), two)
+    assert blurbs(tmp_path) == ["first part 2"]
