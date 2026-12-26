@@ -1,6 +1,8 @@
 """Text contracts for the fabrication process skills (chunk 2)."""
 
+import json
 import re
+import shlex
 from pathlib import Path
 
 import pytest
@@ -26,7 +28,7 @@ PROCESS_EVALS: dict[str, list[str]] = {  # each skill task adds its entry
             "coupon-file-from-agreed-steps", "light-socket-from-record"],
     "validate": ["reports-not-checked", "stl-from-elsewhere", "brim-contact-reported"],
     "refine": ["repair-before-anything", "recess-rechecked-after-revision",
-               "export-waits-for-approval"],
+               "export-waits-for-approval", "cut-waits-for-the-picture"],
     "generate": ["no-spend-without-typed-approval", "quotes-exact-params",
                  "changed-prompt-needs-new-quote", "never-echoes-key",
                  "budget-rounds-report-credits-left"],
@@ -43,7 +45,8 @@ READ_ONLY = re.compile(
     r"(recall|design show|design list|fact list|fact show|technique list|technique show|term lookup|asset list|light list|light show|workspace|assembly find)\b")
 FILE_COMMANDS = re.compile(
     r"^uv run --script \"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/fab\.py\" "
-    r"(blender (repair|size|base|recess|analyze|preview|export|coupon|image-prep)|validate)\b")
+    r"(blender (repair|size|base|recess|analyze|preview|export|coupon|image-prep|"
+    r"feature-views|cut-preview|cut|cut-check)|validate)(?![\w-])")
 GENERATE_COMMANDS = re.compile(
     r"^uv run --script \"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/fab\.py\" "
     r"generate (quote|budget|close|list|show|update|spend)\b")
@@ -89,7 +92,9 @@ def test_process_skill_runs_only_read_commands(skill):
         quote_stdin = (skill == "generate" and " generate quote " in ln
                        and ln.endswith("--stdin-json <<'FAB_EOF'"))
         toy_stdin = (skill in TOY_SKILLS and TOY_COMMANDS.match(ln) and ln.endswith("--stdin-json <<'FAB_EOF'"))
-        assert "<<" not in ln or quote_stdin or toy_stdin, ln
+        cut_stdin = (skill == "refine" and re.search(r" blender (cut-preview|cut-check) ", ln)
+                     and ln.endswith("--stdin-json <<'FAB_EOF'"))
+        assert "<<" not in ln or quote_stdin or toy_stdin or cut_stdin, ln
         assert (READ_ONLY.match(ln) or (skill in FILE_SKILLS and FILE_COMMANDS.match(ln))
                 or (skill == "generate" and GENERATE_COMMANDS.match(ln))
                 or (skill in TOY_SKILLS and TOY_COMMANDS.match(ln))), \
@@ -342,3 +347,136 @@ def test_validate_plate_brim():
     body = norm(text("validate"))
     for phrase in ("--plate 'brim'", "never suggest"):
         assert phrase in body, phrase
+
+
+def refine_commands():
+    """(fab.py argument list, heredoc body or None) for each command in refine's commands.md."""
+    lines = iter((SKILLS / "refine" / "references" / "commands.md").read_text().splitlines())
+    for line in lines:
+        if not line.startswith(f"uv run --script {SCRIPT} "):
+            continue
+        argv = shlex.split(line.split(f"{SCRIPT} ", 1)[1])
+        body = None
+        if argv[-1].startswith("<<"):
+            argv = argv[:-1]
+            body = "\n".join(iter(lines.__next__, "FAB_EOF"))
+        yield argv, body
+
+
+def test_refine_cut_commands_parse_and_their_requests_are_accepted():
+    import fab
+
+    found = {}
+    for argv, body in refine_commands():
+        args = fab.build_parser().parse_args(argv)  # a renamed flag or command raises FabError
+        found.setdefault(argv[1] if argv[0] == "blender" else argv[0], []).append((args, body))
+    for op in ("feature-views", "cut-preview", "cut", "cut-check"):
+        assert op in found, op
+    for args, body in found["cut-preview"]:
+        assert args.stdin_json and args.views
+        fab._cut_plan(json.loads(body), dict.fromkeys(fab.FEATURE_VIEWS, {}))
+    assert any(args.plan for args, _ in found["cut"])
+    checks = found["cut-check"]
+    assert any(args.plan and not body for args, body in checks)
+    assert any(not args.plan for args, _ in checks)
+    assert any(args.previous for args, _ in checks)
+    for args, body in checks:
+        assert len(args.piece) == 2 and "part" in args.piece[0] and "body" in args.piece[1]
+        keys = set(json.loads(body)) if body else set()
+        assert keys <= ({"accept"} if args.plan else set(fab.CUT_CHECK_KEYS))
+        assert ("accept" in keys) == bool(args.previous)
+
+
+def test_refine_cut_step_sits_between_size_and_base():
+    skill = (SKILLS / "refine" / "SKILL.md").read_text()
+    assert skill.index("**Size.**") < skill.index("**Cut.**") < skill.index("**Base.**")
+    head = skill.split("---")[1]
+    assert "cut" in re.search(r"^description: (.*)$", head, re.M).group(1).lower()
+
+
+def test_refine_cut_rules():
+    body = norm((SKILLS / "refine" / "SKILL.md").read_text())
+    for phrase in ("`blender feature-views`", "`blender cut-preview`", "`blender cut`",
+                   "`blender cut-check`", "whether the part moves", "its range in degrees",
+                   "look up a stored gap", "0.4 mm, marked `assumed`",
+                   "show all five pictures and stop", "only after the owner says yes to those pictures",
+                   "pass the report of that same preview as `--plan`",
+                   "means a new preview", "past the part onto the body",
+                   "come from `fabrication:fit`", "from `fabrication:assembly`",
+                   "`fabrication:color` on the sized model first", "`metrics.check.verdict`",
+                   "each spot's size and place", "never export a failed piece", "offer a smaller range",
+                   "another cut place or a hand trim", "before `base`, which moves the piece",
+                   "by its number", "never accept one for the owner",
+                   "same `--plan`, or the piece stays blocked", "go on with the new file",
+                   "pass the part first, then the body", "once for each piece"):
+        assert phrase in body, phrase
+
+
+def test_refine_cut_pieces_keep_their_fit_and_paint():
+    body = norm((SKILLS / "refine" / "SKILL.md").read_text())
+    for phrase in ("lies on its cut face, pass `--cut-mm '0'`",
+                   "takes 0.4 mm off that face and the pieces no longer fit",
+                   "painted already: do not color them again",
+                   "come back to step 3 here, before base and recess"):
+        assert phrase in body, phrase
+
+
+def test_refine_cut_check_is_read_and_accepting_keeps_the_plan():
+    body = norm((SKILLS / "refine" / "SKILL.md").read_text())
+    for phrase in ("pass `--plan` for pieces that `blender cut` made",
+                   "give `gap_mm`, `pivot` and `range`", "stop as in step 6, and never export those pieces",
+                   "with `--previous`, and with the same `--plan`"):
+        assert phrase in body, phrase
+
+
+def test_refine_preview_check_is_read_before_the_pictures():
+    body = norm((SKILLS / "refine" / "SKILL.md").read_text())
+    for phrase in ("run `blender cut-preview` and read its `metrics.check.verdict`",
+                   "when a spot, a piece or an overlap fails",
+                   "move the cut a little and preview again",
+                   "do this yourself, up to five tries, before you show pictures",
+                   "with no clean cut after that, show the best one, name what fails, and stop",
+                   "a tuft or fold on the cut line belongs to neither piece",
+                   "when only the swing touches, do not hide it", "say the angle and the place",
+                   "the owner chooses",
+                   "an approved preview can still fail in `cut` on an outline"):
+        assert phrase in body, phrase
+    assert "does not run the check" not in body
+    refs = SKILLS / "refine" / "references"
+    commands = norm((refs / "commands.md").read_text())
+    for phrase in ("`cut-preview` runs the check, all but the outline",
+                   "a failed verdict still exits 0 and writes the pictures",
+                   "a preview never clears a mark"):
+        assert phrase in commands, phrase
+    assert "preview tries for a clean cut" in norm((refs / "defaults.md").read_text())
+
+
+def test_refine_cut_references():
+    commands = norm((SKILLS / "refine" / "references" / "commands.md").read_text())
+    for phrase in ("use a straight view (front, back, left, right or top). it sets two directions.",
+                   "stdin then holds only `accept`", "takes the joint from that report",
+                   "for cut pieces, use `--stem 'revision-part'` and `--stem 'revision-body'`",
+                   "each a workspace-relative path, copied in through `fabrication:capture`.",
+                   "report the output size and the values used; the answer prints them."):
+        assert phrase in commands, phrase
+    revisions = norm((SKILLS / "refine" / "references" / "revisions.md").read_text())
+    assert "holds only that one mesh object, and keep it where it was cut" in revisions
+
+
+@pytest.mark.parametrize("skill,name,phrase", [
+    ("refine", "revisions.md", "before `base`"),
+    ("remix", "playbook.md", "before anything moves the pieces")])
+def test_hand_cuts_are_checked(skill, name, phrase):
+    body = norm((SKILLS / skill / "references" / name).read_text())
+    assert "cut-check" in body and phrase in body
+
+
+def test_remix_points_to_the_cut():
+    body = norm((SKILLS / "remix" / "SKILL.md").read_text())
+    assert "`fabrication:refine` cuts a part off" in body
+
+
+def test_readme_lists_the_cut_commands():
+    readme = (SKILLS.parent / "README.md").read_text()
+    for name in ("cut-preview", "cut-check", "`cut`"):
+        assert name in readme, name
