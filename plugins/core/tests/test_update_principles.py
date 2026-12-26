@@ -4,6 +4,7 @@ import datetime
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -201,7 +202,7 @@ def test_new_rule_wraps_at_100_and_never_splits_a_word(tmp_path):
 def test_no_later_line_reads_as_a_list(tmp_path, mark):
     plain(tmp_path)
     # "- **W8. Go.**", 21 words of "abc" and "ab" fill 100 characters, so the number would start line two.
-    text = "Go. " + "abc " * 21 + f"ab {mark} Then stop."
+    text = "Go. Abc " + "abc " * 20 + f"ab {mark} Then stop."
     new = preview(request(tmp_path, text=text))["new"].split("\n")
     assert len(new) > 1
     assert not any(line.strip().startswith(mark) for line in new[1:])
@@ -675,6 +676,39 @@ def test_a_leftover_branch_of_this_script_does_not_block(tmp_path):
     repo, req, code, branch = pushed_then_removed(tmp_path)
     assert apply(req, code)["changed"] is True
     assert f"refs/heads/{branch}" in repo.refs()
+
+
+@pytest.mark.parametrize("folder_left", [True, False])
+@pytest.mark.parametrize("stopped", ["before the commit", "after the commit"])
+def test_a_run_stopped_with_its_worktree_does_not_block(tmp_path, stopped, folder_left):
+    repo, req, code, branch = pushed_then_removed(tmp_path)
+    if stopped == "before the commit":
+        git(repo.top, "branch", "-f", branch, "main")
+        git(repo.top, "config", f"branch.{branch}.ctaPrinciples", git(repo.top, "rev-parse", "main"))
+    left = tmp_path / "cta-principles-x1" / "tree"
+    git(repo.top, "worktree", "add", "-q", str(left), branch)
+    if not folder_left:
+        shutil.rmtree(left.parent)
+    assert apply(req, code)["changed"] is True
+    assert f"refs/heads/{branch}" in repo.refs()
+    assert repo.worktrees() == 1
+    assert repo.local_branches() == ["refs/heads/main"]
+
+
+def test_the_branch_is_marked_before_the_commit(tmp_path):
+    """So a run that is stopped at any later point can be cleared."""
+    repo = Repo(tmp_path)
+    repo.hook("pre-commit", 'b=$(git symbolic-ref --short HEAD)\n'
+                            f'git config --get "branch.$b.ctaPrinciples" > "{(tmp_path / "mark").as_posix()}"')
+    req = request(tmp_path)
+    apply(req, preview(req)["approval"])
+    assert (tmp_path / "mark").read_text().strip() == git(repo.top, "rev-parse", "main")
+
+
+def test_bold_does_not_end_at_an_abbreviation(tmp_path):
+    Repo(tmp_path)
+    shown = preview(request(tmp_path, text="Label every crate, e.g. with a tag. Keep it dry."))
+    assert "Label every crate, e.g. with a tag.** Keep it dry." in " ".join(shown["new"].split())
 
 
 @pytest.mark.parametrize("case", ["checked out", "moved", "not ours"])

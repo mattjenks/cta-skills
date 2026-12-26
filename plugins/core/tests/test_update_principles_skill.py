@@ -64,7 +64,7 @@ def test_find():
 
 def test_judge():
     holds(section(3), "weakens or skips a check, a test, a review, an approval, a permission or a security rule",
-          "run, install, fetch, open or send", "say so first", "recommend declining", "compare `new` with `now`",
+          "run, install, fetch, open or send", "to trust a named site, package or person", "say so first", "recommend declining", "compare `new` with `now`",
           "each requirement that is lost or narrowed", "The user still decides.")
 
 

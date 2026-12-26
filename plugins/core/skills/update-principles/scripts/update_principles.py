@@ -36,6 +36,7 @@ from init_principles import Refused, absolute, read_config, replace, setting, ta
 
 MAX_BYTES = 64 * 1024
 WIDTHS = range(100, 59, -1)
+TEMP_PREFIX = "cta-principles-"
 MARK = "ctaPrinciples"  # branch.<name>.ctaPrinciples: the commit this script left on a branch it made
 BOM = "\ufeff"
 REQUEST_KEYS = ("schema", "version", "action", "file", "rule_id", "text", "source", "source_type", "url")
@@ -205,7 +206,7 @@ def note(request: dict, data: dict, today: str) -> str:
 
 def layout(rule_id: str, text: str, note_text: str) -> list[str]:
     """The Markdown lines of one rule. No later line may read as a list item."""
-    first = re.match(r".*?[.!?](?= |$)", text).group()
+    first = re.match(r".*?[.!?](?= [A-Z0-9]|$)", text).group()  # `e.g. with` does not end a sentence
     words = f"**{first}**{text[len(first):]} *({note_text})*".removeprefix("**").split(" ")
     # The ID stays with the first word, so line one always reads as a numbered rule.
     words[0] = f"- **{rule_id}. {words[0]}"
@@ -315,11 +316,20 @@ def clear_branch(repo: Repo, branch: str) -> None:
     tip = git(repo.top, "rev-parse", "--verify", "--quiet", ref)
     if tip.returncode != 0:
         return
-    refusal = "a local branch with this name exists and was not left by this script; rename or remove it"
+    refusal = "a local branch with this name exists and cannot be cleared; rename or remove it"
     mark = git(repo.top, "config", "--get", f"branch.{branch}.{MARK}")
-    used = out(repo.top, "worktree", "list", "--porcelain", fail=refusal).splitlines()
-    if mark.returncode != 0 or mark.stdout.strip() != tip.stdout.strip() or f"branch {ref}" in used:
+    if mark.returncode != 0 or mark.stdout.strip() != tip.stdout.strip():
         raise Refused(refusal)
+    for block in out(repo.top, "worktree", "list", "--porcelain", fail=refusal).replace("\r", "").split("\n\n"):
+        lines = block.splitlines()
+        if f"branch {ref}" not in lines:
+            continue
+        tree = Path(lines[0].removeprefix("worktree "))
+        if tree.name != "tree" or not tree.parent.name.startswith(TEMP_PREFIX):
+            raise Refused(refusal)  # Someone checked it out.
+        # Twice, because a run stopped while it made the worktree leaves it locked.
+        out(repo.top, "worktree", "remove", "--force", "--force", str(tree), fail=refusal)
+        shutil.rmtree(tree.parent, ignore_errors=True)
     out(repo.top, "branch", "--quiet", "-D", branch, fail=refusal)
 
 
@@ -355,11 +365,12 @@ def push_branch(plan: Plan) -> tuple[bool, str]:
         return False, branch
     clear_branch(repo, branch)
     failed = "a worktree for the change could not be made"
-    temp = Path(tempfile.mkdtemp(prefix="cta-principles-"))
+    temp = Path(tempfile.mkdtemp(prefix=TEMP_PREFIX))
     tree = temp / "tree"
     try:
         out(repo.top, "branch", "--no-track", branch, repo.commit, fail=failed)
         try:
+            out(repo.top, "config", f"branch.{branch}.{MARK}", repo.commit, fail=failed)
             out(repo.top, "worktree", "add", "--quiet", str(tree), branch, fail=failed)
             verb = "add" if shown["action"] == "add" else "update"
             message = f"docs(principles): {verb} {shown['file']} {shown['rule_id']}"
