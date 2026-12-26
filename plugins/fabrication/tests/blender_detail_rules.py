@@ -1127,6 +1127,28 @@ def a_speck_that_was_there_stays():
 
 
 @check
+def keep_ball_stops_additions():
+    bm, found = toy(), toy_found()
+    finger, neck = of_kind(found, "slender")[0], of_kind(found, "neck")[0]
+    out = apply(bm, found, [(finger, "thicken")], keeps=[(Vector((0, 19.5, 0)), 2.5)])
+    assert abs(width(out.bm, (0, 19.5, 0), (1, 0, 0)) - 2) < .05
+    assert abs(width(out.bm, (0, 14.5, 0), (1, 0, 0)) - 3) < .2
+    out = apply(bm, found, [(neck, "solid")], keeps=[(Vector((0, 0, 14)), 1.5)])
+    assert holds_point(out.solid, (0, 0, 12.45)) and not holds_point(out.solid, (0, 0, 14))
+
+
+@check
+def keep_ball_stops_fill():
+    bm = bar_block()
+    found = find(bm)
+    ledge_spot, = of_kind(found, "hanging")
+    keep = Vector((10.5, 0, -1.5))
+    out = apply(bm, found, [(ledge_spot, "fill")], keeps=[(keep, 1.2)])
+    near = [(Vector(p) - keep).length for p in moved(out.bm, bm).tolist()]
+    assert near and min(near) > 1.2 - .2, min(near)
+
+
+@check
 def large():
     def no_grid(*_):
         raise AssertionError("a grid was built")
