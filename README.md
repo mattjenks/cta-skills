@@ -1,120 +1,125 @@
 # CTA — Chief Technology Assistant
 
-CTA is a prescriptive, Claude Code-specific system of skills and hooks for one loop:
-**plan → build → deploy → monitor → learn**.
+CTA is a set of Claude Code plugins that turns Claude into a working assistant. It plans and builds software,
+tracks packages, runs 3D-print projects, watches your sources and reports on how well it all works.
 
-It is opinionated by design: one way through the loop, enforced by hooks rather than suggested.
-The assistant's voice is a swappable persona. The bundled one is `default` ("CTA").
+You do not need to learn every skill. Pick a use case below, install its plugins and follow its page. You can type
+a command such as `/build:loop`, or say what you want in your own words.
 
-## Install
+## Start here
+
+You need Claude Code and [uv](https://docs.astral.sh/uv/) on your `PATH`.
 
 ```text
 /plugin marketplace add mattjenks/cta-skills
 /plugin install core@cta
 ```
 
-Skills are invoked as `/core:<skill>`.
+Start a new session, then run `/core:init-kb` to create your knowledge base. Add other plugins as you need them.
 
-| Plugin | Install | Skills |
+## Use cases
+
+| I want to | Plugins | Guide |
 |---|---|---|
-| `core` | `/plugin install core@cta` | `/core:<skill>` |
-| `build` | `/plugin install build@cta` | `/build:<skill>` (scaffold; skills land in later releases) |
-| `learn` | `/plugin install learn@cta` | `/learn:report`, `/learn:decide`, and the `/cta-reports` pane |
-| `plan` | `/plugin install plan@cta` | `/plan:brainstorm`, `/plan:prd` |
-| `inventory` | `/plugin install inventory@cta` | `/inventory:add`, `/inventory:check`, `/inventory:log`, `/inventory:receive`, `/inventory:update` |
-| `fabrication` | `/plugin install fabrication@cta` | `/fabrication:start`, `capture`, `pack`, `recall`, `ideas`, `closeout`, `concept`, `prep`, `remix`, `slice-review`, `troubleshoot`, `calibrate`, `fit`, `refine`, `validate`. Config and Photos permission in [`plugins/fabrication/README.md`](plugins/fabrication/README.md) |
-| `logistics` | `/plugin install logistics@cta` | `/logistics:track`, `/logistics:scan`, `/logistics:monitor`, `/logistics:refresh`, `/logistics:receive`, `/logistics:ship`, `/logistics:return`, `/logistics:reconcile`, `/logistics:quote` |
-| `monitor` | `/plugin install monitor@cta` | `/monitor:releases`, `/monitor:digest`, `/monitor:newsletters`, `/monitor:weekly-report`, `/monitor:schedule` |
-| `research` | `/plugin install research@cta` | `/research:search`, `/research:update`, `/research:add` |
+| Give Claude my voice, memory and rules | `core`, `monitor` | [Set up your assistant](docs/use-cases/assistant-setup.md) |
+| Take a change from idea to pull request | `core`, `plan`, `build` | [Build software](docs/use-cases/software-development.md) |
+| See what my skills cost and where they fail | none (uses `telemetry/`) | [See how your skills perform](docs/use-cases/telemetry.md) |
+| Know where my packages are | `logistics`, `inventory` | [Track packages and orders](docs/use-cases/logistics.md) |
+| Design and print an object | `fabrication`, `inventory` | [Design and print in 3D](docs/use-cases/fabrication.md) |
+| Keep up with newsletters, X and releases | `core`, `monitor`, `research` | [Keep your ideas fresh](docs/use-cases/staying-current.md) |
+| Find out what to improve, and fix it | `core`, `learn`, `monitor`, `build` | [Improve how you work](docs/use-cases/process-improvement.md) |
 
-## Learn
+Install a plugin with `/plugin install <name>@cta`.
 
-The `learn` plugin turns the telemetry into a weekly report on how your skills performed. It drafts
-the report, writes a recommendation for each finding, emails it to you and records your decision on
-each recommendation. Setup, requirements and the full config are in
-[`plugins/learn/README.md`](plugins/learn/README.md).
+### Set up your assistant
 
-- `/learn:report` writes the weekly report and opens a knowledge-base PR.
-- `/learn:decide` records accept, defer or reject for a recommendation; accept files a GitHub issue.
-- `/monitor:weekly-report` runs the report every Monday and emails it through `core:deliver`; `/monitor:schedule` sets up that task.
-- `/cta-reports` is a pane that lists reports and lets you decide recommendations from it.
+Create a knowledge base, write your principles and choose a writing style. Every session then starts with your
+context.
 
-## Logistics
-
-The `logistics` plugin tracks the household's packages. It reads shipping emails, records each parcel in a
-local database and shows what is en route and what just arrived. Captured email is archived and labelled,
-never deleted, and a delegated mailbox is read-only. Setup and config are in
-[`plugins/logistics/README.md`](plugins/logistics/README.md).
-
-## Monitor
-
-The `monitor` plugin builds the CTA Digest: one email to the owner address, twice a day (about 06:00 and 12:45), with
-your packages, new releases from the upstream repos you watch, your unread research topics, and any problems
-the collectors hit. Collectors only read; `core:deliver` sends, and only to the owner address. Setup and config are in
-[`plugins/monitor/README.md`](plugins/monitor/README.md).
-
-The digest goes to `[owner] email`, or `[learn.delivery] to` when that is unset. The watch list is `[monitor] watch`.
-
-```toml
-[owner]
-email = "you@example.com"             # where the digest goes; falls back to [learn.delivery] to
-
-[monitor]
-watch = ["coleam00/skills", "obra/superpowers", "jkeen/tracking_number_data"]
-
-[principles]
-dir = "~/notes/principles"               # optional: your principles files
-
-[monitor.newsletters]
-senders = ["newsletter@example.com", "editor@example.org"]   # the newsletters to process
-label = "cta/newsletters/processed"                          # default
-
-[[monitor.newsletters.feeds]]
-name = "Example Labs"                      # the subheader in the digest
-url = "https://example.com/feed.xml"       # RSS or Atom, https only
+```text
+/core:init-kb ~/notes
+/core:init-principles
+/core:personalize
 ```
 
-Run `/core:init-principles` to get starter principles files and set `[principles] dir`.
-Run `/core:update-principles` to add or change one rule. It writes only after you approve the exact text.
+[Full guide](docs/use-cases/assistant-setup.md)
 
-Every digest lists unread articles under "Today's research topics" and "Previous research topics". Each section has a subheader for each source. The morning digest also reads `[monitor.newsletters]`: it picks articles from your senders and feeds that fit what you have built and need, stores them with the `research` plugin, then files the mail after delivery. It also scores X posts by the `people` you list; see the [monitor README](plugins/monitor/README.md#x-posts). With no `[monitor.newsletters]` section, or no `senders` key and no feeds or people, that step is skipped.
+### Build software
 
-- `/monitor:schedule` sets up the three desktop scheduled tasks (`cta-digest-am`, `cta-digest-pm`, `cta-weekly-report`); safe to run again. After updating, run it once: the weekly report moved from `learn`, and the morning digest now passes `--newsletters`.
-- `/monitor:digest` builds and delivers one digest now.
-- `/monitor:weekly-report` builds the weekly learn report and emails it now.
-- `/monitor:releases` reports new releases for the watch list and adds repos to it.
+One command runs design, plan, build, security scan, review and PR. You approve the design of larger changes, and
+you merge.
 
-## Commit gate
+```text
+/build:loop add CSV export to the reports page
+/build:fix-issue 42
+```
 
-The `build` plugin's commit gate runs as git hooks. Each gated repository points at fixed launchers in
-`~/.config/cta/hooks/git/`. The launchers run the plugin folder named in `plugin-root` there.
+For a new project, start with `/plan:brainstorm`. [Full guide](docs/use-cases/software-development.md)
 
-A plugin update reaches every gated repository once a session loads it. Every gate message names the plugin
-version that printed it.
+### See how your skills perform
 
-To see a repository's gate without changing it, ask Claude for the gate status, or run this from the plugin
-folder:
+Run a local Grafana dashboard that shows each skill's use, cost, speed and failures. The data stays on your
+machine.
 
 ```sh
-uv run --script scripts/kbwork.py gate --status --repo /path/to/repo
+docker compose -f telemetry/compose.yaml up -d
 ```
 
-## Waivers
+[Full guide](docs/use-cases/telemetry.md)
 
-The `build` plugin's commit gate blocks every Semgrep finding. A finding that is a decision can be waived in
-`.cta/waivers.toml`, at the repo root:
+### Track packages and orders
 
-```toml
-[[waiver]]
-rule = "example.iac.storage-default-key.storage-default-key"
-paths = ["stacks/**/reports/*.tf"]
-reason = "Provider-managed keys are the decision for report storage; see the design's accepted gaps."
+CTA finds shipments in your email, checks the carrier pages and tells you what is missing.
+
+> "scan my email for packages"\
+> "what's coming?"\
+> "the spools came"
+
+[Full guide](docs/use-cases/logistics.md)
+
+### Design and print in 3D
+
+Go from an idea or a downloaded model to a sliced file, and keep the lessons from each print. You start every
+print yourself.
+
+> "I want to print a small dragon"\
+> "slice the dragon"\
+> "close out the dragon"
+
+[Full guide](docs/use-cases/fabrication.md)
+
+### Keep your ideas fresh
+
+Get a digest twice a day with new releases and the articles and X posts that fit your work.
+
+```text
+/monitor:digest
+/monitor:schedule
 ```
 
-- `rule` is the exact full name. `paths` may use `*` and `**`, after a literal first folder.
-- The assistant proposes the entry, and you approve the edit. Commit it with the code.
-- Secrets, dependency findings and skipped files always block.
-- An invalid file waives nothing. The PR lists new waivers.
+[Full guide](docs/use-cases/staying-current.md)
+
+### Improve how you work
+
+Get a weekly report, decide on each recommendation, and turn the ones you accept into GitHub issues.
+
+```text
+/monitor:weekly-report
+/learn:decide 2026-11-23-R2 accept
+/build:fix-issue 42
+```
+
+[Full guide](docs/use-cases/process-improvement.md)
+
+## Reference
+
+| Page | Covers |
+|---|---|
+| [Skill list](docs/skills.md) | Every skill, by plugin |
+| [Configuration](docs/configuration.md) | Settings in `~/.config/cta/config.toml` |
+| [Commit gate and waivers](docs/commit-gate.md) | What blocks a commit, and how to waive a finding |
+| [Telemetry](telemetry/README.md) | Ports, retention, backup and restore |
+| Plugin references | [fabrication](plugins/fabrication/README.md), [learn](plugins/learn/README.md), [logistics](plugins/logistics/README.md), [monitor](plugins/monitor/README.md), [research](plugins/research/README.md) |
 
 ## Requirements
 
@@ -128,65 +133,6 @@ reason = "Provider-managed keys are the decision for report storage; see the des
   `UserPromptSubmit`, `Stop` and `Notification` hook events. The telemetry stack needs Claude
   Code's OpenTelemetry export; its enhanced (skill-level) telemetry is a beta flag and may change
   between releases.
-
-## Configuration
-
-Personal settings live outside this repository, in `~/.config/cta/config.toml` (the
-`CTA_CONFIG` environment variable points elsewhere). Paths are used as given, with `~` expanded;
-they are not resolved against `kb` or any other folder.
-
-```toml
-persona = "~/notes/personas/me.md"    # persona file; omit for the bundled default ("CTA")
-context = ["~/notes/BOUNDARIES.md"]   # files injected at session start, in order
-kb = "~/notes"                        # knowledge base; the learn plugin keeps reports here
-
-[notify]
-min_turn_seconds = 300                # notify only for turns at least this long; 0 = every turn
-
-[telemetry]
-backup_dir = "~/Backups/cta-telemetry" # where the nightly telemetry backup copies the archive
-
-[learn]                               # optional; every key has a default
-kb_dir = "learn"
-exclude_organization_ids = ["example-org-id"]   # work orgs to leave out
-exclude_owners = ["example-owner"]
-fallback_repo = "owner/repo"
-
-[learn.delivery]
-to = "you@example.com"
-```
-
-| Key | Default | Meaning |
-|---|---|---|
-| `persona` | bundled `default` | Persona file injected at session start. If it is missing, CTA prints `[cta] missing: <path>` and uses the bundled default. |
-| `context` | `[]` | Files injected after the persona, in order. A missing one is reported as `[cta] missing: <path>`. |
-| `kb` | unset | Your knowledge-base repo. The `learn` plugin writes reports and decisions under it. |
-| `[notify] min_turn_seconds` | `300` | Minimum turn length before a desktop notification; `0` notifies on every turn. |
-| `[telemetry] backup_dir` | unset | Destination of the nightly telemetry backup; the backup exits 1 while it is unset. |
-| `[learn] kb_dir` | `learn` | Folder under `kb` for learn files. Reports, `verdicts.jsonl` and `overflow.md` live locally in `[learn] reports_dir` (default `~/.local/share/cta/learn`). Relative, no `..`. |
-| `[learn] exclude_organization_ids` | `[]` | Work organization IDs. Their events are dropped before ranking. Replaces the old `organization_ids` key, which is now ignored with a note. |
-| `[learn] exclude_owners` | `[]` | Marketplace repo owners whose skills are left out of the report. |
-| `[learn] fallback_repo` | unset | `owner/name` repo where `learn:decide` files an issue when the skill's own repo is not writable. |
-| `[learn] prometheus_url` | `http://127.0.0.1:9090` | Prometheus the report reads. |
-| `[learn] loki_url` | `http://127.0.0.1:3100` | Loki the report reads. |
-| `[learn] grafana_url` | `http://127.0.0.1:3000` | Grafana the report links to. |
-| `[learn] otlp_url` | `http://127.0.0.1:4318` | OTLP endpoint that receives the `cta.learn.decision` event. |
-| `[learn] min_sessions` | `3` | Fewest sessions a skill needs to become a recommendation candidate. |
-| `[learn] followup_reports` | `4` | Reports a follow-up on a decision appears in before it ends. |
-| `[owner] email` | unset | The owner address the CTA Digest is emailed to; `[learn.delivery] to` is the fallback. |
-| `[monitor] watch` | `[]` | `owner/repo` entries the digest reports new releases for. |
-| `[monitor.newsletters]` | unset | `senders`, `feeds`, `people`, `posts_per_day`, `label`: the newsletters, RSS or Atom feeds and X posts the morning digest scores. Skipped when unset. |
-| `[principles] dir` | unset | Folder of your principles files, one Markdown file per subject. Its weighted topics score articles, and the plan, build and `create-skill` skills use its rules. Skipped when unset. |
-| `[learn.delivery] to` | unset | The address `monitor:weekly-report` emails the weekly report to, and the fallback owner address for `core:deliver` when `[owner] email` is unset. |
-| `[learn.delivery] channel` | `email` | Delivery channel. |
-| `[learn.delivery] format` | `html` | Delivery format. |
-| `projects` (top level) | `{}` | Repo path to slug table. The learn report scans each listed repo for broken skills and stale rules. |
-
-If the file is missing or unreadable, CTA starts with the default persona and a one-line note.
-
-The local telemetry stack (OpenTelemetry Collector, Prometheus, Loki, Tempo, Grafana), its nightly
-backup and how to turn on Claude Code's telemetry export are in
-[`telemetry/README.md`](telemetry/README.md).
 
 ## Tests
 
