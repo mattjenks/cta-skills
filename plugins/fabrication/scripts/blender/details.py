@@ -830,7 +830,7 @@ def _skin(model, tree, spot, first, region, thick):
     A place grows by (thick - median) / 2, and by no more than takes its own thickness to `thick`.
     That is twice the greatest depth under it, going straight in."""
     step = model.step
-    deep = int(math.ceil(thick / 2 / step)) + 2
+    deep = math.ceil(thick / 2 / step) + 2
     wide_first = first - deep
     wide = _dense(model.grid, wide_first, tuple(n + 2 * deep for n in region.shape))
     solid = wide[deep:-deep, deep:-deep, deep:-deep]
