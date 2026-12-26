@@ -1673,3 +1673,29 @@ def test_repeated_token_ends_the_pages(tmp_path, capsys, monkeypatch):
 def test_page_with_nothing_new_ends_the_pages(tmp_path, capsys, monkeypatch, second):
     calls = paged(tmp_path, capsys, monkeypatch, page(reply(2, ROOT), token="t1"), second)
     assert len(calls.threads) == 2 and errors(tmp_path) == [CUT] and blurbs(tmp_path) == ["first part 2"]
+
+
+# a failed state write, a very long entity, two parents
+
+
+@pytest.mark.parametrize("failing, correction, searches", [
+    (4, False, 0), (5, False, 1), (6, False, 1), (7, False, 2), (7, True, 2),
+], ids=["before-page-1", "after-page-1", "before-page-2", "after-page-2", "after-a-refused-page-2"])
+def test_failed_state_write_in_the_thread_step_keeps_the_first_posts(tmp_path, capsys, monkeypatch, failing,
+                                                                     correction, searches):
+    # the writes: the ids, the count before and after the main search, then before and after each page
+    real, writes = newsletters.write_posts_state, []
+
+    def write(state):
+        writes.append(state)
+        if len(writes) == failing:
+            raise OSError("disk full")
+        real(state)
+
+    monkeypatch.setattr(newsletters, "write_posts_state", write)
+    r = chain(2, 3)
+    second = http_error(503) if correction else page(r[2])
+    calls = paged(tmp_path, capsys, monkeypatch, page(r[3], token="t1"), second)
+    assert len(writes) >= failing and len(calls.threads) == searches
+    assert errors(tmp_path) == [FAILED] and blurbs(tmp_path) == ["first"]
+    assert report(tmp_path)["newest"] == ROOT["id"]

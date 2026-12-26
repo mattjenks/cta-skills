@@ -2350,8 +2350,12 @@ def read_posts(settings: dict, now: datetime, skip: set[str]) -> tuple[list[dict
         roots = {row["post_id"]: ids[row["url"].split("/")[3].lower()] for row in rows.values()}
         authors = [p for p in people if ids[p["handle"].lower()] in roots.values()]
         window = {key: params[key] for key in ("since_id", "start_time") if key in params}
-        texts, lines, more = read_threads(token, authors, roots, window, settings["posts_per_day"] - used - read,
-                                          lambda extra: count(read + extra))
+        try:
+            texts, lines, more = read_threads(token, authors, roots, window,
+                                              settings["posts_per_day"] - used - read,
+                                              lambda extra: count(read + extra))
+        except Exception:  # such as a day's count that cannot be saved: the first posts are kept
+            texts, lines, more = {}, ["X: threads not read"], 0
         for row in rows.values():
             row["blurb"] = " ".join(filter(None, [row["blurb"], *texts.get(row["post_id"], [])]))[:POST_CAP]
         notes += lines
