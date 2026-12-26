@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.19.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.18.0...fabrication-v0.19.0) (2026-12-26)
+
+
+### Features
+
+* **fabrication:** compare cut pieces with the uncut model ([cc5d7d6](https://github.com/mattjenks/cta-skills/commit/cc5d7d6ba951949828fe55dcda2c64e3feb61be5))
+* **fabrication:** cut a model with flat faces and check it against the original ([bc2e8cf](https://github.com/mattjenks/cta-skills/commit/bc2e8cfa117e4358db991252f0afb4a35de0eda3))
+* **fabrication:** cut one part off a mesh with flat faces ([0168a06](https://github.com/mattjenks/cta-skills/commit/0168a06c97e1343b75f881e1d389cfcdc539b20c))
+* **fabrication:** cut-preview, cut and cut-check commands ([815bdb8](https://github.com/mattjenks/cta-skills/commit/815bdb87e9aed38a26f3ed93789567e4d7ce46a9))
+* **fabrication:** cut-preview, cut and cut-check ops ([253f8c4](https://github.com/mattjenks/cta-skills/commit/253f8c42c06f0f33310db04d1364e550dfb61d29))
+* **fabrication:** matching holes and paint at a cut ([4f9267e](https://github.com/mattjenks/cta-skills/commit/4f9267e1cb30c1559598cd44db25d341234aa4e0))
+* **fabrication:** run the surface, piece, overlap and swing checks in cut-preview ([a9a1aac](https://github.com/mattjenks/cta-skills/commit/a9a1aac387bcefd484a02097157425b7bb9125ee))
+
+
+### Bug Fixes
+
+* **fabrication:** accept a spot only with the plan its report was made with ([eaa63c3](https://github.com/mattjenks/cta-skills/commit/eaa63c36fdc0a73c57091b3feb175d338de961a7))
+* **fabrication:** build holes into the cut face instead of a boolean ([d092710](https://github.com/mattjenks/cta-skills/commit/d092710fc2642d11dd0f0af4ac7a407971d85f4a))
+* **fabrication:** count a surface that touches itself along an edge as closed ([d3f5551](https://github.com/mattjenks/cta-skills/commit/d3f5551aa5e095acd266edecc6723810b975f748))
+* **fabrication:** delete the mask folder when Blender is killed ([f2a84c5](https://github.com/mattjenks/cta-skills/commit/f2a84c5e6c72c7a8469b31160fbf4fef982a0271))
+* **fabrication:** give each cut color its own assignment ([58034d9](https://github.com/mattjenks/cta-skills/commit/58034d9ffe8aaeed50eeda820eb1fa83b7fb11ff))
+* **fabrication:** keep the joint when a spot is accepted and tighten the cut step ([65a0327](https://github.com/mattjenks/cta-skills/commit/65a032720ae339d83fc1f7ec1fa21eb8446c522b))
+* **fabrication:** keep the sample grid fine on meshes over a million triangles ([f557a20](https://github.com/mattjenks/cta-skills/commit/f557a20cea4e1bcf6f189dc3d456f0631b67bded))
+* **fabrication:** keep the sample grid fine on meshes with many small triangles ([3d4c9e7](https://github.com/mattjenks/cta-skills/commit/3d4c9e7624a2848fd110f8d2bf0115c0bbb4f490))
+* **fabrication:** move paint patches that straddle the band on coarse triangles ([d2b8ad6](https://github.com/mattjenks/cta-skills/commit/d2b8ad63b67c0c43fb201ad1c395b3ae28292073))
+* **fabrication:** record piece roles at a cut and number spots as #n ([cb1bcaf](https://github.com/mattjenks/cta-skills/commit/cb1bcaf2ff45469949db978dde8d42622b2a09b1))
+* **fabrication:** refuse a cut or check of a .blend that export would reshape ([a464a49](https://github.com/mattjenks/cta-skills/commit/a464a49a93a4a9ae364232d2fa8ba174132b6e37))
+* **fabrication:** refuse a cut or check of a .blend with shape keys ([70f5048](https://github.com/mattjenks/cta-skills/commit/70f5048842f4589dd299e3c61d6e6ea334bf0171))
+* **fabrication:** refuse a cut or check of a .blend with unapplied modifiers ([35a0d62](https://github.com/mattjenks/cta-skills/commit/35a0d624ba1f323ecf0bb2160afa612b77f6a343))
+* **fabrication:** refuse a hole that would hold other surface ([91f32f6](https://github.com/mattjenks/cta-skills/commit/91f32f6941f3d4b0596fac379ace685368892c66))
+* **fabrication:** refuse a moving joint whose range has equal ends ([002f43b](https://github.com/mattjenks/cta-skills/commit/002f43bb424847b948093518bd3dfa286931cdb5))
+* **fabrication:** refuse an idle cut face and keep loose lumps with the part ([1396171](https://github.com/mattjenks/cta-skills/commit/1396171736a84ca7d6d406d26fc2da8725039aee))
+* **fabrication:** report each outline area and heal only for possible folds ([58d5726](https://github.com/mattjenks/cta-skills/commit/58d5726eb52a182d6281b6f9246d15b2d32c7326))
+* **fabrication:** show the wall left in hundredths and make the preview part gold ([78306da](https://github.com/mattjenks/cta-skills/commit/78306dac430fad4ee75aa30d9f1d9e2d326fed53))
+
 ## [0.18.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.17.1...fabrication-v0.18.0) (2026-12-24)
 
 

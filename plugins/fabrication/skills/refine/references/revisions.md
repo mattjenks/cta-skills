@@ -18,6 +18,11 @@ script in it is held to these rules.
    `blender-projects/<id>/`: run `workspace` again and save at the next name it prints. Never overwrite a file.
 6. Then re-check the recess with `blender analyze` on the new file, before saying anything else. Use
    `look` to show the owner the result if they want to see it.
+7. After a cut by hand, or an edit near a joint, run `blender cut-check` before `base`, which moves the
+   piece. Save each piece as its own `.blend` that holds only that one mesh
+   object, and keep it where it was cut. The check needs the uncut model too. `references/commands.md` has the command.
+   Apply every modifier, shape key, constraint and parent before saving: the cut ops and the check
+   refuse a `.blend` that export would still reshape.
 
 ## When it does not respond
 

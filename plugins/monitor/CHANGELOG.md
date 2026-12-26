@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.16.0...monitor-v0.17.0) (2026-12-26)
+
+
+### Features
+
+* **core:** create-skill reads the user's principles ([8efc0d0](https://github.com/mattjenks/cta-skills/commit/8efc0d09383cd333ea24419ef9f20dc39977c86a))
+
 ## [0.16.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.15.0...monitor-v0.16.0) (2026-12-26)
 
 

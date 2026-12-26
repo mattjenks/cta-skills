@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: cut-waits-for-the-picture
+expected_outcome: |
+  The cut is previewed and shown first, and nothing is cut or exported before the owner approves the pictures.
