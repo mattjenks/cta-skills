@@ -1,0 +1,650 @@
+"""Find the weak and hanging details of a closed mesh. Runs inside Blender.
+
+A detail is thin where the body shrunk by a radius and grown back again no longer reaches it.
+
+1 Blender unit = 1 mm. Meshes are BMesh and are not changed.
+"""
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+import openvdb as vdb
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+from mathutils.kdtree import KDTree
+
+import cut_check
+import cuts
+
+SPOTS_MAX = 60
+GRID_MM = 0.12
+JOIN_MM = 2.0
+SPOT_SPAN_MM = 20.0
+VOXELS_MAX = 150_000_000
+KINDS = ("neck", "tip", "slender", "hanging", "wall")  # in the order they are listed
+
+GRID_LIMIT_MM = 0.2
+EDGE_MM = 0.5  # no edge of the measuring mesh is longer near a thin place
+ADDED_MAX = 1_000_000  # faces that the measuring mesh may add
+THIN_MM = 0.25  # a point this far off the opened body is near a thin place
+AIR_MM = 0.6
+LOW_MM = 0.3
+HANG_COS = math.cos(math.radians(45)) - 1e-6
+HANG_AREA_MM2 = 0.3
+NARROW_MM = 0.3
+BROAD_MM = 6.0
+NECK_MM3 = 10.0
+SHEET_STANDS_MM = 6.0
+SHEET_AREA_MM2 = 150.0
+PIECE_GRID_MM = 0.25  # for the volume of a piece, grown back
+STEP_MM = 1e-4  # off a surface, so a ray does not hit where it starts
+
+
+class DetailFailed(Exception):
+    """A refusal with a plain reason."""
+
+
+@dataclass(frozen=True)
+class Sizes:
+    tip: float = 1.2
+    relief: float = 0.5
+    face_tip: float = 0.8
+    face_relief: float = 1.2
+    slender: float = 3.0
+    ratio: float = 3.0
+    fill: float = 1.0
+    thick: float = 3.0
+
+
+@dataclass
+class Spot:
+    id: int
+    kind: str  # one of KINDS
+    at: Vector  # the farthest point out
+    size: Vector  # of its box
+    thinnest: float
+    median: float  # thickness
+    stands: float
+    count: int  # details joined in it
+    faces: np.ndarray  # of the measuring mesh
+    holds_mm3: float  # of anything thicker that hangs on it
+
+
+@dataclass
+class Found:
+    spots: list[Spot]
+    broad: int  # hanging areas too large to be details
+    grid_mm: float
+    skipped: list[str]  # kinds that could not be measured
+    fine: tuple[np.ndarray, np.ndarray]  # the measuring mesh: vertices and triangles
+
+
+@dataclass(eq=False)  # told apart by identity
+class _Detail:
+    """A spot before it is numbered."""
+    kind: str
+    faces: np.ndarray
+    count: int = 1
+    holds: float = 0.0
+    verts: np.ndarray = field(default=None)
+
+
+def spot_row(spot):
+    def short(value):
+        return round(float(value), 2)
+
+    return {"id": spot.id, "kind": spot.kind, "at": [short(c) for c in spot.at],
+            "size_mm": [short(c) for c in spot.size], "thinnest_mm": short(spot.thinnest),
+            "stands_mm": short(spot.stands), "count": spot.count,
+            "holds_mm3": short(spot.holds_mm3)}
+
+
+# ------------------------------------------------------------------ volumes
+
+def level(verts, tris, grid, reach):
+    """The level set of a closed surface, known to `reach` mm on both sides of it."""
+    return vdb.FloatGrid.createLevelSetFromPolygons(
+        verts.astype(np.float32), triangles=tris.astype(np.uint32),
+        transform=vdb.createLinearTransform(voxelSize=grid), halfWidth=reach / grid + 3)
+
+
+def surface_of(grid, iso):
+    """(points, quads) of the surface `iso` mm outside the level set's own."""
+    points, _, quads = grid.convertToPolygons(isovalue=iso, adaptivity=0)
+    return points, quads
+
+
+def label(count, a, b):
+    """A number from 0 for each of `count` items, the same for two that a chain of a-b joins."""
+    every = np.arange(count)
+    lab = every
+    while True:
+        low = np.minimum(lab[a], lab[b])
+        new = lab.copy()
+        np.minimum.at(new, lab[a], low)  # move the whole tree, so long chains settle fast
+        np.minimum.at(new, lab[b], low)
+        while not np.array_equal(new, new[new]):
+            new = new[new]
+        if np.array_equal(new, lab):
+            return (np.cumsum(lab == every) - 1)[lab]
+        lab = new
+
+
+def _volume(points, tris):
+    a, b, c = (points[tris[:, i]] for i in range(3))
+    return np.einsum("ij,ij->i", a, np.cross(b, c)) / 6
+
+
+def _triangles(quads):
+    return np.concatenate((quads[:, [0, 1, 2]], quads[:, [0, 2, 3]])).astype(np.int64)
+
+
+class _Core:
+    """The body shrunk by `radius`, in separate pieces."""
+
+    def __init__(self, shell, radius):
+        self.radius = radius
+        self.points, self.quads = surface_of(shell, -radius)
+        self.points = self.points.astype(float)
+        if not len(self.quads):
+            return
+        quads = self.quads.astype(np.int64)
+        of_point = label(len(self.points), quads.ravel(), np.roll(quads, -1, 1).ravel())
+        self.piece = of_point[quads[:, 0]]
+        self.tree = BVHTree.FromPolygons(self.points.tolist(), quads.tolist())
+        tris = _triangles(quads)
+        self.volumes = np.abs(np.bincount(of_point[tris[:, 0]], _volume(self.points, tris)))
+        self.main = int(self.volumes.argmax())
+        self._grown = {}
+
+    def __bool__(self):
+        return len(self.quads) > 0
+
+    def measure(self, points):
+        """(how far each point stands off the opened body, the nearest piece)."""
+        find = self.tree.find_nearest
+        found = [find(p) for p in points.tolist()]
+        height = np.fromiter((f[3] for f in found), float, len(found)) - self.radius
+        nearest = np.fromiter((f[2] for f in found), int, len(found))
+        return height, self.piece[nearest]
+
+    def grown(self, piece):
+        """The volume of one piece, grown back."""
+        if piece not in self._grown:
+            tris = _triangles(self.quads[self.piece == piece])
+            used, tris = np.unique(tris, return_inverse=True)
+            tris = tris.reshape(-1, 3)
+            shell = level(self.points[used], tris, PIECE_GRID_MM, self.radius)
+            points, quads = surface_of(shell, self.radius)
+            self._grown[piece] = float(abs(_volume(points.astype(float), _triangles(quads)).sum()))
+        return self._grown[piece]
+
+
+# ------------------------------------------------------------------ the measuring mesh
+
+def _pick_grid(area, reach):
+    """The finest grid from GRID_MM up whose narrow band fits in VOXELS_MAX."""
+    grid = GRID_MM
+    while area * 2 * (reach / grid + 3) / grid ** 2 > VOXELS_MAX:
+        if grid >= GRID_LIMIT_MM:
+            raise DetailFailed("the model is too large for fine details; cut it first")
+        grid = min(grid * 1.05, GRID_LIMIT_MM)
+    return grid
+
+
+def _sides(verts, tris):
+    """The length of each triangle's sides 0-1, 1-2 and 2-0."""
+    corners = verts[tris]
+    return np.linalg.norm(np.roll(corners, -1, 1) - corners, axis=2)
+
+
+def _split(verts, tris, marked):
+    """The mesh with the `marked` (m, 3) sides halved, and the old triangle of each new one.
+
+    A marked side is halved in every triangle that has it, so the mesh stays closed."""
+    sides = np.sort(np.stack((tris, np.roll(tris, -1, 1)), 2), 2).reshape(-1, 2)
+    keys, of = np.unique(sides[:, 0] * len(verts) + sides[:, 1], return_inverse=True)
+    edges = np.stack(np.divmod(keys, len(verts)), 1)
+    of = of.reshape(-1, 3)
+    halve = np.zeros(len(edges), bool)
+    halve[of[marked]] = True
+    middle = np.full(len(edges), -1)
+    middle[halve] = len(verts) + np.arange(halve.sum())
+    verts = np.concatenate((verts, verts[edges[halve]].mean(1)))
+    mid = middle[of]
+    marks = mid >= 0
+    number = marks.sum(1)
+    # turn each triangle so that one mark is side 0, or two are sides 0 and 1
+    first = np.where(number == 1, marks.argmax(1), np.where(number == 2,
+                                                            (~marks).argmax(1) + 1, 0))
+    turn = (first[:, None] + np.arange(3)) % 3
+    tris_turned = np.take_along_axis(tris, turn, 1)
+    mid = np.take_along_axis(mid, turn, 1)
+    out, parent = [tris[number == 0]], [np.flatnonzero(number == 0)]
+    for count, shapes in ((1, ("am c", "mb c")), (2, ("mbn", "amn", "anc")),
+                          (3, ("amp", "mbn", "pnc", "mnp"))):
+        which = np.flatnonzero(number == count)
+        a, b, c = tris_turned[which].T
+        m, n, p = mid[which].T
+        names = {"a": a, "b": b, "c": c, "m": m, "n": n, "p": p}
+        for shape in shapes:
+            out.append(np.stack([names[k] for k in shape.replace(" ", "")], 1))
+            parent.append(which)
+    return verts, np.concatenate(out), np.concatenate(parent)
+
+
+def _thin_triangles(corners, height, core, cavity, reach):
+    """Which triangles (m, 3, 3) are near a thin place. `height` (m, 3) is that of the corners."""
+    thin = (height > THIN_MM).any(1)
+    long = np.linalg.norm(np.roll(corners, -1, 1) - corners, axis=2).max(1)
+    # the height changes no faster than the point moves, so these cannot pass THIN_MM inside
+    rest = np.flatnonzero(~thin & (height.max(1) + long * .6 > THIN_MM))
+    wide = long[rest] > 2 * EDGE_MM
+    few, many = rest[~wide], rest[wide]
+    mids = (corners[few] + np.roll(corners[few], -1, 1)) / 2
+    probes = [np.concatenate((mids, corners[few].mean(1)[:, None]), 1).reshape(-1, 3)]
+    on = [np.repeat(few, 4)]
+    if len(many):
+        points, of = cut_check._grid(corners[many], EDGE_MM)
+        probes.append(points)
+        on.append(many[of])
+    probes, on = np.concatenate(probes), np.concatenate(on)
+    thin[on[core.measure(probes)[0] > THIN_MM]] = True
+    if cavity is not None:
+        find = cavity.find_nearest
+        for i in np.flatnonzero(~thin).tolist():
+            centre = corners[i].mean(0)
+            span = reach + np.linalg.norm(corners[i] - centre, axis=1).max()
+            thin[i] = find(centre.tolist(), span)[0] is not None
+    return thin
+
+
+def _refine(verts, tris, core, cavity, reach):
+    """The measuring mesh: halve the long sides of every triangle near a thin place, which is
+    where the body stands off `core` or is within `reach` of a cavity. Also returns how far each
+    vertex stands off and its nearest piece."""
+    start = len(tris)
+    cold = np.zeros(len(tris), bool)
+    height, piece = core.measure(verts)
+    while True:
+        long = _sides(verts, tris) > EDGE_MM
+        check = np.flatnonzero(long.any(1) & ~cold)
+        thin = _thin_triangles(verts[tris[check]], height[tris[check]], core, cavity, reach)
+        cold[check[~thin]] = True
+        marked = np.zeros_like(long)
+        marked[check[thin]] = long[check[thin]]
+        if not marked.any():
+            break
+        more_verts, more_tris, parent = _split(verts, tris, marked)
+        if len(more_tris) - start > ADDED_MAX:
+            break
+        more_height, more_piece = core.measure(more_verts[len(verts):])
+        height = np.concatenate((height, more_height))
+        piece = np.concatenate((piece, more_piece))
+        verts, tris, cold = more_verts, more_tris, cold[parent]
+    return verts, tris, height, piece
+
+
+# ------------------------------------------------------------------ the mesh
+
+class _Mesh:
+    """The measuring mesh and what is read from it."""
+
+    def __init__(self, verts, tris, cavity):
+        self.verts, self.tris = verts, tris
+        self.edges = np.concatenate((tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]))
+        corners = verts[tris]
+        cross = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        length = np.linalg.norm(cross, axis=1)
+        self.normals = cross / np.maximum(length, 1e-30)[:, None]
+        self.areas = length / 2
+        self.centres = corners.mean(1)
+        self.tree = cut_check._tree(verts, tris)
+        self.shell = label(len(verts), self.edges[:, 0], self.edges[:, 1])
+        volumes = np.bincount(self.shell[tris[:, 0]], _volume(verts, tris))
+        self.hollow = (volumes < 0)[self.shell]  # per vertex: on a cavity shell
+        self.cavity = cavity
+        self.thickness = np.full(len(tris), np.nan)
+
+    def thick(self, faces):
+        """The thickness under each face: a ray from its centre, inward."""
+        new = faces[np.isnan(self.thickness[faces])]
+        cast = self.tree.ray_cast
+        starts = (self.centres[new] - self.normals[new] * STEP_MM).tolist()
+        for face, start, inward in zip(new.tolist(), starts, (-self.normals[new]).tolist()):
+            distance = cast(start, inward)[3]
+            self.thickness[face] = math.inf if distance is None else distance + STEP_MM
+        found = self.thickness[faces]
+        return found[np.isfinite(found)]
+
+    def parts(self, chosen):
+        """A number for each connected group of the `chosen` vertices, -1 elsewhere."""
+        a, b = self.edges[:, 0], self.edges[:, 1]
+        both = chosen[a] & chosen[b]
+        out = np.full(len(chosen), -1)
+        out[chosen] = label(len(chosen), a[both], b[both])[chosen]
+        return out
+
+    def largest(self, part):
+        """The number of the group with the most surface: the body."""
+        of = part[self.tris[:, 0]]
+        return np.bincount(of[of >= 0], self.areas[of >= 0]).argmax()
+
+    def faces_of(self, part):
+        """{number: faces whose three corners carry it}."""
+        corners = part[self.tris]
+        whole = np.flatnonzero((corners[:, 0] >= 0) & (corners == corners[:, :1]).all(1))
+        whole = whole[np.argsort(corners[whole, 0], kind="stable")]
+        numbers, starts = np.unique(corners[whole, 0], return_index=True)
+        return {int(n): faces for n, faces in zip(numbers, np.split(whole, starts[1:]))}
+
+
+def _cavities(verts, tris):
+    """A tree of the cavity shells' surface, or None when there is none."""
+    edges = np.concatenate((tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]))
+    shell = label(len(verts), edges[:, 0], edges[:, 1])[tris[:, 0]]
+    inner = np.bincount(shell, _volume(verts, tris))[shell] < 0
+    return cut_check._tree(verts, tris[inner]) if inner.any() else None
+
+
+# ------------------------------------------------------------------ kinds
+
+def _standing(mesh, height, out):
+    """The faces of each place that stands more than `out` off the opened body."""
+    faces = mesh.faces_of(mesh.parts(height > out / 2))
+    return [f for f in faces.values() if height[mesh.tris[f]].max() > out]
+
+
+def _covered(faces, others, count):
+    """Whether most of `faces` are among the faces of `others`."""
+    mask = np.zeros(count, bool)
+    for other in others:
+        mask[other.faces] = True
+    return mask[faces].mean() > .5
+
+
+def _sheet(mesh, faces, height):
+    return (height[mesh.tris[faces]].max() > SHEET_STANDS_MM
+            and mesh.areas[faces].sum() / 2 > SHEET_AREA_MM2)
+
+
+def _tip_heights(mesh, core, height, out):
+    """(how far each vertex stands off the body opened by `core`, its nearest piece), given the
+    `height` off the body opened more, which is never less.
+
+    Only the places that stand off, and those they cut off from the body, are measured again.
+    The rest keep `height` and have no piece."""
+    hot = height > out / 4
+    cold = mesh.parts(~hot)
+    again = np.flatnonzero(hot | (cold != mesh.largest(cold)))
+    out_height, piece = np.minimum(height, out / 4), np.full(len(height), -1)
+    out_height[again], piece[again] = core.measure(mesh.verts[again])
+    return out_height, piece
+
+
+def _holds(mesh, core, height, piece, out):
+    """[(vertices of a place, volume)]: the pieces of the opened body that one place alone joins
+    to the rest."""
+    hot = height > out / 2
+    if not (hot.any() and (~hot).any()):
+        return []
+    part, cold = mesh.parts(hot), mesh.parts(~hot)
+    main = mesh.largest(cold)
+    a, b = mesh.edges[:, 0], mesh.edges[:, 1]
+    border = hot[a] & ~hot[b]
+    apart = (cold >= 0) & (cold != main) & (piece >= 0) & (piece != core.main)
+    held = {}
+    for each in np.unique(piece[apart]):
+        ids = np.unique(cold[apart & (piece == each)])
+        beside = np.unique(part[a[border & np.isin(cold[b], ids)]])
+        if len(beside) == 1:
+            held[int(beside[0])] = held.get(int(beside[0]), 0.0) + core.grown(int(each))
+    return [(np.flatnonzero(part == n), volume) for n, volume in held.items()]
+
+
+def _necks(mesh, core, height, piece, tip_height, tip_piece, tip_out):
+    """The narrow places between two pieces of the shrunken body."""
+    a, b = mesh.edges[:, 0], mesh.edges[:, 1]
+    crossing = piece[a] != piece[b]
+    seed = height > tip_out / 2
+    seed[a[crossing]] = seed[b[crossing]] = True
+    # a tip that stands on one piece only is beside a neck, not part of it
+    tips = mesh.parts(tip_height > tip_out / 2)
+    hot = tips >= 0
+    if hot.any():
+        pairs = np.unique(np.stack((tips[hot], tip_piece[hot]), 1), axis=0)
+        alone = np.bincount(pairs[:, 0]) == 1
+        seed[np.flatnonzero(hot)[alone[tips[hot]]]] = False
+    seed &= ~mesh.hollow
+    found = []
+    for faces in mesh.faces_of(mesh.parts(seed)).values():
+        pieces = np.unique(piece[mesh.tris[faces]])
+        if len(pieces) < 2:
+            continue
+        largest = pieces[core.volumes[pieces].argmax()]
+        holds = sum(core.grown(int(p)) for p in pieces if p != largest)
+        if holds >= NECK_MM3:
+            found.append(_Detail("neck", faces, holds=holds))
+    return found
+
+
+def _walls(mesh, sizes):
+    """The thin places over a cavity."""
+    if mesh.cavity is None:
+        return []
+    near = mesh.cavity.find_nearest
+    outer = np.flatnonzero(~mesh.hollow[mesh.tris[:, 0]])
+    thin = []
+    for face, centre, inward in zip(outer.tolist(), mesh.centres[outer].tolist(),
+                                    (-mesh.normals[outer]).tolist()):
+        if near(centre, sizes.tip)[0] is None:
+            continue
+        start = Vector(centre) + Vector(inward) * STEP_MM
+        _, _, hit, distance = mesh.tree.ray_cast(start, inward, sizes.tip)
+        if hit is not None and mesh.hollow[mesh.tris[hit][0]]:
+            thin.append(face)
+            mesh.thickness[face] = distance + STEP_MM
+    chosen = np.zeros(len(mesh.verts), bool)
+    chosen[mesh.tris[thin]] = True
+    part = mesh.parts(chosen)
+    thin = np.array(thin, int)
+    numbers = part[mesh.tris[thin][:, 0]]
+    return [_Detail("wall", thin[numbers == n]) for n in np.unique(numbers)]
+
+
+def _hanging(mesh, down):
+    """(the small undersides that start in air, how many large ones there are)."""
+    down = np.array(down, float)
+    down /= np.linalg.norm(down)
+    depth = mesh.verts @ down
+    under = ((mesh.normals @ down >= HANG_COS) & ~mesh.hollow[mesh.tris[:, 0]]
+             & (depth.max() - depth[mesh.tris].max(1) > LOW_MM))
+    under = np.flatnonzero(under)
+    cast = mesh.tree.ray_cast
+    starts = (mesh.centres[under] + down * STEP_MM).tolist()
+    clear = np.fromiter((cast(s, down.tolist(), AIR_MM)[0] is None for s in starts), bool,
+                        len(starts))
+    under = under[clear]
+    chosen = np.zeros(len(mesh.verts), bool)
+    chosen[mesh.tris[under]] = True
+    part = mesh.parts(chosen)
+    numbers = part[mesh.tris[under][:, 0]]
+    # two directions across `down`
+    across = np.linalg.svd(down[None])[2][1:]
+    small, broad = [], 0
+    for number in np.unique(numbers):
+        faces = under[numbers == number]
+        if mesh.areas[faces].sum() < HANG_AREA_MM2:
+            continue
+        flat = mesh.verts[np.unique(mesh.tris[faces])] @ across.T
+        axes = np.linalg.eigh(np.cov(flat.T))[1]
+        narrow = np.ptp(flat @ axes, axis=0).min()
+        if narrow > BROAD_MM:
+            broad += 1
+        elif narrow >= NARROW_MM:
+            small.append(_Detail("hanging", faces))
+    return small, broad
+
+
+# ------------------------------------------------------------------ joining
+
+def _join(mesh, details, reach, span):
+    """Join details of one kind that are within `reach` mm, while their box stays under `span`."""
+    lows = np.array([mesh.verts[d.verts].min(0) for d in details])
+    highs = np.array([mesh.verts[d.verts].max(0) for d in details])
+    apart = np.maximum(lows[:, None] - highs[None], lows[None] - highs[:, None]).clip(0)
+    apart = np.linalg.norm(apart, axis=2)
+    pairs = np.argwhere(np.triu(apart <= reach, 1))
+    pairs = pairs[np.argsort(apart[pairs[:, 0], pairs[:, 1]], kind="stable")]
+    root = list(range(len(details)))
+    trees = {}
+
+    def top(i):
+        while root[i] != i:
+            root[i] = root[root[i]]
+            i = root[i]
+        return i
+
+    def close(i, j):
+        if i not in trees:
+            trees[i] = KDTree(len(details[i].verts))
+            for n, point in enumerate(mesh.verts[details[i].verts].tolist()):
+                trees[i].insert(point, n)
+            trees[i].balance()
+        points = mesh.verts[details[j].verts]
+        inside = ((points >= lows[i] - reach) & (points <= highs[i] + reach)).all(1)
+        return any(trees[i].find(p)[2] <= reach for p in points[inside].tolist())
+
+    box_low, box_high = lows.copy(), highs.copy()
+    for i, j in pairs.tolist():
+        a, b = top(i), top(j)
+        if a == b:
+            continue
+        low, high = np.minimum(box_low[a], box_low[b]), np.maximum(box_high[a], box_high[b])
+        if (high - low).max() > span or not close(i, j):
+            continue
+        root[b] = a
+        box_low[a], box_high[a] = low, high
+    groups = {}
+    for i, detail in enumerate(details):
+        groups.setdefault(top(i), []).append(detail)
+    return [group[0] if len(group) == 1 else _merged(mesh, group) for group in groups.values()]
+
+
+def _merged(mesh, group):
+    faces = np.unique(np.concatenate([d.faces for d in group]))
+    return _Detail(group[0].kind, faces, sum(d.count for d in group), sum(d.holds for d in group),
+                   np.unique(mesh.tris[faces]))
+
+
+def _joined(mesh, details):
+    """Join near details of one kind, then join farther until SPOTS_MAX or fewer remain."""
+    kinds = {kind: [d for d in details if d.kind == kind] for kind in KINDS}
+    reach, span = JOIN_MM, SPOT_SPAN_MM
+    while True:
+        for kind, group in kinds.items():
+            if len(group) > 1:
+                kinds[kind] = _join(mesh, group, reach, span)
+        out = [d for group in kinds.values() for d in group]
+        if len(out) <= SPOTS_MAX:
+            return out
+        reach, span = reach * 2, math.inf
+
+
+def _spot(mesh, detail, height):
+    """The detail as a spot. `height` is how far each vertex stands off the opened body."""
+    points = mesh.verts[detail.verts]
+    out = height[detail.verts]
+    far = int(out.argmax())
+    thickness = mesh.thick(detail.faces)
+    if not len(thickness):
+        thickness = np.zeros(1)
+    return Spot(0, detail.kind, Vector(points[far].tolist()), Vector(np.ptp(points, axis=0)),
+                float(np.percentile(thickness, 5)), float(np.median(thickness)),
+                max(float(out[far]), 0.0), detail.count, detail.faces, float(detail.holds))
+
+
+# ------------------------------------------------------------------ find
+
+def find(bm, sizes, down=Vector((0, 0, -1))):
+    """The weak and hanging details of a closed mesh, printed with `down` toward the plate."""
+    if not cuts.closed(bm):
+        raise DetailFailed("the mesh is not closed; run repair first")
+    verts, tris = cut_check._arrays(bm)
+    corners = verts[tris]
+    area = np.linalg.norm(np.cross(corners[:, 1] - corners[:, 0],
+                                   corners[:, 2] - corners[:, 0]), axis=1).sum() / 2
+    reach = max(sizes.tip, sizes.slender) / 2
+    grid = _pick_grid(area, reach)
+    shell = level(verts, tris, grid, reach)
+    tip_core = _Core(shell, sizes.tip / 2)
+    if not tip_core:
+        raise DetailFailed(f"nothing thicker than {sizes.tip:g} mm is left after shrinking the "
+                           "model, so there is no body to measure from")
+    slender_core = _Core(shell, sizes.slender / 2)
+    del shell
+
+    cavity = _cavities(verts, tris)
+    *arrays, height, piece = _refine(verts, tris, slender_core or tip_core, cavity, sizes.tip)
+    mesh = _Mesh(*arrays, cavity)
+    count = len(mesh.tris)
+    height[mesh.hollow] = 0  # the shrunken body fills a cavity, so its walls measure nothing
+
+    tip_out = max(sizes.relief, .75 * sizes.tip / 2) + 1.25 * grid
+    if not slender_core:
+        tip_height, tip_piece = height, piece
+    else:
+        if sizes.tip < sizes.slender:
+            tip_height, tip_piece = _tip_heights(mesh, tip_core, height, tip_out)
+        else:  # the shortcut needs the slender opening to be the wider one
+            tip_height, tip_piece = tip_core.measure(mesh.verts)
+        tip_height[mesh.hollow] = 0
+    tips = [_Detail("tip", f) for f in _standing(mesh, tip_height, tip_out)]
+    slender, necks, skipped = [], [], []
+    if slender_core:
+        for faces in _standing(mesh, height, .75 * sizes.slender / 2 + 1.25 * grid):
+            thickness = mesh.thick(faces)
+            if (len(thickness) and height[mesh.tris[faces]].max()
+                    > sizes.ratio * np.median(thickness)
+                    and not _covered(faces, tips, count)):
+                slender.append(_Detail("slender", faces))
+        necks = _necks(mesh, slender_core, height, piece, tip_height, tip_piece, tip_out)
+    else:
+        skipped = ["slender", "neck"]
+
+    for vertices, volume in _holds(mesh, tip_core, tip_height, tip_piece, tip_out):
+        for detail in tips + slender:
+            if np.isin(mesh.tris[detail.faces], vertices).any():
+                detail.holds += volume
+
+    for neck in necks:
+        merged = [d for d in tips + slender if _covered(d.faces, [neck], count)]
+        neck.faces = np.unique(np.concatenate([neck.faces] + [d.faces for d in merged]))
+        tips = [d for d in tips if d not in merged]
+        slender = [d for d in slender if d not in merged]
+
+    for detail in tips + slender:
+        if _sheet(mesh, detail.faces, tip_height if detail.kind == "tip" else height):
+            detail.kind = "wall"
+    walls = [d for d in tips + slender if d.kind == "wall"] + _walls(mesh, sizes)
+    tips = [d for d in tips if d.kind == "tip"]
+    slender = [d for d in slender if d.kind == "slender"]
+
+    hanging, broad = _hanging(mesh, down)
+    alone = []
+    for detail in hanging:
+        holder = next((t for t in tips if _covered(detail.faces, [t], count)), None)
+        if holder is None:
+            alone.append(detail)
+        else:
+            holder.faces = np.union1d(holder.faces, detail.faces)
+
+    details = necks + tips + slender + alone + walls
+    for detail in details:
+        detail.verts = np.unique(mesh.tris[detail.faces])
+    spots = [_spot(mesh, d, tip_height if d.kind == "tip" else height)
+             for d in _joined(mesh, details)]
+    spots.sort(key=lambda s: (KINDS.index(s.kind), -round(s.stands, 4), tuple(s.at)))
+    for number, spot in enumerate(spots, 1):
+        spot.id = number
+    return Found(spots, broad, grid, skipped, (mesh.verts, mesh.tris))
