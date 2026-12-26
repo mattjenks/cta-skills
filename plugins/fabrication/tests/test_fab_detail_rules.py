@@ -21,7 +21,7 @@ GROUPS = (
      "walls_stay_apart", "order_by_stands",
      "nearest_join_first", "thin_places_stay_two"),
     ("join_as_plain", "join_many_fast", "gap_stops_when_near"),
-    ("not_allowed",),
+    ("not_allowed", "flatten_tufts", "flatten_spares_finger", "flatten_on_thin_model"),
 )
 CHECKS = tuple(name for group in GROUPS for name in group)
 

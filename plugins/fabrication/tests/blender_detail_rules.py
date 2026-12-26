@@ -27,6 +27,7 @@ sys.path.append(str(Path(__file__).resolve().parent))
 
 from blender_cut_rules import box, ico, join, ops  # noqa: E402
 
+import cuts  # noqa: E402
 import details  # noqa: E402
 
 CHECKS = {}
@@ -671,6 +672,93 @@ def not_allowed():
         assert details.allowed(bead_tip, fix), bead_tip.holds_mm3
     refused_fix(beaded(1), found, [(bead_tip, "flatten")], "thicken it")
     refused_fix(toy(), toy_found(), [(of_kind(toy_found(), "tip")[0], "fill", True)], "face")
+
+
+def points_of(bm):
+    return np.array([v.co[:] for v in bm.verts])
+
+
+def at_tufts(points):
+    return (points[:, 0] > 9) & (np.abs(points[:, 1]) < 3) & (points[:, 2] > -3) & (
+        points[:, 2] < 6)
+
+
+def kept_all(before, after):
+    """Whether every point of `before` is still a point of `after`."""
+    tree = KDTree(len(after))
+    for number, point in enumerate(after):
+        tree.insert(point, number)
+    tree.balance()
+    return all(tree.find(point)[2] < 1e-4 for point in before)
+
+
+def frustum(start):
+    """The volume of a toy tuft beyond `start` mm from its base: a cone from radius .5 to .05."""
+    near = .5 - .45 * start / 4
+    return math.pi * (4 - start) / 3 * (near ** 2 + near * .05 + .05 ** 2)
+
+
+@check
+def flatten_tufts():
+    bm, found = toy(), toy_found()
+    tip = of_kind(found, "tip")[0]
+    before = points_of(bm)
+    assert (np.linalg.norm(before[at_tufts(before)], axis=1) - 12).max() > 2.5
+    out = apply(bm, found, [(tip, "flatten")])
+    after = points_of(out.bm)
+    above = np.linalg.norm(after[at_tufts(after)], axis=1).max() - 12
+    assert above < .55, above
+    assert cuts.closed(out.bm)
+    assert np.array_equal(points_of(bm), before)  # the input is left alone
+    # the finger, neck, bump and ridge
+    assert kept_all(before[~at_tufts(before)], after)
+    row, = out.rows
+    assert row["id"] == tip.id and row["fix"] == "flatten" and row["face"] is False, row
+    # each cone is cut where it passes .5 mm above the ball: at x = sqrt(12.5 ** 2 - z ** 2)
+    gone = sum(frustum(math.sqrt(12.5 ** 2 - z ** 2) - 11) for z in (0, 2.5))
+    assert abs(row["removed_mm3"] - gone) < .2 * gone and row["added_mm3"] == 0, (row, gone)
+    assert out.solid is None and out.specks == 0
+
+
+def subdivided(bm):
+    """The mesh with vertices all along its long edges, so that a cut into it moves some."""
+    bmesh.ops.subdivide_edges(bm, edges=[e for e in bm.edges if e.calc_length() > 2], cuts=20,
+                              use_grid_fill=True)
+    bmesh.ops.triangulate(bm, faces=bm.faces[:])
+    return bm
+
+
+def beside(part, tuft_at, sturdy):
+    """Flatten a tuft on a ball beside `part`: every vertex of the part that `sturdy` picks
+    stays, and the tuft comes down."""
+    bm = combine(combine(ico((0, 0, 0), 12), subdivided(part)), tuft(tuft_at, (1, 0, 0)))
+    found = find(bm)
+    tip, = of_kind(found, "tip")
+    before = points_of(bm)
+    mine = before[sturdy(before)]
+    assert len(mine) > 100, len(mine)
+    out = apply(bm, found, [(tip, "flatten")])
+    after = points_of(out.bm)
+    assert kept_all(mine, after), "the sturdy part was cut"
+    assert out.rows[0]["removed_mm3"] > .3, out.rows
+
+
+@check
+def flatten_spares_finger():
+    # the finger is 2 mm thick and .1 mm from the tuft
+    beside(cone((11, 0, 0), (1, 0, 0), 1, 1, 9), (11, 1.6, 0),
+           lambda p: (p[:, 0] > 12.2) & (np.hypot(p[:, 1], p[:, 2]) < 1.001))
+
+
+@check
+def flatten_on_thin_model():
+    # the smoother body erases the whole plate, so the first opened body sets the height
+    bm = combine(brick((-20, -20, 0), (20, 20, 2.4)), tuft((0, 0, 2), (0, 0, 1)))
+    found = find(bm)
+    tip, = of_kind(found, "tip")
+    out = apply(bm, found, [(tip, "flatten")])
+    above = points_of(out.bm)[:, 2].max() - 2.4
+    assert .45 < above < .5 + .16 + .04, above  # .5 and the bump at the tuft's foot
 
 
 @check
