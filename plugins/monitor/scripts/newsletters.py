@@ -27,8 +27,8 @@ for the configured senders. `feeds` reads the configured RSS and Atom feeds and 
 the last 30 days (at most 10 a feed, newest first) to DIR/newsletters/items.jsonl; entries in the `--known` file or
 done in seen.json are left out, and each feed that failed is one line in DIR/newsletters/feeds.json. `posts`
 reads recent posts by the configured `people` from X with one search, using the bearer token in the macOS
-Keychain. When that gives a new post, one more search reads what its author wrote under it, and the thread goes
-into that post's row. It replaces its own rows in items.jsonl. It first removes the post text of its own run folder; when
+Keychain. When that gives a new post, one more search, page by page, reads what its author wrote under it, and
+the thread goes into that post's row. It replaces its own rows in items.jsonl. It first removes the post text of its own run folder; when
 that fails it reads nothing and leaves items.jsonl as it is. It then removes the post text of each run folder
 under `runs/` in the monitor folder that still holds some. It first looks up, once, the account id of each
 handle that has no saved id. It reads at most `posts_per_day` posts per UTC day (counted in posts.json of the
