@@ -148,12 +148,12 @@ def find(model, folder, rotate=(0, 0, 0)) -> dict:
                    {"sizes": SIZES, "rotate": list(rotate)}, folder)
 
 
-def fix(model, folder, found, choices, keep=(), **over):
+def fix(model, folder, found, choices, keep=(), face=False, **over):
     """(result, outputs) of detail-fix with `choices` as {spot id: fix}."""
     outputs = {**find_outputs(folder), "blend": str(folder / "fixed.blend"),
                "solid": str(folder / "solid.stl")}
     params = {"sizes": SIZES, "rotate": [0, 0, 0], "mesh": found["mesh"], "spots": found["spots"],
-              "choices": [{"spot": n, "fix": how, "face": False} for n, how in choices.items()],
+              "choices": [{"spot": n, "fix": how, "face": face} for n, how in choices.items()],
               "keep": list(keep), **over}
     return blender("detail-fix", model, outputs, params, folder), outputs
 
@@ -216,6 +216,22 @@ def test_fix_flattens_and_passes(found, flattened, tmp_path):
     assert Path(outputs["front"]).stat().st_size > 1000
     width, height = inspect(["pixels", outputs["front"]], tmp_path / "size.json")["size"]
     assert width == 2 * height  # before and after, side by side
+
+
+def test_a_face_spot_keeps_more(models, found, flattened, tmp_path):
+    result, outputs = fix(models["model"], tmp_path, found,
+                          dict.fromkeys(ids(found, "tip"), "flatten"), face=True)
+    assert all(row["face"] is True for row in good(result)["fixed"])
+    bare = top(flattened[1]["blend"], tmp_path)
+    assert top(outputs["blend"], tmp_path) > bare + 0.3
+
+
+def test_a_keep_ball_stops_the_trim(models, found, tmp_path):
+    ball = {"at": [10, 0, 0], "radius": 1.5}  # round the end of the lower tuft
+    result, outputs = fix(models["model"], tmp_path, found,
+                          dict.fromkeys(ids(found, "tip"), "flatten"), keep=[ball])
+    good(result)
+    assert top(outputs["blend"], tmp_path) > 10.5  # the tuft ends at x = 11
 
 
 SEEN = """
