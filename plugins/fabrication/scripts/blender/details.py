@@ -517,7 +517,7 @@ def _join(mesh, details):
         if a == b:
             continue
         low, high = np.minimum(box_low[a], box_low[b]), np.maximum(box_high[a], box_high[b])
-        if (high - low).max() > span or _gap(mesh, details[i], details[j], trees) > reach:
+        if (high - low).max() > span or _gap(mesh, details[i], details[j], trees, reach) > reach:
             continue
         root[b] = a
         box_low[a], box_high[a] = low, high
@@ -533,8 +533,9 @@ def _merged(mesh, group):
                    np.unique(mesh.tris[faces]))
 
 
-def _gap(mesh, a, b, trees):
-    """The distance between the nearest points of two details."""
+def _gap(mesh, a, b, trees, enough=0.0):
+    """The distance between the nearest points of two details, or any distance up to `enough`
+    as soon as one is found."""
     if id(a) not in trees:
         points = mesh.verts[a.verts]
         tree = KDTree(len(points))
@@ -547,7 +548,7 @@ def _gap(mesh, a, b, trees):
     bound = np.linalg.norm(np.maximum(low - points, points - high).clip(0), axis=1)
     best = math.inf
     for i in np.argsort(bound, kind="stable").tolist():
-        if bound[i] >= best:
+        if bound[i] >= best or best <= enough:
             break
         best = min(best, tree.find(points[i].tolist())[2])
     return best
@@ -557,27 +558,61 @@ def _fewest(mesh, details):
     """Join the nearest two of one kind, again and again, until SPOTS_MAX remain.
 
     Two spots are as near as the middles of their boxes: by their nearest points, a row of even
-    gaps would run into one long spot. Ties go by position."""
-    boxes, alive, queue = [], {}, []
+    gaps would run into one long spot. Ties go by position.
+
+    Only each spot's nearest pair is kept, so memory grows with the spots and not their pairs."""
+    total = 2 * len(details)  # every join adds one spot
+    middles, kinds = np.zeros((total, 3)), np.zeros(total, int)
+    alive, reach = np.zeros(total, bool), np.full(total, math.inf)  # reach: the pair's length
+    spots, boxes, nearest, queue = {}, [], {}, []
+
+    def pair(a, b):
+        first, second = sorted(((boxes[a][2], a), (boxes[b][2], b)))
+        return math.dist(first[0], second[0]), first, second
+
+    def keep(number, key):
+        nearest[number], reach[number] = key, key[0]
+        heapq.heappush(queue, (key, number))
+
+    def look(number, offer):
+        """Find the nearest of `number`. With `offer`, it is new and may be nearer to others."""
+        others = np.flatnonzero(alive & (kinds == kinds[number]))
+        others = others[others != number]
+        if not len(others):
+            return
+        apart = np.linalg.norm(middles[others] - middles[number], axis=1)
+        if offer:
+            for other in others[apart <= reach[others] + 1e-9].tolist():
+                key = pair(number, other)
+                if other not in nearest or key < nearest[other]:
+                    keep(other, key)
+        keep(number, min(pair(number, o) for o in others[apart <= apart.min() + 1e-9].tolist()))
 
     def add(detail, low, high):
-        number, middle = len(boxes), tuple(((low + high) / 2).tolist())
-        boxes.append((low, high, middle))
-        for other, there in alive.items():
-            if there.kind == detail.kind:
-                pair = sorted(((middle, number), (boxes[other][2], other)))
-                heapq.heappush(queue, (math.dist(middle, boxes[other][2]), *pair))
-        alive[number] = detail
+        number = len(boxes)
+        boxes.append((low, high, tuple(((low + high) / 2).tolist())))
+        middles[number], kinds[number] = boxes[number][2], KINDS.index(detail.kind)
+        spots[number], alive[number] = detail, True
+        look(number, True)
+
+    def take(number):
+        alive[number] = False
+        return spots.pop(number)
 
     for detail in details:
         points = mesh.verts[detail.verts]
         add(detail, points.min(0), points.max(0))
-    while queue and len(alive) > SPOTS_MAX:
-        _, (_, a), (_, b) = heapq.heappop(queue)
-        if a in alive and b in alive:
-            add(_merged(mesh, [alive.pop(a), alive.pop(b)]),
+    while queue and len(spots) > SPOTS_MAX:
+        key, number = heapq.heappop(queue)
+        if not alive[number] or nearest[number] != key:
+            continue
+        _, (_, a), (_, b) = key
+        if alive[a] and alive[b]:
+            add(_merged(mesh, [take(a), take(b)]),
                 np.minimum(boxes[a][0], boxes[b][0]), np.maximum(boxes[a][1], boxes[b][1]))
-    return list(alive.values())
+        else:
+            look(number, False)
+    return list(spots.values())
 
 
 def _joined(mesh, details):

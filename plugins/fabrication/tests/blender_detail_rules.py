@@ -502,7 +502,7 @@ def hanging_needs_width():
 
 @check
 def order_by_stands():
-    # `many` joins into one spot, so the order within a kind needs spots that stay apart
+    # spots far apart that no joining touches, so their order shows
     out = box(20)
     for y, length in ((-6, 3), (0, 6), (6, 4.5)):
         out = combine(out, tuft((9.5, y, 0), (1, 0, 0), length=length))
