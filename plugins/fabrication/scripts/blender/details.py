@@ -51,6 +51,7 @@ CUT_GROW_MM = 0.6  # of a region that is trimmed
 REMOVE_RELIEF_MM = .05  # what a removed detail may leave above the body
 SMOOTH_MM = 1.5  # opens the shrunken body, to drop the bump a detail leaves at its foot
 BUMP_MM = .2  # a flatten only cuts what stands this close to its relief off the opened body
+LEAST_GROW_MM = .05  # a place that would grow less than this does not grow
 
 Keep = tuple[Vector, float]  # a ball in which nothing changes
 
@@ -801,6 +802,58 @@ class _Model:
         return _dense(self._cores[key], first, shape) - SMOOTH_MM - radius
 
 
+def _sample(values, first, step, points):
+    """The values of a lattice at any points inside it, each from the eight around it."""
+    at = points / step - first
+    low = np.clip(np.floor(at).astype(int), 0, np.array(values.shape) - 2)
+    part = at - low
+    out = np.zeros(len(points))
+    for corner in np.ndindex(2, 2, 2):
+        weight = np.prod(np.where(corner, part, 1 - part), axis=1)
+        out += weight * values[tuple((low + corner).T)]
+    return out
+
+
+def _outer(bm):
+    """A tree of the mesh without its cavity shells, so a cavity is never a place to grow."""
+    verts, tris = cut_check._arrays(bm)
+    shell = label(len(verts), tris.ravel(), np.roll(tris, -1, 1).ravel())[tris[:, 0]]
+    return cut_check._tree(verts, tris[np.bincount(shell, _volume(verts, tris))[shell] > 0])
+
+
+def _skin(model, tree, spot, first, region, thick):
+    """The signed distance to what thickening adds in one patch's region.
+
+    A place grows by (thick - median) / 2, and by no more than takes its own thickness to `thick`.
+    That is twice the greatest depth under it, going straight in."""
+    step = model.step
+    deep = int(math.ceil(thick / 2 / step)) + 2
+    wide_first = first - deep
+    wide = _dense(model.grid, wide_first, tuple(n + 2 * deep for n in region.shape))
+    solid = wide[deep:-deep, deep:-deep, deep:-deep]
+    most = max((thick - spot.median) / 2, 0)
+    ask = (region < 0) & (solid > -2 * step) & (solid < most + 2 * step)
+    points = (np.argwhere(ask) + first) * step
+    if not len(points):
+        return np.full(region.shape, np.inf, np.float32)
+    nearest = [tree.find_nearest(p) for p in points.tolist()]
+    on = np.array([n[0] for n in nearest])
+    out = np.array([n[1] for n in nearest])
+    depth, within = np.zeros(len(points)), np.ones(len(points), bool)
+    for number, down in enumerate(np.arange(step / 2, thick / 2 + step / 2, step / 2)):
+        here = -_sample(wide, wide_first, step, on - out * down)
+        within &= (here > 0) | (number == 0)  # stop where the ray leaves the model again
+        depth = np.where(within, np.maximum(depth, here), depth)
+    # the middle of a part is a peak of the distances, and a grid reads a peak up to half a step low
+    grow = np.minimum(most, (thick - 2 * depth - step) / 2)
+    off = np.full(region.shape, -step, np.float32)
+    off[ask] = np.where(grow > LEAST_GROW_MM, grow, -step)
+    # only the grown skin: what is outside the filled original shrunk by one step
+    values = np.maximum(np.maximum(solid - off, region), -(solid + step))
+    values[~ask] = np.maximum(values[~ask], step)
+    return values
+
+
 class _Tool:
     """Signed distances on a grid, negative inside what will be cut away or added."""
 
@@ -909,7 +962,7 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
         if reason:
             raise DetailFailed(f"spot {choice.spot.id}: {reason}")
     for choice in choices:
-        if choice.fix not in ("flatten", "remove", "solid", "leave"):
+        if choice.fix == "fill":
             raise DetailFailed(f"spot {choice.spot.id}: {choice.fix} is not built yet")
     step = found.grid_mm
     reach = max(sizes.tip, sizes.slender, sizes.thick) / 2 + 3 * step
@@ -942,16 +995,32 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
     out, tool = bm.copy(), cutter.mesh()
     if tool is not None:
         out = _combined(boolean, out, tool, "DIFFERENCE")
-    solid = _Tool(step)
-    stiffened = [c.spot for c in choices if c.fix == "solid"]
-    if stiffened:
+    # additions come from the trimmed model, so they never bring a trimmed tuft back
+    solid, added = _Tool(step), dict.fromkeys((c.spot.id for c in choices), 0.0)
+    adds = [c for c in choices if c.fix in ("thicken", "solid")]
+    if adds:
         trimmed = model if tool is None else _Model(out, step, reach)
-        for spot in stiffened:
+        tree, skin = _outer(out), _Tool(step)
+        for choice in adds:
+            spot, own = choice.spot, _Tool(step)
+            grow = CUT_GROW_MM
+            if choice.fix == "thicken":
+                grow = max((sizes.thick - spot.median) / 2, 0) + .2
             for first, region, _ in _regions(trimmed, found.fine, spot,
-                                             _opening(spot, sizes) / 2, CUT_GROW_MM, keeps):
-                solid.add(first, region)
+                                             _opening(spot, sizes) / 2, grow, keeps):
+                if choice.fix == "solid":
+                    solid.add(first, region)
+                    continue
+                values = _skin(trimmed, tree, spot, first, region, sizes.thick)
+                values = np.maximum(values, -_dense(cutter.grid, first, region.shape))
+                own.add(first, values)
+                skin.add(first, values)
+            added[spot.id] = own.volume(trimmed, inside=False)
+        grown = skin.mesh()
+        if grown is not None:
+            out = _combined(boolean, out, grown, "UNION")
     rows = [{"id": c.spot.id, "fix": c.fix, "face": c.face,
-             "removed_mm3": round(removed[c.spot.id], 2), "added_mm3": 0.0}
+             "removed_mm3": round(removed[c.spot.id], 2), "added_mm3": round(added[c.spot.id], 2)}
             for c in choices]
     return Fixed(out, solid.mesh(), [], rows, 0)
 
