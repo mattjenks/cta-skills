@@ -394,7 +394,8 @@ def many():
         out = Vector((ring * math.cos(golden * i), ring * math.sin(golden * i), z))
         tufts.append(tuft(out * 29.5, out))
     found = find(combine(ico((0, 0, 0), 30, subdivisions=6), *tufts, solver="MANIFOLD"))
-    assert len(found.spots) <= details.SPOTS_MAX, len(found.spots)
+    assert len(found.spots) == details.SPOTS_MAX == 60, len(found.spots)
+    assert max(s.count for s in found.spots) <= 20, [s.count for s in found.spots]
     for kind in details.KINDS:
         stands = [s.stands for s in of_kind(found, kind)]
         assert stands == sorted(stands, reverse=True), (kind, stands)
@@ -488,7 +489,40 @@ def order_by_stands():
     for y, length in ((-6, 3), (0, 6), (6, 4.5)):
         out = combine(out, tuft((9.5, y, 0), (1, 0, 0), length=length))
     found = find(out)
-    assert [round(s.at.y) for s in of_kind(found, "tip")] == [0, 6, -6], rows(found)
+    assert [s.kind for s in found.spots] == ["tip"] * 3, rows(found)  # no hanging patch across
+    assert [round(s.at.y) for s in found.spots] == [0, 6, -6], rows(found)
+
+
+@check
+def nearest_join_first():
+    out = box(20)
+    for y in (-7, 0, 4):
+        out = combine(out, tuft((9.5, y, 0), (1, 0, 0)))
+    with patched("SPOTS_MAX", 2):
+        found = find(out)
+    spots = sorted((s.count, round(s.at.y)) for s in found.spots)
+    assert len(spots) == 2 and spots[0] == (1, -7) and spots[1][0] == 2, rows(found)
+
+
+@check
+def thin_places_stay_two():
+    # a top face in strips, with one that is not thin between two that are: only that strip's own
+    # edges run from one thin place to the other
+    def void(low, high):
+        bm = brick(low, high)
+        bmesh.ops.reverse_faces(bm, faces=bm.faces[:])
+        return bm
+
+    outer = box(20)
+    for axis, at in ((0, -6), (0, -.4), (0, .4), (0, 6), (1, -3), (1, 3)):
+        normal = Vector((1 - axis, axis, 0))
+        bmesh.ops.bisect_plane(outer, geom=[*outer.verts, *outer.edges, *outer.faces],
+                               plane_co=normal * at, plane_no=normal)
+    bmesh.ops.triangulate(outer, faces=outer.faces[:])
+    bm = join(outer, void((-6, -3, 3), (-.2, 3, 9)), void((.2, -3, 3), (6, 3, 9)))
+    with patched("JOIN_MM", 0), patched("EDGE_MM", 100):  # as cut here, not made finer
+        found = find(bm)
+    assert [s.kind for s in found.spots] == ["wall"] * 2, rows(found)
 
 
 @check
