@@ -89,6 +89,8 @@ The next reports follow up on each decision, so you can see whether the change h
 | A guarantee, such as "never edit this folder" | `/core:create-hook` |
 | A rule for future designs and builds | `/core:update-principles` |
 
+See [Build your own skills and guardrails](extending-cta.md).
+
 ## More detail
 
 [Learn reference](../../plugins/learn/README.md): each check, the report files and the config.

@@ -1,14 +1,15 @@
 # Build software
 
-Take a change from idea to pull request. CTA writes the design, builds with tests first, scans for security
-problems and reviews the branch. You approve the design of larger changes and merge the PR.
+Take an idea to a merged pull request. First you agree what to build and why. Then CTA designs it, builds it with
+tests first, scans for security problems and reviews the branch. You approve the requirements and the design of
+larger changes, and you merge the PR.
 
 **Plugins:** `core`, `plan`, `build`.
 
 ## Before you start
 
-1. Set up a knowledge base with [`/core:init-kb`](assistant-setup.md#2-create-your-knowledge-base). Designs, plans
-   and build records are stored there. The build stops without one.
+1. Set up a knowledge base with [`/core:init-kb`](assistant-setup.md#2-create-your-knowledge-base). Requirements,
+   designs and build records are stored there. The build stops without one.
 2. Install the plugins:
 
    ```text
@@ -17,6 +18,8 @@ problems and reviews the branch. You approve the design of larger changes and me
    ```
 
 3. Run `/build:doctor`. It lists missing tools and offers to install the ones it can.
+4. Optional: [write your principles](assistant-setup.md#4-write-your-principles). The planning and build skills
+   follow them.
 
 ## Which skill to start with
 
@@ -30,23 +33,55 @@ problems and reviews the branch. You approve the design of larger changes and me
 | A repo you do not know | `/build:prime` |
 | A pull request to review | `/build:review-pr <number>` |
 
-## A typical build
+## Phase 1: Plan what to build
 
-### 1. Shape the idea (new projects)
+Do this before any design or code. It produces an approved requirements document (PRD) that the build works from.
+For a small change to an existing project, go to [phase 2](#phase-2-design-and-build).
+
+### 1. Talk it through
 
 ```text
 /plan:brainstorm a tool that tracks library loans
+```
+
+Claude asks one question at a time about the problem, the users, what success looks like and what to leave out. Say
+"just guess" to have it propose an answer.
+
+When the idea is clear, Claude says it back to you. Confirm it is ready, and you get a summary with any open
+questions. This step writes no file.
+
+### 2. Write the PRD
+
+In the same session, give the project a short name:
+
+```text
 /plan:prd library-loans
 ```
 
-`brainstorm` asks one question at a time and writes no file. `prd` writes what the product does and why, waits
-for your review, then opens a PR in your knowledge base.
+Claude writes `prd.md` in your knowledge base. It marks anything you have not settled as `TBD — needs owner`.
 
-### 2. Run the loop
+### 3. Approve it
+
+| Check | Look for |
+|---|---|
+| Success criteria | Each one can be measured. |
+| Non-goals | What you chose to leave out is written down. |
+| Requirements | Each has an ID, such as `F1`. Designs refer to these IDs. |
+| Open questions | You can live with what is still open. |
+
+Ask for changes until it is right, then approve it. Claude opens a PR in your knowledge base. Merge that PR so the
+build can use the PRD.
+
+To change the plan later, run `/plan:prd library-loans` again. It edits the same document and keeps the IDs.
+
+## Phase 2: Design and build
 
 ```text
-/build:loop add CSV export to the reports page
+/build:loop build the first part of library-loans
 ```
+
+The design step reads the PRD. When the scope is large, it proposes smaller pieces, builds the first and puts the
+rest in the project's backlog.
 
 The loop works in its own git worktree, so your main checkout stays as it is. It runs these steps in order:
 
@@ -70,10 +105,12 @@ The size of the change decides where the loop stops for you:
 A build from a GitHub issue always stops for design approval. A new production dependency, a missing scanner or
 a blocked task also stops the loop.
 
-### 3. Decide at the pull request
+## Phase 3: Decide at the pull request
 
 Read **Open findings**, **Closed by review**, **Known gaps** and **New waivers** in the PR. Then merge it or ask
 for changes. CTA never merges.
+
+The PR also lists **Proposed requirements** that the PRD lacks. Add the ones you want with `/plan:prd`.
 
 ## Fix a GitHub issue
 
@@ -96,4 +133,4 @@ merge it.
 ## More detail
 
 - [Commit gate and waivers](../commit-gate.md): what blocks a commit and how to waive a finding.
-- [Skill list](../skills.md#build): every `build` skill.
+- [Skill list](../skills.md#plan): every `plan` and `build` skill.

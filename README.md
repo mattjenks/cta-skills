@@ -22,12 +22,14 @@ Start a new session, then run `/core:init-kb` to create your knowledge base. Add
 | I want to | Plugins | Guide |
 |---|---|---|
 | Give Claude my voice, memory and rules | `core`, `monitor` | [Set up your assistant](docs/use-cases/assistant-setup.md) |
-| Take a change from idea to pull request | `core`, `plan`, `build` | [Build software](docs/use-cases/software-development.md) |
+| Plan software, build it and get a pull request | `core`, `plan`, `build` | [Build software](docs/use-cases/software-development.md) |
 | See what my skills cost and where they fail | none (uses `telemetry/`) | [See how your skills perform](docs/use-cases/telemetry.md) |
 | Know where my packages are | `logistics`, `inventory` | [Track packages and orders](docs/use-cases/logistics.md) |
 | Design and print an object | `fabrication`, `inventory` | [Design and print in 3D](docs/use-cases/fabrication.md) |
 | Keep up with newsletters, X and releases | `core`, `monitor`, `research` | [Keep your ideas fresh](docs/use-cases/staying-current.md) |
 | Find out what to improve, and fix it | `core`, `learn`, `monitor`, `build` | [Improve how you work](docs/use-cases/process-improvement.md) |
+| Check a repo before I open it | `core`, `build` | [Check a repo before you trust it](docs/use-cases/repo-safety.md) |
+| Make my own skills and hooks | `core`, `learn` | [Build your own skills and guardrails](docs/use-cases/extending-cta.md) |
 
 Install a plugin with `/plugin install <name>@cta`.
 
@@ -46,15 +48,16 @@ context.
 
 ### Build software
 
-One command runs design, plan, build, security scan, review and PR. You approve the design of larger changes, and
-you merge.
+Plan first: talk the idea through and approve a requirements document. Then one command runs design, build,
+security scan, review and PR. You approve the design of larger changes, and you merge.
 
 ```text
-/build:loop add CSV export to the reports page
-/build:fix-issue 42
+/plan:brainstorm a tool that tracks library loans
+/plan:prd library-loans
+/build:loop build the first part of library-loans
 ```
 
-For a new project, start with `/plan:brainstorm`. [Full guide](docs/use-cases/software-development.md)
+[Full guide](docs/use-cases/software-development.md)
 
 ### See how your skills perform
 
@@ -110,6 +113,27 @@ Get a weekly report, decide on each recommendation, and turn the ones you accept
 ```
 
 [Full guide](docs/use-cases/process-improvement.md)
+
+### Check a repo before you trust it
+
+See which hooks, servers and tasks a repo would run on your machine. Run the audit from outside that repo.
+
+```text
+/core:config-audit ~/Development/new-repo
+```
+
+[Full guide](docs/use-cases/repo-safety.md)
+
+### Build your own skills and guardrails
+
+Turn a repeated procedure into a skill, and a hard rule into a hook.
+
+```text
+/core:create-skill create meeting-notes
+/core:create-hook never edit files in the migrations folder
+```
+
+[Full guide](docs/use-cases/extending-cta.md)
 
 ## Reference
 

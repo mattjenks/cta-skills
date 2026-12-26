@@ -71,7 +71,7 @@ An article stays in the digest until you mark it read.
 | Know why an article was picked | "why was that article picked?" | `/research:search` |
 | Clear it | "I read the agent memory one" | `/research:update` |
 | Adopt a rule it suggests | "accept the rule from the evals article" | `/core:update-principles` |
-| Turn it into a project | "I have an idea" | `/plan:brainstorm` |
+| [Turn it into a project](software-development.md#phase-1-plan-what-to-build) | "I have an idea" | `/plan:brainstorm` |
 | Watch another repo | "watch obra/superpowers" | `/monitor:releases` |
 
 A suggested rule changes your principles only after you approve the exact text.
