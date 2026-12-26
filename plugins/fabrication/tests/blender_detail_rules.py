@@ -811,6 +811,56 @@ def no_fix_is_ignored():
                                                            points_of(toy())), fix
 
 
+def height_at_tufts(bm):
+    points = points_of(bm)
+    return np.linalg.norm(points[at_tufts(points)], axis=1).max() - 12
+
+
+@check
+def face_keeps_more():
+    for thick, kept in ((.7, 1.2), (1.0, None)):
+        bm = combine(ico((0, 0, 0), 12), cone((11, 0, 0), (1, 0, 0), thick / 2, thick / 2, 4))
+        found = find(bm)
+        tip, = of_kind(found, "tip")
+        out = apply(bm, found, [(tip, "flatten", True)])
+        assert out.rows[0]["face"] is True, out.rows
+        if kept:
+            assert abs(height_at_tufts(out.bm) - kept) < .1, height_at_tufts(out.bm)
+        else:  # thick enough to keep on a face: nothing moves
+            assert kept_all(points_of(bm), points_of(out.bm)), height_at_tufts(out.bm)
+
+
+@check
+def keep_ball():
+    bm, found = toy(), toy_found()
+    tip = of_kind(found, "tip")[0]
+    out = apply(bm, found, [(tip, "flatten")], keeps=[(Vector((13, 0, 0)), 2.1)])
+
+    def tuft_top(mesh, low, high):
+        points = points_of(mesh)
+        near = at_tufts(points) & (points[:, 2] > low) & (points[:, 2] < high)
+        return np.linalg.norm(points[near], axis=1).max() - 12
+
+    assert tuft_top(out.bm, -1, 1) == tuft_top(bm, -1, 1) > 2.5, tuft_top(out.bm, -1, 1)
+    assert tuft_top(out.bm, 1.5, 4) < .55, tuft_top(out.bm, 1.5, 4)
+
+
+@check
+def remove_finger():
+    bm, found = toy(), toy_found()
+    finger = of_kind(found, "slender")[0]
+    out = apply(bm, found, [(finger, "remove")])
+
+    def where(points):
+        return (points[:, 1] > 9) & (np.abs(points[:, 0]) < 3) & (np.abs(points[:, 2]) < 3)
+
+    before, after = points_of(bm), points_of(out.bm)
+    above = np.linalg.norm(after[where(after)], axis=1).max() - 12
+    assert above < .45, above
+    assert cuts.closed(out.bm) and kept_all(before[~where(before)], after)
+    assert out.rows[0]["removed_mm3"] > 20, out.rows
+
+
 @check
 def large():
     def no_grid(*_):
