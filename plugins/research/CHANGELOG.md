@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.0](https://github.com/mattjenks/cta-skills/compare/research-v0.4.0...research-v0.5.0) (2026-12-26)
+
+
+### Features
+
+* articles can suggest a rule for the user's principles ([f6597dc](https://github.com/mattjenks/cta-skills/commit/f6597dc8249eb332630063221aefb14a5126a924))
+* **research:** keep a suggested rule with its article ([3144b19](https://github.com/mattjenks/cta-skills/commit/3144b19db5a1a29c11fc9048130365338770bd45))
+
 ## [0.4.0](https://github.com/mattjenks/cta-skills/compare/research-v0.3.0...research-v0.4.0) (2026-12-25)
 
 

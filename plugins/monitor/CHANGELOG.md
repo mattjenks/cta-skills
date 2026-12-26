@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.18.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.17.0...monitor-v0.18.0) (2026-12-26)
+
+
+### Features
+
+* articles can suggest a rule for the user's principles ([f6597dc](https://github.com/mattjenks/cta-skills/commit/f6597dc8249eb332630063221aefb14a5126a924))
+* **core:** add the update-principles skill ([b45b0a1](https://github.com/mattjenks/cta-skills/commit/b45b0a1d86a594c90b7524d9d7d4fc096aff94f7))
+
 ## [0.17.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.16.0...monitor-v0.17.0) (2026-12-26)
 
 

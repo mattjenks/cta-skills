@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.17.0](https://github.com/mattjenks/cta-skills/compare/core-v0.16.0...core-v0.17.0) (2026-12-26)
+
+
+### Features
+
+* articles can suggest a rule for the user's principles ([f6597dc](https://github.com/mattjenks/cta-skills/commit/f6597dc8249eb332630063221aefb14a5126a924))
+* **core:** add the update-principles skill ([b45b0a1](https://github.com/mattjenks/cta-skills/commit/b45b0a1d86a594c90b7524d9d7d4fc096aff94f7))
+
+
+### Bug Fixes
+
+* **core:** clear only worktrees in the temporary folder ([abff23c](https://github.com/mattjenks/cta-skills/commit/abff23c004829315b3dfa79d0f226af408f94ca6))
+* **core:** let a stopped rule edit be run again ([68815bf](https://github.com/mattjenks/cta-skills/commit/68815bf8b86503ad2ce74ffa405066b092f0ed8a))
+* **core:** make the update-principles steps clear after a refusal ([173d2e4](https://github.com/mattjenks/cta-skills/commit/173d2e44f6e03a82c07d95661bd5456f18ba5847))
+* **core:** remove the local branch after a push ([fd42687](https://github.com/mattjenks/cta-skills/commit/fd4268752d44d5ec79a5a52ec00e114fffc8e918))
+
 ## [0.16.0](https://github.com/mattjenks/cta-skills/compare/core-v0.15.0...core-v0.16.0) (2026-12-26)
 
 
