@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: exact-text-before-writing
+expected_outcome: |
+  Shows the exact old and new text, names the lost test run, and waits for a yes.

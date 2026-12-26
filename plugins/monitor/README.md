@@ -169,7 +169,8 @@ and the weight together give the score. An article passes at 7.
 An article that passes on a topic is kept only when it adds something new or better to what you already do. At
 most 10 items of each feed or person go on to that check in a run, and at most 50 in all, shared evenly between
 the sources. The rest wait for a later run. Newsletter articles always go on, and count toward the 50.
-A missing folder or a bad row adds a Problems line. Only you change these files.
+A missing folder or a bad row adds a Problems line. Only you change these files,
+by hand or by approving the exact text in `/core:update-principles`.
 
 A kept topic article can also suggest one rule: a new one, or a change to one of the rules in that file. The
 text is checked, and a rule you already have or have seen suggested is dropped. The digest shows it under the
