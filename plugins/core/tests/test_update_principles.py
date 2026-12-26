@@ -200,8 +200,8 @@ def test_new_rule_wraps_at_100_and_never_splits_a_word(tmp_path):
 @pytest.mark.parametrize("mark", ["2026.", "2026)"])
 def test_no_later_line_reads_as_a_list(tmp_path, mark):
     plain(tmp_path)
-    # "- **W8. " and 22 words of "abc " fill 96 characters, so the number would start line two.
-    text = "Abc " + "abc " * 21 + f"ab {mark} Then stop."
+    # "- **W8. Go.**", 21 words of "abc" and "ab" fill 100 characters, so the number would start line two.
+    text = "Go. " + "abc " * 21 + f"ab {mark} Then stop."
     new = preview(request(tmp_path, text=text))["new"].split("\n")
     assert len(new) > 1
     assert not any(line.strip().startswith(mark) for line in new[1:])
