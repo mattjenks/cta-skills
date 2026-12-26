@@ -1,6 +1,6 @@
 """Finding weak details: blender_detail_rules.py holds the checks and runs in headless Blender.
 
-The checks run in three processes at once, so the file stays under a minute.
+The checks run in a few processes at once, so the file stays under a minute.
 """
 import json
 import subprocess
@@ -20,6 +20,7 @@ GROUPS = (
     ("fur_by_neck", "long_fur", "span_limit", "thin_ledge", "ledge", "hollow_box", "cup", "many",
      "walls_stay_apart", "order_by_stands",
      "nearest_join_first", "thin_places_stay_two"),
+    ("join_as_plain", "join_many_fast", "gap_stops_when_near"),
 )
 CHECKS = tuple(name for group in GROUPS for name in group)
 

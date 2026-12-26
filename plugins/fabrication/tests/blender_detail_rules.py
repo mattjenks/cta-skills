@@ -8,15 +8,20 @@ Writes {check name: "ok" or the traceback}.
 """
 import contextlib
 import functools
+import itertools
 import json
 import math
 import sys
+import time
 import traceback
+import types
 from pathlib import Path
 
 import bmesh
 import bpy
+import numpy as np
 from mathutils import Matrix, Vector
+from mathutils.kdtree import KDTree
 
 sys.path.append(str(Path(__file__).resolve().parent))
 
@@ -536,6 +541,85 @@ def thin_places_stay_two():
     with patched("JOIN_MM", 0), patched("EDGE_MM", 100):  # as cut here, not made finer
         found = find(bm)
     assert [s.kind for s in found.spots] == ["wall"] * 2, rows(found)
+
+
+def lattice(count):
+    """A made-up mesh of `count` one-triangle details, 3 mm apart in rows, with many equal
+    distances, and its details."""
+    side = math.ceil(count ** (1 / 3))
+    at = np.array([(i % side, i // side % side, i // side ** 2) for i in range(count)], float) * 3
+    corners = np.array([(0, 0, 0), (.4, 0, 0), (0, .4, 0)])
+    mesh = types.SimpleNamespace(verts=(at[:, None] + corners).reshape(-1, 3),
+                                 tris=np.arange(3 * count).reshape(-1, 3))
+    found = [details._Detail("tip" if i % 3 else "hanging", np.array([i]), verts=mesh.tris[i])
+             for i in range(count)]
+    return mesh, found
+
+
+def plain_fewest(mesh, found):
+    """_fewest as the rule reads: every pair kept, the nearest of one kind joined first."""
+    spots, pairs, number = {}, {}, itertools.count()
+
+    def add(detail):
+        points = mesh.verts[detail.verts]
+        new, middle = next(number), tuple(((points.min(0) + points.max(0)) / 2).tolist())
+        for other, (there, place) in spots.items():
+            if there.kind == detail.kind:
+                pairs[frozenset((new, other))] = (math.dist(middle, place),
+                                                  *sorted(((middle, new), (place, other))))
+        spots[new] = detail, middle
+
+    for detail in found:
+        add(detail)
+    while pairs and len(spots) > details.SPOTS_MAX:
+        _, (_, a), (_, b) = min(pairs.values())
+        joined = details._merged(mesh, [spots.pop(a)[0], spots.pop(b)[0]])
+        pairs = {k: v for k, v in pairs.items() if a not in k and b not in k}
+        add(joined)
+    return [detail for detail, _ in spots.values()]
+
+
+def members(found):
+    return [(d.kind, d.count, d.faces.tolist()) for d in found]
+
+
+@check
+def join_as_plain():
+    mesh, found = lattice(300)
+    assert members(details._fewest(mesh, found)) == members(plain_fewest(mesh, found))
+
+
+@check
+def join_many_fast():
+    mesh, found = lattice(4000)
+    start = time.perf_counter()
+    out = details._joined(mesh, found)
+    took = time.perf_counter() - start
+    assert len(out) == details.SPOTS_MAX and sum(d.count for d in out) == 4000, len(out)
+    assert took < 5, took
+
+
+@check
+def gap_stops_when_near():
+    # two rows of points 1 mm apart, side by side: every point of one is near enough
+    at = np.array([(x, y, 0) for y in (0, 1) for x in range(50)], float)
+    mesh = types.SimpleNamespace(verts=at)
+    rows_of = [details._Detail("tip", None, verts=np.arange(50) + 50 * y) for y in (0, 1)]
+    asked = []
+
+    class Counting:
+        def __init__(self, size):
+            self.tree = KDTree(size)
+            self.insert, self.balance = self.tree.insert, self.tree.balance
+
+        def find(self, point):
+            asked.append(point)
+            return self.tree.find(point)
+
+    with patched("KDTree", Counting):
+        near = details._gap(mesh, *rows_of, {}, details.JOIN_MM)
+        assert near <= details.JOIN_MM and len(asked) == 1, (near, len(asked))
+        assert details._gap(mesh, *rows_of, {}) == 1
 
 
 @check
