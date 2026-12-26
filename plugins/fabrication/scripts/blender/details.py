@@ -52,6 +52,7 @@ REMOVE_RELIEF_MM = .05  # what a removed detail may leave above the body
 SMOOTH_MM = 1.5  # opens the shrunken body, to drop the bump a detail leaves at its foot
 BUMP_MM = .2  # a flatten only cuts what stands this close to its relief off the opened body
 LEAST_GROW_MM = .05  # a place that would grow less than this does not grow
+FILL_SLOPE = .9  # across for each mm down: a fill is steeper than 45 degrees, so it prints
 
 Keep = tuple[Vector, float]  # a ball in which nothing changes
 
@@ -854,6 +855,86 @@ def _skin(model, tree, spot, first, region, thick):
     return values
 
 
+def _spread(cells, axes, keep):
+    """Each cell joined with its neighbors along `axes` by `keep`: np.all shrinks the true cells,
+    np.any grows them. What is outside the array is false."""
+    for axis in axes:
+        wide = np.pad(cells, [(1, 1) if a == axis else (0, 0) for a in range(cells.ndim)])
+        cells = keep([wide.take(range(n, n + cells.shape[axis]), axis) for n in range(3)], axis=0)
+    return cells
+
+
+def _layers(solid, wide, most):
+    """The new cells under the overhangs of `solid` (across, across, up), at most `most` layers
+    deep. Going down, a layer gets the one above shrunk by a cell: the model counts as solid in
+    that, so a fill stays joined to its wall. `wide` is the model taken half a cell large, so the
+    shrunk layer still reaches the edge of an overhang."""
+    new = np.zeros_like(solid)
+    above, depth = wide[:, :, -1], np.zeros(solid.shape[:2], int)
+    for k in range(solid.shape[2] - 2, -1, -1):
+        # a cell stays with its four neighbors: no direction shrinks by more than one cell
+        shrunk = _spread(above, (0,), np.all) & _spread(above, (1,), np.all)
+        # a cell that grazes the model is as deep as the deepest of the five: its own column
+        # starts to count late, where it leaves the wall
+        wider = np.pad(depth, 1)
+        deepest = np.max((depth, wider[:-2, 1:-1], wider[2:, 1:-1], wider[1:-1, :-2],
+                          wider[1:-1, 2:]), axis=0)
+        deepest = np.where(wide[:, :, k], deepest, depth)
+        new[:, :, k] = shrunk & ~solid[:, :, k] & (deepest < most)
+        depth = np.where(new[:, :, k], deepest + 1, 0)
+        above = wide[:, :, k] | new[:, :, k]
+    return new
+
+
+class _Slopes:
+    """The grid that fills are built on. It stands along `down`, its cells are half a step across
+    and a little more down, so a slope of one cell each way is steeper than 45 degrees."""
+
+    def __init__(self, step, down):
+        up = -np.array(down, float)
+        up /= np.linalg.norm(up)
+        self.frame = np.stack((*np.linalg.svd(up[None])[2][1:], up))
+        self.cell = np.array((step / 2, step / 2, step / 2 / FILL_SLOPE))
+
+    def points(self, first, shape):
+        """The middles of a box of cells, in the model's space."""
+        return (np.indices(shape).reshape(3, -1).T + first) * self.cell @ self.frame
+
+    def fills(self, model, fine, spot, fill, keeps, cutter):
+        """For each patch of a spot: (first cell, the cells to add under it)."""
+        step, grow = model.step, fill + .2
+        for verts, tris in _patches(fine, spot.faces):
+            local = verts @ self.frame.T
+            pad = np.array((grow + 2 * step, grow + 2 * step, 3 * self.cell[2]))
+            first = np.floor((local.min(0) - pad - (0, 0, fill)) / self.cell).astype(int)
+            shape = tuple((np.ceil((local.max(0) + pad) / self.cell).astype(int)
+                           - first + 1).tolist())
+            points = self.points(first, shape)
+            low, box = _lattice(points.min(0) - step, points.max(0) + step, step)
+            depth = _sample(_dense(model.grid, low, box), low, step, points).reshape(shape)
+            new = _layers(depth < 0, depth < .7 * self.cell[0], int(fill / self.cell[2] + 1e-6))
+            ask = np.flatnonzero(new)
+            find = cut_check._tree(verts, tris).find_nearest
+            near = np.array([find(p, grow)[0] is not None for p in points[ask].tolist()], bool)
+            if len(near):
+                near &= _sample(_dense(cutter.grid, low, box), low, step, points[ask]) > 0
+            for centre, size in keeps:
+                near &= np.linalg.norm(points[ask] - np.array(centre), axis=1) > size
+            new.flat[ask[~near]] = False
+            if new.any():
+                yield first, new, depth
+
+    def mesh(self, grid):
+        """The surface of a grid of these cells, or None when nothing is inside."""
+        corners, quads = surface_of(grid, 0)
+        if not len(quads):
+            return None
+        corners, triangles = corners.astype(float) * self.cell @ self.frame, _triangles(quads)
+        if _volume(corners, triangles).sum() < 0:
+            triangles = triangles[:, ::-1]
+        return _bmesh(corners, triangles)
+
+
 class _Tool:
     """Signed distances on a grid, negative inside what will be cut away or added."""
 
@@ -961,9 +1042,6 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
             reason = "no fill goes under a face"
         if reason:
             raise DetailFailed(f"spot {choice.spot.id}: {reason}")
-    for choice in choices:
-        if choice.fix == "fill":
-            raise DetailFailed(f"spot {choice.spot.id}: {choice.fix} is not built yet")
     step = found.grid_mm
     reach = max(sizes.tip, sizes.slender, sizes.thick) / 2 + 3 * step
     cuts_to = [c for c in choices if c.fix in ("flatten", "remove")]
@@ -997,12 +1075,28 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
         out = _combined(boolean, out, tool, "DIFFERENCE")
     # additions come from the trimmed model, so they never bring a trimmed tuft back
     solid, added = _Tool(step), dict.fromkeys((c.spot.id for c in choices), 0.0)
-    adds = [c for c in choices if c.fix in ("thicken", "solid")]
+    adds = [c for c in choices if c.fix in ("fill", "thicken", "solid")]
     if adds:
         trimmed = model if tool is None else _Model(out, step, reach)
         tree, skin = _outer(out), _Tool(step)
+        slopes, fills = _Slopes(step, down), vdb.FloatGrid(1.0)
         for choice in adds:
             spot, own = choice.spot, _Tool(step)
+            if choice.fix == "fill":
+                for first, new, filled in slopes.fills(trimmed, found.fine, spot, sizes.fill,
+                                                       keeps, cutter):
+                    # a cell into the model, so the union leaves no skin between them
+                    under = new
+                    for _ in range(3):  # far enough in that the two surfaces cross cleanly
+                        under = _spread(under, (0, 1), np.any)
+                        under[:, :, 1:] |= under[:, :, :-1].copy()  # and up, never down
+                    under &= (filled < 0) & (filled > -3 * step)
+                    values = np.where(new | under, -.5, .5)
+                    have = _dense(fills, first, values.shape)
+                    np.minimum(have, values, out=have, casting="unsafe")
+                    fills.copyFromArray(have, ijk=tuple(int(i) for i in first))
+                    added[spot.id] += float(new.sum()) * slopes.cell.prod()
+                continue
             grow = CUT_GROW_MM
             if choice.fix == "thicken":
                 grow = max((sizes.thick - spot.median) / 2, 0) + .2
@@ -1016,9 +1110,9 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
                 own.add(first, values)
                 skin.add(first, values)
             added[spot.id] = own.volume(trimmed, inside=False)
-        grown = skin.mesh()
-        if grown is not None:
-            out = _combined(boolean, out, grown, "UNION")
+        for grown in (skin.mesh(), slopes.mesh(fills)):
+            if grown is not None:
+                out = _combined(boolean, out, grown, "UNION")
     rows = [{"id": c.spot.id, "fix": c.fix, "face": c.face,
              "removed_mm3": round(removed[c.spot.id], 2), "added_mm3": round(added[c.spot.id], 2)}
             for c in choices]
