@@ -6,6 +6,7 @@ Run directly with Blender (argument list, never a shell):
 
 Writes {check name: "ok" or the traceback}.
 """
+import contextlib
 import functools
 import json
 import math
@@ -116,6 +117,29 @@ def hollow(wall):
     return join(box(20), inside)
 
 
+def furred_neck():
+    """A ball with a head on a neck and four tufts beside it, one of which touches the neck."""
+    out = combine(ico((0, 0, 0), 10), cone((0, 0, 9), (0, 0, 1), 1, 1, 6))
+    out = combine(out, ico((0, 0, 18), 4))
+    for x, y in ((1.3, 0), (3.6, 0), (3, 2.5), (3, -2.5)):
+        out = combine(out, tuft((x, y, 9.3), (0, 0, 1)))
+    return out
+
+
+def tufted_ball():
+    return combine(ico((0, 0, 0), 12), tuft((11, 0, 0), (1, 0, 0)))
+
+
+@contextlib.contextmanager
+def patched(name, value):
+    real = getattr(details, name)
+    setattr(details, name, value)
+    try:
+        yield
+    finally:
+        setattr(details, name, real)
+
+
 # ------------------------------------------------------------------ helpers
 
 def find(bm, down=(0, 0, -1), **sizes):
@@ -161,24 +185,18 @@ def toy_kinds():
     tip, finger, neck = toy_counts(found)
     assert tip.at.x > 13 and finger.at.y > 19, rows(found)
     assert abs(neck.holds_mm3 - BEAD_BALL) < .1 * BEAD_BALL, neck.holds_mm3
-    for spot in found.spots:
-        assert (spot.at - Vector((-14.5, 0, 0))).length > 3, ("nose", details.spot_row(spot))
-        assert (spot.at - Vector((0, -14.3, 0))).length > 3, ("ridge", details.spot_row(spot))
-    assert [s.id for s in found.spots] == list(range(1, len(found.spots) + 1))
-    assert [s.kind for s in found.spots][:3] == ["neck", "tip", "slender"], rows(found)
-    assert found.skipped == [] and .12 <= found.grid_mm <= .2
-
-
-@check
-def toy_sturdy_parts():
-    found = toy_found()
+    verts, tris = found.fine
     for spot in found.spots:
         if spot.kind == "hanging":  # both have small undersides in the air
             continue
-        points = found.fine[0][found.fine[1][spot.faces]].reshape(-1, 3)
-        nose = min((Vector(p) - Vector((-14.5, 0, 0))).length for p in points.tolist())
-        ridge = min((Vector(p) - Vector((0, -14.3, 0))).length for p in points.tolist())
-        assert nose > 3 and ridge > 3, (nose, ridge, details.spot_row(spot))
+        points = [Vector(p) for p in verts[tris[spot.faces]].reshape(-1, 3).tolist()]
+        bump = min((p - Vector((-12, 0, 0))).length - 2.5 for p in points)
+        ridge = min((p - Vector((max(-4, min(p.x, 4)), max(-14.3, min(p.y, -11)),
+                                 max(-1.2, min(p.z, 1.2))))).length for p in points)
+        assert bump > 3 and ridge > 3, (bump, ridge, details.spot_row(spot))
+    assert [s.id for s in found.spots] == list(range(1, len(found.spots) + 1))
+    assert [s.kind for s in found.spots][:3] == ["neck", "tip", "slender"], rows(found)
+    assert found.skipped == [] and .12 <= found.grid_mm <= .2
 
 
 @check
@@ -228,14 +246,63 @@ def small_bead():
 
 @check
 def fur_by_neck():
-    out = combine(ico((0, 0, 0), 10), cone((0, 0, 9), (0, 0, 1), 1, 1, 6))
-    out = combine(out, ico((0, 0, 18), 4))
-    for x, y in ((1.3, 0), (3.6, 0), (3, 2.5), (3, -2.5)):
-        out = combine(out, tuft((x, y, 9.3), (0, 0, 1)))
-    found = find(out)
+    found = find(furred_neck())
     assert len(of_kind(found, "neck")) == 1, rows(found)
     tips = of_kind(found, "tip")
     assert sum(s.count for s in tips) == 4, rows(found)
+
+
+@check
+def speck_is_no_neck():
+    # a bead barely over the slender size leaves a speck of shrunken body: about 19 mm3 grown back
+    found = find(beaded(1.65))
+    assert not of_kind(found, "neck"), rows(found)
+    tips = of_kind(found, "tip")
+    assert len(tips) == 1 and 14 < tips[0].holds_mm3 < 20, rows(found)
+
+
+@check
+def shortcut_as_full():
+    def full(mesh, core, height, out):
+        return core.measure(mesh.verts)
+
+    for bm in (toy(), furred_neck()):
+        short = rows(find(bm))
+        with patched("_tip_heights", full):
+            assert rows(find(bm)) == short, (short, rows(find(bm)))
+
+
+@check
+def span_limit():
+    # one row of tufts, each within reach of the next, 27 mm from end to end
+    out = brick((-6, -16, -5), (0, 16, 5))
+    for i in range(16):
+        out = combine(out, tuft((-.5, -13.5 + 1.8 * i, 0), (1, 0, 0)))
+    found = find(out)
+    tips = of_kind(found, "tip")
+    assert len(tips) > 1 and sum(s.count for s in tips) == 16, rows(found)
+    assert all(max(s.size) <= details.SPOT_SPAN_MM for s in tips), rows(found)
+
+
+@check
+def coarser_grid():
+    bm = tufted_ball()
+    with patched("VOXELS_MAX", 2_000_000):
+        found = find(bm)
+    assert details.GRID_MM < found.grid_mm <= .2, found.grid_mm
+    assert [s.kind for s in found.spots] == ["tip"], rows(found)
+    with patched("VOXELS_MAX", 500_000):
+        refused(bm, "too large")
+
+
+@check
+def added_faces():
+    bm = tufted_ball()
+    start = len(bm.calc_loop_triangles())
+    assert len(find(bm).fine[1]) - start > 2000  # so the cap below is reached
+    with patched("ADDED_MAX", 2000):
+        found = find(bm)
+    assert len(found.fine[1]) - start <= 2000, len(found.fine[1]) - start
 
 
 @check
@@ -338,16 +405,11 @@ def same_twice():
 
 @check
 def large():
-    real = details.level
-
     def no_grid(*_):
         raise AssertionError("a grid was built")
 
-    details.level = no_grid
-    try:
+    with patched("level", no_grid):
         refused(box(800), "too large", "cut it first")
-    finally:
-        details.level = real
 
 
 @check

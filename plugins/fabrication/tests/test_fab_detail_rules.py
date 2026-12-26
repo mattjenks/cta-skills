@@ -12,11 +12,11 @@ import fab_blender
 from test_fab_blender_ops import no_blender
 
 GROUPS = (
-    ("toy_kinds", "measures", "coarse", "same_twice", "bead", "small_bead",
-     "bead_beside_tuft",
-     "toy_sturdy_parts", "slender_under_tip", "large", "open_mesh"),
-    ("corners", "plain", "too_thin", "thin_body"),
-    ("fur_by_neck", "long_fur", "thin_ledge", "ledge", "hollow_box", "cup", "many"),
+    ("toy_kinds", "measures", "coarse", "same_twice", "bead", "small_bead", "bead_beside_tuft",
+     "speck_is_no_neck", "slender_under_tip", "large", "open_mesh"),
+    ("corners", "plain", "too_thin", "thin_body", "shortcut_as_full", "coarser_grid",
+     "added_faces"),
+    ("fur_by_neck", "long_fur", "span_limit", "thin_ledge", "ledge", "hollow_box", "cup", "many"),
 )
 CHECKS = tuple(name for group in GROUPS for name in group)
 
