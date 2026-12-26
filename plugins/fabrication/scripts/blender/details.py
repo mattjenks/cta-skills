@@ -52,6 +52,11 @@ CUT_GROW_MM = 0.6  # of a region that is trimmed
 REMOVE_RELIEF_MM = .05  # what a removed detail may leave above the body
 SMOOTH_MM = 1.5  # opens the shrunken body, to drop the bump a detail leaves at its foot
 BUMP_MM = .2  # a flatten only cuts what stands this close to its relief off the opened body
+FLAT_AREA_MM2 = 25.0  # faces this large within FLAT_DEG of one plane are a flat face
+FLAT_DEG = 1.0
+FLAT_CLEAR_MM = 1.5  # this close to a flat face, a flatten cuts only what stands on the face
+FILL_BLUR = .85  # cells: rounds a fill's stairs off before it is meshed
+FILL_SWELL = .2  # of the grid's values from -.5 to .5: makes the rounded corners up
 SPECK_MM3 = 1.0  # a loose bit no larger than this is deleted
 REGION_STEPS = 2  # how many grid steps a changed region is larger than its tool
 LEAST_GROW_MM = .05  # a place that would grow less than this does not grow
@@ -762,6 +767,72 @@ def find(bm, sizes, down=Vector((0, 0, -1))):
 
 # ------------------------------------------------------------------ what a fix works with
 
+def _flat_faces(bm):
+    """A tree of the mesh's flat faces, or None when it has none."""
+    verts, tris = cut_check._arrays(bm)
+    corners = verts[tris]
+    normal = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    double = np.linalg.norm(normal, axis=1)
+    normal /= np.maximum(double, 1e-12)[:, None]
+    # the two triangles at each edge of a closed mesh
+    ends = np.sort(np.stack((tris, np.roll(tris, -1, 1)), axis=2).reshape(-1, 2), axis=1)
+    order = np.lexsort(ends.T)
+    a, b = (order // 3).reshape(-1, 2).T
+    least = math.cos(math.radians(FLAT_DEG))
+    near = (normal[a] * normal[b]).sum(1) >= least
+    a, b = a[near], b[near]
+    numbers = label(len(tris), a, b)
+    large = np.bincount(numbers, double / 2, len(tris)) >= FLAT_AREA_MM2
+    todo = large[numbers]  # a smooth bend chains up too, so each is checked against one plane
+    beside = {}
+    for one, other in zip(a[todo[a]].tolist(), b[todo[a]].tolist()):
+        beside.setdefault(one, []).append(other)
+        beside.setdefault(other, []).append(one)
+    flat = []
+    chosen = np.flatnonzero(todo)
+    for seed in chosen[np.argsort(-double[chosen], kind="stable")].tolist():
+        if not todo[seed]:
+            continue
+        todo[seed] = False
+        patch, plane = [seed], normal[seed].tolist()
+        for face in patch:  # grows while it is read
+            for other in beside.get(face, ()):
+                if todo[other] and sum(x * y for x, y in zip(normal[other].tolist(), plane)) >= least:
+                    todo[other] = False
+                    patch.append(other)
+        if double[patch].sum() / 2 >= FLAT_AREA_MM2:
+            flat += patch
+    return cut_check._tree(verts, tris[flat]) if flat else None
+
+
+def _clear_of(tree, first, values, step):
+    """`values` of a cutter, raised so that nothing is cut within FLAT_CLEAR_MM of a flat face,
+    at or behind its plane. So the face and its edges stay, and a tuft that stands on it is cut."""
+    ask = values < step
+    points = (np.argwhere(ask) + first) * step
+    keep = values[ask]
+    for number, point in enumerate(points.tolist()):
+        at, normal, _, away = tree.find_nearest(point, FLAT_CLEAR_MM + 2 * step)
+        if at is not None and (Vector(point) - at).dot(normal) < 2 * step:
+            keep[number] = max(keep[number], FLAT_CLEAR_MM - away)
+    values[ask] = keep
+    return values
+
+
+def _blur(values):
+    """A Gaussian of FILL_BLUR cells along the two across axes, the edge cells held outward."""
+    reach = math.ceil(2.5 * FILL_BLUR)
+    weights = np.exp(-.5 * (np.arange(-reach, reach + 1) / FILL_BLUR) ** 2)
+    weights /= weights.sum()
+    for axis in (0, 1):  # across only, so the depth of a fill stays
+        wide = np.pad(values, [(reach, reach) if a == axis else (0, 0) for a in range(values.ndim)],
+                      mode="edge")
+        length, out = values.shape[axis], np.zeros_like(values)
+        for shift, weight in enumerate(weights):
+            out += np.float32(weight) * wide[(slice(None),) * axis + (slice(shift, shift + length),)]
+        values = out
+    return values
+
 def _lattice(low, high, step):
     """(first index, shape) of the points of a `step` grid that cover the box."""
     first = np.floor(low / step).astype(int)
@@ -1121,6 +1192,7 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
     model = _Model(bm, step, reach)
     removed = dict.fromkeys((c.spot.id for c in choices), 0.0)
     cutter, regions = _Tool(step), []
+    flat = _flat_faces(bm) if any(c.fix == "flatten" for c in cuts_to) else None
     for choice in cuts_to:
         spot, own = choice.spot, _Tool(step)
         if choice.fix == "remove":
@@ -1139,6 +1211,8 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
                 # and where the smoother body is missing this alone sets the height
                 guard = max(step, relief - BUMP_MM)
                 values = np.maximum(np.maximum(region, relief - smooth), guard - stand)
+                if flat is not None:
+                    values = _clear_of(flat, first, values, step)
             own.add(first, values)
             cutter.add(first, values)
         removed[spot.id] = own.volume(model, True, spot.id)
@@ -1169,7 +1243,18 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
                         under = _spread(under, (0, 1), np.any)
                         under[:, :, 1:] |= under[:, :, :-1].copy()  # and up, never down
                     under &= (filled < 0) & (filled > -3 * step)
-                    values = np.where(new | under, -.5, .5)
+                    # blurred together with the model, so the edge of an overhang is not rounded off
+                    near = new | under
+                    for _ in range(2):
+                        near = _spread(near, (0, 1), np.any)
+                    values = _blur(np.where(new | (filled < 0), -.5, .5).astype(np.float32))
+                    values -= FILL_SWELL  # the blur rounds the fill's corners in
+                    values[~near] = .5
+                    if keeps:  # the blur reaches a little way back into a keep ball
+                        points = slopes.points(first, new.shape)
+                        for centre, size in keeps:
+                            away = np.linalg.norm(points - np.array(centre), axis=1)
+                            values[away.reshape(new.shape) <= size] = .5
                     for grid in (fills, mine):
                         have = _dense(grid, first, values.shape)
                         np.minimum(have, values, out=have, casting="unsafe")
