@@ -242,11 +242,12 @@ def test_window(tmp_path, capsys, monkeypatch):
     assert titles(tmp_path) == ["Edge", "Soon"]
 
 
-def test_cap_keeps_the_newest_40_over_two_feeds(tmp_path, capsys, monkeypatch):
-    entries = [(f"{n:02d}", f"https://example.com/{n}", at(hours=n)) for n in range(45)]
-    serve(monkeypatch, {ONE: rss(*entries[::2]), TWO: rss(*entries[1::2])})
-    assert collect(tmp_path, capsys)["items"] == 40
-    assert titles(tmp_path) == [f"{n:02d}" for n in range(40)]
+def test_cap_keeps_the_newest_10_of_each_feed(tmp_path, capsys, monkeypatch):
+    busy = [(f"a{n:02d}", f"https://example.com/a{n}", at(hours=n)) for n in range(15)]
+    quiet = [(f"b{n:02d}", f"https://example.com/b{n}", at(days=5, hours=n)) for n in range(11)]
+    serve(monkeypatch, {ONE: rss(*busy), TWO: rss(*quiet)})
+    assert collect(tmp_path, capsys)["items"] == 20
+    assert titles(tmp_path) == [f"a{n:02d}" for n in range(10)] + [f"b{n:02d}" for n in range(10)]
 
 
 def test_known_and_done_entries_are_left_out(tmp_path, capsys, monkeypatch):
@@ -599,6 +600,43 @@ def test_a_retry_is_done_on_the_third_day(pipe, why):
         assert seen_items()[link("a")] == {"date": now[:10], "tries": tries, "done": False}
     assert pipe.seen_ok(replies, now="2026-12-27T06:00:00+00:00") == {"done": 1, "retry": 0}
     assert seen_items()[link("a")] == {"date": "2026-12-27", "tries": 3, "done": True}
+
+
+def over_the_limit(pipe, monkeypatch):
+    """Three enriched feed items with one score and two places, so one is left waiting. Returns its id, its link
+    and the triage reply."""
+    monkeypatch.setattr(newsletters, "FIT_CAP", 2)
+    names = [f"w{i:02d}" for i in range(3)]
+    ids, triage = scored_run(pipe, names, names, dict.fromkeys(names, 9))
+    [waiting] = json.loads((pipe.out / "shortlist.json").read_text())["waiting"]
+    [name] = [n for n, i in ids.items() if i == waiting]
+    return waiting, link(name), triage
+
+
+def test_waiting_item_is_retried_then_done(pipe, monkeypatch):
+    _, key, triage = over_the_limit(pipe, monkeypatch)
+    pipe.merge()
+    pipe.stored()
+    for now, tries in [(NOW, 1), ("2026-12-25T12:45:00+00:00", 1), ("2026-12-26T06:00:00+00:00", 2)]:
+        pipe.seen_ok([triage], now=now)
+        assert seen_items()[key] == {"date": now[:10], "tries": tries, "done": False}
+    pipe.seen_ok([triage], now="2026-12-27T06:00:00+00:00")
+    assert seen_items()[key] == {"date": "2026-12-27", "tries": 3, "done": True}
+
+
+@pytest.mark.parametrize("shape", ["missing", "object", "number", "bad rows"])
+def test_waiting_that_is_not_a_list_counts_as_empty(pipe, monkeypatch, shape):
+    waiting, key, triage = over_the_limit(pipe, monkeypatch)
+    pipe.merge()
+    pipe.stored()
+    path = pipe.out / "shortlist.json"
+    doc = json.loads(path.read_text())
+    del doc["waiting"]
+    if shape != "missing":
+        doc["waiting"] = {"object": {waiting: 1}, "number": 5, "bad rows": [{"a": 1}, ["b"]]}[shape]
+    path.write_text(json.dumps(doc))
+    pipe.seen_ok([triage])
+    assert seen_items()[key]["done"] is True  # a read item that was scored and not shortlisted
 
 
 def test_seen_uses_the_feed_link(pipe):

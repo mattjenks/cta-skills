@@ -1,5 +1,60 @@
 # Changelog
 
+## [0.16.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.15.0...monitor-v0.16.0) (2026-12-26)
+
+
+### Features
+
+* **monitor:** document thread pages and the limit of a third ([a0fd9ec](https://github.com/mattjenks/cta-skills/commit/a0fd9eca21f7001ba25cc5b3bf2928faf2e16e40))
+
+
+### Bug Fixes
+
+* **monitor:** drop a post whose text cannot be decoded ([c7e548c](https://github.com/mattjenks/cta-skills/commit/c7e548c62bb5691ef3d66d968de6fdbfa1cdb640))
+* **monitor:** join a reply only when it answers one post ([0be899c](https://github.com/mattjenks/cta-skills/commit/0be899c6d4e4a9f9c03d6841acf3e06a371352ee))
+* **monitor:** keep first posts when the thread count cannot be saved ([fe62873](https://github.com/mattjenks/cta-skills/commit/fe62873cbab2b785d93c9c864b26f4e659dab464))
+* **monitor:** keep thread reading inside the daily cap and follow pages ([f2f205c](https://github.com/mattjenks/cta-skills/commit/f2f205c5562ace0302e889b04bad913a183e0250))
+
+## [0.15.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.14.0...monitor-v0.15.0) (2026-12-26)
+
+
+### Features
+
+* **core:** add the init-principles skill ([f19e9d0](https://github.com/mattjenks/cta-skills/commit/f19e9d0d29162436b418c864bfe9e2c680381cf0))
+
+## [0.14.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.13.0...monitor-v0.14.0) (2026-12-25)
+
+
+### Features
+
+* **monitor:** index the owner's weighted topics and focus threads ([aaf2e99](https://github.com/mattjenks/cta-skills/commit/aaf2e990424a3473ce8e13eaf9c646416e67f04f))
+* **monitor:** limit items per source, with 50 a run in all ([9f4d680](https://github.com/mattjenks/cta-skills/commit/9f4d680ee2d03c39c69737b33a79a1dc48788493))
+* **monitor:** score articles against the owner's topics ([24fd9b6](https://github.com/mattjenks/cta-skills/commit/24fd9b6e38ff4f77848f0bbb0c384cabab3ac2c5))
+* **monitor:** teach the scoring prompts the owner's topics ([43d1cf5](https://github.com/mattjenks/cta-skills/commit/43d1cf552df2b788789a37511a3c35b4bdcf8b38))
+
+
+### Bug Fixes
+
+* **monitor:** keep a focus item that has a ticked sub-item ([876a5cf](https://github.com/mattjenks/cta-skills/commit/876a5cf7b2870d60b542c502564cdc019487780e))
+* **monitor:** let a topic fit keep evidence and carry on to the last steps ([53c9e12](https://github.com/mattjenks/cta-skills/commit/53c9e1268b48619174e6652aa772a9c81f0429bb))
+* **monitor:** never leave an article that came by mail waiting ([1bdbb1f](https://github.com/mattjenks/cta-skills/commit/1bdbb1ff7f2898b65e7db65ad0ab12df26bb5ea3))
+* **monitor:** task 2 amendment, read a topic weight in any letter case ([43562eb](https://github.com/mattjenks/cta-skills/commit/43562ebcd2b502db0dc68d929893768084e459cd))
+
+## [0.13.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.12.0...monitor-v0.13.0) (2026-12-25)
+
+
+### Features
+
+* **monitor:** read posts by configured people from X ([e573b4d](https://github.com/mattjenks/cta-skills/commit/e573b4dcc64e25a2064cdbfe1f3fd2939891a107))
+* **monitor:** score X posts and keep none of their text ([884c9ec](https://github.com/mattjenks/cta-skills/commit/884c9ec37712024f7a01a5cbd1ed3c4633880e3b))
+
+
+### Bug Fixes
+
+* **monitor:** match X posts by account id, looked up once ([f53138a](https://github.com/mattjenks/cta-skills/commit/f53138a43ba2fb2a2f234f4889887274d0bdeb56))
+* **monitor:** no false line in a quiet week, no crash on an unwritable state file ([0982607](https://github.com/mattjenks/cta-skills/commit/09826079bbb65b29c653a4373d70838068632a39))
+* **monitor:** read no posts when old post text cannot be removed ([cdbdd7c](https://github.com/mattjenks/cta-skills/commit/cdbdd7c86c4345934f75fad6d42363fb900bde65))
+
 ## [0.12.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.11.0...monitor-v0.12.0) (2026-12-25)
 
 

@@ -43,7 +43,10 @@ research only when it saves context (models: `../implement/references/models.md`
 Write `<folder>/<topic>-plan.md` using `references/plan-format.md`; read it first, since it
 fixes the header, the Global Constraints and Review Focus sections, and the task shape. Requirements:
 
-- **Global Constraints:** the design's project-wide rules, with exact values verbatim.
+- **Global Constraints:** the design's project-wide rules, with exact values verbatim. Copy each principle
+  the design's `## Principles applied` applies into Global Constraints with its ID. Add any that the detailed
+  work brings in, marked `added by the plan`, reading the files as `../design/references/principles.md` says.
+  Never copy one the design set aside, or add it back.
 - **Review Focus:** five inputs or failure modes the design implies but no task's tests cover, most likely
   first; each gets a test in the task that owns the code.
 - **Tasks:** each with Files, Interfaces (consumes and produces, exact signatures), and steps that start with a

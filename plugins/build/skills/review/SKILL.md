@@ -10,8 +10,10 @@ argument-hint: "[base-branch]"
 # Review
 
 The one code review, for both sizes: spec, quality and security in a single pass over the whole branch. It
-grades against one stated line, the design's `## Accepted gaps`, with the plan's `## Threat model` as context
-for a Normal change, so it finds what matters and stops there. Model map: `../implement/references/models.md`.
+grades defects against one stated line, the design's `## Accepted gaps`, with the plan's `## Threat model` as context
+for a Normal change, so it finds what matters and stops there. It also checks the code against the owner's
+principles that the design applied (`../design/references/principles.md`). Model map:
+`../implement/references/models.md`.
 
 ## 0. Preconditions
 
@@ -42,8 +44,9 @@ First start `/build:validate` with no argument in the background, running its co
 commands. Its reuse rule applies, so a recorded PASS for this commit runs nothing.
 
 Then, without waiting for that run, dispatch one reviewer subagent on opus (model map: `../implement/references/models.md`) with the prompt in
-`references/final-review.md`, passing the package, the design (its `## Accepted gaps` are the one list), the plan for a
-Normal change (context only), the open-items file, the check_skill output, `<folder>/security.json` (as `[FINDINGS_PATH]`, so it can
+`references/final-review.md`, passing the package, the design (its `## Accepted gaps` are the one list; its
+`## Principles applied` binds the code), the plan for a
+Normal change (its Global Constraints bind; the rest is context), the open-items file, the check_skill output, `<folder>/security.json` (as `[FINDINGS_PATH]`, so it can
 answer `close` or `reopen` for each proposal) and `../secure/references/checklist.md` for the nine checks.
 It grades findings Critical, High, Medium or Low, says which fall inside an accepted gap, and
 writes no code. Add each security finding to `security.json` as `open` (`tool: checklist`).
@@ -54,7 +57,8 @@ Wait for the reviewer and the full run. No fix starts until both are in, so the 
 tests run. A failure that is not a known failure joins the findings as High.
 
 Collect every Critical and High finding into one findings file; add a Medium only when the fix is in code the
-round already touches. The findings file keeps any `test-only` mark. Dispatch one builder per
+round already touches. The findings file keeps any `test-only` mark. For a Small change, copy the design's
+`## Principles applied` lines into the findings file, so the fix builder sees them. Dispatch one builder per
 `../implement/references/models.md` (haiku for one or two files with exact fixes, else sonnet) with
 `../implement/references/implementer-prompt.md`, tests first, one commit per logical fix, never rewriting
 history. Record the pre-fix sha (current HEAD) in the ledger before the builder starts. A fix that adds a

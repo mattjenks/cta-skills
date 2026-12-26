@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: launch-notice-is-a-mention
+expected_outcome: |
+  A product launch notice that names one of the owner's topics is a mention and is not kept.

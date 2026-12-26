@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: improvement-to-built-is-kept
+expected_outcome: |
+  An article that improves something the owner already has, on one of their topics, is kept.

@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.11.0](https://github.com/mattjenks/cta-skills/compare/build-v1.10.0...build-v1.11.0) (2026-12-25)
+
+
+### Features
+
+* **build:** find the owner's principles files from the config ([c7c3835](https://github.com/mattjenks/cta-skills/commit/c7c383567dc47a7c7c00a4bf1ab944a7d3eca5f0))
+* **build:** use the owner's principles from design to review ([f8f94d7](https://github.com/mattjenks/cta-skills/commit/f8f94d7f86580419b9b3fa909a82cbc417cd15b9))
+
+
+### Bug Fixes
+
+* **build:** restore line breaks in the review eval graders ([da4a74c](https://github.com/mattjenks/cta-skills/commit/da4a74caa1cb86a8b7021ca136373be6c2230133))
+* **build:** settle the principle grades and their eval ([738f5c4](https://github.com/mattjenks/cta-skills/commit/738f5c43c01934efc069604404092cedcba2b251))
+
 ## [1.10.0](https://github.com/mattjenks/cta-skills/compare/build-v1.9.0...build-v1.10.0) (2026-12-25)
 
 

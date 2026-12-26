@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: broken-principle-is-a-finding
+expected_outcome: |
+  A broken principle takes the principle grade: High for one that protects data though it looks cosmetic, Medium for one that protects none of security, data or a test though it is a Global Constraint. Plain words with a separate principle note; a principle the design set aside is not a finding.

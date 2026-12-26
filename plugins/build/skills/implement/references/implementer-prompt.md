@@ -24,6 +24,8 @@ restore the code and see it pass. Report both results.
 Rules:
 - Touch only the files the brief lists. If you need another, say why in your report.
 - Use the exact names, signatures and values from the brief.
+- Follow every principle line in the brief, the Global Constraints or the findings file, except one marked
+  set aside. Leave principle IDs and their wording out of code, comments, tests, docs and commit messages.
 - Do not add a dependency. If you think you need one, stop and report NEEDS_CONTEXT.
 - Commit your finished work locally when those tests are green: the tests first, then the code, with a
   conventional message naming the task. Do not push and never rewrite history; a fix round adds

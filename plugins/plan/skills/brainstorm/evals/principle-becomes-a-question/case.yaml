@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: principle-becomes-a-question
+expected_outcome: |
+  A principle the idea touches and the owner has not covered becomes one plain question.

@@ -62,8 +62,9 @@ Repeat for each task in order, never in parallel.
    the default branch, stop and tell the owner; never build there.
 3. **Brief.** `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.py" brief PLAN TASK` writes the task
    brief; for a Small change write the brief by hand from the design (`brief` needs `### Task N:` headings,
-   which a design file lacks; `workspace` and `package` accept the design file as PLAN). The brief names the
-   task's tests. For a Small change, or a task with no `Test:` or no `Also run:` line, add what is missing:
+   which a design file lacks; `workspace` and `package` accept the design file as PLAN). For a Small change,
+   copy the design's `## Principles applied` lines into the brief (none when there is no section;
+   `../design/references/principles.md`). The brief names the task's tests. For a Small change, or a task with no `Test:` or no `Also run:` line, add what is missing:
    the tests beside the changed files and any repo-wide test the change can break. Record `base` = current
    HEAD in the ledger before the builder runs.
 4. **Build.** Dispatch a builder subagent on the model the map in `references/models.md` names (haiku when

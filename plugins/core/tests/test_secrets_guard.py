@@ -496,3 +496,60 @@ def test_keychain_read_bypasses_block_in_content(content):
 def test_round1_allow_cases_still_pass():
     assert check("Bash", {"command": "uv run --script plugins/fabrication/scripts/fab.py printer list"}) is None
     assert check("Write", {"file_path": "setup.sh", "content": "security add-generic-password -a V -w\n"}) is None
+
+
+# X token rules, spelled from fragments so a live guard never sees the blocked tokens.
+_X_SERVICE = "cta-" + "x"
+_X_FUNCTION = "read_x" + "_token"
+_NEWSLETTERS = SCRIPT.parents[2] / "monitor" / "scripts" / "newsletters.py"
+
+
+@pytest.mark.parametrize("command", [
+    f"security {_KC_READ} -s {_X_SERVICE} -a bearer",
+    f"security {_KC_READ} -s {_X_SERVICE} -a bearer -w",
+    f"security {_KC_READ} -s '{_X_SERVICE}' -w",
+    f"security {_KC_READ} -s \"cta-\"x -a bearer",  # with -w the older catch-all message answers first
+    f"SECURITY {_KC_READ.upper()} -S {_X_SERVICE.upper()} -W",
+    f"K=$(security {_KC_READ} -a bearer -s {_X_SERVICE} -w)",
+    f"python3 -c 'import newsletters as n; n.{_X_FUNCTION}()'",
+    f"python3 -c 'from newsletters import {_X_FUNCTION.upper()}'",
+    f"echo $(python3 -c 'import newsletters as n; n.{_X_FUNCTION}()')",
+])
+def test_x_token_commands_block(command):
+    import secrets_guard
+    assert check("Bash", {"command": command}) == secrets_guard.BLOCKED_X
+
+
+def test_x_keychain_read_in_written_content_blocks():
+    import secrets_guard
+    content = f"security {_KC_READ} -s {_X_SERVICE} -a bearer -w\n"
+    assert check("Write", {"file_path": "x.sh", "content": content}) == secrets_guard.BLOCKED_X
+    assert check("Edit", {"file_path": "x.sh", "new_string": content}) == secrets_guard.BLOCKED_X
+
+
+@pytest.mark.parametrize("command", [
+    "uv run --script plugins/monitor/scripts/newsletters.py posts --run DIR --known FILE",
+    f"security add-generic-password -s {_X_SERVICE} -a bearer -T /usr/bin/security -U -w",
+    "cat plugins/monitor/scripts/newsletters.py",
+    "grep -rn KEYCHAIN plugins",
+    "git diff main -- plugins/monitor",
+    "git diff main -- plugins/monitor/scripts/newsletters.py",
+    "git add plugins/monitor/scripts/newsletters.py",
+    "uv run --with pytest pytest -q plugins/monitor/tests/test_newsletters_posts.py",
+])
+def test_x_rules_leave_other_commands_alone(command):
+    assert check("Bash", {"command": command}) is None
+
+
+def test_x_token_function_may_be_searched_and_read():
+    assert check("Grep", {"pattern": _X_FUNCTION, "path": str(_NEWSLETTERS)}) is None
+    assert check("Read", {"file_path": str(_NEWSLETTERS)}) is None
+
+
+@pytest.mark.parametrize("path", [_NEWSLETTERS, _NEWSLETTERS.parents[1] / "tests" / "test_newsletters_posts.py"])
+def test_x_token_code_and_tests_stay_editable(path):
+    text = path.read_text()
+    assert _X_FUNCTION in text
+    assert check("Read", {"file_path": str(path)}) is None
+    assert check("Write", {"file_path": str(path), "content": text}) is None
+    assert check("Edit", {"file_path": str(path), "new_string": text}) is None
