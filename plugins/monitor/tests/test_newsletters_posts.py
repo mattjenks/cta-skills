@@ -1532,6 +1532,7 @@ def test_no_thread_text_is_left_after_seen(pipe):
 # threads over more than one page
 
 CUT_SHORT = "X: some threads may be cut short"
+LONG_ENTITY = "&#" + "1" * 5000 + ";"
 
 
 def chain(*numbers):
@@ -1699,3 +1700,15 @@ def test_failed_state_write_in_the_thread_step_keeps_the_first_posts(tmp_path, c
     assert len(writes) >= failing and len(calls.threads) == searches
     assert errors(tmp_path) == [FAILED] and blurbs(tmp_path) == ["first"]
     assert report(tmp_path)["newest"] == ROOT["id"]
+
+
+def test_very_long_entity_drops_the_post(tmp_path, capsys, monkeypatch):
+    answer_token(monkeypatch)
+    serve(monkeypatch, found(post(2, text=LONG_ENTITY), ROOT))
+    posts(tmp_path, capsys)
+    assert blurbs(tmp_path) == ["first"] and errors(tmp_path) == [UNUSABLE]
+
+
+def test_very_long_entity_drops_the_reply(tmp_path, capsys, monkeypatch):
+    threaded(tmp_path, capsys, monkeypatch, reply(2, ROOT, text=LONG_ENTITY), reply(3, ROOT))
+    assert blurbs(tmp_path) == ["first part 3"] and errors(tmp_path) == []

@@ -2137,12 +2137,18 @@ def found_ids(reply: dict, handles: list[str]) -> dict[str, str] | None:
 
 
 def post_text(post: dict) -> str | None:
-    """The whole text of a post as one line, or None when it has none."""
+    """The whole text of a post as one line, or None when it has none or it cannot be decoded."""
     note = post.get("note_post")
     text = note.get("text") if isinstance(note, dict) else None
     if not isinstance(text, str):
         text = post.get("text")
-    return clean(" ".join(html.unescape(text).split()), POST_CAP) if isinstance(text, str) else None
+    if not isinstance(text, str):
+        return None
+    try:
+        text = html.unescape(text)
+    except ValueError:  # a numeric entity of thousands of digits
+        return None
+    return clean(" ".join(text.split()), POST_CAP)
 
 
 def post_row(post, names: dict[str, tuple[str, str]]) -> dict | None:
