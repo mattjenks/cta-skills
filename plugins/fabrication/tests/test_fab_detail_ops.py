@@ -101,6 +101,9 @@ def nan(obj):
 
 
 save("model", ball())
+# a finger with a tuft close beside it
+save("beside", combine(combine(ico((0, 0, 0), 8), cone((0, 7, 0), (0, 1, 0), 1, 1, 10)),
+                       tuft((0, 7, 2.1), (0, 1, 0))))
 save("plain", ico((0, 0, 0), 8))
 save("painted", ball(), painted)
 save("cut_marked", ball(), marked("fab_cut_failed"))
@@ -330,6 +333,16 @@ def test_solid_and_leave_rows(models, found, tmp_path):
     changed = {row["id"]: row["changed"] for row in metrics["fixed"]}
     assert changed == {finger: True, tip: False}
     assert metrics["solid"] is True and Path(outputs["solid"]).stat().st_size > 84
+
+
+def test_a_neighbor_solid_does_not_count_for_a_spot(models, tmp_path):
+    found = good(find(models["beside"], tmp_path / "find"))
+    (tip,), (finger,) = ids(found, "tip"), ids(found, "slender")
+    keep = [{"at": [0, y, 2.1], "radius": 1.3} for y in (7, 8, 9, 10, 11)]  # all of the tuft
+    result, _ = fix(models["beside"], tmp_path / "fix", found, {tip: "solid", finger: "solid"},
+                    keep=keep)
+    changed = {row["id"]: row["changed"] for row in good(result)["fixed"]}
+    assert changed == {tip: False, finger: True}
 
 
 def test_fix_refuses_a_changed_mesh(models, found, tmp_path):

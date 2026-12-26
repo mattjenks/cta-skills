@@ -1590,16 +1590,6 @@ def cap_keeps(bm, found, choices):
     return [(Vector(p), CAP_BALL_MM) for p in points[near].tolist()]
 
 
-def has_solid(solid, found, spot):
-    """Whether the solid shape holds something at this spot."""
-    if solid is None:
-        return False
-    verts, tris = found.fine
-    own = verts[tris[spot.faces]]
-    low, high = own.min((0, 1)) - 1, own.max((0, 1)) + 1
-    return any(all(low[i] <= v.co[i] <= high[i] for i in range(3)) for v in solid.verts)
-
-
 def op_detail_find(p):
     details, _ = detail_modules()
     obj, bm, prm = detail_model(p)
@@ -1651,8 +1641,7 @@ def op_detail_fix(p):
     check = detail_check.compare(bm, out, fixed.regions)
     for row, choice in zip(fixed.rows, choices):
         row["changed"] = bool(row["removed_mm3"] or row["added_mm3"]
-                              or (choice.fix == "solid"
-                                  and has_solid(fixed.solid, found, choice.spot)))
+                              or choice.spot.id in fixed.solid_spots)
         if choice.fix == "thicken":
             thickness = detail_check.reached(out, found, choice.spot)
             row["reached_mm"] = None if thickness is None else round(thickness, 2)

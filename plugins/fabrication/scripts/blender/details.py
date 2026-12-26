@@ -118,6 +118,7 @@ class Fixed:
     regions: list  # (spot id, FloatGrid): where each spot may have changed
     rows: list[dict]  # {"id", "fix", "face", "removed_mm3", "added_mm3"}
     specks: int  # loose bits that a trim cut off and that were deleted
+    solid_spots: set  # the ids of the spots that `solid` holds something of
 
 
 @dataclass(eq=False)  # told apart by identity
@@ -1265,6 +1266,7 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
         specks = len(bits)
     # additions come from the trimmed model, so they never bring a trimmed tuft back
     solid, added = _Tool(step), dict.fromkeys((c.spot.id for c in choices), 0.0)
+    solid_spots = set()  # the spots that the solid shape holds something of
     adds = [c for c in choices if c.fix in ("fill", "thicken", "solid")]
     if adds:
         trimmed = model if tool is None else _Model(out, step, reach)
@@ -1309,6 +1311,8 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
                                              _opening(spot, sizes) / 2, grow, keeps):
                 if choice.fix == "solid":
                     solid.add(first, region)
+                    if (region < 0).any():
+                        solid_spots.add(spot.id)
                     continue
                 values = _skin(trimmed, tree, spot, first, region, sizes.thick)
                 values = np.maximum(values, -_dense(cutter.grid, first, region.shape))
@@ -1324,7 +1328,7 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
     rows = [{"id": c.spot.id, "fix": c.fix, "face": c.face,
              "removed_mm3": round(removed[c.spot.id], 2), "added_mm3": round(added[c.spot.id], 2)}
             for c in choices]
-    return Fixed(out, solid.mesh(), regions, rows, specks)
+    return Fixed(out, solid.mesh(), regions, rows, specks, solid_spots)
 
 
 def _combined(boolean, bm, tool, operation):
