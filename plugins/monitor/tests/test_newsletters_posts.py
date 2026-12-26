@@ -112,23 +112,29 @@ def users(params, accounts):
 
 
 class Calls(list):
-    """The params of each search; `lookups` holds those of each account lookup."""
+    """The params of each main search. `lookups` holds those of each account lookup, `threads` those of each
+    search for threads."""
 
     def __init__(self):
         super().__init__()
         self.lookups = []
+        self.threads = []
 
 
-def serve(monkeypatch, *replies, accounts=ACCOUNTS, lookup=None):
+def serve(monkeypatch, *replies, accounts=ACCOUNTS, lookup=None, threads=()):
     """Each search reply is a dict, or an exception to raise. A lookup is answered from `accounts`, or with
-    `lookup` when it is given."""
-    calls, queue = Calls(), list(replies)
+    `lookup` when it is given. A search for threads is answered from `threads`, then with no replies."""
+    calls, queue, thread_queue = Calls(), list(replies), list(threads)
 
     def fake(token, path, params):
         assert token == TOKEN
         if path == USERS_PATH:
             calls.lookups.append(params)
             reply = users(params, accounts) if lookup is None else lookup
+        elif "expansions" in params:
+            assert path == SEARCH_PATH
+            calls.threads.append(params)
+            reply = thread_queue.pop(0) if thread_queue else found()
         else:
             assert path == SEARCH_PATH
             calls.append(params)
@@ -381,6 +387,8 @@ def test_count_is_saved_before_the_request_and_corrected_after(tmp_path, capsys,
     def fake(_token, path, params):
         if path == USERS_PATH:
             return users(params, ACCOUNTS)
+        if "expansions" in params:
+            return found()
         during.append((params["max_results"], newsletters.posts_state()["read"]))
         return found(post(1), post(2), post(3))
 
@@ -462,7 +470,7 @@ def test_rows_have_the_item_shape(tmp_path, capsys, monkeypatch):
     ({"text": "short", "note_post": {"text": "the whole long post", "entities": {"urls": []}}},
      "the whole long post"),
     ({"text": "short", "note_post": {}}, "short"),
-    ({"text": "x" * 2000}, "x" * 1500),
+    ({"text": "x" * 9000}, "x" * 8000),
 ], ids=["lines", "entities", "note", "empty-note", "cap"])
 def test_blurb(tmp_path, capsys, monkeypatch, over, blurb):
     answer_token(monkeypatch)
@@ -1318,3 +1326,209 @@ def test_unwritable_state_file_is_one_line(tmp_path, capsys, monkeypatch, good_w
     assert report(tmp_path)["newest"] is None
     assert len(writes) == good_writes + 1
 
+
+
+# threads
+
+ROOT = post(1, text="first")
+NO_ROOM = "X: daily post limit reached, threads not read"
+FAILED = "X: threads not read"
+CUT = "X: some threads may be cut short by the daily limit"
+TOO_LONG = "X: threads not read for some people (the search is too long)"
+
+
+def reply(n, parent, author=ALEX, text=None, root=ROOT, **over):
+    """The author's post number `n`, answering `parent` in the conversation of `root`."""
+    fields = {"conversation_id": root["id"], "referenced_posts": [{"type": "replied_to", "id": parent["id"]}]}
+    return post(n, author, f"part {n}" if text is None else text, **{**fields, **over})
+
+
+def threaded(tmp_path, capsys, monkeypatch, *replies, firsts=(ROOT,), included=None, config=None, **meta):
+    """One run that finds `firsts`, then `replies` to them. Returns the calls."""
+    answer_token(monkeypatch)
+    answer = found(*replies, **meta)
+    if included is not None:
+        answer["includes"] = {"posts": included}
+    calls = serve(monkeypatch, found(*firsts), threads=[answer])
+    posts(tmp_path, capsys, config)
+    return calls
+
+
+def blurbs(tmp_path):
+    return [r["blurb"] for r in rows(tmp_path)]
+
+
+def test_thread_joins_the_first_post(tmp_path, capsys, monkeypatch):
+    second = reply(2, ROOT)
+    threaded(tmp_path, capsys, monkeypatch, reply(4, ROOT), reply(3, second), second)
+    assert blurbs(tmp_path) == ["first part 2 part 3 part 4"]
+    assert len(rows(tmp_path)) == 1 and rows(tmp_path)[0]["post_id"] == ROOT["id"]
+    assert errors(tmp_path) == []
+
+
+def test_thread_search(tmp_path, capsys, monkeypatch):
+    other = post(2, author=SAM, text="other")
+    calls = threaded(tmp_path, capsys, monkeypatch, firsts=(other, ROOT))
+    [params] = calls.threads
+    assert params == {"query": "(from:alexexample to:alexexample) OR (from:samexample to:samexample)",
+                      "max_results": "29", "sort_order": "recency", "start_time": calls[0]["start_time"],
+                      "post.fields": "author_id,conversation_id,created_at,note_post",
+                      "expansions": "referenced_posts"}
+
+
+def test_thread_search_asks_only_for_authors_of_new_rows(tmp_path, capsys, monkeypatch):
+    saved = snowflake(ago(hours=2))
+    save_state(newest=saved)
+    calls = threaded(tmp_path, capsys, monkeypatch, firsts=(post(1, author=SAM),))
+    assert calls.threads[0]["query"] == "(from:samexample to:samexample)"
+    assert calls.threads[0]["since_id"] == saved and "start_time" not in calls.threads[0]
+
+
+@pytest.mark.parametrize("known", [False, True])
+def test_no_thread_search_when_no_row_is_new(tmp_path, capsys, monkeypatch, known):
+    answer_token(monkeypatch)
+    calls = serve(monkeypatch, found(ROOT) if known else found())
+    posts(tmp_path, capsys, known=[f"https://x.com/alexexample/status/{ROOT['id']}"] if known else [])
+    assert calls.threads == []
+
+
+@pytest.mark.parametrize("left_out", [
+    reply(3, ROOT, conversation_id="999"),
+    reply(3, ROOT, author=SAM),
+    reply(3, post(9, author=OTHER)),
+    reply(3, ROOT, referenced_posts=None),
+    reply(3, ROOT, referenced_posts=[{"type": "quoted", "id": ROOT["id"]}]),
+    reply(3, ROOT, referenced_posts="secret text"),
+    reply(3, ROOT, referenced_posts=["secret text", {"type": "replied_to", "id": ["1"]}]),
+    reply(3, ROOT, text=7),
+    reply(3, ROOT, author_id=[ALEX]),
+    reply(3, ROOT, conversation_id={}),
+    reply(3, ROOT, id=None),
+    reply(3, ROOT, id="x1"),
+    "secret text",
+], ids=["conversation", "author", "no-parent-here", "no-reference", "quoted-only", "references-not-a-list",
+        "bad-reference", "text", "author-type", "conversation-type", "no-id", "id-shape", "not-a-dict"])
+def test_reply_left_out(tmp_path, capsys, monkeypatch, left_out):
+    threaded(tmp_path, capsys, monkeypatch, reply(2, ROOT), left_out)
+    assert blurbs(tmp_path) == ["first part 2"] and errors(tmp_path) == []
+
+
+def test_answer_to_another_person_and_what_follows_it_are_left_out(tmp_path, capsys, monkeypatch):
+    theirs = reply(3, ROOT, author=OTHER)
+    answer = reply(4, theirs)
+    threaded(tmp_path, capsys, monkeypatch, reply(2, ROOT), reply(5, answer), included=[answer])
+    assert blurbs(tmp_path) == ["first part 2"]
+
+
+def test_parent_that_only_the_expansion_returned(tmp_path, capsys, monkeypatch):
+    second = reply(2, ROOT)
+    threaded(tmp_path, capsys, monkeypatch, reply(3, second), included=[ROOT, second])
+    assert blurbs(tmp_path) == ["first part 2 part 3"]
+
+
+@pytest.mark.parametrize("includes", ["secret text", {"posts": "secret text"}, {"posts": [7]}])
+def test_damaged_includes_keep_the_replies(tmp_path, capsys, monkeypatch, includes):
+    answer_token(monkeypatch)
+    serve(monkeypatch, found(ROOT), threads=[{**found(reply(2, ROOT)), "includes": includes}])
+    posts(tmp_path, capsys)
+    assert blurbs(tmp_path) == ["first part 2"]
+
+
+def test_each_thread_goes_to_its_own_post(tmp_path, capsys, monkeypatch):
+    other = post(2, author=SAM, text="other")
+    threaded(tmp_path, capsys, monkeypatch, reply(3, ROOT), reply(4, other, author=SAM, root=other),
+             firsts=(other, ROOT))
+    assert blurbs(tmp_path) == ["other part 4", "first part 3"]
+
+
+def test_at_most_25_replies_join(tmp_path, capsys, monkeypatch):
+    threaded(tmp_path, capsys, monkeypatch, *(reply(n, ROOT) for n in range(27, 1, -1)))
+    assert blurbs(tmp_path) == [" ".join(["first", *(f"part {n}" for n in range(2, 27))])]
+
+
+def test_thread_text_is_cut_at_8000_characters(tmp_path, capsys, monkeypatch):
+    long = reply(2, ROOT, text="short", note_post={"text": "a &amp;\n\n" + "x" * 5000})
+    threaded(tmp_path, capsys, monkeypatch, long, reply(3, long, text="y" * 5000))
+    [blurb] = blurbs(tmp_path)
+    assert len(blurb) == 8000 and blurb.startswith("first a & xxx") and blurb.endswith("yyy")
+
+
+@pytest.mark.parametrize("read, asked", [(39, "10"), (40, None)])
+def test_thread_search_needs_20_left(tmp_path, capsys, monkeypatch, read, asked):
+    save_state(read=read)
+    calls = threaded(tmp_path, capsys, monkeypatch)
+    assert [p["max_results"] for p in calls.threads] == ([asked] if asked else [])
+    assert errors(tmp_path) == ([] if asked else [NO_ROOM]) and blurbs(tmp_path) == ["first"]
+
+
+def thread_count(tmp_path, capsys, monkeypatch, answer):
+    """The day's count before and after the search for threads."""
+    answer_token(monkeypatch)
+    during = []
+
+    def fake(_token, path, params):
+        if path == USERS_PATH:
+            return users(params, ACCOUNTS)
+        if "expansions" not in params:
+            return found(ROOT)
+        during.append(newsletters.posts_state()["read"])
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(newsletters, "fetch_x", fake)
+    printed = posts(tmp_path, capsys)
+    return during, newsletters.posts_state()["read"], printed["read"]
+
+
+def test_thread_count_is_saved_at_its_highest_then_corrected(tmp_path, capsys, monkeypatch):
+    second = reply(2, ROOT)
+    answer = {**found(second, reply(3, second)), "includes": {"posts": [ROOT, second]}}
+    # 1 first post, then 29 replies and 29 parents at most; 3 different posts came back
+    assert thread_count(tmp_path, capsys, monkeypatch, answer) == ([59], 4, 4)
+
+
+@pytest.mark.parametrize("answer, count, line", [
+    (found(), 1, None),
+    (http_error(429), 1, FAILED + " (HTTP 429)"),
+    ({"errors": [{"title": "secret text"}]}, 1, FAILED),
+    (TimeoutError("secret text"), 59, FAILED),
+    (ValueError("secret text"), 59, FAILED),
+    ({"data": "secret text"}, 59, FAILED),
+], ids=["empty", "status", "errors-only", "timeout", "unreadable", "data-not-a-list"])
+def test_failed_thread_search_keeps_the_first_posts(tmp_path, capsys, monkeypatch, answer, count, line):
+    during, after, _ = thread_count(tmp_path, capsys, monkeypatch, answer)
+    assert during == [59] and after == count
+    assert errors(tmp_path) == ([line] if line else []) and blurbs(tmp_path) == ["first"]
+    assert report(tmp_path)["newest"] == ROOT["id"]
+
+
+def test_more_replies_than_asked_for_is_reported(tmp_path, capsys, monkeypatch):
+    threaded(tmp_path, capsys, monkeypatch, reply(2, ROOT), next_token="abc")
+    assert errors(tmp_path) == [CUT] and blurbs(tmp_path) == ["first part 2"]
+
+
+def test_thread_search_over_512_characters(tmp_path, capsys, monkeypatch):
+    handles = [f"person_{n:08}" for n in range(12)]
+    accounts = {h: (str(2000000 + n), h) for n, h in enumerate(handles)}
+    firsts = [post(n + 1, author=accounts[h][0]) for n, h in enumerate(handles)]
+    answer_token(monkeypatch)
+    calls = serve(monkeypatch, found(*reversed(firsts)), accounts=accounts)
+    posts(tmp_path, capsys, write_config(tmp_path, people=[(h, h) for h in handles]))
+    query = calls.threads[0]["query"]
+    fitted = [h for h in handles if f"from:{h} " in query]
+    assert len(query) <= 512 and fitted == handles[:len(fitted)] and 0 < len(fitted) < 12
+    assert len(query) + len(f" OR (from:{handles[len(fitted)]} to:{handles[len(fitted)]})") > 512
+    assert errors(tmp_path) == [TOO_LONG]
+
+
+def test_no_thread_text_is_left_after_seen(pipe):
+    serve(pipe.monkeypatch, found(ROOT), threads=[found(reply(2, ROOT, text=MARK))])
+    posts(pipe.tmp, pipe.capsys, pipe.config)
+    pipe.dedupe()
+    [id_] = pipe.post_ids().values()
+    triage = pipe.scores({id_: 9})
+    pipe.shortlist(triage)
+    assert {"items.jsonl", "candidates.json", f"read-{id_}.json"} <= set(pipe.holding())
+    pipe.settle(triage, [pipe.fit(id_)])
+    assert pipe.holding() == []

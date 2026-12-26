@@ -27,7 +27,8 @@ for the configured senders. `feeds` reads the configured RSS and Atom feeds and 
 the last 30 days (at most 10 a feed, newest first) to DIR/newsletters/items.jsonl; entries in the `--known` file or
 done in seen.json are left out, and each feed that failed is one line in DIR/newsletters/feeds.json. `posts`
 reads recent posts by the configured `people` from X with one search, using the bearer token in the macOS
-Keychain, and replaces its own rows in items.jsonl. It first removes the post text of its own run folder; when
+Keychain. When that gives a new post, one more search reads what its author wrote under it, and the thread goes
+into that post's row. It replaces its own rows in items.jsonl. It first removes the post text of its own run folder; when
 that fails it reads nothing and leaves items.jsonl as it is. It then removes the post text of each run folder
 under `runs/` in the monitor folder that still holds some. It first looks up, once, the account id of each
 handle that has no saved id. It reads at most `posts_per_day` posts per UTC day (counted in posts.json of the
@@ -118,6 +119,9 @@ X_QUERY_CAP = 512
 X_MIN_RESULTS = 10  # the least and most X returns for one search
 X_MAX_RESULTS = 100
 POSTS_PER_DAY = 60
+POST_CAP = 8000  # the text of one post row, its author's thread included
+THREAD_REPLIES = 25
+THREAD_MIN_LEFT = 20  # a reply can bring its parent, so half is asked for, and X gives at least 10
 DROP_CUES = ("thanks to", "sponsor", "membership", "course", "subscribe", "last chance")
 SENDER_RULES: dict[str, dict] = {
     "email.towardsdatascience.com": {
@@ -215,6 +219,11 @@ def people_list(table: dict) -> list[dict]:
 def posts_query(people: list[dict]) -> str:
     authors = " OR ".join(f"from:{p['handle']}" for p in people)
     return f"({authors}) -is:retweet -is:reply"
+
+
+def thread_query(people: list[dict]) -> str:
+    """The replies these people wrote to themselves. OR binds before AND, so each pair keeps its brackets."""
+    return " OR ".join(f"(from:{p['handle']} to:{p['handle']})" for p in people)
 
 
 def load_settings(config_path: Path) -> dict:
@@ -2126,21 +2135,26 @@ def found_ids(reply: dict, handles: list[str]) -> dict[str, str] | None:
             and isinstance(user.get("id"), str) and POST_ID_RE.fullmatch(user["id"])}
 
 
+def post_text(post: dict) -> str | None:
+    """The whole text of a post as one line, or None when it has none."""
+    note = post.get("note_post")
+    text = note.get("text") if isinstance(note, dict) else None
+    if not isinstance(text, str):
+        text = post.get("text")
+    return clean(" ".join(html.unescape(text).split()), POST_CAP) if isinstance(text, str) else None
+
+
 def post_row(post, names: dict[str, tuple[str, str]]) -> dict | None:
     """The items.jsonl row of one post, or None when it cannot be used. `names` maps an account id to the
     configured handle and name."""
     if not isinstance(post, dict):
         return None
     id_, author, created = post.get("id"), post.get("author_id"), post.get("created_at")
-    note = post.get("note_post")
-    text = note.get("text") if isinstance(note, dict) else None
-    if not isinstance(text, str):
-        text = post.get("text")
+    blurb = post_text(post)
     if not (isinstance(id_, str) and POST_ID_RE.fullmatch(id_) and isinstance(author, str)
-            and author in names and isinstance(created, str) and isinstance(text, str)):
+            and author in names and isinstance(created, str) and blurb is not None):
         return None
     when = feed_date(created, datetime.fromisoformat)
-    blurb = clean(" ".join(html.unescape(text).split()), SUMMARY_CAP)
     if when is None or not blurb.strip():
         return None
     handle, name = names[author]
@@ -2150,9 +2164,77 @@ def post_row(post, names: dict[str, tuple[str, str]]) -> dict | None:
             "received": when.isoformat()}
 
 
+def thread_texts(roots: dict[str, str], posts: list) -> dict[str, list[str]]:
+    """The text of each thread's replies. `roots` maps a first post's id to its author's id. A reply joins when
+    its author and conversation match the first post and the post it answers is already in the chain."""
+    by_id = {p["id"]: p for p in posts
+             if isinstance(p, dict) and isinstance(p.get("id"), str) and POST_ID_RE.fullmatch(p["id"])}
+    chain = {root: root for root in roots}  # post id -> the first post of its thread
+    texts: dict[str, list[str]] = {}
+    for id_ in sorted(by_id.keys() - roots.keys(), key=int):  # an answer has a higher id than its parent
+        post = by_id[id_]
+        refs = post.get("referenced_posts")
+        root = next((chain[r["id"]] for r in (refs if isinstance(refs, list) else [])
+                     if isinstance(r, dict) and r.get("type") == "replied_to" and isinstance(r.get("id"), str)
+                     and r["id"] in chain), None)
+        text = post_text(post)
+        if root is None or text is None or post.get("author_id") != roots[root] \
+                or post.get("conversation_id") != root:
+            continue
+        replies = texts.setdefault(root, [])
+        if len(replies) < THREAD_REPLIES:
+            chain[id_] = root
+            replies.append(text)
+    return texts
+
+
+def read_threads(token: str, people: list[dict], roots: dict[str, str], window: dict[str, str], left: int,
+                 count) -> tuple[dict[str, list[str]], list[str], int]:
+    """One search for what the authors of the new posts wrote under them. `left` is what the day's cap still
+    allows and `count` saves the posts this search read. Returns the replies' texts by first post, the error
+    lines and the count of posts X returned. A failed search raises nothing: the first posts are kept."""
+    if left < THREAD_MIN_LEFT:
+        return {}, ["X: daily post limit reached, threads not read"], 0
+    asked: list[dict] = []
+    for person in people:
+        if len(thread_query([*asked, person])) > X_QUERY_CAP:
+            break
+        asked.append(person)
+    notes = [] if len(asked) == len(people) else \
+        ["X: threads not read for some people (the search is too long)"]
+    size = min(left // 2, X_MAX_RESULTS)
+    params = {"query": thread_query(asked), "max_results": str(size), "sort_order": "recency",
+              "post.fields": "author_id,conversation_id,created_at,note_post",
+              "expansions": "referenced_posts", **window}
+    count(2 * size)  # each reply and one parent for it
+    try:
+        reply = fetch_x(token, X_SEARCH_PATH, params)
+    except Exception as exc:  # reply text stays out of the line
+        status = ""
+        if isinstance(exc, urllib.error.HTTPError):
+            count(0)
+            status = f" (HTTP {int(exc.code)})"
+        return {}, notes + [f"X: threads not read{status}"], 0
+    data = reply.get("data", [])
+    if not isinstance(data, list):
+        return {}, notes + ["X: threads not read"], 0
+    includes = reply.get("includes")
+    parents = includes.get("posts") if isinstance(includes, dict) else None
+    returned = (parents if isinstance(parents, list) else []) + data  # a reply in `data` wins over its copy
+    ids = [p.get("id") if isinstance(p, dict) else None for p in returned]
+    read = len({i for i in ids if isinstance(i, str)}) + sum(not isinstance(i, str) for i in ids)
+    count(read)
+    if "data" not in reply and reply.get("errors"):
+        return {}, notes + ["X: threads not read"], read
+    meta = reply.get("meta")
+    if isinstance(meta, dict) and meta.get("next_token"):
+        notes.append("X: some threads may be cut short by the daily limit")
+    return thread_texts(roots, returned), notes, read
+
+
 def read_posts(settings: dict, now: datetime, skip: set[str]) -> tuple[list[dict], list[str], str | None, int]:
-    """One search within the day's cap. Returns the new rows, the error lines, the newest post id and the
-    count of posts X returned."""
+    """A search for new posts, then one for their threads, within the day's cap. Returns the new rows, the error
+    lines, the newest post id and the count of posts X returned."""
 
     errors: list[str] = []
 
@@ -2236,7 +2318,18 @@ def read_posts(settings: dict, now: datetime, skip: set[str]) -> tuple[list[dict
                 if isinstance(p, dict) and isinstance(p.get("id"), str) and POST_ID_RE.fullmatch(p["id"])]
     newest = max(post_ids, key=int) if usable else None
     rows = {row["url"]: row for row in usable if article_key(row["url"], row["title"]) not in done}
-    return list(rows.values()), errors + notes, newest, len(data)
+    read = len(data)
+    if rows:
+        roots = {row["post_id"]: ids[row["url"].split("/")[3].lower()] for row in rows.values()}
+        authors = [p for p in people if ids[p["handle"].lower()] in roots.values()]
+        window = {key: params[key] for key in ("since_id", "start_time") if key in params}
+        texts, lines, more = read_threads(token, authors, roots, window, settings["posts_per_day"] - used - read,
+                                          lambda extra: count(read + extra))
+        for row in rows.values():
+            row["blurb"] = " ".join(filter(None, [row["blurb"], *texts.get(row["post_id"], [])]))[:POST_CAP]
+        notes += lines
+        read += more
+    return list(rows.values()), errors + notes, newest, read
 
 
 def cmd_posts(args) -> int:
