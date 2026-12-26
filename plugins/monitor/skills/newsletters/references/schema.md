@@ -182,7 +182,7 @@ run's post text. It prints `{"done", "retry"}`.
 ## Post records
 
 `posts --run DIR --known PATH` replaces the post rows of `DIR/newsletters/items.jsonl`. Each row has `kind`
-`full`, `source_type` `post`, the `title` `Post by <name>`, the post's text as `blurb` (up to 8000
+`full`, `source_type` `post`, the `title` `Post by <name>`, the post's text as `blurb` (up to 12000
 characters), the person's name as `source`, and `post_id`. It prints `{"people", "read", "items"}`, never
 post text. `read` counts the posts X returned, threads included. When the folder's old post text cannot be removed, it reads nothing and leaves the rows as they are.
 

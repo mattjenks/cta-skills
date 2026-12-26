@@ -470,7 +470,7 @@ def test_rows_have_the_item_shape(tmp_path, capsys, monkeypatch):
     ({"text": "short", "note_post": {"text": "the whole long post", "entities": {"urls": []}}},
      "the whole long post"),
     ({"text": "short", "note_post": {}}, "short"),
-    ({"text": "x" * 9000}, "x" * 8000),
+    ({"text": "x" * 13000}, "x" * 12000),
 ], ids=["lines", "entities", "note", "empty-note", "cap"])
 def test_blurb(tmp_path, capsys, monkeypatch, over, blurb):
     answer_token(monkeypatch)
@@ -1446,11 +1446,11 @@ def test_at_most_25_replies_join(tmp_path, capsys, monkeypatch):
     assert blurbs(tmp_path) == [" ".join(["first", *(f"part {n}" for n in range(2, 27))])]
 
 
-def test_thread_text_is_cut_at_8000_characters(tmp_path, capsys, monkeypatch):
+def test_thread_text_is_cut_at_12000_characters(tmp_path, capsys, monkeypatch):
     long = reply(2, ROOT, text="short", note_post={"text": "a &amp;\n\n" + "x" * 5000})
-    threaded(tmp_path, capsys, monkeypatch, long, reply(3, long, text="y" * 5000))
+    threaded(tmp_path, capsys, monkeypatch, long, reply(3, long, text="y" * 8000))
     [blurb] = blurbs(tmp_path)
-    assert len(blurb) == 8000 and blurb.startswith("first a & xxx") and blurb.endswith("yyy")
+    assert len(blurb) == 12000 and blurb.startswith("first a & xxx") and blurb.endswith("yyy")
 
 
 @pytest.mark.parametrize("read, asked", [(39, "10"), (40, None)])

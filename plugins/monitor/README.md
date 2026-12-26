@@ -81,7 +81,7 @@ person with the same `name` as a feed shares its subheader.
 The step reads posts, and leaves out reposts and replies. It also reads a post's thread: what its author wrote
 under it, one reply under the next. No one else's reply is read. The author's answer to another person is left
 out, and so is what follows that answer. Up to 25 replies join the first post, as one item with one link. A
-post's text, thread included, is cut at 8,000 characters.
+post's text, thread included, is cut at 12,000 characters.
 
 Threads come from one more search, made when there is a new post. That search also has a limit of 512
 characters. People are added in the order you list them while they fit. A Problems line says when some do not
