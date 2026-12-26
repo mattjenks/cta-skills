@@ -47,6 +47,20 @@ cases, run with and without the skill, tune the description); the budgets below 
 8. **New upstream, new watch.** Adapting from a repo not yet in `NOTICE` adds its entry there and, where `monitor` is
    installed, runs `releases.py watch add OWNER/REPO` so the CTA Digest reports its releases.
 
+## The user's principles (both modes)
+
+The user can keep their own rules for how things are built. Before you ask or draft, run:
+
+`uv run --script "${CLAUDE_PLUGIN_ROOT}/skills/init-principles/scripts/init_principles.py" check`
+
+It only reads, and it prints JSON. Use the first case that applies:
+
+- `from` is `config` and `problem` is null: read `tooling.md` and `security.md` in `dir`, each only when `existing` names it. They are the user's own rules, so the ones that fit shape the skill.
+- `from` is `config` and `problem` is set: say it once and carry on.
+- Any other result: carry on and say nothing about principles.
+
+What the user says in the conversation wins over a rule. Never edit these files. Never write a rule's ID or wording into a skill file, a commit message or a pull request. Name the rules that shaped the skill in the chat only.
+
 ## Workflow
 
 ### 0. Pick the mode from `$ARGUMENTS`
@@ -105,6 +119,7 @@ through their interpreter in prose (`bash scripts/x.sh`, `uv run scripts/x.py`),
 - [ ] Budgets and evals pass: `uv run --with pytest pytest tests/test_skill_budgets.py -q` in cta-skills, or for
   a skill anywhere else `uv run --script "${CLAUDE_PLUGIN_ROOT}/skills/create-skill/scripts/check_skill.py" <skill-dir>`.
 - [ ] `uv run --with pytest pytest tests/test_manifests.py -q` passes (frontmatter, no personal data).
+- [ ] The user's principles that fit are met, and none of their IDs or wording is in the files.
 - [ ] Eval pass rates with and without the skill are recorded.
 - [ ] Reviewed through `build:review`, which flags any `SKILL.md` that is over budget or lacks evals.
 
