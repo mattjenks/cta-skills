@@ -50,6 +50,7 @@ HEAVY_MM3 = 1.0  # a spot that holds more is not cut
 CUT_GROW_MM = 0.6  # of a region that is trimmed
 REMOVE_RELIEF_MM = .05  # what a removed detail may leave above the body
 SMOOTH_MM = 1.5  # opens the shrunken body, to drop the bump a detail leaves at its foot
+BUMP_MM = .2  # a flatten only cuts what stands this close to its relief off the opened body
 
 Keep = tuple[Vector, float]  # a ball in which nothing changes
 
@@ -787,15 +788,16 @@ class _Model:
         return _dense(self._cores[radius], first, shape) - radius
 
     def smooth_standoff(self, radius, first, shape):
-        """The same off a smoother body: the shrunken body is itself opened by SMOOTH_MM."""
+        """The same off a smoother body: the shrunken body is itself opened by SMOOTH_MM.
+        Where that erases all of it, everything stands far off."""
         key = radius, "smooth"
-        first_opened = self.standoff(radius, first, shape)  # makes the shrunken body
+        self.standoff(radius, first, shape)  # makes the shrunken body
         if key not in self._cores:
             points, quads = surface_of(self._cores[radius], -SMOOTH_MM)
             self._cores[key] = level(points, _triangles(quads), self.step,
                                      radius + self.reach + SMOOTH_MM) if len(quads) else None
-        if self._cores[key] is None:  # a thin model: the second opening erases all of it
-            return first_opened
+        if self._cores[key] is None:
+            return np.full(shape, 1e3, np.float32)
         return _dense(self._cores[key], first, shape) - SMOOTH_MM - radius
 
 
@@ -921,8 +923,10 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
             values = np.maximum(region, relief - stand)
             if choice.fix == "flatten":
                 smooth = model.smooth_standoff(opening / 2, first, region.shape)
-                # only what also stands off the first opened body: a sturdy part never does
-                values = np.maximum(np.maximum(region, relief - smooth), step - stand)
+                # only what also stands well off the first opened body: a sturdy part never does,
+                # and where the smoother body is missing this alone sets the height
+                guard = max(step, relief - BUMP_MM)
+                values = np.maximum(np.maximum(region, relief - smooth), guard - stand)
             own.add(first, values)
             cutter.add(first, values)
         removed[spot.id] = own.volume(model, inside=True)
