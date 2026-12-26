@@ -1096,14 +1096,18 @@ def regions_reach_past_the_tool():
 
 
 def rod_cut_loose(kept, *more):
-    """A rod 1 mm thick on a ball, trimmed but for a ball of `kept` mm at its end, so the end
+    return rod(kept, *more)[1]
+
+
+def rod(kept, *more):
+    """(before, the fix) of A rod 1 mm thick on a ball, trimmed but for a ball of `kept` mm at its end, so the end
     comes loose."""
     bm = combine(ico((0, 0, 0), 12), cone((11, 0, 0), (1, 0, 0), .5, .5, 6))
     if more:
         bm = join(bm, *more)
     found = find(bm)
-    rod = max(of_kind(found, "tip"), key=lambda s: s.at.x)
-    return apply(bm, found, [(rod, "flatten")], keeps=[(Vector((17, 0, 0)), kept)])
+    far = max(of_kind(found, "tip"), key=lambda s: s.at.x)
+    return bm, apply(bm, found, [(far, "flatten")], keeps=[(Vector((17, 0, 0)), kept)])
 
 
 @check
@@ -1158,9 +1162,8 @@ def additions_leave_no_pinholes():
         assert cuts.closed(out.bm) and out.specks == 0, (kind, out.specks)
 
 
-@check
-def pinched_sliver_is_deleted():
-    # a sliver that hangs on the body by one vertex: a cut anywhere sets it loose
+def pinched():
+    """A ball with a tuft, and on its far side a sliver that hangs on it by one vertex."""
     bm = tufted_ball()
     at = min(bm.verts, key=lambda v: (v.co - Vector((0, 0, 12))).length)
     a, b, c = (bm.verts.new(at.co + Vector(o))
@@ -1168,10 +1171,62 @@ def pinched_sliver_is_deleted():
     for face in ((at, a, b), (at, b, c), (at, c, a), (a, c, b)):
         bm.faces.new(face)
     bm.normal_update()
+    return bm
+
+
+@check
+def pinched_sliver_is_deleted():
+    # a sliver that hangs on the body by one vertex: a cut anywhere sets it loose
+    bm = pinched()
     found = find(bm)
     tip = of_kind(found, "tip")[0]
     out = apply(bm, found, [(tip, "flatten")])
     assert bodies(bm) == 1 and bodies(out.bm) == 1 and out.specks == 1, (bodies(out.bm), out.specks)
+
+
+def outside(bm, out):
+    """The points that moved or went missing and lie in no region."""
+    changed = np.concatenate((moved(out.bm, bm), moved(bm, out.bm)))
+    assert len(changed), "nothing changed"
+    return changed[~details.inside(out.regions, changed)]
+
+
+@check
+def cut_speck_has_a_region():
+    bm, out = rod(1.0)
+    assert out.specks == 1 and not len(outside(bm, out)), outside(bm, out)[:5]
+
+
+@check
+def deleted_slivers_have_a_region():
+    # the sliver is far from the spot, so no tool's region covers it: after a cut, after an addition
+    for fix in ("flatten", "thicken"):
+        bm = pinched()
+        found = find(bm)
+        tip = of_kind(found, "tip")[0]
+        out = apply(bm, found, [(tip, fix)])
+        assert bodies(out.bm) == 1, (fix, bodies(out.bm))
+        sliver = np.array([(0, 0, 12.1), (.05, 0, 12.1), (0, -.05, 12.1)], float)
+        assert not len(outside(bm, out)) and details.inside(out.regions, sliver).all(), (
+            fix, outside(bm, out)[:5])
+        assert {spot for spot, _ in out.regions} == {tip.id}, (fix, out.regions)
+
+
+@check
+def speck_in_keep_ball_is_deleted():
+    # a floating crumb cannot print, so it goes even from a keep ball; nothing else there changes
+    centre = Vector((17, 0, 0))
+    bm, out = rod(1.0, box(.2, (17, .8, 0)))  # a crumb of its own, also in the ball
+    before, after = points_of(bm), points_of(out.bm)
+
+    def in_ball(points):
+        return points[np.linalg.norm(points - np.array(centre), axis=1) < 1.0]
+
+    assert out.specks == 1 and bodies(out.bm) == 2, (out.specks, bodies(out.bm))
+    assert kept_all(before[before[:, 1] > .65], after)  # the crumb that was there
+    assert kept_all(in_ball(after), before) and len(in_ball(after)) == 8, len(in_ball(after))
+    assert not len(outside(bm, out)), outside(bm, out)[:5]
+
 
 
 @check

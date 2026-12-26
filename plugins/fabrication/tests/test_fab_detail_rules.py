@@ -21,7 +21,7 @@ GROUPS = (
      "walls_stay_apart", "order_by_stands",
      "nearest_join_first", "thin_places_stay_two"),
     ("join_as_plain", "join_many_fast", "gap_stops_when_near"),
-    ("not_allowed", "flatten_tufts", "flatten_spares_finger", "flatten_on_thin_model", "flatten_spares_ridge", "flatten_on_fin", "face_keeps_more_on_fin", "no_fix_is_ignored", "face_keeps_more", "keep_ball", "remove_finger", "solid_tip", "thicken_finger", "taper", "hollow_trim", "hollow_thicken", "fill_ledge", "hollow_fill", "touching", "regions_hold_every_change", "regions_reach_past_the_tool", "specks_are_deleted", "larger_loose_pieces_stay", "a_speck_that_was_there_stays", "keep_ball_stops_additions", "keep_ball_stops_fill", "additions_leave_no_pinholes", "pinched_sliver_is_deleted"),
+    ("not_allowed", "flatten_tufts", "flatten_spares_finger", "flatten_on_thin_model", "flatten_spares_ridge", "flatten_on_fin", "face_keeps_more_on_fin", "no_fix_is_ignored", "face_keeps_more", "keep_ball", "remove_finger", "solid_tip", "thicken_finger", "taper", "hollow_trim", "hollow_thicken", "fill_ledge", "hollow_fill", "touching", "regions_hold_every_change", "regions_reach_past_the_tool", "specks_are_deleted", "larger_loose_pieces_stay", "a_speck_that_was_there_stays", "keep_ball_stops_additions", "keep_ball_stops_fill", "additions_leave_no_pinholes", "pinched_sliver_is_deleted", "cut_speck_has_a_region", "deleted_slivers_have_a_region", "speck_in_keep_ball_is_deleted"),
 )
 CHECKS = tuple(name for group in GROUPS for name in group)
 
