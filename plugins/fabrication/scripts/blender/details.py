@@ -840,7 +840,9 @@ def _skin(model, tree, spot, first, region, thick):
     step = model.step
     deep = math.ceil(thick / 2 / step) + 2
     wide_first = first - deep
-    wide = _dense(model.grid, wide_first, tuple(n + 2 * deep for n in region.shape))
+    wide_shape = tuple(n + 2 * deep for n in region.shape)
+    _bounded(wide_shape, spot.id)
+    wide = _dense(model.grid, wide_first, wide_shape)
     solid = wide[deep:-deep, deep:-deep, deep:-deep]
     most = max((thick - spot.median) / 2, 0)
     ask = (region < 0) & (solid > -2 * step) & (solid < most + 2 * step)
@@ -1011,6 +1013,7 @@ def _regions(model, fine, spot, radius, growth, keeps):
     for verts, tris in _patches(fine, spot.faces):
         pad = growth + 3 * step
         first, shape = _lattice(verts.min(0) - pad, verts.max(0) + pad, step)
+        _bounded(shape, spot.id)
         solid = _dense(model.grid, first, shape)
         stand = model.standoff(radius, first, shape)
         within = (solid < 0) & (stand > 0)
