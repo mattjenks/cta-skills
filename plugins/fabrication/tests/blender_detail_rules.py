@@ -1031,6 +1031,25 @@ def hollow_fill():
 
 
 @check
+def touching():
+    # a finger to thicken and, .2 mm from it, a tuft to flatten: thickened, the finger takes the gap
+    out = combine(ico((0, 0, 0), 12), cone((11, 0, 0), (1, 0, 0), 1, 1, 9))
+    out = combine(out, tuft((11, 1.7, 0), (1, 0, 0)))
+    found = find(out)
+    finger, = of_kind(found, "slender")
+    tip, = of_kind(found, "tip")
+    fixed = apply(out, found, [(tip, "flatten"), (finger, "thicken")])
+    assert cuts.closed(fixed.bm) and bodies(fixed.bm) == 1, bodies(fixed.bm)
+    points = points_of(fixed.bm)
+    # beyond the thickened finger's own 1.5 mm radius, on the tuft's side
+    clear = (points[:, 0] > 11) & (points[:, 1] > 0) & (np.hypot(points[:, 1], points[:, 2]) > 1.6)
+    clear &= (points[:, 1] < 3) & (np.abs(points[:, 2]) < 1.5)
+    above = np.linalg.norm(points[clear], axis=1).max() - 12
+    assert above < .55, above
+    assert width(fixed.bm, (16, 0, 0), (0, 0, 1)) > 2.8
+
+
+@check
 def large():
     def no_grid(*_):
         raise AssertionError("a grid was built")
