@@ -153,7 +153,7 @@ def test_exact_text_eval_drops_a_condition_of_a_security_rule():
      "`/core:update-principles`."),
     ("plugins/monitor/README.md",
      "Only you change these files, by hand or by approving the exact text in `/core:update-principles`."),
-    ("README.md",
+    ("docs/use-cases/assistant-setup.md",
      "Run `/core:update-principles` to add or change one rule. It writes only after you approve the exact text."),
 ])
 def test_documents_name_the_skill(path, sentence):

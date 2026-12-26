@@ -65,9 +65,10 @@ def test_readme_config_example_is_invented():
         assert bad not in text.lower()
 
 
-def test_root_readme_has_logistics_row_and_credits():
+def test_root_docs_list_logistics_and_credits():
     text = _text(ROOT / "README.md")
-    assert "| `logistics` |" in text
+    assert "docs/use-cases/logistics.md" in text
+    assert "\n## logistics\n" in _text(ROOT / "docs" / "skills.md")
     assert "plugins/logistics/README.md" in text
     for url in CREDITS:
         assert url in text

@@ -184,6 +184,7 @@ def test_every_monitor_skill_has_evals():
 
 
 REPO = Path(__file__).resolve().parents[3]
+STAYING_CURRENT = REPO / "docs" / "use-cases" / "staying-current.md"
 
 
 def test_create_skill_house_rule_names_watch_add():
@@ -192,11 +193,14 @@ def test_create_skill_house_rule_names_watch_add():
     assert "NOTICE" in body
 
 
-def test_root_readme_documents_digest_setup():
-    body = (REPO / "README.md").read_text()
-    for needle in ("[owner] email", "[monitor] watch", "/monitor:schedule"):
-        assert needle in body, needle
-    assert "logistics:scan schedule" not in body
+def test_root_docs_document_digest_setup():
+    readme = (REPO / "README.md").read_text()
+    config = (REPO / "docs" / "configuration.md").read_text()
+    assert "/monitor:schedule" in readme
+    for needle in ("[owner] email", "[monitor] watch"):
+        assert needle in config, needle
+    for body in (readme, config, STAYING_CURRENT.read_text()):
+        assert "logistics:scan schedule" not in body
 
 
 def test_task_prompts_tidy_their_own_source():
@@ -475,7 +479,7 @@ def test_digest_research_eval_exists():
 
 
 def test_docs_name_the_research_sections():
-    for readme in (REPO / "README.md", SKILLS.parent / "README.md"):
+    for readme in (STAYING_CURRENT, SKILLS.parent / "README.md"):
         body = readme.read_text()
         assert "Worth your time" not in body, readme
         assert "Today's research topics" in body and "Previous research topics" in body, readme
@@ -532,7 +536,7 @@ def test_readmes_document_the_feed_config():
     block = ('[[monitor.newsletters.feeds]]\n'
              'name = "Example Labs"                      # the subheader in the digest\n'
              'url = "https://example.com/feed.xml"       # RSS or Atom, https only\n')
-    for readme in (REPO / "README.md", SKILLS.parent / "README.md"):
+    for readme in (STAYING_CURRENT, SKILLS.parent / "README.md"):
         body = readme.read_text()
         assert block in body, readme
         assert "section or no senders" not in body, readme
@@ -729,8 +733,8 @@ def test_schema_documents_topics_and_the_limit():
     assert "It keeps every item that passes" not in flat
 
 
-def test_readmes_document_the_principles_folder():
-    root = (REPO / "README.md").read_text()
+def test_docs_document_the_principles_folder():
+    root = (REPO / "docs" / "configuration.md").read_text()
     assert ('[principles]\ndir = "~/notes/principles"               '
             '# optional: your principles files\n') in root
     assert ("| `[principles] dir` | unset | Folder of your principles files, one Markdown file per subject. "
