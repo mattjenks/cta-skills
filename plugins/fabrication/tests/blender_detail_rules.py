@@ -1081,6 +1081,42 @@ def flatten_spares_joint_face():
     assert above < .55, above
 
 
+def trimmed_reach(part):
+    """How far a part on a ball reaches along +x, before and after its tips are flattened."""
+    bm = combine(ico((0, 0, 0), 12), part)
+    found = find(bm)
+    out = apply(bm, found, [(s, "flatten") for s in of_kind(found, "tip")])
+    return points_of(bm)[:, 0].max() - 12, points_of(out.bm)[:, 0].max() - 12
+
+
+@check
+def flatten_takes_thin_fin():
+    # its broad sides are flat and large, but there is little material behind them
+    before, after = trimmed_reach(brick((11, -4, -.3), (18, 4, .3)))
+    assert after < 1, (before, after)
+
+
+@check
+def flatten_takes_spike_end():
+    before, after = trimmed_reach(cone((11.8, 0, 0), (1, 0, 0), 2, .05, 15, 3))
+    assert after < before - 3, (before, after)
+
+
+@check
+def flatten_spares_small_joint_face():
+    # a joint face of 12 mm2 at the end of a stub that widens outward; a tuft is beside its edge
+    bm = combine(ico((0, 0, 0), 12), cone((11, 0, 0), (1, 0, 0), .7, 1.96, 3))
+    bm = subdivided(bm)
+    bm = combine(bm, tuft((13.7, 0, 1.45), (0, 0, 1), length=2.5))
+    found = find(bm)
+    before = points_of(bm)
+    face = before[before[:, 0] > 14 - 1e-4]
+    assert len(face) >= 32, len(face)
+    out = apply(bm, found, [(s, "flatten") for s in of_kind(found, "tip")])
+    assert out.rows[0]["removed_mm3"] > .1, out.rows
+    assert kept_all(face, points_of(out.bm)), "the joint face or its edge moved"
+
+
 @check
 def flat_sided_bar_thickens():
     bm = combine(ico((0, 0, 0), 12), brick((11, -.7, -.7), (31, .7, .7)))
