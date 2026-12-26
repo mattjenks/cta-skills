@@ -208,6 +208,76 @@ def test_fix_flattens_and_passes(found, flattened, tmp_path):
     assert width == 2 * height  # before and after, side by side
 
 
+SEEN = """
+import json
+import sys
+sys.path.append({scripts!r})
+import bpy
+import numpy as np
+import ops
+
+out, *pngs = sys.argv[sys.argv.index("--") + 1:]
+found = {{}}
+for path in pngs:
+    image = bpy.data.images.load(path)
+    width, height = image.size
+    pixels = np.empty(width * height * 4, dtype=np.float32)
+    image.pixels.foreach_get(pixels)
+    halves = []
+    for half in np.split(pixels.reshape(height, width, 4)[:, :, :3], width // height, axis=1):
+        colored = half[half.max(2) - half.min(2) > 0.12]
+        linear = ((colored + 0.055) / 1.055) ** 2.4
+        hue = linear / linear.max(1, keepdims=True)
+        slots = [np.array(rgb) / max(rgb) for rgb in ops.REGION_PALETTE[:2]]
+        halves.append({{"colored": len(colored), "drawn": int((half.mean(2) < 0.75).sum()),
+                        "slots": [int((np.abs(hue - s).max(1) < 0.12).sum()) for s in slots]}})
+    found[path] = halves
+with open(out, "w") as handle:
+    json.dump(found, handle)
+"""
+
+
+def seen(folder, *pngs) -> list:
+    """For each picture, what each of its square halves holds: its colored pixels, its pixels
+    that are not background, and the pixels in the hue of paint slot 1 and 2."""
+    script, out = folder / "seen.py", folder / "seen.json"
+    script.write_text(SEEN.format(scripts=str(fab_blender.OPS_SCRIPT.parent)))
+    subprocess.run([str(fab_blender.find_blender()), "-b", "--factory-startup",
+                    "--disable-autoexec", "--python-exit-code", "1", "--python", str(script),
+                    "--", str(out), *map(str, pngs)], check=True, capture_output=True, timeout=120)
+    found = json.loads(out.read_text())
+    return [found[str(png)] for png in pngs]
+
+
+def test_fix_full_views_are_clean(flattened, tmp_path):
+    _, outputs = flattened
+    for view, halves in zip(VIEWS, seen(tmp_path, *(outputs[v] for v in VIEWS))):
+        assert len(halves) == 2
+        for half in halves:  # before, after
+            assert half["colored"] == 0, (view, halves)  # no tag, ring or spot color
+            assert half["drawn"] > 5000, (view, halves)  # the model itself
+
+
+def test_fix_closeups_and_find_keep_their_tags(found, flattened, tmp_path):
+    metrics, outputs = flattened
+    pictures = [found["folder"] / f"{v}.png" for v in VIEWS]
+    pictures += [outputs[f"closeup-{n}"] for n in metrics["closeups"]]
+    for halves in seen(tmp_path, *pictures):
+        assert all(half["colored"] > 500 for half in halves), halves
+
+
+def test_fix_full_views_show_the_paint(models, tmp_path):
+    found = good(find(models["painted"], tmp_path / "find"))
+    result, outputs = fix(models["painted"], tmp_path / "fix", found,
+                          dict.fromkeys(ids(found, "tip"), "flatten"))
+    good(result)
+    (front,) = seen(tmp_path, outputs["front"])
+    for half in front:  # slot 1 is the ball, slot 2 the tufts; no spot color beside them
+        red, green = half["slots"]
+        assert red > 5000 and green > 50, front
+        assert red + green > 0.97 * half["colored"], front
+
+
 def test_thicken_that_is_not_needed_changes_nothing(models, found, tmp_path):
     (finger,) = ids(found, "slender")  # 2 mm thick
     result, _ = fix(models["model"], tmp_path, found, {finger: "thicken"},

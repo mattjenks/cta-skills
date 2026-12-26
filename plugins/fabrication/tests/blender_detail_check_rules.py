@@ -105,30 +105,31 @@ def good():
 @check
 def moved_vertex_fails():
     fixed = flattened()
-    after = moved(fixed.bm, .05)
+    after = moved(fixed.bm, .15)
     out = judged(toy(), after, fixed.regions, ["changed"])
-    assert .03 < out["changed"]["worst_mm"] < .06, out
+    assert detail_check.LIMIT_MM == .1 < out["changed"]["worst_mm"] < .16, out
     assert (Vector(out["changed"]["at"]) - far_vertex(after).co).length < 1, out
 
 
 @check
 def small_move_passes():
     fixed = flattened()
-    out = judged(toy(), moved(fixed.bm, .01), fixed.regions)
-    assert .005 < out["changed"]["worst_mm"] <= .011, out
+    # the cutting engine alone moves a flawed mesh by up to .057 mm
+    out = judged(toy(), moved(fixed.bm, .05), fixed.regions)
+    assert .025 < out["changed"]["worst_mm"] <= .051, out
 
 
 @check
 def bump_on_large_face_fails():
-    # one vertex, .05 mm over the middle of a face 20 mm wide
+    # one vertex, .15 mm over the middle of a face 20 mm wide
     after = box(20)
     after.faces.ensure_lookup_table()
     face = max(after.faces, key=lambda f: f.calc_center_median().z)
     middle = bmesh.ops.poke(after, faces=[face])["verts"][0]
-    middle.co.z += .05
+    middle.co.z += .15
     after.normal_update()
     out = judged(box(20), after, failures=["changed"])
-    assert abs(out["changed"]["worst_mm"] - .05) < .001, out
+    assert abs(out["changed"]["worst_mm"] - .15) < .001, out
     # seen the other way round as well: a bump taken off is a change too
     judged(after, box(20), failures=["changed"])
 
@@ -141,7 +142,7 @@ def change_between_samples_fails():
     after.faces.ensure_lookup_table()
     face = max(after.faces, key=lambda f: f.calc_center_median().z)
     middle = bmesh.ops.poke(after, faces=[face])["verts"][0]
-    middle.co.z += .2
+    middle.co.z += .75  # .15 mm high where the slopes leave the region
     after.normal_update()
     judged(box(20), after, region(ico((0, 0, 10), 8)), ["changed"])
 
