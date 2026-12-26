@@ -16,6 +16,7 @@ script, asks the person before `apply`.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import hashlib
 import json
@@ -325,11 +326,13 @@ def clear_branch(repo: Repo, branch: str) -> None:
         if f"branch {ref}" not in lines:
             continue
         tree = Path(lines[0].removeprefix("worktree "))
-        if tree.name != "tree" or not tree.parent.name.startswith(TEMP_PREFIX):
+        in_temp = tree.parent.parent.resolve() == Path(tempfile.gettempdir()).resolve()
+        if tree.name != "tree" or not tree.parent.name.startswith(TEMP_PREFIX) or not in_temp:
             raise Refused(refusal)  # Someone checked it out.
         # Twice, because a run stopped while it made the worktree leaves it locked.
         out(repo.top, "worktree", "remove", "--force", "--force", str(tree), fail=refusal)
-        shutil.rmtree(tree.parent, ignore_errors=True)
+        with contextlib.suppress(OSError):  # Gone already, or it holds something else: leave it.
+            tree.parent.rmdir()
     out(repo.top, "branch", "--quiet", "-D", branch, fail=refusal)
 
 

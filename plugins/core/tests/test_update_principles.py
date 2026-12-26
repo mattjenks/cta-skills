@@ -680,12 +680,16 @@ def test_a_leftover_branch_of_this_script_does_not_block(tmp_path):
 
 @pytest.mark.parametrize("folder_left", [True, False])
 @pytest.mark.parametrize("stopped", ["before the commit", "after the commit"])
-def test_a_run_stopped_with_its_worktree_does_not_block(tmp_path, stopped, folder_left):
+def test_a_run_stopped_with_its_worktree_does_not_block(tmp_path, monkeypatch, stopped, folder_left):
     repo, req, code, branch = pushed_then_removed(tmp_path)
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    for name in ("TMPDIR", "TEMP", "TMP"):
+        monkeypatch.setenv(name, str(temp))
     if stopped == "before the commit":
         git(repo.top, "branch", "-f", branch, "main")
         git(repo.top, "config", f"branch.{branch}.ctaPrinciples", git(repo.top, "rev-parse", "main"))
-    left = tmp_path / "cta-principles-x1" / "tree"
+    left = temp / "cta-principles-x1" / "tree"
     git(repo.top, "worktree", "add", "-q", str(left), branch)
     if not folder_left:
         shutil.rmtree(left.parent)
@@ -711,11 +715,15 @@ def test_bold_does_not_end_at_an_abbreviation(tmp_path):
     assert "Label every crate, e.g. with a tag.** Keep it dry." in " ".join(shown["new"].split())
 
 
-@pytest.mark.parametrize("case", ["checked out", "moved", "not ours"])
+@pytest.mark.parametrize("case", ["checked out", "same name elsewhere", "moved", "not ours"])
 def test_a_local_branch_that_is_kept(tmp_path, case):
     repo, req, code, branch = pushed_then_removed(tmp_path)
     if case == "checked out":
         git(repo.top, "worktree", "add", "-q", str(tmp_path / "wt"), branch)
+    elif case == "same name elsewhere":
+        mine = tmp_path / "cta-principles-mine" / "tree"
+        git(repo.top, "worktree", "add", "-q", str(mine), branch)
+        (mine / "work.txt").write_bytes(b"not committed")
     elif case == "moved":
         git(repo.top, "branch", "-f", branch, "main")
     else:
@@ -725,6 +733,8 @@ def test_a_local_branch_that_is_kept(tmp_path, case):
     refused("apply", "--request", req, "--approved", code, says="local branch")
     assert git(repo.top, "rev-parse", branch) == tip
     assert repo.refs() == refs
+    if case == "same name elsewhere":
+        assert (mine / "work.txt").read_bytes() == b"not committed"
 
 
 def test_git_environment_of_a_caller_is_ignored(tmp_path, monkeypatch):
