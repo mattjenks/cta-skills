@@ -1228,7 +1228,7 @@ def test_principles_how_to_sets_the_rules_for_using_the_files():
     assert "Read every file it lists." in body
     assert "Use only the principles that fit" in body
     assert "What the owner says in the conversation wins over a principle." in body
-    assert "No skill edits these files." in body
+    assert "No build skill edits these files." in body
     assert re.search(r"Nothing from them goes into a public repository, a commit message or a pull request", body)
 
 

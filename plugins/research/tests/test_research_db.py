@@ -38,7 +38,7 @@ def test_new_row_has_the_defaults():
     row = conn.execute("SELECT * FROM article").fetchone()
     assert (row["id"], row["status"], row["suggestions"]) == (1, "unread", "[]")
     assert row["first_shown_on"] is None and row["status_at"] is None
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
     conn.close()
 
 
@@ -75,5 +75,5 @@ def test_version_one_database_upgrades_and_keeps_its_rows():
     conn = research_db.connect()
     row = conn.execute("SELECT * FROM article").fetchone()
     assert (row["article_key"], row["mail_from"], row["mail_subject"]) == ("k", None, None)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
     conn.close()

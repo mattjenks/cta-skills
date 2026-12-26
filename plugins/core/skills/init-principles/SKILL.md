@@ -52,7 +52,8 @@ Commands below are `uv run --script "${CLAUDE_SKILL_DIR}/scripts/init_principles
    - On a refusal, show the reason and ask. Never edit the config or an existing file by hand.
 6. **Hand over.** Give the folder, the files written and the files skipped. Then say:
    - The digest uses the topics. Brainstorm, PRD and the build skills use the rules.
-   - Only the user changes these files.
+   - Only the user changes these files. They do it by hand, or by approving the exact text in
+     `/core:update-principles`.
 
    If the folder is in a git repository, offer to commit. Never commit or push unasked.
 

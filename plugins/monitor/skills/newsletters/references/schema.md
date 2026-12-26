@@ -96,7 +96,8 @@ A teaser whose fetch failed stays a teaser and is still triaged on its title.
 ## Fit: `cta.monitor.newsletters.fit`
 
 One reply per read reply. `effort` is `small`, `medium` or `large`. `bullets` holds exactly two strings, cut to 300
-characters. A topic need also has `adds`: `new`, `better` or `same`. Each `evidence` entry is a path that exists
+characters. A topic need also has `adds`: `new`, `better` or `same`, and may have `rule`:
+`{"action": "add"|"change", "file": "<stem>", "id": "<ID>"|null, "text": "..."}`. Each `evidence` entry is a path that exists
 under an allowed root and not under `gigatech-kb`.
 
 ```json
@@ -142,6 +143,19 @@ the feed's `name`. For a post, `source` is the person's `name`.
 
 An article linked to its email also has `mail_from` (the sender's bare address) and `mail_subject`, from the
 thread's first message in `messages.jsonl`. It has both keys or neither. Other articles have neither.
+
+An article has `rule` only when its fit reply's suggestion passed every check, as
+`{"action": "add", "file": "gardening", "id": null, "text": "Water the seed trays from below."}`. `merge` keeps
+it when the need is a topic need, `file` names that need's own principles file, the file is directly in the
+`[principles]` folder and at most 64 KiB of UTF-8, the text passes the rule check, `id` is null for `add` and
+names exactly one rule for `change`, and no known rule, rule of that file or earlier suggestion of the run has
+the same words. `merge` prints `{"out", "rules_dropped"}`: the count of suggestions on kept articles that it
+dropped.
+
+`merge --rules PATH` reads the file `/research:search rules` wrote: `{"schema": "cta.research.rules",
+"version": 1, "ok": true, "rules": [{"action", "file", "rule_id", "text", "status"}]}`. A bad file drops every
+suggestion and adds the error `rules: the known rules could not be read`. Without `--rules`, every suggestion is
+dropped with no error.
 
 ```json
 {"schema": "cta.research.articles", "version": 1,

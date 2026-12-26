@@ -16,7 +16,8 @@ missing), and each blocked package row says "not refreshed" next to its date. `-
 collector's envelope; it only adds Problems lines. `--research` is the research digest file; its unread articles
 render as linked titles under "Today's research topics" and "Previous research topics", grouped under a
 subheader for each source ("Other", last, for an article with none) and each linked to any https host. An article
-linked to its email also shows a Gmail search by sender and subject, for a phone that cannot open the link. The
+linked to its email also shows a Gmail search by sender and subject, for a phone that cannot open the link. An
+article with a suggested rule shows it on one line, when its text passes the rule check. The
 research file has no size limit, because our own script writes it. Writes DIR/digest.html and
 DIR/digest.md and prints `{"subject", "html_path", "md_path", "problems"}`. It reads and writes files only; it never sends anything.
 
@@ -32,6 +33,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote, urlsplit
+
+import rule_text
 
 MAX_BYTES = 1024 * 1024
 TEXT_CAP = 200
@@ -337,9 +340,24 @@ def mail_search(article: dict) -> str:
     return f'from:{sender} subject:"{subject}"'
 
 
+def rule_line(rule) -> str:
+    """The line for an article's suggested rule, or "" when there is none or it does not pass the check."""
+    if not isinstance(rule, dict):
+        return ""
+    action, file, id_, text = (rule.get(key) for key in ("action", "file", "id", "text"))
+    if (not isinstance(file, str) or not rule_text.FILE_RE.fullmatch(file) or file == "readme"
+            or rule_text.problem(text) is not None):
+        return ""
+    if action == "add":
+        return f"Suggested rule for {file}: {text}"
+    if action == "change" and isinstance(id_, str) and rule_text.ID_RE.fullmatch(id_):
+        return f"Suggested change to {file} {id_}: {text}"
+    return ""
+
+
 def read_research(doc) -> dict:
     return {name: [{"title": clean(a.get("title"), TITLE_CAP), "url": a.get("url"), "search": mail_search(a),
-                    "source": clean(a.get("source")).strip()}
+                    "rule": rule_line(a.get("rule")), "source": clean(a.get("source")).strip()}
                    for a in (as_dict(raw, "a research article") for raw in as_list(doc.get(name), name))]
             for name in ("today", "previous")}
 
@@ -459,6 +477,15 @@ def search_md(search: str) -> str:
     return f"\\\n  {SEARCH_LABEL}`{search}`" if search else ""
 
 
+def rule_html(line: str) -> str:
+    return f"<br>{esc(line)}" if line else ""
+
+
+def rule_md(line: str) -> str:
+    """A backslash ends the line before with a line break, so this stays part of the article's bullet."""
+    return f"\\\n  {md_text(line)}" if line else ""
+
+
 def by_source(articles: list[dict]) -> list[tuple[str, list[dict]]]:
     """(source, articles) groups in the order each source first appears; NO_SOURCE is always last."""
     groups: dict[str, list[dict]] = {}
@@ -474,7 +501,7 @@ def research_html(data) -> list[str]:
             out.append(f"<h2>{title}</h2>")
             for source, articles in by_source(data[key]):
                 items = "".join(
-                    f"<li>{html_link(a['title'], a['url'], any_host=True)}{search_html(a['search'])}</li>"
+                    f"<li>{html_link(a['title'], a['url'], any_host=True)}{search_html(a['search'])}{rule_html(a['rule'])}</li>"
                     for a in articles)
                 out += [f"<h3>{esc(source)}</h3>", f"<ul>{items}</ul>"]
     return out
@@ -491,7 +518,7 @@ def research_md(data) -> list[str]:
         if data and data[key]:
             out += [f"## {title}", ""]
             for source, articles in by_source(data[key]):
-                bullets = [f"- {md_link(a['title'], md_parens(a['url']), any_host=True)}{search_md(a['search'])}"
+                bullets = [f"- {md_link(a['title'], md_parens(a['url']), any_host=True)}{search_md(a['search'])}{rule_md(a['rule'])}"
                            for a in articles]
                 out += [f"### {md_text(source)}", ""] + bullets + [""]
     return out

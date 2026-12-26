@@ -25,7 +25,8 @@ Never open `items.jsonl`, `candidates.json`, `batch-*.json` or a `post` item's `
   `update_message_labels`. Nothing else.
 - **Research skills.** Load `/research:search` and `/research:add` yourself, with no subagent. Each reports one
   line: `ok`, or `failed:` and the error. Never open their output files. Anything but `ok`, a missing `research`
-  plugin included, stops the step: go to Report.
+  plugin included, stops the step: go to Report. One exception: a failed `rules` read never stops the step.
+  Then give the agents no `rules.json` and run `merge` without `--rules`.
 - **Models:** every subagent is sonnet; model map in the build plugin's `models.md`
   (`../../../build/skills/implement/references/models.md`). Use no other model.
 
@@ -35,7 +36,8 @@ Every message in the inbox query is collected, however old: there is no cap. Raw
 
 1. Run `nl config`. If `enabled` is `false`, write nothing and go straight to Report. Else get the stored
    articles before you read any mail: run `mkdir -p 'DIR/newsletters'`, then
-   `/research:search known as a collector --out 'DIR/newsletters/known.json'`.
+   `/research:search known as a collector --out 'DIR/newsletters/known.json'`, then
+   `/research:search rules as a collector --out 'DIR/newsletters/rules.json'`.
 2. Run `nl feeds --run 'DIR' --known 'DIR/newsletters/known.json'` with a 300-second Bash timeout. It adds the
    new entries of the configured feeds; with no feeds it reads nothing. A failed feed does not stop the step.
    Then run `nl posts --run 'DIR' --known 'DIR/newsletters/known.json'` with a 120-second Bash timeout, even
@@ -103,9 +105,9 @@ Keep the scoring prompts in `references/scoring.md`; the agents carry them. Read
    `DIR/newsletters/read-<id>.json`.
 6. **Fit.** In one message, start one `monitor:newsletter-fit` agent (sonnet, tools: Read, Grep, Glob) per read
    answer, the read file of a `post` item included. Give it the path of the read answer, the path of `shortlist.json` with the item's id, and the allowed
-   roots: the `roots` that `nl index` printed, and nothing else. Write each answer to
-   `DIR/newsletters/fit-<id>.json`.
-7. Run `nl merge --run 'DIR' --read 'DIR/newsletters/read-<id>.json' ... --fit 'DIR/newsletters/fit-<id>.json' ... --out 'DIR/newsletters.json' --articles 'DIR/newsletters/articles.json'`.
+   roots: the `roots` that `nl index` printed, and nothing else. Give it the path `DIR/newsletters/rules.json`
+   too. Write each answer to `DIR/newsletters/fit-<id>.json`.
+7. Run `nl merge --run 'DIR' --read 'DIR/newsletters/read-<id>.json' ... --fit 'DIR/newsletters/fit-<id>.json' ... --rules 'DIR/newsletters/rules.json' --out 'DIR/newsletters.json' --articles 'DIR/newsletters/articles.json'`.
    With an empty shortlist, still run `merge` with no `--read` or `--fit` files.
 8. **Store.** Run
    `/research:add as a collector --file 'DIR/newsletters/articles.json' --out 'DIR/newsletters/added.json'`.
@@ -129,7 +131,7 @@ Do nothing here otherwise.
 
 ## Report
 
-When a `research` skill does not report `ok`, or `collect.json` has `ok` false, or any command except
+When a `research` skill does not report `ok` (the `rules` read excepted), or `collect.json` has `ok` false, or any command except
 `nl actions` exits 2, write this to `DIR/newsletters.json` with the Write tool, then stop. Use fixed text only,
 never email or answer text. A `research` skill failure always uses `store`.
 A `nl seen` failure uses `store` too.

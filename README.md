@@ -75,6 +75,7 @@ url = "https://example.com/feed.xml"       # RSS or Atom, https only
 ```
 
 Run `/core:init-principles` to get starter principles files and set `[principles] dir`.
+Run `/core:update-principles` to add or change one rule. It writes only after you approve the exact text.
 
 Every digest lists unread articles under "Today's research topics" and "Previous research topics". Each section has a subheader for each source. The morning digest also reads `[monitor.newsletters]`: it picks articles from your senders and feeds that fit what you have built and need, stores them with the `research` plugin, then files the mail after delivery. It also scores X posts by the `people` you list; see the [monitor README](plugins/monitor/README.md#x-posts). With no `[monitor.newsletters]` section, or no `senders` key and no feeds or people, that step is skipped.
 

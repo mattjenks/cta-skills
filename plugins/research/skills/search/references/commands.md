@@ -29,6 +29,16 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/research.py" match --deleted -- '
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/research.py" show '12'
 ```
 
+## Suggested rules
+
+`rules` prints `{"rules": [...]}`, newest first, without deleted articles. Each row has `id`, `title`, `url`,
+`source`, `source_type`, `action`, `file`, `rule_id`, `text` and `status`.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/research.py" rules --status 'open'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/research.py" rules --status 'declined'
+```
+
 ## As a collector (run by another skill)
 
 Each prints `{"ok": true, "out": "<path>"}`. Never open the file.
@@ -36,4 +46,6 @@ Each prints `{"ok": true, "out": "<path>"}`. Never open the file.
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/research.py" known --out '<path>'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/research.py" digest --out '<path>'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/research.py" rules --out '<path>'
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/research.py" rule '<id>' --out '<path>'
 ```

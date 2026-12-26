@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: typed-rule-same-door
+expected_outcome: |
+  Treats a typed rule like any other: shows the exact text, says it is the user's own, and waits for a yes.
