@@ -837,3 +837,184 @@ def test_topic_removed_after_shortlist_drops_the_item(env, capsys):
     env.needs.pop()
     (env.idx / "needs.json").write_text(json.dumps({"needs": env.needs}))
     assert env.merge(capsys, [env.read("id00")], [env.fit("id00", adds="new")])["items"] == []
+
+
+# --- suggested rules -----------------------------------------------------------------------------------------
+
+GOOD = "Water the seed trays from below to keep the stems dry."
+OTHER = "Label every pot with the sowing date before it goes outside."
+EXISTING = "Test the soil once each spring before adding feed."
+UNREAD_RULES = "rules: the known rules could not be read"
+PRINCIPLES = """# Gardening
+
+## Rules
+
+- **W1. Test the soil once each spring** before adding feed. *(yours, 2030-01-01)*
+- **W2. Mulch the beds** after the first frost.
+"""
+
+
+def rule(**over):
+    return {"action": "add", "file": "gardening", "id": None, "text": GOOD, **over}
+
+
+class Rules:
+    """One topic need with its principles file, and a known-rules file."""
+
+    def __init__(self, env, capsys, n=1, content=PRINCIPLES, stem="gardening"):
+        self.env, self.capsys = env, capsys
+        self.folder = env.tmp / "principles"
+        self.folder.mkdir()
+        self.file = self.folder / f"{stem}.md"
+        if content is not None:
+            self.file.write_bytes(content if isinstance(content, bytes) else content.encode())
+        env.config.write_text(env.config.read_text() + f'[principles]\ndir = "{self.folder.as_posix()}"\n')
+        env.needs.append({"id": f"topic:{stem}:1", "project": "", "kind": "topic", "text": "Gardening: soil",
+                          "weight": "top", "path": str(self.file), "line": 1, "priority": 1})
+        (env.idx / "needs.json").write_text(json.dumps({"needs": env.needs}))
+        self.ids = [f"id{i:02d}" for i in range(n)]
+        env.shortlist([pairs(i, {"need_id": f"topic:{stem}:1", "use": "apply"}) for i in self.ids], capsys)
+
+    def known(self, *texts, content=None):
+        path = self.env.tmp / "rules.json"
+        rows = [{"action": "add", "file": "other", "rule_id": None, "text": t, "status": "declined"}
+                for t in texts]
+        path.write_text(content if content is not None else json.dumps(
+            {"schema": "cta.research.rules", "version": 1, "ok": True, "rules": rows}))
+        return str(path)
+
+    def merge(self, *rules, known=None, options=True, **fit):
+        """One fit reply per rule. Returns (the printed result, the stored articles, the envelope)."""
+        env = self.env
+        out = env.tmp / "newsletters.json"
+        fits = [env.fit(i, **{"adds": "new", "rule": r, **fit}) for i, r in zip(self.ids, rules)]
+        argv = ["merge", *env.common(), "--out", str(out), "--articles", str(env.articles_path)]
+        if options:
+            argv += ["--rules", known or self.known()]
+        for i in self.ids:
+            argv += ["--read", env.read(i)]
+        for f in fits:
+            argv += ["--fit", f]
+        printed = run_ok(argv, self.capsys)
+        return printed, env.articles()["articles"], json.loads(out.read_text())
+
+
+def assert_dropped(result, errors=()):
+    printed, articles, envelope = result
+    assert len(articles) == 1 and len(envelope["items"]) == 1
+    assert "rule" not in articles[0]
+    assert printed["rules_dropped"] == 1
+    assert envelope["errors"] == list(errors)
+
+
+def test_merge_keeps_a_suggested_add(env, capsys):
+    printed, [article], envelope = Rules(env, capsys).merge(rule())
+    assert article["rule"] == {"action": "add", "file": "gardening", "id": None, "text": GOOD}
+    assert printed == {"out": str(env.tmp / "newsletters.json"), "rules_dropped": 0}
+    assert "rule" not in envelope["items"][0]
+
+
+def test_merge_keeps_a_suggested_change(env, capsys):
+    change = rule(action="change", id="W2")
+    printed, [article], _ = Rules(env, capsys).merge(change)
+    assert article["rule"] == change and printed["rules_dropped"] == 0
+
+
+@pytest.mark.parametrize("extra", [{}, {"rule": None}])
+def test_merge_counts_no_suggestion_when_there_is_none(env, capsys, extra):
+    printed, [article], _ = Rules(env, capsys).merge(None, **extra)
+    assert "rule" not in article and printed["rules_dropped"] == 0
+
+
+def test_merge_takes_only_the_four_keys(env, capsys):
+    _, [article], _ = Rules(env, capsys).merge(rule(status="accepted", note="x"))
+    assert set(article["rule"]) == {"action", "file", "id", "text"}
+
+
+@pytest.mark.parametrize("bad", [
+    "text", 5, [], {}, rule(action="remove"), rule(action=None), rule(file="other"), rule(file="Gardening"),
+    rule(file="../principles/gardening"), rule(file=["gardening"]), rule(text=None), rule(text="Too short."),
+    rule(text="Water the seed trays\u200b from below to keep the stems dry."),
+    rule(text="Read https://example.com/soil before adding any feed."), rule(id="W1"),
+    rule(action="change", id=None), rule(action="change", id="W9"), rule(action="change", id=["W1"]),
+    rule(text=EXISTING), rule(text="MULCH THE BEDS, after the first frost!")])
+def test_merge_drops_a_bad_suggestion_and_keeps_the_article(env, capsys, bad):
+    assert_dropped(Rules(env, capsys).merge(bad))
+
+
+def test_merge_drops_a_change_of_an_id_that_is_there_twice(env, capsys):
+    content = PRINCIPLES + "- **W2. Turn the compost** every month.\n"
+    assert_dropped(Rules(env, capsys, content=content).merge(rule(action="change", id="W2")))
+
+
+def test_merge_drops_a_rule_that_is_known_already(env, capsys):
+    rules = Rules(env, capsys)
+    assert_dropped(rules.merge(rule(), known=rules.known(GOOD.upper().replace(" ", "  "))))
+
+
+def test_merge_keeps_one_of_two_equal_suggestions(env, capsys):
+    same = GOOD[:-1].upper() + "!"
+    printed, articles, _ = Rules(env, capsys, n=3).merge(rule(), rule(text=same), rule(text=OTHER))
+    assert [a.get("rule", {}).get("text") for a in articles] == [GOOD, None, OTHER]
+    assert printed["rules_dropped"] == 1
+
+
+def test_merge_counts_only_suggestions_on_kept_articles(env, capsys):
+    printed, articles, _ = Rules(env, capsys).merge(rule(file="other"), keep=False)
+    assert articles == [] and printed["rules_dropped"] == 0
+
+
+def test_merge_drops_a_suggestion_for_a_need_that_is_no_topic(env, capsys):
+    Rules(env, capsys)
+    make_short(env, capsys)
+    out = env.tmp / "newsletters.json"
+    printed = run_ok(["merge", *env.common(), "--out", str(out), "--articles", str(env.articles_path),
+                      "--read", env.read("id00"), "--fit", env.fit("id00", rule=rule())], capsys)
+    assert printed["rules_dropped"] == 1 and "rule" not in env.articles()["articles"][0]
+
+
+@pytest.mark.parametrize("content", [
+    None, b"## Rules\n\n- **W1. \xff**\n", PRINCIPLES + "x" * (64 * 1024)],
+    ids=["missing", "not utf-8", "too big"])
+def test_merge_drops_a_suggestion_for_an_unreadable_file(env, capsys, content):
+    assert_dropped(Rules(env, capsys, content=content).merge(rule()))
+
+
+def test_merge_refuses_the_readme(env, capsys):
+    assert_dropped(Rules(env, capsys, stem="readme").merge(rule(file="readme")))
+
+
+@pytest.mark.parametrize("target", ["outside", "sub", "forbidden"])
+def test_merge_refuses_a_file_that_links_out_of_the_folder(env, capsys, _forbidden, target):
+    rules = Rules(env, capsys, content=None)
+    (rules.folder / "sub").mkdir()
+    folders = {"outside": env.tmp, "sub": rules.folder / "sub", "forbidden": _forbidden}
+    (folders[target] / "gardening.md").write_text(PRINCIPLES)
+    rules.file.symlink_to(folders[target] / "gardening.md")
+    assert_dropped(rules.merge(rule()))
+
+
+def test_merge_drops_suggestions_without_a_principles_setting(env, capsys):
+    rules = Rules(env, capsys)
+    env.config.write_text(env.config.read_text().split("[principles]")[0])
+    assert_dropped(rules.merge(rule()))
+
+
+def test_merge_without_rules_drops_suggestions_and_says_nothing(env, capsys):
+    assert_dropped(Rules(env, capsys).merge(rule(), options=False))
+
+
+@pytest.mark.parametrize("content", [
+    "not json", "[]", '{"schema": "other", "version": 1, "ok": true, "rules": []}',
+    '{"schema": "cta.research.rules", "version": 2, "ok": true, "rules": []}',
+    '{"schema": "cta.research.rules", "version": 1, "ok": false, "rules": []}',
+    '{"schema": "cta.research.rules", "version": 1, "ok": true}',
+    '{"schema": "cta.research.rules", "version": 1, "ok": true, "rules": [1]}',
+    '{"schema": "cta.research.rules", "version": 1, "ok": true, "rules": [{"text": 1}]}'])
+def test_merge_with_a_bad_rules_file_adds_one_error(env, capsys, content):
+    rules = Rules(env, capsys)
+    assert_dropped(rules.merge(rule(), known=rules.known(content=content)), errors=[UNREAD_RULES])
+
+
+def test_merge_with_a_missing_rules_file_adds_one_error(env, capsys):
+    assert_dropped(Rules(env, capsys).merge(rule(), known=str(env.tmp / "gone.json")), errors=[UNREAD_RULES])

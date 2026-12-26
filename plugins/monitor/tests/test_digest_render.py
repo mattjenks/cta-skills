@@ -876,3 +876,44 @@ def test_mail_fields_travel_from_the_articles_file_to_the_digest(tmp_path, capsy
     _, html, md = render(tmp_path, capsys, research_doc=listed.read_text())
     assert '<code>from:news@example.com subject:&quot;Jev explained&quot;</code>' in html
     assert '`from:news@example.com subject:"Jev explained"`' in md
+
+
+# --- suggested rules -----------------------------------------------------------------------------------------
+
+RULE_TEXT = 'Water the "seed trays" from below (stems stay dry).'
+LINK_HTML = '<ul><li><a href="https://example.com/cache-widgets">Cache parsed widgets</a>'
+LINK_MD = "- [Cache parsed widgets](https://example.com/cache-widgets)"
+
+
+def ruled(**over):
+    return {**article(), "rule": {"action": "add", "file": "gardening", "id": None, "text": RULE_TEXT, **over}}
+
+
+def test_suggested_rule_shows_under_its_article(tmp_path, capsys):
+    html, md = render_mail(tmp_path, capsys, ruled())
+    assert html == (OTHER_HTML + LINK_HTML + "<br>Suggested rule for gardening: Water the &quot;seed trays&quot; "
+                    "from below (stems stay dry).</li></ul>")
+    assert md == (OTHER_MD + LINK_MD
+                  + '\\\n  Suggested rule for gardening: Water the "seed trays" from below \\(stems stay dry\\).')
+
+
+def test_suggested_change_names_the_rule(tmp_path, capsys):
+    html, md = render_mail(tmp_path, capsys, ruled(action="change", id="W2"))
+    assert "<br>Suggested change to gardening W2: Water the" in html
+    assert "\n  Suggested change to gardening W2: Water the" in md
+
+
+@pytest.mark.parametrize("over", [
+    {"action": "remove"}, {"file": "Gardening"}, {"file": "readme"}, {"file": "a/b"}, {"file": None},
+    {"text": "Read https://example.com/soil before adding any feed."}, {"text": "<b>Bold rule text here.</b>"},
+    {"text": "Water the seed trays\u202e from below each week."}, {"text": None},
+    {"action": "change", "id": None}, {"action": "change", "id": "W 2"}, {"action": "change", "id": 2}])
+def test_bad_stored_rule_is_not_shown(over, tmp_path, capsys):
+    html, md = render_mail(tmp_path, capsys, ruled(**over))
+    assert html == OTHER_HTML + LINK_HTML + "</li></ul>" and md == OTHER_MD + LINK_MD
+
+
+@pytest.mark.parametrize("value", ["text", 5, [], None])
+def test_rule_of_the_wrong_shape_is_not_shown(value, tmp_path, capsys):
+    html, md = render_mail(tmp_path, capsys, {**article(), "rule": value})
+    assert html == OTHER_HTML + LINK_HTML + "</li></ul>" and md == OTHER_MD + LINK_MD
