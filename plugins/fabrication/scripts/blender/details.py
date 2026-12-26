@@ -76,7 +76,7 @@ class Found:
     spots: list[Spot]
     broad: int  # hanging areas too large to be details
     grid_mm: float
-    skipped: list[str]  # kinds that could not be measured
+    skipped: list[str]  # what could not be measured
     fine: tuple[np.ndarray, np.ndarray]  # the measuring mesh: vertices and triangles
 
 
@@ -263,7 +263,8 @@ def _thin_triangles(corners, height, core, cavity, reach):
 def _refine(verts, tris, core, cavity, reach):
     """The measuring mesh: halve the long sides of every triangle near a thin place, which is
     where the body stands off `core` or is within `reach` of a cavity. Also returns how far each
-    vertex stands off and its nearest piece."""
+    vertex stands off and its nearest piece, and whether the cap on added faces stopped it."""
+    capped = False
     start = len(tris)
     cold = np.zeros(len(tris), bool)
     height, piece = core.measure(verts)
@@ -278,12 +279,13 @@ def _refine(verts, tris, core, cavity, reach):
             break
         more_verts, more_tris, parent = _split(verts, tris, marked)
         if len(more_tris) - start > ADDED_MAX:
+            capped = True
             break
         more_height, more_piece = core.measure(more_verts[len(verts):])
         height = np.concatenate((height, more_height))
         piece = np.concatenate((piece, more_piece))
         verts, tris, cold = more_verts, more_tris, cold[parent]
-    return verts, tris, height, piece
+    return verts, tris, height, piece, capped
 
 
 # ------------------------------------------------------------------ the mesh
@@ -621,7 +623,7 @@ def find(bm, sizes, down=Vector((0, 0, -1))):
     del shell
 
     cavity = _cavities(verts, tris)
-    *arrays, height, piece = _refine(verts, tris, slender_core or tip_core, cavity, sizes.tip)
+    *arrays, height, piece, capped = _refine(verts, tris, slender_core or tip_core, cavity, sizes.tip)
     mesh = _Mesh(*arrays, cavity)
     count = len(mesh.tris)
     height[mesh.hollow] = 0  # the shrunken body fills a cavity, so its walls measure nothing
@@ -647,6 +649,8 @@ def find(bm, sizes, down=Vector((0, 0, -1))):
         necks = _necks(mesh, slender_core, height, piece, tip_height, tip_piece, tip_out)
     else:
         skipped = ["slender", "neck"]
+    if capped:
+        skipped.append("fine detail")
 
     for vertices, volume in _holds(mesh, tip_core, tip_height, tip_piece, tip_out):
         for detail in tips + slender:
