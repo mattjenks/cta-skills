@@ -60,6 +60,10 @@ Choose in this order: flatten, fill under, thicken, solid inside, leave.
 - Add a `keep` ball to protect a part of a wide spot: `{"at": [x, y, z], "radius": 3}`, in mm, at most 20.
   One change still happens in a ball: a loose crumb of at most 1 mm³ is deleted, because it cannot print.
 
+- **On a working part the fit wins.** A clip, latch, hinge, pin, thread or slot has its size for a reason. Never
+  flatten, fill or thicken a surface that slides, snaps or mates. A thin arm that must bend stays as thick as it
+  is: use `solid` or `leave`. A sharp edge listed as a `tip` on such a part is `leave`.
+
 A spot you do not list is left alone.
 
 ## 5. Apply
