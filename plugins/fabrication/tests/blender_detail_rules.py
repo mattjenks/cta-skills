@@ -1043,9 +1043,13 @@ def fill_is_smooth():
     out.normal_update()
     was, back = BVHTree.FromBMesh(bm), turn.inverted()
 
+    low = min(v.co.z for v in out.verts if was.find_nearest(v.co)[3] > .15)
+
     def new(face):  # the fill's own surface, along the straight part of the ledge
         middle = face.calc_center_median()
-        return abs((back @ middle).y) < 2.5 and was.find_nearest(middle)[3] > .15
+        # the depth limit cuts the fill off at its foot, which is a real edge
+        return (abs((back @ middle).y) < 2.5 and was.find_nearest(middle)[3] > .15
+                and middle.z > low + .15)
 
     faces = {f for f in out.faces if new(f) and f.calc_area() > 1e-5}
     assert len(faces) > 200, len(faces)
