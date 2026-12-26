@@ -357,7 +357,6 @@ def push_branch(plan: Plan) -> tuple[bool, str]:
     failed = "a worktree for the change could not be made"
     temp = Path(tempfile.mkdtemp(prefix="cta-principles-"))
     tree = temp / "tree"
-    pushed = False
     try:
         out(repo.top, "branch", "--no-track", branch, repo.commit, fail=failed)
         try:
@@ -365,11 +364,10 @@ def push_branch(plan: Plan) -> tuple[bool, str]:
             verb = "add" if shown["action"] == "add" else "update"
             message = f"docs(principles): {verb} {shown['file']} {shown['rule_id']}"
             commit_and_push(repo, tree, branch, plan.content, message)
-            pushed = True
         finally:
+            # Only the remote branch is needed. A run that is stopped before this keeps its mark.
             git(repo.top, "worktree", "remove", "--force", str(tree))
-            if not pushed:
-                git(repo.top, "branch", "--quiet", "-D", branch)
+            git(repo.top, "branch", "--quiet", "-D", branch)
     finally:
         shutil.rmtree(temp, ignore_errors=True)
     return True, branch

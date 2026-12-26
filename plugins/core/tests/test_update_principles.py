@@ -531,6 +531,15 @@ def test_apply_pushes_one_branch_and_leaves_the_checkout(tmp_path):
     assert git(repo.remote, "rev-parse", "main") == git(repo.top, "rev-parse", "HEAD")
 
 
+def test_no_local_branch_is_left_after_a_push(tmp_path):
+    repo = Repo(tmp_path)
+    req = request(tmp_path)
+    branch = apply(req, preview(req)["approval"])["branch"]
+    assert f"refs/heads/{branch}" in repo.refs()
+    assert repo.local_branches() == ["refs/heads/main"]
+    assert "ctaprinciples" not in git(repo.top, "config", "--list", "--local")
+
+
 def test_change_commit_says_update_and_keeps_crlf(tmp_path):
     repo = Repo(tmp_path, RULES.replace("\n", "\r\n"))
     req = request(tmp_path, action="change", rule_id="W7")
@@ -650,11 +659,14 @@ def test_a_hook_that_changes_the_commit_stops_the_push(tmp_path):
 
 
 def pushed_then_removed(tmp_path):
-    """A first run whose remote branch is gone, so its local branch is left over."""
+    """The marked local branch of a run that was stopped, with no branch on the remote."""
     repo = Repo(tmp_path)
     req = request(tmp_path)
     code = preview(req)["approval"]
     branch = apply(req, code)["branch"]
+    tip = git(repo.remote, "rev-parse", f"refs/heads/{branch}")
+    git(repo.top, "branch", "--no-track", branch, tip)
+    git(repo.top, "config", f"branch.{branch}.ctaPrinciples", tip)
     git(repo.remote, "update-ref", "-d", f"refs/heads/{branch}")
     return repo, req, code, branch
 
