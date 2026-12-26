@@ -8,6 +8,8 @@ import heapq
 import math
 from dataclasses import dataclass, field
 
+import bmesh
+import bpy
 import numpy as np
 import openvdb as vdb
 from mathutils import Vector
@@ -45,6 +47,9 @@ SUITS = {"tip": FIXES, "hanging": ("flatten", "fill", "leave", "remove"),
          "slender": ("thicken", "solid", "leave", "remove"),
          "neck": ("thicken", "solid", "leave"), "wall": ("leave",)}
 HEAVY_MM3 = 1.0  # a spot that holds more is not cut
+CUT_GROW_MM = 0.6  # of a region that is trimmed
+REMOVE_RELIEF_MM = .05  # what a removed detail may leave above the body
+SMOOTH_MM = 1.5  # opens the shrunken body, to drop the bump a detail leaves at its foot
 
 Keep = tuple[Vector, float]  # a ball in which nothing changes
 
@@ -749,6 +754,131 @@ def find(bm, sizes, down=Vector((0, 0, -1))):
     return Found(spots, broad, grid, skipped, (mesh.verts, mesh.tris))
 
 
+# ------------------------------------------------------------------ what a fix works with
+
+def _lattice(low, high, step):
+    """(first index, shape) of the points of a `step` grid that cover the box."""
+    first = np.floor(low / step).astype(int)
+    return first, tuple((np.ceil(high / step).astype(int) - first + 1).tolist())
+
+
+def _dense(grid, first, shape):
+    """The grid's values as an array of `shape` from the index `first`."""
+    out = np.empty(shape, np.float32)
+    grid.copyToArray(out, ijk=tuple(int(i) for i in first))
+    return out
+
+
+class _Model:
+    """A mesh as a level set, and its body opened by any radius. A cavity reads as solid."""
+
+    def __init__(self, bm, step, reach):
+        verts, tris = cut_check._arrays(bm)
+        self.step, self.reach = step, reach
+        self.grid = level(verts, tris, step, reach)
+        self._cores = {}
+
+    def standoff(self, radius, first, shape):
+        """How far each point of the lattice stands off the body opened by `radius`."""
+        if radius not in self._cores:
+            points, quads = surface_of(self.grid, -radius)
+            self._cores[radius] = level(points, _triangles(quads), self.step,
+                                        radius + self.reach + SMOOTH_MM)
+        return _dense(self._cores[radius], first, shape) - radius
+
+    def smooth_standoff(self, radius, first, shape):
+        """The same off a smoother body: the shrunken body is itself opened by SMOOTH_MM."""
+        key = radius, "smooth"
+        first_opened = self.standoff(radius, first, shape)  # makes the shrunken body
+        if key not in self._cores:
+            points, quads = surface_of(self._cores[radius], -SMOOTH_MM)
+            self._cores[key] = level(points, _triangles(quads), self.step,
+                                     radius + self.reach + SMOOTH_MM) if len(quads) else None
+        if self._cores[key] is None:  # a thin model: the second opening erases all of it
+            return first_opened
+        return _dense(self._cores[key], first, shape) - SMOOTH_MM - radius
+
+
+class _Tool:
+    """Signed distances on a grid, negative inside what will be cut away or added."""
+
+    def __init__(self, step):
+        self.step = step
+        self.grid = vdb.FloatGrid(3 * step)
+        self.grid.transform = vdb.createLinearTransform(voxelSize=step)
+
+    def add(self, first, values):
+        """Join in the lattice `values` from the index `first`."""
+        limit = self.grid.background
+        have = _dense(self.grid, first, values.shape)
+        np.minimum(have, np.clip(values, -limit, limit), out=have, casting="unsafe")
+        self.grid.copyFromArray(have, ijk=tuple(int(i) for i in first))
+
+    def volume(self, model, inside):
+        """The volume of the tool that lies inside `model`, or outside it."""
+        if not self.grid.activeVoxelCount():
+            return 0.0
+        low, high = (np.array(c) for c in self.grid.evalActiveVoxelBoundingBox())
+        shape = tuple((high - low + 1).tolist())
+        chosen = _dense(self.grid, low, shape) < 0
+        chosen &= (_dense(model.grid, low, shape) < 0) == inside
+        return float(chosen.sum()) * self.step ** 3
+
+    def mesh(self):
+        """The surface as a BMesh, or None when nothing is inside."""
+        points, quads = surface_of(self.grid, 0)
+        return _bmesh(points, _triangles(quads)) if len(quads) else None
+
+
+def _bmesh(points, tris):
+    mesh = bpy.data.meshes.new("fab_detail")
+    mesh.from_pydata(points.tolist(), [], tris.tolist())
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bpy.data.meshes.remove(mesh)
+    bm.normal_update()
+    return bm
+
+
+def _patches(fine, faces):
+    """(vertices, triangles) of each connected patch of the measuring mesh's `faces`."""
+    verts, tris = fine
+    corners = tris[faces]
+    numbers = label(len(verts), corners.ravel(), np.roll(corners, -1, 1).ravel())[corners[:, 0]]
+    for number in np.unique(numbers):
+        used, local = np.unique(corners[numbers == number], return_inverse=True)
+        yield verts[used], local.reshape(-1, 3)
+
+
+def _regions(model, fine, spot, radius, growth, keeps):
+    """For each patch of a spot: (first index, signed distance to its region, standoff).
+
+    The region is the patch's faces and the model inside them where it stands off the body opened
+    by `radius`, grown by `growth`, less every keep ball."""
+    step = model.step
+    for verts, tris in _patches(fine, spot.faces):
+        pad = growth + 3 * step
+        first, shape = _lattice(verts.min(0) - pad, verts.max(0) + pad, step)
+        solid = _dense(model.grid, first, shape)
+        stand = model.standoff(radius, first, shape)
+        within = (solid < 0) & (stand > 0)
+        ask = within | (np.abs(solid) <= growth + step)
+        points = (np.argwhere(ask) + first) * step
+        find = cut_check._tree(verts, tris).find_nearest
+        limit = max(growth, model.reach) + step
+        found = (find(p, limit)[3] for p in points.tolist())
+        apart = np.full(shape, np.inf, np.float32)
+        apart[ask] = np.fromiter((np.inf if d is None else d for d in found), np.float32,
+                                 len(points))
+        region = apart - growth
+        part = within & (apart <= step - solid)  # the nearest surface is one of these faces
+        region[part] = np.minimum(region[part], np.maximum(solid, -stand)[part])
+        for centre, size in keeps:
+            away = np.linalg.norm(points - np.array(centre), axis=1)
+            region[ask] = np.maximum(region[ask], size - away)
+        yield first, region, stand
+
+
 # ------------------------------------------------------------------ fixes
 
 def allowed(spot, fix):
@@ -771,4 +901,43 @@ def apply(bm, found, choices, sizes, down, keeps=(), boolean=None):
             reason = "no fill goes under a face"
         if reason:
             raise DetailFailed(f"spot {choice.spot.id}: {reason}")
-    return Fixed(bm.copy(), None, [], [], 0)
+    step = found.grid_mm
+    reach = max(sizes.tip, sizes.slender, sizes.thick) / 2 + 3 * step
+    cuts_to = [c for c in choices if c.fix in ("flatten", "remove")]
+    model = _Model(bm, step, reach) if cuts_to else None
+    removed = dict.fromkeys((c.spot.id for c in choices), 0.0)
+    cutter = _Tool(step)
+    for choice in cuts_to:
+        spot, own = choice.spot, _Tool(step)
+        if choice.fix == "remove":
+            opening = sizes.slender if spot.kind == "slender" else sizes.tip
+            relief = REMOVE_RELIEF_MM
+        elif choice.face:
+            opening, relief = sizes.face_tip, sizes.face_relief
+        else:
+            opening, relief = sizes.tip, sizes.relief
+        for first, region, stand in _regions(model, found.fine, spot, opening / 2, CUT_GROW_MM,
+                                             keeps):
+            values = np.maximum(region, relief - stand)
+            if choice.fix == "flatten":
+                smooth = model.smooth_standoff(opening / 2, first, region.shape)
+                # only what also stands off the first opened body: a sturdy part never does
+                values = np.maximum(np.maximum(region, relief - smooth), step - stand)
+            own.add(first, values)
+            cutter.add(first, values)
+        removed[spot.id] = own.volume(model, inside=True)
+
+    out, tool = bm.copy(), cutter.mesh()
+    if tool is not None:
+        out = _combined(boolean, out, tool, "DIFFERENCE")
+    rows = [{"id": c.spot.id, "fix": c.fix, "face": c.face,
+             "removed_mm3": round(removed[c.spot.id], 2), "added_mm3": 0.0}
+            for c in choices]
+    return Fixed(out, None, [], rows, 0)
+
+
+def _combined(boolean, bm, tool, operation):
+    out = boolean(bm, tool, operation)
+    if not cuts.closed(out):
+        raise DetailFailed("a fix left the mesh open")
+    return out
