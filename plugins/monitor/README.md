@@ -171,6 +171,11 @@ most 10 items of each feed or person go on to that check in a run, and at most 5
 the sources. The rest wait for a later run. Newsletter articles always go on, and count toward the 50.
 A missing folder or a bad row adds a Problems line. Only you change these files.
 
+A kept topic article can also suggest one rule: a new one, or a change to one of the rules in that file. The
+text is checked, and a rule you already have or have seen suggested is dropped. The digest shows it under the
+article as `Suggested rule for <file>: <text>` or `Suggested change to <file> <ID>: <text>`. A suggestion
+changes no file.
+
 ## Skills
 
 | Skill | What it does |

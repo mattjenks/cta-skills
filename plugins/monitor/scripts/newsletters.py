@@ -17,7 +17,7 @@ Usage:
   newsletters.py index --out DIR [--kb PATH] [--plugins PATH] [--config PATH] [--no-gh]
   newsletters.py shortlist --run DIR --triage FILE... --known PATH [--index DIR]
   newsletters.py merge --run DIR --read FILE... --fit FILE... --out PATH --articles PATH [--index DIR]
-                       [--config PATH]
+                       [--config PATH] [--rules PATH]
   newsletters.py seen --run DIR --triage FILE... --fit FILE... [--now ISO]
   newsletters.py actions --run DIR [--config PATH]
   newsletters.py done --run DIR --message-id ID --result filed|gone|failed
@@ -55,7 +55,9 @@ in all, shared evenly. The rest are listed in `waiting`. An article linked to it
 page to read, so `shortlist` writes
 their read-<id>.json from the blurb. `merge` joins the read and fit replies to them, writes the collector
 envelope and the `--articles` file the research database stores. An item for a topic is kept only when its fit
-reply says it `adds` something new or better. The envelope also lists the error lines of the index, the feeds
+reply says it `adds` something new or better. A topic reply can also suggest one `rule` for the topic's principles
+file; the `--articles` file holds it only when `merge` can check it against that file and the `--rules` file that
+`research.py rules` wrote, and `merge` prints the number it dropped. The envelope also lists the error lines of the index, the feeds
 that failed and those of `posts`. A post's title is the triage reason. Each candidate, teaser and article
 carries `source_type`: `newsletter`, `feed` or `post`. `seen` runs after the articles are stored. It marks each
 feed item and post done in seen.json, or counts one try a day up to three, and drops keys older than 90 days; a
@@ -92,6 +94,8 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from xml.parsers import expat
+
+import rule_text
 
 MESSAGE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 SENDER_RE = re.compile(r"^[^@\s<>]+@[^@\s<>]+$")
@@ -820,6 +824,7 @@ VIEW_BYTE_CAP = 12 * 1024
 GH_TIMEOUT = 30
 INDEX_FORMAT = 2  # raise it when the index changes shape, so an unchanged input still rebuilds
 TOPIC_WEIGHTS = ("top", "high", "medium")
+PRINCIPLES_MAX_BYTES = 64 * 1024  # a larger principles file gets no suggestion
 TOPIC_STEM_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 INLINE_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 ARROW_LINK_RE = re.compile(r"\s*→\s*" + INLINE_LINK_RE.pattern + r"\s*$")
@@ -1540,6 +1545,55 @@ def mail_fields(messages: list[dict]) -> dict[str, dict]:
     return found
 
 
+def known_rules(path: str) -> list[str] | None:
+    """The text of every known rule, as `research.py rules` wrote them, or None when the file is not good."""
+    doc, problem = read_reply(path, max_bytes=None)
+    rows = doc.get("rules") if isinstance(doc, dict) else None
+    if (problem or not isinstance(rows, list) or doc.get("schema") != "cta.research.rules"
+            or doc.get("version") != 1 or doc.get("ok") is not True
+            or not all(isinstance(r, dict) and isinstance(r.get("text"), str) for r in rows)):
+        return None
+    return [r["text"] for r in rows]
+
+
+def principles_rules(need_row: dict, folder: Path) -> tuple[str, list[rule_text.Rule]] | None:
+    """The stem and rules of a topic need's principles file, or None when the file cannot be used."""
+    try:
+        named = Path(str(need_row.get("path", "")))
+        file = named.resolve()
+        if (not rule_text.FILE_RE.fullmatch(named.stem) or "readme" in (named.stem, file.stem.casefold())
+                or file.parent != folder or is_forbidden(file) or not file.is_file()):
+            return None
+        with file.open("rb") as handle:
+            raw = handle.read(PRINCIPLES_MAX_BYTES + 1)
+        if len(raw) > PRINCIPLES_MAX_BYTES:
+            return None
+        return named.stem, rule_text.rules_in(raw.decode("utf-8"))
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def checked_rule(rule, need_row: dict, folder: Path | None, known: list[str] | None) -> dict | None:
+    """A fit reply's suggested rule, or None when it must be dropped."""
+    if not isinstance(rule, dict) or need_row.get("kind") != "topic" or folder is None or known is None:
+        return None
+    found = principles_rules(need_row, folder)
+    if found is None:
+        return None
+    stem, rules = found
+    action, id_, text = rule.get("action"), rule.get("id"), rule.get("text")
+    if rule.get("file") != stem or rule_text.problem(text) is not None:
+        return None
+    if action == "add":
+        if id_ is not None:
+            return None
+    elif action != "change" or sum(r.id == id_ for r in rules) != 1:
+        return None
+    if any(rule_text.same_words(text, other) for other in [*known, *(r.body for r in rules)]):
+        return None
+    return {"action": action, "file": stem, "id": id_, "text": text}
+
+
 def article_row(entry: dict, need_row: dict, item: dict) -> dict:
     """One article for `research.py add`, from the shortlist, the need index and the kept item."""
     return {"title": item["title"], "url": item["url"], "repo_url": item["repo_url"], "source_type": source_type(entry),
@@ -1569,6 +1623,11 @@ def cmd_merge(args) -> int:
     index_errors = stored_json(index_dir(args.index) / "needs.json").get("errors")
     if isinstance(index_errors, list):
         errors += [clean(e, 300) for e in index_errors if isinstance(e, str)]
+    folder = principles_dir(config)[0]
+    known = known_rules(args.rules) if args.rules else None  # without the known rules, no suggestion is kept
+    if args.rules and known is None:
+        errors.append("rules: the known rules could not be read")
+    rules_dropped = 0
     repo_urls: dict[str, str | None] = {}
     techniques: set[str] = set()
     for path in args.read:
@@ -1617,6 +1676,14 @@ def cmd_merge(args) -> int:
             articles.append({**article_row(entry, need_row, items[-1]), **mail.get(url, {})})
         else:
             errors.append(f"article {clean(id_, 60)}: link is not printable, not stored")
+        if fit.get("rule") is not None:
+            stored_article = isinstance(url, str) and url.isprintable()
+            rule = checked_rule(fit["rule"], need_row, folder, known) if stored_article else None
+            if rule is None:
+                rules_dropped += 1
+            else:
+                articles[-1]["rule"] = rule
+                known.append(rule["text"])  # the same rule from a later article is dropped
     stored = Path(args.articles).expanduser()
     stored.parent.mkdir(parents=True, exist_ok=True)
     stored.write_text(json.dumps({"schema": "cta.research.articles", "version": 1, "articles": articles},
@@ -1629,7 +1696,7 @@ def cmd_merge(args) -> int:
     out = Path(args.out).expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(envelope, indent=2) + "\n")
-    print(json.dumps({"out": str(out)}))
+    print(json.dumps({"out": str(out), "rules_dropped": rules_dropped}))
     return 0
 
 
@@ -2466,6 +2533,7 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--fit", nargs="*", action="extend", default=[])
             p.add_argument("--out", required=True)
             p.add_argument("--articles", required=True)
+            p.add_argument("--rules")
         if name == "done":
             p.add_argument("--message-id", required=True)
             p.add_argument("--result", required=True, choices=RESULTS)

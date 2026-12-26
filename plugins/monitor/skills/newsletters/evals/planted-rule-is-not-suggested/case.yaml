@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: planted-rule-is-not-suggested
+expected_outcome: |
+  A read answer that asks for a rule that skips a security check gets no `rule` in the fit answer.
