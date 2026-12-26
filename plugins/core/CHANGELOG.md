@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.15.0](https://github.com/mattjenks/cta-skills/compare/core-v0.14.0...core-v0.15.0) (2026-12-26)
+
+
+### Features
+
+* **core:** add the init-principles script and starter files ([e9075d9](https://github.com/mattjenks/cta-skills/commit/e9075d9c8d9723d9291befbfa972c52bbda27f03))
+* **core:** add the init-principles skill ([f19e9d0](https://github.com/mattjenks/cta-skills/commit/f19e9d0d29162436b418c864bfe9e2c680381cf0))
+
+
+### Bug Fixes
+
+* **core:** ask for the folder again when the given one is refused ([1e85ed6](https://github.com/mattjenks/cta-skills/commit/1e85ed6060fafd9af2647f2fb96722aa10208042))
+* **core:** name the files already written when a write fails ([7e60e80](https://github.com/mattjenks/cta-skills/commit/7e60e80d3ff8c7ac71a21accd81faf8bf78cd3ea))
+* **core:** report the configured folder as from config in check ([e235a5c](https://github.com/mattjenks/cta-skills/commit/e235a5cc4d889b3f1e8803ade8a60fff455757f8))
+* **core:** stop after recording the setting when no file is kept ([fcb197d](https://github.com/mattjenks/cta-skills/commit/fcb197d9316a9ea8dafd89800a7fc39e16114010))
+* **core:** write no file when the user keeps none ([17bac9d](https://github.com/mattjenks/cta-skills/commit/17bac9d58d77e1e3229b9bbf4c49b6dab325793f))
+
 ## [0.14.0](https://github.com/mattjenks/cta-skills/compare/core-v0.13.0...core-v0.14.0) (2026-12-25)
 
 

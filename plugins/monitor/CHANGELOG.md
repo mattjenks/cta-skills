@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.14.0...monitor-v0.15.0) (2026-12-26)
+
+
+### Features
+
+* **core:** add the init-principles skill ([f19e9d0](https://github.com/mattjenks/cta-skills/commit/f19e9d0d29162436b418c864bfe9e2c680381cf0))
+
 ## [0.14.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.13.0...monitor-v0.14.0) (2026-12-25)
 
 
