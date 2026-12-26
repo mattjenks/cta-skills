@@ -182,9 +182,19 @@ run's post text. It prints `{"done", "retry"}`.
 ## Post records
 
 `posts --run DIR --known PATH` replaces the post rows of `DIR/newsletters/items.jsonl`. Each row has `kind`
-`full`, `source_type` `post`, the `title` `Post by <name>`, the post's text as `blurb` (up to 1500
+`full`, `source_type` `post`, the `title` `Post by <name>`, the post's text as `blurb` (up to 12000
 characters), the person's name as `source`, and `post_id`. It prints `{"people", "read", "items"}`, never
-post text. When the folder's old post text cannot be removed, it reads nothing and leaves the rows as they are.
+post text. `read` counts the posts X returned, threads included. When the folder's old post text cannot be removed, it reads nothing and leaves the rows as they are.
+
+The `blurb` can hold a thread: the first post's text, then up to 25 replies its author wrote under it, in the
+order posted. When the search for new posts gives a row, one more search asks for the replies those authors
+wrote to themselves. A reply joins when its author and conversation match the first post, and the post it
+answers is already in the thread. A reply with two `replied_to` references does not join. There is one row and
+one link for a thread.
+
+The thread search follows X's `next_token` page by page. Each page asks for a third of what is left of the day's
+cap, at most 100, and needs at least 30 left. The pages also end on a page with nothing new, a repeated token or
+a token of the wrong shape. A post whose text cannot be decoded is left out.
 
 It writes `DIR/newsletters/posts.json`. `errors` holds one line per problem. `newest` is the newest post id
 read, or `null`. `clean` is `false` while the run folder may hold post text.
@@ -197,7 +207,7 @@ read, or `null`. `clean` is `false` while the run folder may hold post text.
 does the same for each run folder under `runs/` in the `monitor` folder that still has `clean` `false`.
 
 A second `posts.json`, beside `seen.json`, keeps the state between runs. `newest` is the saved place, `day` and
-`read` count the posts read per UTC day, and `ids` maps each lowercase handle to its account id.
+`read` count the posts read per UTC day (for threads, each different post X returned, parents included), and `ids` maps each lowercase handle to its account id.
 
 ```json
 {"version": 1, "newest": "1900000000000000000", "day": "2030-01-15", "read": 12,
