@@ -89,8 +89,9 @@ list.
   deleted crumbs.
 - A passed check still allows the surface outside the chosen spots to move up to 0.1 mm.
 - When `changed` is false, say plainly that the spot did not change. Never call it fixed.
-- A `flatten` cuts nothing within 1.5 mm of a flat face of at least 25 mm², such as a joint or a base. A claw
-  beside a base, or a fur tuft beside a joint, may stay. Say plainly when such a spot did not change.
+- A flat face is at least 10 mm² of one plane with 1.2 mm (the tip size) of material behind it, such as a
+  joint or a base. Within 1.5 mm of it, a `flatten` cuts only what stands on the face. A claw beside a base,
+  or a fur tuft beside a joint, may stay. Say plainly when such a spot did not change.
 - `metrics.weak` lists what the find still sees. `was` is the spot number from before.
 - A removed thick part leaves a stub of about 0.4 mm. A sharp corner inside a flattened spot may lose about
   0.14 mm. Say so when it applies.
