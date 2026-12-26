@@ -78,7 +78,15 @@ handle = "ada_example"      # the X handle
 A handle holds 1 to 15 letters, digits or underscores. The handles must fit in one search of 512 characters. A
 person with the same `name` as a feed shares its subheader.
 
-The step reads posts, and leaves out reposts and replies. The first run reads the last 7 days, up to the cap.
+The step reads posts, and leaves out reposts and replies. It also reads a post's thread: what its author wrote
+under it, one reply under the next. No one else's reply is read. The author's answer to another person is left
+out, and so is what follows that answer. Up to 25 replies join the first post, as one item with one link. A
+post's text, thread included, is cut at 8,000 characters.
+
+Threads come from one more search, made when there is a new post. That search also has a limit of 512
+characters. People are added in the order you list them while they fit. A Problems line says when some do not
+fit, when the day's cap is too low to read threads, or when a thread may be cut short. The first posts are kept
+and scored in each case. The first run reads the last 7 days, up to the cap.
 Later runs read newer posts. A person you add later starts from there too, not from the last 7 days. When more
 posts wait than the cap allows, the oldest are skipped. A failure on X adds a Problems line, and mail and feeds
 carry on. If a person changes handle, change it in the config: the old handle finds no new posts.
@@ -100,7 +108,9 @@ item through that tool. The script sends the token only to `https://api.x.com`.
 ### Cost
 
 X's prices on 2026-12-25: $0.005 per post read. The account ids are looked up once and kept, at about $0.01
-per person. A handle X does not find is looked up again on every run. At 60 posts a day, a 31-day month costs at most about $9.30. Set a spending limit in X's console.
+per person. A handle X does not find is looked up again on every run. At 60 posts a day, a 31-day month costs at most about $9.30.
+Thread replies count toward the same cap, so threads do not raise that limit. The thread search asks for half of
+what is left of the day, and needs at least 20 left. Set a spending limit in X's console.
 
 ### What is kept
 
