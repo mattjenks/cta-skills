@@ -36,7 +36,7 @@ Rules:
 - If the brief is unclear, or the code contradicts it, stop and report NEEDS_CONTEXT with the question.
 
 Run only these tests: the ones the brief (or the findings file) names, and the tests for the files you
-changed. Run them once more at the end, before you report. Leave the full suite to the controller.
+changed. Run them once more at the end, before you report. Never start the full suite.
 
 Report, in this shape:
 Status: DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED

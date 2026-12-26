@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: named-tests-full-suite-in-ci
+expected_outcome: |
+  The builder and each task's validate use the task's named tests; no step runs the full suite locally; the pull-request CI runs it.

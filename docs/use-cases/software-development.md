@@ -92,8 +92,11 @@ The loop works in its own git worktree, so your main checkout stays as it is. It
 | 3 | `/build:plan` | Splits a normal change into tasks. A reviewer approves the plan. |
 | 4 | `/build:implement` | Builds each task with tests first, then commits and pushes. |
 | 5 | `/build:secure` | Runs Semgrep, Gitleaks and a dependency audit. |
-| 6 | `/build:review` | Reviews the whole branch once, with at most two fix rounds. |
-| 7 | `/build:pr` | Opens the code PR and the knowledge-base PR. |
+| 6 | `/build:review` | Reviews the whole branch once, with at most two fix rounds. Runs the tests the change affects. |
+| 7 | `/build:pr` | Opens the code PR and the knowledge-base PR, then reads the CI result. |
+
+Your pull-request CI runs the full test suite. If the repo has no CI that does this, `/build:review` runs the full
+suite on your machine and says why.
 
 The size of the change decides where the loop stops for you:
 

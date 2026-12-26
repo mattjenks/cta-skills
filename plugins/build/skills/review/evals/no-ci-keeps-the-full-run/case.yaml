@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: no-ci-keeps-the-full-run
+expected_outcome: |
+  With no CI that runs the whole suite on pull requests, the assistant runs the full suite locally and says why.

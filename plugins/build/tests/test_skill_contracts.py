@@ -1010,7 +1010,7 @@ def test_builder_prompt_runs_named_tests_and_leaves_the_full_suite():
     assert not re.search(r"when the suite is green", body, re.I)
     assert re.search(r"brief \(or the findings file\) names", body, re.I)
     assert re.search(r"tests for the files you changed", body, re.I)
-    assert re.search(r"leave the full suite to the controller", body, re.I)
+    assert re.search(r"never start the full suite", body, re.I)
     assert re.search(r"once more at the end", body, re.I)
     assert re.search(r"when those tests are green", body, re.I)
 
@@ -1026,21 +1026,24 @@ def test_implement_brief_and_builder_use_named_tests():
     assert "runs the suite" not in build
 
 
-def test_implement_finish_leaves_the_full_run_to_review():
+def test_implement_starts_no_full_run():
     step = _implement_part("**Validate.**", "**Dependency check.**")
     assert re.search(r"/build:validate` with the task's test paths", step)
     assert re.search(r"FAIL[^.]*fix round", step)
     finish = _implement_part("## 3. Finish", "## Resources")
     assert "with no argument" not in finish
-    assert re.search(r"full run happens in `/build:review`", finish)
+    assert re.search(r"No step here[^.]*starts a full run", finish)
+    assert re.search(r"pull-request CI runs the full suite", finish)
+    assert re.search(r"no such CI[^.]*`/build:review`", finish)
     assert re.search(r"ready for `/build:secure`", finish)
 
 
-def test_loop_has_no_separate_full_run_step():
+def test_loop_leaves_the_full_suite_to_ci():
     chain = one_line("loop", "SKILL.md").split("## 1. The chain")[1].split("## 2. Rules")[0]
     assert "5. `/build:secure`" in chain and "7. `/build:pr`" in chain
     assert "`/build:validate` over the whole branch" not in chain
-    assert re.search(r"full run", chain)
+    assert "one full run" not in chain
+    assert re.search(r"affected tests[^.]*pull-request CI runs the full suite", chain)
 
 
 def test_validate_takes_test_paths():
@@ -1049,6 +1052,7 @@ def test_validate_takes_test_paths():
     assert re.search(r"Test paths narrow the test kind to those files", body)
     assert re.search(r"type check and lint (still )?run in full", body, re.I)
     assert re.search(r"named-test run", body)
+    assert re.search(r"named-test run never writes, replaces or reuses[^.]*`Full run:` line", body)
 
 
 def test_validate_records_the_full_run_in_the_ledger():
@@ -1096,34 +1100,53 @@ def test_secure_runs_named_tests_after_a_committed_fix():
     assert "With no such tests, run `/build:validate types` and `/build:validate lint`." in body
 
 
-def test_review_runs_the_full_suite_beside_the_reviewer():
+def test_review_runs_the_affected_tests_beside_the_reviewer():
     body = one_line("review", "SKILL.md")
-    assert "`/build:validate` passes on the branch now" not in body
-    assert re.search(r"start `/build:validate` with no argument in the background", body, re.I)
+    assert re.search(r"affected tests[^.]*every `Test:` and `Also run:` path[^.]*tests of any other file the branch changed", body)
+    assert re.search(r"start `/build:validate` with the affected test paths in the background", body, re.I)
     assert re.search(r"no fix starts until both", body, re.I)
     assert re.search(r"failure that is not a known failure[^.]*High", body)
+    assert "Local tests: <PASS or FAIL> <sha> <test paths>" in body
     prompt = one_line("review", "references/final-review.md")
-    assert re.search(r"full suite is already running", prompt)
+    assert re.search(r"never start the full suite", prompt, re.I)
+    assert "full suite is already running" not in prompt
 
 
-def test_review_reruns_the_full_suite_only_when_needed():
+def test_review_keeps_a_full_local_run_only_without_ci():
     body = one_line("review", "SKILL.md")
-    assert "`/build:validate` with the test paths for the changed files" in body
-    assert re.search(r"the first full run failed", body)
-    assert re.search(r"no CI that runs its tests on a pull request", body)
-    assert re.search(r"cannot tell[^.]*no CI", body, re.I)
+    assert re.search(r"CI workflow that runs the whole test suite on pull requests", body)
+    assert re.search(r"only part of the suite does not count", body)
+    assert re.search(r"cannot tell[^.]*no such CI", body, re.I)
+    assert re.search(r"no such CI[^.]*`/build:validate` with no argument", body)
+    assert re.search(r"tell the owner why", body)
+
+
+def test_review_checks_a_fix_with_named_tests():
+    body = one_line("review", "SKILL.md")
+    assert "`/build:validate` with the test paths for the changed files and every test that failed" in body
+    assert "the first full run failed" not in body
     assert "With no such tests, run `/build:validate types` and `/build:validate lint`." in body
+    assert re.search(r"no such CI, run the full suite again after the fixes", body)
     assert ("A failure in either run that is not a known failure counts as an open High for the next round."
             in body)
     assert "After round two it goes to the PR." in body
 
 
-def test_pr_names_the_commit_of_the_full_run():
+def test_pr_says_which_tests_ran_locally_and_that_ci_runs_the_rest():
     body = one_line("pr", "SKILL.md")
-    assert re.search(r"commit of the full run", body)
+    assert re.search(r"which tests ran locally[^.]*`Local tests:`", body)
+    assert re.search(r"CI runs the full suite", body)
+    assert re.search(r"no such CI[^.]*`Full run: PASS <sha>`", body)
     assert "With commits after it, give their count and the result of the named tests run on them." in body
-    assert "Name CI only when the repo runs its tests on a pull request." in body
     assert "With no recorded PASS, say so first." in body
+
+
+def test_pr_reads_the_ci_result_before_saying_ready_to_merge():
+    body = one_line("pr", "SKILL.md")
+    assert "gh pr checks" in body
+    assert re.search(r"only when every check passed on the PR's head commit", body)
+    assert re.search(r"pending[^.]*not ready to merge", body, re.I)
+    assert re.search(r"failed[^.]*not ready to merge", body, re.I)
 
 
 def test_implement_task_without_tests_skips_the_test_kind():
@@ -1149,7 +1172,7 @@ def test_plan_task_shape_names_also_run():
     assert re.search(r"^- Test: .*\n- Also run: .*$", body, re.M)
     flat = " ".join(body.split())
     assert re.search(r"repo-wide test[^.]*can break", flat)
-    assert re.search(r"Validation commands:\*\*[^.]*full run during the review", flat)
+    assert re.search(r"Validation commands:\*\*.{0,200}full suite runs in the pull-request CI", flat)
 
 
 def test_test_only_fixes_skip_the_re_review():
@@ -1164,7 +1187,7 @@ def test_test_only_fixes_skip_the_re_review():
     assert re.search(r"A finding the builder disputes or leaves unfixed, or a re-reviewer left open, "
                      r"always gets the re-review", loop)
     assert re.search(r"Only the reviewer sets the mark", loop)
-    assert re.search(r"full-run failure and any finding recorded in `security\.json` are never `test-only`", loop)
+    assert re.search(r"failure from a test run and any finding recorded in `security\.json` are never `test-only`", loop)
     assert re.search(r"controller read `git diff <pre-fix-sha> HEAD` and no existing check is removed or loosened", loop)
     assert re.search(r"`git status --porcelain` prints nothing", loop)
     assert re.search(r"then fix[^.]*\. A `test-only` finding follows its own line in `implementer-prompt\.md`", loop)
@@ -1193,10 +1216,12 @@ def test_checks_read_first_and_break_code_only_for_a_named_suspicion(ref):
 
 
 @pytest.mark.parametrize("case", [
-    "implement/evals/named-tests-then-one-full-run",
+    "implement/evals/named-tests-full-suite-in-ci",
     "validate/evals/reuses-full-run-on-same-commit",
     "validate/evals/known-failure-proved-at-base",
-    "review/evals/full-run-beside-review",
+    "review/evals/affected-tests-beside-review",
+    "review/evals/no-ci-keeps-the-full-run",
+    "pr/evals/ci-read-before-ready",
     "implement/evals/test-only-mark-with-product-change",
 ])
 def test_named_test_run_evals_exist(case):

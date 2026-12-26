@@ -73,9 +73,11 @@ for the code PR title. The knowledge-base PR may name them.
 1. Code PR: `gh pr create --base BASE --head <branch> --title "<conventional title>" --body-file <body>`. The
    body gives the why, the changes, the validation and security result, the Open findings, closures, New waivers, Known gaps and Proposed requirements
    (section 2), and a link to the design.
-   The validation line gives the commit of the full run, from the ledger's `Full run: PASS <sha>` line.
-   With commits after it, give their count and the result of the named tests run on them. Name CI only when
-   the repo runs its tests on a pull request. With no recorded PASS, say so first.
+   The validation line says which tests ran locally, on which commit and with what result, from the ledger's
+   `Local tests:` lines, and that CI runs the full suite on this PR. With no such CI (`/build:review` section 2
+   decides), it says so and gives the commit from the ledger's `Full run: PASS <sha>` line instead.
+   With commits after it, give their count and the result of the named tests run on them. With no recorded
+   PASS, say so first. This skill never starts a full run.
 2. Knowledge-base PR: `gh pr create` in the worktree against the knowledge base's default branch, titled
    `docs(<slug>): <topic> build record`.
 3. Edit each PR body (`gh pr edit --body-file`) so each links the other. Report both URLs.
@@ -87,6 +89,11 @@ for the code PR title. The knowledge-base PR may name them.
    Never set auto-merge; never bind or watch the knowledge-base PR. If the tools are missing, or the
    app refuses or no approval comes, say in the report that Auto-fix and archive-on-close are off and
    continue; never retry through another session.
+5. Read the code PR's CI result with `get_status`, or `gh pr checks <url>` without the app's tools. Tell the
+   owner the PR is ready to merge only when every check passed on the PR's head commit. While a check is
+   pending, or none is listed yet, say CI is still running and the PR is not ready to merge. Then start one
+   `gh pr checks <url> --watch` in the background, go on to section 5, and report the result when it ends. If a check
+   failed, name it and say the PR is not ready to merge. With no such CI, the recorded full run is the evidence.
 
 ## 5. Clear the pointer
 

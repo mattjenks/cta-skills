@@ -52,6 +52,10 @@ header, replacing an older line. With known failures (section 4) write `Full run
 <test ids>)`, and name them again on reuse. `<sha>` is the full one that `git rev-parse HEAD` prints. With no
 ledger file, write nothing. After a full `FAIL`, remove the line, so an older PASS is never reused.
 
+Most builds have no `Full run:` line: `/build:review` runs the affected tests and leaves the full suite to the
+pull-request CI, and asks for a full run only in a repo without such CI. A named-test run never writes, replaces
+or reuses the `Full run:` line.
+
 ## 3. Run
 
 Run each detected command from the repo root, once, in the order test, type, lint. Do not stop at the first
@@ -73,7 +77,7 @@ the error, file and line), not the whole log. Say what was skipped and why.
 **Known failures** (in an active build only). A known failure is a test, type or lint failure that appears the
 same way at the base commit, the merge base with the default branch. Prove it this turn, never from memory: run
 just what failed in a temporary detached worktree of that commit, then remove the worktree. A failing test that
-the branch changed is never known. After a full run, write each one as an `open at PR` line in the ledger, once,
+the branch changed is never known. After a run for `/build:review`, write each one as an `open at PR` line in the ledger, once,
 with its error and "fails at the base too", so the PR lists it.
 
 With test paths, call it a named-test run and list the paths, so nobody reads it as a full PASS.

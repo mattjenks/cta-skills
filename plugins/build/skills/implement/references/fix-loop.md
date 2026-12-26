@@ -41,7 +41,7 @@ four hold:
    with the code restored.
 
 Otherwise the re-review runs as before. A finding the builder disputes or leaves unfixed, or a re-reviewer
-left open, always gets the re-review. Only the reviewer sets the mark. A full-run failure and any finding
+left open, always gets the re-review. Only the reviewer sets the mark. A failure from a test run and any finding
 recorded in `security.json` are never `test-only`.
 
 A skip drops only the re-review. Every test run still happens, and the round still counts as one of the two.
