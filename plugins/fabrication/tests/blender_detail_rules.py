@@ -262,6 +262,16 @@ def speck_is_no_neck():
 
 
 @check
+def specks_make_no_neck():
+    # two beads barely over the slender size on one neck: each leaves a speck of about 17 mm3
+    out = combine(ico((0, 0, 0), 8), cone((0, 0, 7), (0, 0, 1), .5, .5, 4))
+    for x in (-1.5, 1.5):
+        out = combine(out, ico((x, 0, 11.9), 1.65))
+    found = find(out)
+    assert not of_kind(found, "neck"), rows(found)
+
+
+@check
 def shortcut_as_full():
     def full(mesh, core, height, out):
         return core.measure(mesh.verts)
