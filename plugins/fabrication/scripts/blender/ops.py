@@ -1649,16 +1649,20 @@ def op_detail_fix(p):
     out.faces.layers.int.remove(out.faces.layers.int[OLD])
     out.normal_update()
     check = detail_check.compare(bm, out, fixed.regions)
-    try:
-        weak = detail_check.still_weak(out, found, choices, sizes, down)
-    except details.DetailFailed as exc:
-        if check["verdict"] == "pass":
-            raise OpFailed(str(exc)) from None
-        weak = []  # a broken result cannot be measured; its check says why
     for row, choice in zip(fixed.rows, choices):
         row["changed"] = bool(row["removed_mm3"] or row["added_mm3"]
                               or (choice.fix == "solid"
                                   and has_solid(fixed.solid, found, choice.spot)))
+        if choice.fix == "thicken":
+            thickness = detail_check.reached(out, found, choice.spot)
+            row["reached_mm"] = None if thickness is None else round(thickness, 2)
+    changed = [c for c, row in zip(choices, fixed.rows) if row["changed"]]
+    try:
+        weak = detail_check.still_weak(out, found, changed, sizes, down)
+    except details.DetailFailed as exc:
+        if check["verdict"] == "pass":
+            raise OpFailed(str(exc)) from None
+        weak = []  # a broken result cannot be measured; its check says why
 
     views = detail_views(bm, found)
     out.to_mesh(obj.data)

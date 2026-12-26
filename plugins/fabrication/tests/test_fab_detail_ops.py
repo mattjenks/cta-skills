@@ -292,8 +292,18 @@ def test_thicken_that_is_not_needed_changes_nothing(models, found, tmp_path):
     (finger,) = ids(found, "slender")  # 2 mm thick
     result, _ = fix(models["model"], tmp_path, found, {finger: "thicken"},
                     sizes={**SIZES, "thick": 1.0})
-    (row,) = good(result)["fixed"]
+    metrics = good(result)
+    (row,) = metrics["fixed"]
     assert row["changed"] is False and row["added_mm3"] == 0 == row["removed_mm3"]
+    assert finger in {weak["was"] for weak in metrics["weak"]}  # still listed
+    assert row["reached_mm"] == pytest.approx(2, abs=.2)
+
+
+def test_thicken_reports_the_thickness_it_reached(models, found, tmp_path):
+    (finger,) = ids(found, "slender")
+    result, _ = fix(models["model"], tmp_path, found, {finger: "thicken"})
+    (row,) = good(result)["fixed"]
+    assert row["changed"] is True and row["reached_mm"] > 2.5
 
 
 def test_solid_and_leave_rows(models, found, tmp_path):

@@ -162,9 +162,25 @@ def _was(spot, before):
     return number if apart <= details.JOIN_MM else None
 
 
+def reached(after, before_found, spot):
+    """The median thickness that the result has under the faces of an earlier spot, or None."""
+    verts, tris = before_found.fine
+    tree = cut_check._tree(*cut_check._arrays(after))
+    found = []
+    for centre in verts[tris[spot.faces]].mean(1).tolist():
+        at, normal = tree.find_nearest(centre)[:2]
+        if at is None:
+            break
+        distance = tree.ray_cast(at - normal * details.STEP_MM, -normal)[3]
+        if distance is not None:
+            found.append(distance + details.STEP_MM)
+    return float(np.median(found)) if found else None
+
+
 def still_weak(after, before_found, choices, sizes, down):
     """What find lists on the result, each with the spot it "was". A slender part or a neck that
-    was thickened and now measures thick enough is left out: the fix's own row shows it."""
+    was thickened and now measures thick enough is left out: the fix's own row shows it. So
+    `choices` holds only the fixes that changed something."""
     thickened = {c.spot.id for c in choices if c.fix == "thicken"}
     rows = []
     for spot in details.find(after, sizes, down).spots:

@@ -86,7 +86,7 @@ list.
 | `loose` | A piece over 1 mm³ came off |
 
 - `metrics.fixed` gives `removed_mm3`, `added_mm3` and `changed` for each spot. `metrics.specks` counts
-  deleted crumbs.
+  deleted crumbs. A `thicken` row also gives `reached_mm`, the middle thickness the spot has now.
 - A passed check still allows the surface outside the chosen spots to move up to 0.1 mm.
 - When `changed` is false, say plainly that the spot did not change. Never call it fixed.
 - A flat face is at least 10 mm² of one plane with 1.2 mm (the tip size) of material behind it, such as a
