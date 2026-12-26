@@ -177,7 +177,12 @@ def test_fenced_code_is_skipped(rt):
         "- **V3. Real rule.**\n"
     )
     (rule,) = rt.rules_in(text)
-    assert (rule.id, rule.start, rule.end) == ("V3", 11, 12)
+    assert (rule.id, rule.start, rule.end) == ("V3", 10, 11)
+
+
+def test_inline_backticks_do_not_open_a_fence(rt):
+    text = "## Rules\n```jar``` is a word here.\n- **V1. Label jars.**\n"
+    assert [rule.id for rule in rt.rules_in(text)] == ["V1"]
 
 
 def test_crlf_and_byte_order_mark(rt):
