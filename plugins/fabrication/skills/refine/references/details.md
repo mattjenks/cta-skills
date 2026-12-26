@@ -54,7 +54,7 @@ Choose in this order: flatten, fill under, thicken, solid inside, leave.
 | `remove` | Takes the detail off | Only a spot the owner names |
 
 - Use `remove` only on the owner's word. Then add `"owner_asked": true` to that entry.
-- A spot that holds something heavier (`holds_mm3` above 0) is thickened or solid inside. It is not cut.
+- A spot that holds something heavier (`holds_mm3` over 1) is thickened or solid inside. It is not cut.
 - **On a face the look wins.** Set `"face": true`. Only tips thinner than 0.8 mm are trimmed, and they may stand
   1.2 mm off the body. No fill goes under a face. List what stays weak.
 - Add a `keep` ball to protect a part of a wide spot: `{"at": [x, y, z], "radius": 3}`, in mm, at most 20.
@@ -81,9 +81,9 @@ list.
 | `hole` | A new hole goes through the model |
 | `loose` | A piece over 1 mm³ came off |
 
-- `metrics.fixed` gives `removed_mm3` and `added_mm3` for each spot. `metrics.specks` counts deleted crumbs.
-- When a fix removed 0 and added 0, and made no solid shape, say plainly that the spot did not change. Never
-  call it fixed.
+- `metrics.fixed` gives `removed_mm3`, `added_mm3` and `changed` for each spot. `metrics.specks` counts
+  deleted crumbs.
+- When `changed` is false, say plainly that the spot did not change. Never call it fixed.
 - `metrics.weak` lists what the find still sees. `was` is the spot number from before.
 - A removed thick part leaves a stub of about 0.4 mm. A sharp corner inside a flattened spot may lose about
   0.14 mm. Say so when it applies.
