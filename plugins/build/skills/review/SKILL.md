@@ -40,8 +40,19 @@ principles that the design applied (`../design/references/principles.md`). Model
 
 ## 2. The code review
 
-First start `/build:validate` with no argument in the background, running its commands as background
-commands. Its reuse rule applies, so a recorded PASS for this commit runs nothing.
+The local run covers the affected tests: every `Test:` and `Also run:` path from the plan's tasks (for a Small
+change, the tests its brief names), plus the tests of any other file the branch changed. The full suite belongs to
+the pull request when the repo has a CI workflow that runs the whole test suite on pull requests, because a
+local full run would only repeat it. Read the workflow files to decide. A workflow that runs only part of the
+suite does not count. When you cannot tell, treat it as no such CI.
+
+First start `/build:validate` with the affected test paths in the background, running its commands as background
+commands. With no affected tests, run `/build:validate types` and `/build:validate lint` instead. With no such CI, start
+`/build:validate` with no argument in their place, and tell the owner why: nothing else runs the full suite before the
+merge. Its reuse rule applies, so a recorded PASS for this commit runs nothing.
+
+After each run with test paths, here and in section 3, add a line to the ledger header:
+`Local tests: <PASS or FAIL> <sha> <test paths>`. `/build:pr` reads these lines.
 
 Then, without waiting for that run, dispatch one reviewer subagent on opus (model map: `../implement/references/models.md`) with the prompt in
 `references/final-review.md`, passing the package, the design (its `## Accepted gaps` are the one list; its
@@ -53,7 +64,7 @@ writes no code. Add each security finding to `security.json` as `open` (`tool: c
 
 ## 3. Fix, at most two rounds
 
-Wait for the reviewer and the full run. No fix starts until both are in, so the code holds still while the
+Wait for the reviewer and the test run. No fix starts until both are in, so the code holds still while the
 tests run. A failure that is not a known failure joins the findings as High.
 
 Collect every Critical and High finding into one findings file; add a Medium only when the fix is in code the
@@ -65,11 +76,10 @@ history. Record the pre-fix sha (current HEAD) in the ledger before the builder 
 production dependency stops for the owner as in `/build:implement`. Mark fixed security entries `fixed` in
 `security.json`.
 
-After the fixes, run `/build:validate` with the test paths for the changed files. With no such tests, run
-`/build:validate types` and `/build:validate lint`. Run the full suite again only when the first full run
-failed, or the repo has no CI that runs its tests on a pull request. When you cannot tell, treat it as no CI. A
-failure in either run that is not a known failure counts as an open High for the next round. After round two it
-goes to the PR.
+After the fixes, run `/build:validate` with the test paths for the changed files and every test that failed. With
+no such tests, run `/build:validate types` and `/build:validate lint`. With no such CI, run the full suite again
+after the fixes, since nothing else tests the fixed commit. A failure in either run that is not a known failure
+counts as an open High for the next round. After round two it goes to the PR.
 
 Then one scoped re-review, unless "Test-only rounds" in `../implement/references/fix-loop.md` skips it: write
 the fix diff from the commit range (`workspace.py package PLAN <pre-fix-sha> HEAD`) and dispatch one re-reviewer

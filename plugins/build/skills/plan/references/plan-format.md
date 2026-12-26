@@ -100,7 +100,8 @@ independently testable deliverable and a commit.
 
 - **Production dependencies:** each new one with name, version, license, reason (verified by the owner before
   approval), or the line "none".
-- **Validation commands:** the repo's lint, type, unit and integration commands, exactly as run: the
-  full run during the review.
+- **Validation commands:** the repo's lint, type, unit and integration commands, exactly as run. The
+  review runs the tasks' `Test:` and `Also run:` paths, and the full suite runs in the pull-request CI (in the
+  review when the repo has no such CI). A test missing from those lines runs only in CI.
 - **Open questions and assumptions:** every `Assumed:` line and any question that would change the plan.
 - **Amendments:** append-only dated list of changes after approval; empty at creation.

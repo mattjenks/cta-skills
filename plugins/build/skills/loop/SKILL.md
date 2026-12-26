@@ -57,7 +57,8 @@ Announce each step as it starts ("Step 4 of 7: implement") and each stop as it i
    never stop it: two fix rounds, then the rest goes to the PR.
 5. `/build:secure` (scanners). A scanner that is missing or failed is a stop.
 6. `/build:review`: the one code review on the most capable model, spec, quality and security, at most two
-   fix rounds. It also does the build's one full run.
+   fix rounds. It runs the affected tests, and the pull-request CI runs the full suite. A repo with no such CI
+   gets a full local run here.
 7. `/build:pr`. Open findings, the review's closures and known gaps go in the PR; the owner decides
    before merge. No extra stop.
 

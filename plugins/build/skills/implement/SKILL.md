@@ -103,8 +103,9 @@ Repeat for each task in order, never in parallel.
 ## 3. Finish
 
 When every task is `done`, the build is ready for `/build:secure`: each task passed its named tests, the type
-check and lint. The one full run happens in `/build:review`. Commit the ledger as in step 9, then tell the
-owner. Do not start them uninvited.
+check and lint. No step here, in `/build:secure` or in `/build:pr` starts a full run.
+The pull-request CI runs the full suite. In a repo with no such CI, the full local run
+happens in `/build:review`. Commit the ledger as in step 9, then tell the owner. Do not start them uninvited.
 
 ## Resources
 
