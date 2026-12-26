@@ -1316,6 +1316,37 @@ def remove_hanging():
 
 
 @check
+def bead_is_not_cut():
+    # a 2 mm bead on a thin neck holds more than a trim may take: it is thickened instead
+    bm = beaded(1)
+    found = find(bm)
+    bead_tip = of_kind(found, "tip")[0]
+    assert bead_tip.holds_mm3 > 1, rows(found)
+    for fix in ("flatten", "remove"):
+        refused_fix(bm, found, [(bead_tip, fix)], "thicken it")
+
+
+@check
+def open_result_is_refused():
+    bm, found = toy(), toy_found()
+    tip = of_kind(found, "tip")[0]
+
+    def leaky(mesh, tool, operation):
+        out = manifold(mesh, tool, operation)
+        out.faces.ensure_lookup_table()
+        bmesh.ops.delete(out, geom=[out.faces[0]], context="FACES_ONLY")
+        return out
+
+    try:
+        details.apply(bm, found, [details.Choice(tip, "flatten", False)], details.Sizes(),
+                      Vector((0, 0, -1)), (), leaky)
+    except details.DetailFailed as error:
+        assert "left the mesh open" in str(error), str(error)
+    else:
+        raise AssertionError("not refused")
+
+
+@check
 def large():
     def no_grid(*_):
         raise AssertionError("a grid was built")
