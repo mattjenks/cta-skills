@@ -1149,6 +1149,32 @@ def keep_ball_stops_fill():
 
 
 @check
+def additions_leave_no_pinholes():
+    # a thin skin weaves across the surface it grows from, and can close off tiny voids
+    for bm, kind in ((toy(), "neck"), (furred_neck(), "tip")):
+        found = find(bm)
+        out = apply(bm, found, [(of_kind(found, kind)[0], "thicken")])
+        assert bodies(out.bm) == bodies(bm) == 1, (kind, bodies(out.bm))
+        assert cuts.closed(out.bm) and out.specks == 0, (kind, out.specks)
+
+
+@check
+def pinched_sliver_is_deleted():
+    # a sliver that hangs on the body by one vertex: a cut anywhere sets it loose
+    bm = tufted_ball()
+    at = min(bm.verts, key=lambda v: (v.co - Vector((0, 0, 12))).length)
+    a, b, c = (bm.verts.new(at.co + Vector(o))
+               for o in ((.05, 0, .1), (-.05, .05, .1), (0, -.05, .1)))
+    for face in ((at, a, b), (at, b, c), (at, c, a), (a, c, b)):
+        bm.faces.new(face)
+    bm.normal_update()
+    found = find(bm)
+    tip = of_kind(found, "tip")[0]
+    out = apply(bm, found, [(tip, "flatten")])
+    assert bodies(bm) == 1 and bodies(out.bm) == 1 and out.specks == 1, (bodies(out.bm), out.specks)
+
+
+@check
 def large():
     def no_grid(*_):
         raise AssertionError("a grid was built")
