@@ -1249,6 +1249,41 @@ def deleted_bits_go_to_their_spot():
             assert holding == {spot.id}, (point, holding, left.id, right.id)
 
 
+def too_large(bm, found, spot, fix):
+    """The fix is refused, naming the spot and what to do."""
+    try:
+        apply(bm, found, [(spot, fix)])
+    except details.DetailFailed as error:
+        for word in (f"spot {spot.id}", "cut the model", "leave the spot"):
+            assert word in str(error), str(error)
+    else:
+        raise AssertionError("not refused")
+
+
+@check
+def fill_grid_is_bounded():
+    bm = bar_block()
+    found = find(bm)
+    spot, = of_kind(found, "hanging")
+
+    def built(*_):
+        raise AssertionError("the grid was built")
+
+    with patched("CELLS_MAX", 1000), patched("_sample", built), patched("_layers", built):
+        too_large(bm, found, spot, "fill")
+
+
+@check
+def tool_volume_is_bounded():
+    bm, found = toy(), toy_found()
+    tip = of_kind(found, "tip")[0]
+    with patched("CELLS_MAX", 1000):
+        too_large(bm, found, tip, "flatten")
+    finger = of_kind(found, "slender")[0]
+    with patched("CELLS_MAX", 1000):
+        too_large(bm, found, finger, "thicken")
+
+
 @check
 def large():
     def no_grid(*_):
