@@ -1405,16 +1405,25 @@ def detail_views(bm, found):
     return cut_cameras(bm, []), close, marks
 
 
-def detail_pictures(outputs, views):
-    """The five views with every mark, then the close-ups; {close-up number: spot id}."""
-    wide, close, marks = views
-    render_pictures(outputs, wide, list(marks.values()))
+def closeup_pictures(outputs, views):
+    """The close-ups, each with the mark of its spot; {close-up number: spot id}."""
+    _, close, marks = views
     shown = {}
     for number, (spot, camera) in enumerate(close.items(), 1):
         (name, view), = camera.items()
         render_pictures({name: outputs[f"closeup-{number}"]}, {name: view}, [marks[spot]])
         shown[str(number)] = spot
     return shown
+
+
+def show_painted(bm):
+    """An object of `bm` with no spot colors: its paint where it has some, else one grey."""
+    plain = bm.copy()
+    slot = plain.faces.layers.int.get(SLOT)
+    for face in plain.faces:
+        face.material_index = 0 if slot is None else (face[slot] - 1) % len(REGION_PALETTE)
+    show(plain, *([BODY_GREY] if slot is None else REGION_PALETTE))
+    plain.free()
 
 
 def side_by_side(left, right, path):
@@ -1568,7 +1577,9 @@ def op_detail_find(p):
     clear_scene()
     verts, tris = found.fine
     show_spots(verts, tris, spot_ids(len(tris), found.spots), found.spots)
-    closeups = detail_pictures(p["outputs"], views)
+    wide, _, marks = views
+    render_pictures(p["outputs"], wide, list(marks.values()))
+    closeups = closeup_pictures(p["outputs"], views)
     return {"metrics": {"spots": [details.spot_row(s) for s in found.spots], "broad": found.broad,
                         "grid_mm": found.grid_mm, "skipped": found.skipped, "mesh": digest,
                         "piece": piece, "closeups": closeups, "faces": len(bm.faces)}}
@@ -1628,12 +1639,16 @@ def op_detail_fix(p):
 
     folder = Path(p["scratch"])
     sides = []
-    for side, (verts, tris, ids) in (
-            ("before", (*found.fine, spot_ids(len(found.fine[1]), found.spots))), ("after", after)):
+    for side, mesh, (verts, tris, ids) in (
+            ("before", bm, (*found.fine, spot_ids(len(found.fine[1]), found.spots))),
+            ("after", out, after)):
+        names = {name: str(folder / f"{side}-{name}.png") for name in p["outputs"]}
+        clear_scene()
+        show_painted(mesh)
+        render_pictures(names, views[0])  # no tags: the owner judges the look on these
         clear_scene()
         show_spots(verts, tris, ids, found.spots)
-        names = {name: str(folder / f"{side}-{name}.png") for name in p["outputs"]}
-        closeups = detail_pictures(names, views)
+        closeups = closeup_pictures(names, views)
         sides.append(names)
     for name in (*CUT_VIEWS, *(f"closeup-{n}" for n in closeups)):
         side_by_side(sides[0][name], sides[1][name], p["outputs"][name])

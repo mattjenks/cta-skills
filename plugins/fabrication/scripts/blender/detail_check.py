@@ -8,7 +8,7 @@ import cuts
 import details
 import numpy as np
 
-LIMIT_MM = 0.02
+LIMIT_MM = 0.1  # the cutting engine alone moves a flawed mesh by up to 0.057 mm
 LOOSE_MM3 = 1.0
 CAVITY_SHARE = 0.001  # how much a cavity's volume may change
 VOTES = 200  # vertices of a surface that are asked which earlier one they lie on

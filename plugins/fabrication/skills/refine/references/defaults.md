@@ -24,7 +24,7 @@ skill, not from a measurement. Change one only when the owner gave a measured si
 | Hanging detail | steeper than 45 degrees | design default, assumed |
 | Fill under a detail | at most 1 mm deep | design default, assumed |
 | Thicken | to at most 3 mm | design default, assumed |
-| Detail check limit | 0.02 mm outside the chosen spots; a loose piece over 1 mm³ fails | design default, assumed |
+| Detail check limit | 0.1 mm outside the chosen spots; a loose piece over 1 mm³ fails | design default, assumed |
 
 Units are millimetres everywhere (1 Blender unit is 1 mm) and the STL is exported at scale 1.0.
 

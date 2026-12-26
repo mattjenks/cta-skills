@@ -75,7 +75,7 @@ list.
 
 | `metrics.check.failures` | Meaning |
 |---|---|
-| `changed` | The surface moved outside the chosen spots; `changed.at` says where |
+| `changed` | The surface moved over 0.1 mm outside the chosen spots; `changed.at` says where |
 | `open` | The model is no longer watertight |
 | `pieces` | The number of separate pieces changed |
 | `hole` | A new hole goes through the model |
@@ -83,7 +83,10 @@ list.
 
 - `metrics.fixed` gives `removed_mm3`, `added_mm3` and `changed` for each spot. `metrics.specks` counts
   deleted crumbs.
+- A passed check still allows the surface outside the chosen spots to move up to 0.1 mm.
 - When `changed` is false, say plainly that the spot did not change. Never call it fixed.
+- A `flatten` cuts nothing within 1.5 mm of a flat face of at least 25 mm², such as a joint or a base. A claw
+  beside a base, or a fur tuft beside a joint, may stay. Say plainly when such a spot did not change.
 - `metrics.weak` lists what the find still sees. `was` is the spot number from before.
 - A removed thick part leaves a stub of about 0.4 mm. A sharp corner inside a flattened spot may lose about
   0.14 mm. Say so when it applies.
@@ -91,6 +94,9 @@ list.
 ## 7. Show the owner
 
 1. Show the before and after pictures. Each picture has before on the left and after on the right.
+   - The five full views are clean: no numbers, rings or spot colors. A painted model shows its paint.
+     Use them to judge the look: fur, a face, a sword, an antenna, a thin handle or a clip.
+   - The close-ups carry the spot numbers and colors. The `detail-find` pictures carry them on every view.
 2. Show one table: spot, fix, reason.
 3. Then list every spot that stays weak, with the reason. Name what was not checked, from the report's
    `not_checked`.
