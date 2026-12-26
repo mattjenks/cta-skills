@@ -1100,8 +1100,9 @@ def rod_cut_loose(kept, *more):
 
 
 def rod(kept, *more):
-    """(before, the fix) of A rod 1 mm thick on a ball, trimmed but for a ball of `kept` mm at its end, so the end
-    comes loose."""
+    """(the mesh before, the fix) for a rod 1 mm thick on a ball.
+
+    The rod is trimmed but for a ball of `kept` mm at its end, so the end comes loose."""
     bm = combine(ico((0, 0, 0), 12), cone((11, 0, 0), (1, 0, 0), .5, .5, 6))
     if more:
         bm = join(bm, *more)
@@ -1269,8 +1270,13 @@ def fill_grid_is_bounded():
     def built(*_):
         raise AssertionError("the grid was built")
 
-    with patched("CELLS_MAX", 1000), patched("_sample", built), patched("_layers", built):
-        too_large(bm, found, spot, "fill")
+    middles = details._Slopes.points
+    details._Slopes.points = built
+    try:
+        with patched("CELLS_MAX", 1000), patched("_sample", built), patched("_layers", built):
+            too_large(bm, found, spot, "fill")
+    finally:
+        details._Slopes.points = middles
 
 
 @check
@@ -1281,6 +1287,47 @@ def tool_volume_is_bounded():
         too_large(bm, found, tip, "flatten")
     finger = of_kind(found, "slender")[0]
     with patched("CELLS_MAX", 1000):
+        too_large(bm, found, finger, "thicken")
+    # two small patches far apart make a box that neither of them does
+    tool, inner = details._Tool(.12), np.full((3, 3, 3), -.1, np.float32)
+    for first in ((0, 0, 0), (100, 100, 100)):
+        tool.add(np.array(first), inner)
+    with patched("CELLS_MAX", 1000):
+        try:
+            tool.volume(details._Model(toy(), .12, 1.0), True, 7)
+        except details.DetailFailed as error:
+            assert "spot 7" in str(error), str(error)
+        else:
+            raise AssertionError("not refused")
+
+
+@check
+def region_grids_are_bounded():
+    bm, found = toy(), toy_found()
+    tip, finger = of_kind(found, "tip")[0], of_kind(found, "slender")[0]
+
+    def built(*_):
+        raise AssertionError("a grid was built")
+
+    for spot, fix in ((tip, "flatten"), (finger, "thicken"), (finger, "solid")):
+        with patched("CELLS_MAX", 1000), patched("_dense", built):
+            too_large(bm, found, spot, fix)
+
+
+@check
+def wider_grid_is_bounded():
+    # thickening reads the model further out than its region: that grid counts too
+    bm, found = toy(), toy_found()
+    finger = of_kind(found, "slender")[0]
+    sizes, real = [], details._dense
+
+    def noted(grid, first, shape):
+        sizes.append(math.prod(shape))
+        return real(grid, first, shape)
+
+    with patched("_dense", noted):
+        apply(bm, found, [(finger, "thicken")])
+    with patched("CELLS_MAX", max(sizes) - 1):
         too_large(bm, found, finger, "thicken")
 
 
@@ -1344,6 +1391,7 @@ def open_result_is_refused():
         assert "left the mesh open" in str(error), str(error)
     else:
         raise AssertionError("not refused")
+
 
 
 @check
