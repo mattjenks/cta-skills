@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.13.0](https://github.com/mattjenks/cta-skills/compare/build-v1.12.0...build-v1.13.0) (2026-12-27)
+
+
+### Features
+
+* **build:** leave the full test suite to the pull-request CI ([b073f9c](https://github.com/mattjenks/cta-skills/commit/b073f9c3d8eca010fede7a3fa22aa937ba78f239))
+* **build:** leave the full test suite to the pull-request CI ([a7eb9d6](https://github.com/mattjenks/cta-skills/commit/a7eb9d69212578969b8e0be6bde160d40c4d5101))
+
 ## [1.12.0](https://github.com/mattjenks/cta-skills/compare/build-v1.11.0...build-v1.12.0) (2026-12-26)
 
 
