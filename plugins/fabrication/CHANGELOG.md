@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.20.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.19.0...fabrication-v0.20.0) (2026-12-27)
+
+
+### Features
+
+* **fabrication:** blender detail-find and detail-fix commands ([784d3a1](https://github.com/mattjenks/cta-skills/commit/784d3a17bf8ccb2950b403c47969be48f6815492))
+* **fabrication:** delete the specks a trim cuts loose (task 2) ([e50139e](https://github.com/mattjenks/cta-skills/commit/e50139e470c053a79c7c61e99b3f66c990c57d11))
+* **fabrication:** detail-find and detail-fix in Blender ([a3bae43](https://github.com/mattjenks/cta-skills/commit/a3bae436f7231a7eb6e4e8c4499480655792da16))
+* **fabrication:** fill under a small overhang (task 2) ([dca149e](https://github.com/mattjenks/cta-skills/commit/dca149e2316a89c302ada4ccc85617faf8a03d39))
+* **fabrication:** find and fix fragile details on any model ([c16108e](https://github.com/mattjenks/cta-skills/commit/c16108ef933c2e4a1068725abbef6903509cdf2f))
+* **fabrication:** find weak and hanging details on a mesh (task 1) ([2fcf455](https://github.com/mattjenks/cta-skills/commit/2fcf455249463d76b9f3728214d9eca4df500e9b))
+* **fabrication:** flatten a weak tip from a smoother body (task 2) ([889eaac](https://github.com/mattjenks/cta-skills/commit/889eaacbc09d2d99333be8094cd005fadc9e85c8))
+* **fabrication:** prove that a detail fix changed nothing else (task 3) ([01a4043](https://github.com/mattjenks/cta-skills/commit/01a4043558d9c62b400dbbb711bbea99c3205fd7))
+* **fabrication:** record where each fix may have changed the surface (task 2) ([de2fa5b](https://github.com/mattjenks/cta-skills/commit/de2fa5b853dd60b348f25c728ce84b169d8b1128))
+* **fabrication:** refuse a fix that does not suit a spot (task 2) ([e90437e](https://github.com/mattjenks/cta-skills/commit/e90437ef8608c5ab94f0d4c181029a40bc683073))
+* **fabrication:** thicken a slender part, a neck or a tip (task 2) ([e3644c4](https://github.com/mattjenks/cta-skills/commit/e3644c48c6525048ba65ae75b704ac7006193644))
+* **fabrication:** write the shape that prints a weak detail solid (task 2) ([3af748e](https://github.com/mattjenks/cta-skills/commit/3af748e8bc6226926c474dd436e250f8c6799102))
+
+
+### Bug Fixes
+
+* **fabrication:** a fix leaves no new loose bits or voids (task 2) ([2f3c27f](https://github.com/mattjenks/cta-skills/commit/2f3c27fa1b2b44214a1ccccecba133d0e031ae9f))
+* **fabrication:** a flat face counts only with material behind it, from 10 mm2 ([56859cf](https://github.com/mattjenks/cta-skills/commit/56859cf3dbfd60bf1f42d4cc43b70751ce0588b4))
+* **fabrication:** a neck holds at least 20 mm3 (task 1) ([11f0da4](https://github.com/mattjenks/cta-skills/commit/11f0da43de76b414ee6c649729892f49921557e2))
+* **fabrication:** a solid spot changed only when its own shape holds something ([3ed1a34](https://github.com/mattjenks/cta-skills/commit/3ed1a34375730fe59729345493af0780a4d3da18))
+* **fabrication:** bound the grids for fill and tool volume (task 2) ([4d90f41](https://github.com/mattjenks/cta-skills/commit/4d90f41bdf70b2ab2cc76c335214abb15c1f6154))
+* **fabrication:** clean full views of a detail fix and a 0.1 mm check limit ([e202809](https://github.com/mattjenks/cta-skills/commit/e20280905c5f062560b683d0e2384484b11a4310))
+* **fabrication:** each deleted bit adds its own region (task 2) ([c96c43a](https://github.com/mattjenks/cta-skills/commit/c96c43a40630a52957809e778cb619114a01f37d))
+* **fabrication:** flatten only what stands near its relief off the body (task 2) ([2fbe2e0](https://github.com/mattjenks/cta-skills/commit/2fbe2e0e1de353da20ddd503356e9f9c64392f33))
+* **fabrication:** keep an unchanged thicken spot in weak, and report the thickness reached ([7c7a998](https://github.com/mattjenks/cta-skills/commit/7c7a998054cb616bcda46a0398dad8f2a0cbbb87))
+* **fabrication:** keep one entry per spot when joining to the limit (task 2) ([97ebbc1](https://github.com/mattjenks/cta-skills/commit/97ebbc1de87e3e65f9cb927e4b941f20d7eb19a4))
+* **fabrication:** keep patches apart and join only to the spot limit (task 1) ([0c2e68a](https://github.com/mattjenks/cta-skills/commit/0c2e68a1e8b82cf95dd20b5a651c1ecc0e3327d4))
+* **fabrication:** one piece beyond a neck must hold 20 mm3 (task 2) ([20b8c51](https://github.com/mattjenks/cta-skills/commit/20b8c517a9a6ad672b401291dfd4b2c710f12cac))
+* **fabrication:** raise for a fix that is not built (task 2) ([e6ff58a](https://github.com/mattjenks/cta-skills/commit/e6ff58a2f25cd7d7bbb254131c85896f1f93143f))
+* **fabrication:** refuse a spot before its region grids are made (task 2) ([ae5a500](https://github.com/mattjenks/cta-skills/commit/ae5a5003f5634df00c1d53a10d38b3838ca70788))
+* **fabrication:** refuse faces that point the wrong way, and a Boolean that did not run ([206b3a3](https://github.com/mattjenks/cta-skills/commit/206b3a37857282b7373491a55b04a0baddf1e27b))
+* **fabrication:** report a capped measuring mesh as fine detail skipped (task 2) ([cbb02f0](https://github.com/mattjenks/cta-skills/commit/cbb02f06f1c73b8432c69078ba12c1a618f865fa))
+* **fabrication:** smooth fills, and no flatten into a flat face ([a645cae](https://github.com/mattjenks/cta-skills/commit/a645cae1fa94caba801734e1d0f35d8b02174375))
+* **fabrication:** write the solid shape only when the check passes ([8cd410f](https://github.com/mattjenks/cta-skills/commit/8cd410fee5816376fd46df8c7a3861a49ce9cb45))
+
 ## [0.19.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.18.0...fabrication-v0.19.0) (2026-12-26)
 
 
