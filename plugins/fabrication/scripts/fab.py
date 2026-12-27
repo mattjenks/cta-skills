@@ -512,6 +512,7 @@ BLEND_INPUTS = {
     "region-preview": {".blend"},
     "paint": {".blend"}, "feature-views": {".blend"}, "paint-features": {".blend"},
     "cut-preview": {".blend"}, "cut": {".blend"}, "cut-check": {".blend"},
+    "detail-find": {".blend"}, "detail-fix": {".blend"},
     "image-prep": {".png", ".jpg", ".jpeg", ".webp"},
 }
 BLEND_OUTPUTS = {  # op -> (kind, extension)
@@ -532,7 +533,9 @@ FEATURE_VIEWS = (*REGION_VIEWS, "high-front-left", "high-front-right", "high-bac
                  "high-back-right")
 CLOSEUPS_MAX = 8
 CUT_OPS = ("cut-preview", "cut", "cut-check")
-STRICT_OPS = ("feature-views", "paint-features", *CUT_OPS)  # a failed run deletes every file reserved
+DETAIL_OPS = ("detail-find", "detail-fix")
+# a failed run of these deletes every file reserved
+STRICT_OPS = ("feature-views", "paint-features", *CUT_OPS, *DETAIL_OPS)
 CUT_VIEWS = ("front", "back", "left", "right", "top")  # as CUT_VIEWS in blender/ops.py
 CUT_TIMEOUT_S = 1800
 CUT_REQUEST_KEYS = ("faces", "pick", "moves", "gap_mm", "pivot", "range", "holes", "margin", "cover")
@@ -551,6 +554,18 @@ VIEW_CLOSEUPS_REPORT = 24
 VIEW_REPORT_MAX = 8 * 1024 * 1024
 VIEW_NUMBER_MAX = 1e7  # mm; a larger camera number is not from feature-views
 NESTED_STDIN_MAX = 2_000_000
+DETAIL_AGAIN = "not a usable find report for this file; run detail-find again"
+DETAIL_CLOSEUPS = 6  # as DETAIL_CLOSEUPS in blender/ops.py
+DETAIL_SPOTS_MAX = 60  # as SPOTS_MAX in blender/details.py
+DETAIL_FIXES = ("flatten", "fill", "thicken", "solid", "leave", "remove")
+DETAIL_KINDS = ("neck", "tip", "slender", "hanging", "wall")
+DETAIL_SKIPPED = ("slender", "neck", "fine detail")
+DETAIL_NOT_CHECKED = ("load", "other print directions", "detail under 0.2 mm")
+DETAIL_SIZE_KEYS = ("tip", "relief", "face_tip", "face_relief", "thick")
+DETAIL_ROW = {"at": None, "size_mm": None, "thinnest_mm": (0, 3500), "stands_mm": (0, 3500),
+              "count": (1, 1e9), "holds_mm3": (0, 1e10), "id": None, "kind": None}
+KEEP_MAX = 20
+KEEP_RADIUS = (0.5, 50)
 PROJECT_CHANGED = "a file or the request changed since the preview; preview it again"
 DIGEST_RE = re.compile(r"[0-9a-f]{64}")
 CAMERA_KEYS = {"target", "right", "up", "look", "scale", "size"}
@@ -1466,10 +1481,135 @@ def _cut_input(a, source: Path, root: Path) -> dict:
                        "gap_mm": gap, "faces": faces, **swing, "accept": accept}}
 
 
+# The sizes, the stored report and the request of a detail fix. No message echoes a value.
+
+def _detail_sizes(given: dict) -> dict:
+    """The five sizes, each checked; `given` holds None for one that takes its default."""
+    def size(name, default, lo, hi):
+        raw = given.get(name)
+        return default if raw is None else _num(f"{name}_mm", raw, lo, hi)
+
+    tip, relief = size("tip", 1.2, 0.4, 2), size("relief", 0.5, 0.2, 2)
+    # a face is never trimmed harder than the rest, so its defaults follow the chosen sizes
+    return {"tip": tip, "relief": relief, "face_tip": size("face_tip", min(0.8, tip), 0.4, tip),
+            "face_relief": size("face_relief", max(1.2, relief), relief, 3),
+            "thick": size("thick", 3.0, 1, 5)}
+
+
+def _detail_row(row) -> dict:
+    _cut_keys(row, "spot", tuple(DETAIL_ROW))
+    if (type(row["id"]) is not int or not 1 <= row["id"] <= DETAIL_SPOTS_MAX
+            or row["kind"] not in DETAIL_KINDS):
+        raise FabError("spot: not a spot of detail-find")
+    _cut_point(row["at"], "at")
+    _cut_numbers(row["size_mm"], "size_mm", 3, 0, 3500)
+    for key, bounds in DETAIL_ROW.items():
+        if bounds is not None:
+            _cut_number(row[key], key, *bounds)
+    return row
+
+
+def _find_report(a, source_rel: str, source_sha: str, root: Path) -> tuple[dict, str]:
+    """(the detail-find report at --plan, checked; that file's SHA-256)."""
+    data, digest = _hashed_report(a, a.plan, root, DETAIL_AGAIN)
+    if (not isinstance(data, dict) or data.get("kind") != "detail-find"
+            or data.get("input") != source_rel):
+        raise FabError(DETAIL_AGAIN)
+    if data.get("input_sha256") != source_sha:
+        raise FabError(f"{DETAIL_AGAIN} (the model changed after it)")
+    try:
+        _cut_keys(data.get("sizes"), "sizes", DETAIL_SIZE_KEYS)
+        for key, value in data["sizes"].items():
+            _cut_number(value, key, 0, 5)
+        if _detail_sizes(data["sizes"]) != data["sizes"]:
+            raise FabError("sizes: out of range")
+        _cut_numbers(data.get("rotate"), "rotate", 3, -360, 360)
+        spots, skipped = data.get("spots"), data.get("skipped")
+        if not isinstance(spots, list) or len(spots) > DETAIL_SPOTS_MAX:
+            raise FabError("spots: not a list of spots")
+        if len({_detail_row(row)["id"] for row in spots}) != len(spots):
+            raise FabError("spots: an id is given twice")
+        if (not isinstance(data.get("piece"), bool)
+                or not DIGEST_RE.fullmatch(str(data.get("mesh")))
+                or not isinstance(skipped, list)
+                or not all(kind in DETAIL_SKIPPED for kind in skipped)):
+            raise FabError("the report is not one that detail-find wrote")
+    except FabError as exc:
+        raise FabError(f"{DETAIL_AGAIN} ({exc})") from None
+    return data, digest
+
+
+def _detail_fixes(data: dict, spots: list) -> tuple[list, list]:
+    """(one fix for every spot, the keep balls) of a request; a spot not listed is left."""
+    given, keep = data.get("fixes"), data.get("keep")
+    keep = [] if keep is None else keep
+    ids = [row["id"] for row in spots]
+    if not isinstance(given, list) or not 1 <= len(given) <= DETAIL_SPOTS_MAX:
+        raise FabError(f"fixes: 1 to {DETAIL_SPOTS_MAX} fixes")
+    asked = {}
+    for n, item in enumerate(given):
+        field = f"fixes[{n}]"
+        _cut_keys(item, field, ("spot", "fix"), ("face", "owner_asked"))
+        spot, fix, face = item["spot"], item["fix"], item.get("face", False)
+        if type(spot) is not int or spot not in ids:
+            raise FabError(f"{field}.spot: the number of a spot in the report")
+        if spot in asked:
+            raise FabError(f"{field}.spot: each spot is given once")
+        if fix not in DETAIL_FIXES:
+            raise FabError(f"{field}.fix: one of {', '.join(DETAIL_FIXES)}")
+        if not isinstance(face, bool):
+            raise FabError(f"{field}.face: true or false")
+        if fix == "fill" and face:
+            raise FabError(f"{field}: no fill goes under a face")
+        if fix == "remove" and item.get("owner_asked") is not True:
+            raise FabError(f"{field}: a remove needs owner_asked true, and only when the owner asked")
+        asked[spot] = {"spot": spot, "fix": fix, "face": face}
+    if not isinstance(keep, list) or len(keep) > KEEP_MAX:
+        raise FabError(f"keep: a list of at most {KEEP_MAX} balls")
+    for n, ball in enumerate(keep):
+        _cut_keys(ball, f"keep[{n}]", ("at", "radius"))
+        _cut_point(ball["at"], f"keep[{n}].at")
+        _cut_number(ball["radius"], f"keep[{n}].radius", *KEEP_RADIUS)
+    return [asked.get(n, {"spot": n, "fix": "leave", "face": False}) for n in ids], keep
+
+
+def _detail_input(a, source: Path, root: Path, params: dict) -> dict:
+    """Everything a detail op reads, checked: the params for Blender and the report's first
+    fields. `params` holds the sizes and the turn of a find."""
+    source_rel, source_sha = source.relative_to(root).as_posix(), _sha256(source)
+    report = {"kind": a.sub, "input": source_rel, "input_sha256": source_sha}
+    if a.sub == "detail-find":
+        return {"report": {**report, **params}, "params": params}
+    _need(a, "plan")
+    if not a.stdin_json:
+        raise FabError("blender detail-fix needs --stdin-json")
+    found, digest = _find_report(a, source_rel, source_sha, root)
+    fixes, keep = _detail_fixes(_read_nested_stdin({"fixes", "keep"}), found["spots"])
+    return {"report": {**report, "plan_sha256": digest, "fixes": fixes, "keep": keep},
+            "skipped": found["skipped"],
+            "params": {**{k: found[k] for k in ("sizes", "rotate", "mesh", "spots")},
+                       "choices": fixes, "keep": keep}}
+
+
+def _solid_input(a, root: Path) -> str:
+    """The STL at --solid, which must sit in this design's exports."""
+    path = _blender_file(a, "base", root, a.solid, "--solid", {".stl"})
+    if not path.is_relative_to(root / KIND_FOLDERS["stl"] / a.design):
+        raise FabError(f"--solid must sit under {KIND_FOLDERS['stl']}/{a.design}/")
+    return str(path)
+
+
 def _blender_params(op: str, a) -> dict:
     """Validate every number given; return the params the op uses, with defaults filled in."""
     if op == "image-prep":
         return _image_prep_params(a)
+    if op == "detail-find":
+        rotate = (_num_list("rotate", a.rotate, -360, 360, count=(3, 3)) if a.rotate is not None
+                  else [0.0, 0.0, 0.0])
+        return {"sizes": _detail_sizes({k: getattr(a, f"{k}_mm") for k in DETAIL_SIZE_KEYS}),
+                "rotate": rotate}
+    if op == "detail-fix":
+        return {}  # its sizes come from the find report
     if op in ("paint", "feature-views", "paint-features", *CUT_OPS):
         return {}  # its answer is checked after the input, in _paint_input and the like
     if op == "export":
@@ -1710,6 +1850,11 @@ def cmd_blender(conn, a) -> dict:
     params = _blender_params(op, a)
     root = fab_db.workspace().resolve()
     source = _blender_input(a, op, root)
+    solid = getattr(a, "solid", None) is not None
+    if solid:
+        params["solid"] = _solid_input(a, root)
+    detail = _detail_input(a, source, root, params) if op in DETAIL_OPS else None
+    strict = op in STRICT_OPS or solid
     answer = None
     if op == "paint":
         answer = _paint_input(a, source, root)
@@ -1765,9 +1910,18 @@ def cmd_blender(conn, a) -> dict:
                 for n, path in enumerate(cutting["params"]["pieces"], 1):
                     if path.lower().endswith(".blend"):
                         reserve(f"piece-{n}", "blend", f"cut-check-piece-{n}", ".blend")
+        elif detail is not None:
+            for view in (*CUT_VIEWS, *(f"closeup-{n}" for n in range(1, DETAIL_CLOSEUPS + 1))):
+                reserve(view, "preview", f"{op}-{view}", ".png")
+            if op == "detail-fix":
+                reserve("blend", "blend", op, ".blend")
+                if any(f["fix"] == "solid" for f in detail["report"]["fixes"]):
+                    reserve("solid", "stl", "detail-solid", ".stl")
         elif op in BLEND_OUTPUTS:
             kind, ext = BLEND_OUTPUTS[op]
             reserve(kind, kind, op, ext)
+            if solid:
+                reserve("solid", "stl", "base-solid", ".stl")
         payload = {"op": op, "input": str(source) if source else None,
                    "outputs": {k: str(v) for k, v in outputs.items()}, "params": params}
         if op == "image-prep":
@@ -1781,7 +1935,11 @@ def cmd_blender(conn, a) -> dict:
         if cutting is not None:  # the request goes in a file too
             private = _private_json(cutting["params"])
             payload["params"] = {"payload": str(private)}
-        result = fab_blender.run(payload, timeout=CUT_TIMEOUT_S if cutting else None)
+        if detail is not None:
+            private = _private_json(detail["params"])
+            payload["params"] = {"payload": str(private)}
+        long_run = cutting is not None or detail is not None
+        result = fab_blender.run(payload, timeout=CUT_TIMEOUT_S if long_run else None)
         if not result["ok"]:
             raise FabError(result.get("reason") or f"blender {op} failed")
         metrics = result["metrics"]
@@ -1810,6 +1968,24 @@ def cmd_blender(conn, a) -> dict:
                 for name in [n for n in outputs if n.startswith("piece-")]:
                     if int(name.removeprefix("piece-")) not in cleared:  # reserved but not written
                         outputs.pop(name).unlink(missing_ok=True)
+            reserve("report", "report", op, ".json")
+            outputs["report"].write_text(json.dumps(report, indent=2) + "\n")
+        elif detail is not None:
+            report = detail["report"]
+            unused = {f"closeup-{n}" for n in range(1, DETAIL_CLOSEUPS + 1)
+                      if str(n) not in metrics.get("closeups", {})}
+            if op == "detail-find":
+                report.update({k: metrics.get(k)
+                               for k in ("mesh", "piece", "spots", "broad", "skipped", "closeups")})
+            else:
+                if not metrics.get("solid"):
+                    unused.add("solid")
+                report.update({k: metrics.get(k) for k in ("check", "fixed", "weak")})
+                report["not_checked"] = [*DETAIL_NOT_CHECKED, *detail["skipped"]]
+                report["output"] = outputs["blend"].relative_to(root).as_posix()
+                report["output_sha256"] = _sha256(outputs["blend"])
+            for name in unused & set(outputs):  # reserved but not written
+                outputs.pop(name).unlink(missing_ok=True)
             reserve("report", "report", op, ".json")
             outputs["report"].write_text(json.dumps(report, indent=2) + "\n")
         elif op == "analyze":
@@ -1856,7 +2032,7 @@ def cmd_blender(conn, a) -> dict:
     except BaseException:
         for target in reserved:  # a failed run leaves no empty reserved file behind
             try:
-                if op in STRICT_OPS or target.stat().st_size == 0:
+                if strict or target.stat().st_size == 0:
                     target.unlink()
             except OSError:
                 pass
@@ -5737,6 +5913,13 @@ def build_parser() -> argparse.ArgumentParser:
         elif op == "cut-check":
             _opts(d, "design", "input", "plan", "previous", flags=("stdin_json",))
             d.add_argument("--piece", dest="piece", action="append", default=None)
+        elif op == "detail-find":
+            _opts(d, "design", "input", "rotate", "tip_mm", "relief_mm", "face_tip_mm",
+                  "face_relief_mm", "thick_mm")
+        elif op == "detail-fix":
+            _opts(d, "design", "input", "plan", flags=("stdin_json",))
+        elif op == "base":
+            _opts(d, "design", *BLEND_OPTS, "solid")
         elif op == "export":
             _opts(d, "design", *BLEND_OPTS, "format")
         else:

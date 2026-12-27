@@ -115,6 +115,7 @@ Critique rules:
 - Wheels and axles: check axle diameter, wheel bore clearance and that wheels spin without rubbing.
 - RC car: note where the motor, battery and receiver sit and how stiff the chassis is under drive load.
 - Strength at thin points: horns, antennae, spoilers and tails snap first; thicken or shorten them.
+- For a thin part on the finished mesh, `fabrication:refine` finds and fixes it.
 
 View rules:
 
@@ -148,6 +149,7 @@ Critique rules:
 - Color changes: count them per layer range and merge areas that are close in color.
 - Mounting: a hook, a flat foot, a magnet pocket or a hole; check it is strong and hidden.
 - Thin protrusions (horns, wings, antennae) break in support removal; name each with a smallest fix.
+- For a thin part on the finished mesh, `fabrication:refine` finds and fixes it.
 - Overhangs need supports; say where, and whether a tilt avoids them.
 
 View rules:

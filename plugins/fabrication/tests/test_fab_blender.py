@@ -139,6 +139,14 @@ def test_old_blender_refused(fake_blender):
         fab_blender.run({"op": "size", "input": None, "outputs": {}, "params": {}})
 
 
+def test_old_blender_is_refused_for_details_only(fake_blender):
+    fake_blender(OK_BODY, version="4.4.0")
+    for op in ("detail-find", "detail-fix"):
+        with pytest.raises(FabDbError, match=f"4.4.0 is too old; 4.5 or later is needed for {op}"):
+            fab_blender.run({"op": op, "input": None, "outputs": {}, "params": {}})
+    assert fab_blender.run({"op": "size", "input": None, "outputs": {}, "params": {}})["ok"]
+
+
 def test_new_blender_version_parsed(fake_blender):
     exe = fake_blender(OK_BODY)
     assert fab_blender.blender_version(exe) == (5, 2, 3)

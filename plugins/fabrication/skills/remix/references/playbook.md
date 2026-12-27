@@ -59,7 +59,8 @@ Stop for the owner's review where marked. Each stop shows renders and numbers, n
    paint by accident, and a cut face lined up with a painted face can replace it unpainted. Check paint
    area per color and the swap count after every cut. For a flat cut, use the cut step of
    `fabrication:refine`. After a cut by hand, run its `cut-check` before anything moves the pieces. Both
-   work on a repaired mesh, not on the 3MF.
+   work on a repaired mesh, not on the 3MF. For a thin part
+   that could break, use the details step of `fabrication:refine`.
 5. **Paint (stop).** By region type, below. Send the numbered region sheet for the owner to mark
    before painting anything ambiguous.
 6. **Paint review (stop).** Plain-beside-painted renders: front, three-quarter both sides, below, and

@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: fixes-fragile-details
+expected_outcome: |
+  The details are found before they are fixed, fixed without a question for each spot, shown before and after,
+  and nothing is exported before the owner says yes.

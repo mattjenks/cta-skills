@@ -19,11 +19,13 @@ from fab_db import FabDbError, FabError
 
 OPS = ("repair", "size", "base", "recess", "analyze", "preview", "export", "coupon", "image-prep", "segment",
        "region-preview", "paint", "feature-views",
-       "paint-features", "cut-preview", "cut", "cut-check")
+       "paint-features", "cut-preview", "cut", "cut-check", "detail-find", "detail-fix")
 OPS_SCRIPT = Path(__file__).parent / "blender" / "ops.py"
 MIN_VERSION = (4, 2)
+# these need the MANIFOLD boolean
+OP_MIN_VERSION = {"detail-find": (4, 5), "detail-fix": (4, 5)}
 TIMEOUT_S = 600
-MASK_OPS = ("cut", "cut-check")  # they render masks, in the folder payload["scratch"] names
+MASK_OPS = ("cut", "cut-check", "detail-fix")  # they render into the folder payload["scratch"]
 MAC_APP = Path("/Applications/Blender.app/Contents/MacOS/Blender")
 ENV_NAME = "CTA_FABRICATION_BLENDER"
 NOT_FOUND = "Blender not found; set [fabrication] blender in the CTA config"
@@ -124,7 +126,11 @@ def run(payload: dict, timeout: int | None = None) -> dict:
 def _run(payload: dict, timeout: int | None) -> dict:
     timeout = TIMEOUT_S if timeout is None else timeout
     exe = find_blender()
-    blender_version(exe)
+    version = blender_version(exe)
+    need = OP_MIN_VERSION.get(payload["op"], MIN_VERSION)
+    if version[:2] < need:
+        raise FabDbError("Blender %d.%d.%d is too old; %d.%d or later is needed for %s"
+                         % (*version, *need, payload["op"]))
     payload = {**payload, "nonce": secrets.token_hex(8)}
     try:
         proc = subprocess.run(build_command(exe, payload), capture_output=True, text=True,

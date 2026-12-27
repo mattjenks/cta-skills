@@ -28,7 +28,8 @@ PROCESS_EVALS: dict[str, list[str]] = {  # each skill task adds its entry
             "coupon-file-from-agreed-steps", "light-socket-from-record"],
     "validate": ["reports-not-checked", "stl-from-elsewhere", "brim-contact-reported"],
     "refine": ["repair-before-anything", "recess-rechecked-after-revision",
-               "export-waits-for-approval", "cut-waits-for-the-picture"],
+               "export-waits-for-approval", "cut-waits-for-the-picture",
+               "fixes-fragile-details"],
     "generate": ["no-spend-without-typed-approval", "quotes-exact-params",
                  "changed-prompt-needs-new-quote", "never-echoes-key",
                  "budget-rounds-report-credits-left"],
@@ -46,7 +47,7 @@ READ_ONLY = re.compile(
 FILE_COMMANDS = re.compile(
     r"^uv run --script \"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/fab\.py\" "
     r"(blender (repair|size|base|recess|analyze|preview|export|coupon|image-prep|"
-    r"feature-views|cut-preview|cut|cut-check)|validate)(?![\w-])")
+    r"feature-views|cut-preview|cut|cut-check|detail-find|detail-fix)|validate)(?![\w-])")
 GENERATE_COMMANDS = re.compile(
     r"^uv run --script \"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/fab\.py\" "
     r"generate (quote|budget|close|list|show|update|spend)\b")
@@ -92,7 +93,7 @@ def test_process_skill_runs_only_read_commands(skill):
         quote_stdin = (skill == "generate" and " generate quote " in ln
                        and ln.endswith("--stdin-json <<'FAB_EOF'"))
         toy_stdin = (skill in TOY_SKILLS and TOY_COMMANDS.match(ln) and ln.endswith("--stdin-json <<'FAB_EOF'"))
-        cut_stdin = (skill == "refine" and re.search(r" blender (cut-preview|cut-check) ", ln)
+        cut_stdin = (skill == "refine" and re.search(r" blender (cut-preview|cut-check|detail-fix) ", ln)
                      and ln.endswith("--stdin-json <<'FAB_EOF'"))
         assert "<<" not in ln or quote_stdin or toy_stdin or cut_stdin, ln
         assert (READ_ONLY.match(ln) or (skill in FILE_SKILLS and FILE_COMMANDS.match(ln))
@@ -480,3 +481,30 @@ def test_readme_lists_the_cut_commands():
     readme = (SKILLS.parent / "README.md").read_text()
     for name in ("cut-preview", "cut-check", "`cut`"):
         assert name in readme, name
+
+
+def test_refine_fixes_details():
+    skill = (SKILLS / "refine" / "SKILL.md").read_text()
+    assert skill.index("**Size.**") < skill.index("**Details.**") < skill.index("**Cut.**")
+    assert "references/details.md" in skill
+    head = skill.split("---")[1]
+    assert "fix fragile details" in re.search(r"^description: (.*)$", head, re.M).group(1)
+    ref = SKILLS / "refine" / "references" / "details.md"
+    body = norm(ref.read_text())
+    for phrase in ("`blender detail-find`", "`blender detail-fix`", "the look wins",
+                   "only on the owner's word", "same find report", "list every spot that stays weak",
+                   "`--solid`", "assumed"):
+        assert phrase in body, phrase
+    commands = (SKILLS / "refine" / "references" / "commands.md").read_text()
+    for start in ("blender detail-find --design '<id>' --input ",
+                  "blender detail-fix --design '<id>' --input "):
+        assert any(ln.startswith(f"uv run --script {SCRIPT} {start}") for ln in commands.splitlines())
+    assert "--solid 'exports/<id>/<id>-detail-solid-1.stl'" in commands
+
+
+@pytest.mark.parametrize("path", ["remix/references/playbook.md", "validate/SKILL.md",
+                                  "concept/references/kinds.md"])
+def test_neighbors_point_to_details(path):
+    lines = (SKILLS / path).read_text().lower().split("\n\n")
+    assert any("fabrication:refine" in p and re.search(r"thin (part|protrusion|point)", p)
+               for p in lines), path

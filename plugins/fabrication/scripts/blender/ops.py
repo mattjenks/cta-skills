@@ -614,7 +614,26 @@ def op_size(p):
     return {"metrics": metrics(obj)}
 
 
+def export_stl(path):
+    """Every object of the scene as one binary STL."""
+    bpy.ops.wm.stl_export(filepath=path, ascii_format=False, export_selected_objects=False,
+                          global_scale=1.0, use_scene_unit=False, apply_modifiers=True,
+                          forward_axis="Y", up_axis="Z")
+
+
+def loose_shape(path):
+    """(vertices, faces) of an STL, refused when wild. Read before the model is opened, since
+    reading it clears the scene."""
+    bm = load_piece(path)[0]
+    bm.verts.index_update()
+    out = [v.co.copy() for v in bm.verts], [[v.index for v in f.verts] for f in bm.faces]
+    bm.free()
+    return out
+
+
 def op_base(p):
+    solid = p["params"].get("solid")
+    shape = loose_shape(solid) if solid else None
     obj = get_model(p)
     rotate = Euler([math.radians(a) for a in p["params"].get("rotate", [0, 0, 0])], "XYZ")
     cut = float(p["params"].get("cut_mm", 0.4))
@@ -636,7 +655,9 @@ def op_base(p):
         finish_mesh(bm)
         carry_slots(bm)
         lo, hi = bm_bounds(bm)
-        bm.transform(Matrix.Translation(((-(lo[0] + hi[0]) / 2), -(lo[1] + hi[1]) / 2, -lo[2])))
+        move = Matrix.Translation(((-(lo[0] + hi[0]) / 2), -(lo[1] + hi[1]) / 2, -lo[2]))
+        state["move"] = move @ rotate.to_matrix().to_4x4()
+        bm.transform(move)
         for v in bm.verts:
             if abs(v.co.z) < 1.0e-5:
                 v.co.z = 0.0
@@ -647,6 +668,13 @@ def op_base(p):
     save_blend(p["outputs"]["blend"])
     result = metrics(obj)
     result["contact_mm2"] = state["contact"]
+    if shape:  # moved as the model was, and never cut
+        clear_scene()
+        mesh = bpy.data.meshes.new("fab_solid")
+        mesh.from_pydata(shape[0], [], shape[1])
+        mesh.transform(state["move"])
+        bpy.context.scene.collection.objects.link(bpy.data.objects.new("fab_solid", mesh))
+        export_stl(p["outputs"]["solid"])
     return {"metrics": result}
 
 
@@ -719,6 +747,8 @@ def cut_modules():
 def refuse_failed(mesh):
     if CUT_FAILED in mesh:
         raise OpFailed("this piece failed its cut check")
+    if DETAIL_FAILED in mesh:
+        raise OpFailed("this model failed its detail check")
 
 
 def refuse_wild(bm):
@@ -976,7 +1006,7 @@ def draw_marks(view, name, marks):
 def render_pictures(outputs, cameras, marks=()):
     """One picture per view of what the scene holds, with the marks."""
     scene = bpy.context.scene
-    camera = add_camera(cameras["front"]["scale"])
+    camera = add_camera(next(iter(cameras.values()))["scale"])
     scene.render.film_transparent = False
     scene.render.image_settings.color_mode = "RGB"
     scene.display.render_aa = "8"
@@ -1283,6 +1313,379 @@ def op_cut_check(p):
             save_piece(bm, colors, None, role, p["outputs"][f"piece-{n}"])
             cleared.append(n)
     return {"metrics": {"check": check, "cleared": cleared}}
+
+
+# ------------------------------------------------------------------ fragile details
+
+DETAIL_FAILED = "fab_detail_failed"  # mesh property: a detail fix of this model failed its check
+CAP = "fab_cap"  # per face of a piece: above 0 on a cut face
+OLD = "fab_old"  # per face while fixing: 1 + the face it came from, 0 on new surface
+CAP_CELL_MM = 0.4  # one keep ball for each cell of a cut face
+CAP_BALL_MM = 1.85  # reaches 1.5 mm off a cut face everywhere between the cells
+DETAILS_CHANGED = "the details changed; run detail-find again"
+WALL_PALE = (0.6, 0.68, 0.8)
+WALL_LABEL = (0.2, 0.26, 0.4)
+DETAIL_CLOSEUPS = 6
+CLOSEUP_MIN_MM = 6.0
+SHOWN_EDGE_MM = 0.5  # no edge is longer near a spot of a fixed model, so its color is even
+SHOWN_NEAR_MM = 0.2  # a fixed face this near a spot's surface wears its color
+
+
+def detail_modules():
+    cut_modules()
+    import detail_check
+    import details
+    return details, detail_check
+
+
+def detail_model(p):
+    """(object, BMesh, params) of the model whose details are found or fixed."""
+    obj = stored_model(p)
+    refuse_failed(obj.data)
+    bm = mesh_to_bm(obj.data)
+    refuse_wrong_way(bm)
+    return obj, bm, cut_params(p)
+
+
+def refuse_wrong_way(bm):
+    """Refuse faces that point the wrong way: the find would see nothing and the solver would not
+    run. A cavity is legal, so only the volume of the whole mesh counts."""
+    mixed = any(len(e.link_loops) % 2 == 0
+                and sum(1 if loop.vert == e.verts[0] else -1 for loop in e.link_loops)
+                for e in bm.edges)
+    if mixed or bm.calc_volume(signed=True) <= 0:
+        raise OpFailed("some faces point the wrong way or the model is inside out; "
+                       "run repair first")
+
+
+def find_details(details, bm, prm):
+    """(what find lists, the sizes, world down as the unturned model sees it)."""
+    turn = Euler([math.radians(a) for a in prm["rotate"]], "XYZ").to_matrix()
+    down = turn.inverted() @ Vector((0, 0, -1))
+    sizes = details.Sizes(**prm["sizes"])
+    try:
+        return details.find(bm, sizes, down), sizes, down
+    except details.DetailFailed as exc:
+        raise OpFailed(str(exc)) from None
+
+
+def spot_color(spot):
+    return WALL_PALE if spot.kind == "wall" else REGION_PALETTE[(spot.id - 1) % len(REGION_PALETTE)]
+
+
+def show_spots(verts, tris, ids, spots):
+    """An object of the triangles; each wears the color of its spot id, and grey for 0."""
+    mesh = bpy.data.meshes.new("fab_show")
+    mesh.from_pydata(verts.tolist(), [], tris.tolist())
+    for rgb in (BODY_GREY, *(spot_color(s) for s in sorted(spots, key=lambda s: s.id))):
+        mesh.materials.append(flat_material("fab_shown", rgb))
+    mesh.polygons.foreach_set("material_index", ids.astype("int32"))
+    mesh.update()
+    bpy.context.scene.collection.objects.link(bpy.data.objects.new("fab_show", mesh))
+
+
+def spot_ids(count, spots):
+    import numpy as np
+    ids = np.zeros(count, int)
+    for spot in spots:
+        ids[spot.faces] = spot.id
+    return ids
+
+
+def detail_views(bm, found):
+    """(the wide cameras, {spot id: {view: camera}} of the close-ups, the marks by spot id).
+
+    A close-up shows one of the largest spots that are not walls, from the straight view that its
+    surface faces most."""
+    import numpy as np
+    verts, tris = found.fine
+    largest = sorted((s for s in found.spots if s.kind != "wall"),
+                     key=lambda s: (-max(s.size), s.id))[:DETAIL_CLOSEUPS]
+    close = {}
+    for spot in largest:
+        corners = verts[tris[spot.faces]]
+        normal = Vector(np.cross(corners[:, 1] - corners[:, 0],
+                                 corners[:, 2] - corners[:, 0]).sum(0).tolist())
+        low, high = corners.min((0, 1)), corners.max((0, 1))
+        centre = Vector(((low + high) / 2).tolist())
+        scale = max(float((high - low).max()) * 2, CLOSEUP_MIN_MM)
+        views = {name: view_camera(FEATURE_VIEWS[name], centre, scale) for name in REGION_VIEWS}
+        name = max(views, key=lambda n: -normal.dot(Vector(views[n]["look"])))
+        close[spot.id] = {name: views[name]}
+    marks = {s.id: {"at": list(s.at), "size": max(s.size), "label": f"#{s.id}",
+                    "color": WALL_LABEL if s.kind == "wall" else spot_color(s)}
+             for s in found.spots}
+    return cut_cameras(bm, []), close, marks
+
+
+def closeup_pictures(outputs, views):
+    """The close-ups, each with the mark of its spot; {close-up number: spot id}."""
+    _, close, marks = views
+    shown = {}
+    for number, (spot, camera) in enumerate(close.items(), 1):
+        (name, view), = camera.items()
+        render_pictures({name: outputs[f"closeup-{number}"]}, {name: view}, [marks[spot]])
+        shown[str(number)] = spot
+    return shown
+
+
+def show_painted(bm):
+    """An object of `bm` with no spot colors: its paint where it has some, else one grey."""
+    plain = bm.copy()
+    slot = plain.faces.layers.int.get(SLOT)
+    for face in plain.faces:
+        face.material_index = 0 if slot is None else (face[slot] - 1) % len(REGION_PALETTE)
+    show(plain, *([BODY_GREY] if slot is None else REGION_PALETTE))
+    plain.free()
+
+
+def side_by_side(left, right, path):
+    """One picture of two of the same size."""
+    import numpy as np
+    halves = []
+    for source in (left, right):
+        image = bpy.data.images.load(source)
+        width, height = image.size
+        pixels = np.empty(width * height * 4, dtype=np.float32)
+        image.pixels.foreach_get(pixels)
+        halves.append(pixels.reshape(height, width, 4))
+        bpy.data.images.remove(image)
+    joined = np.concatenate(halves, axis=1)
+    out = bpy.data.images.new("fab_pair", joined.shape[1], joined.shape[0], alpha=True)
+    out.pixels.foreach_set(joined.ravel())
+    out.filepath_raw = path
+    out.file_format = "PNG"
+    out.save()
+    bpy.data.images.remove(out)
+
+
+def fixed_surface(details, bm, found, regions):
+    """(vertices, triangles, spot id of each) of a fixed model, to show it: cut small near the
+    spots, then colored where it lies on a spot or in a spot's region."""
+    import numpy as np
+    _, cut_check = cut_modules()
+    old_verts, old_tris = found.fine
+    verts, tris = cut_check._arrays(bm)
+    boxes = []
+    for spot in found.spots:
+        corners = old_verts[old_tris[spot.faces]]
+        boxes.append((corners.min((0, 1)) - 1, corners.max((0, 1)) + 1))
+    for _ in range(8):  # each round halves the long edges
+        corners = verts[tris]
+        low, high = corners.min(1), corners.max(1)
+        near = np.zeros(len(tris), bool)
+        for a, b in boxes:
+            near |= ((high >= a) & (low <= b)).all(1)
+        marked = (details._sides(verts, tris) > SHOWN_EDGE_MM) & near[:, None]
+        if not marked.any() or len(tris) > PATCH_FACES_MAX * 50:
+            break
+        verts, tris, _ = details._split(verts, tris, marked)
+    centres = verts[tris].mean(1)
+    of_old = spot_ids(len(old_tris), found.spots)
+    tree = cut_check._tree(old_verts, old_tris)
+    hits = (tree.find_nearest(c, SHOWN_NEAR_MM)[2] for c in centres.tolist())
+    ids = np.fromiter((0 if n is None else of_old[n] for n in hits), int, len(centres))
+    for spot in found.spots:
+        bare = np.flatnonzero(ids == 0)
+        mine = [region for region in regions if region[0] == spot.id]
+        ids[bare[details.inside(mine, centres[bare])]] = spot.id
+    return verts, tris, ids
+
+
+def manifold_boolean(bm, cutter, operation):
+    """A new mesh: the MANIFOLD boolean of `cutter` with `bm`.
+
+    The solver refuses a mesh that is not manifold: it logs a warning and hands `bm` back. A
+    result of the same size is so tried again, as a union with a cube far off beside the cutter,
+    which must grow `bm` whenever the solver runs."""
+    out = _manifold(bm, cutter, operation)
+    if _size(out) == _size(bm):
+        probe = cutter.copy()
+        far = max(v.co.x for each in (bm, cutter) for v in each.verts) + 10
+        bmesh.ops.create_cube(probe, size=1, matrix=Matrix.Translation((far, 0, 0)))
+        if _size(_manifold(bm, probe, "UNION")) == _size(bm):
+            raise OpFailed("the Boolean solver did not run on this mesh; run repair first")
+    return out
+
+
+def _size(bm):
+    return len(bm.verts), len(bm.faces)
+
+
+def _manifold(bm, cutter, operation):
+    target, tool = temp_object("fab_body", bm), temp_object("fab_tool", cutter)
+    try:
+        modifier = target.modifiers.new("fab_bool", "BOOLEAN")
+        modifier.operation, modifier.solver, modifier.object = operation, "MANIFOLD", tool
+        bpy.context.view_layer.update()
+        mesh = bpy.data.meshes.new_from_object(
+            target.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+        out = bmesh.new()
+        out.from_mesh(mesh)
+        bpy.data.meshes.remove(mesh)
+    finally:
+        drop_object(tool)
+        drop_object(target)
+    out.normal_update()
+    return out
+
+
+def carry_paint(before, after):
+    """Each face of `after` takes the paint of the face it came from, or of the nearest face of
+    `before`; a new face's corners take that face's color and one of its UV points."""
+    before.faces.ensure_lookup_table()
+    tree = BVHTree.FromBMesh(before)
+    old = after.faces.layers.int[OLD]
+    ints = [(after.faces.layers.int[name], before.faces.layers.int[name])
+            for name in (SLOT, BODY, CAP) if name in before.faces.layers.int]
+    colors = [(after.loops.layers.float_color[name], before.loops.layers.float_color[name])
+              for name in before.loops.layers.float_color.keys()]
+    colors += [(after.loops.layers.color[name], before.loops.layers.color[name])
+               for name in before.loops.layers.color.keys()]
+    uvs = [(after.loops.layers.uv[name], before.loops.layers.uv[name])
+           for name in before.loops.layers.uv.keys()]
+    for face in after.faces:
+        new = face[old] == 0
+        number = (tree.find_nearest(face.calc_center_median())[2] if new else face[old] - 1)
+        source = before.faces[number]
+        face.material_index = source.material_index
+        for to, from_ in ints:
+            face[to] = source[from_]
+        if not new:
+            continue
+        for to, from_ in colors:
+            mean = [sum(loop[from_][i] for loop in source.loops) / len(source.loops)
+                    for i in range(4)]
+            for loop in face.loops:
+                loop[to] = mean
+        for to, from_ in uvs:
+            for loop in face.loops:
+                nearest_loop = min(source.loops,
+                                   key=lambda o: (o.vert.co - loop.vert.co).length_squared)
+                loop[to].uv = nearest_loop[from_].uv
+
+
+def cap_keeps(bm, found, choices):
+    """Keep balls over the cut faces of a piece, near the spots that are trimmed."""
+    import numpy as np
+    _, cut_check = cut_modules()
+    cap = bm.faces.layers.int.get(CAP)
+    trimmed = [c.spot for c in choices if c.fix == "flatten"]
+    if cap is None or not trimmed:
+        return []
+    corners = [[f.verts[0].co[:], f.verts[n].co[:], f.verts[n + 1].co[:]]
+               for f in bm.faces if f[cap] > 0 for n in range(1, len(f.verts) - 1)]
+    if not corners:
+        return []
+    points = cut_check._grid(np.array(corners, float), CAP_CELL_MM)[0]
+    _, first = np.unique(np.round(points / CAP_CELL_MM).astype(int), axis=0, return_index=True)
+    points = points[first]
+    verts, tris = found.fine
+    near = np.zeros(len(points), bool)
+    for spot in trimmed:
+        own = verts[np.unique(tris[spot.faces])]
+        # only a ball that can reach the spot's region matters
+        low, high = own.min(0) - CAP_BALL_MM - 2, own.max(0) + CAP_BALL_MM + 2
+        near |= ((points >= low) & (points <= high)).all(1)
+    return [(Vector(p), CAP_BALL_MM) for p in points[near].tolist()]
+
+
+def op_detail_find(p):
+    details, _ = detail_modules()
+    obj, bm, prm = detail_model(p)
+    found, _, _ = find_details(details, bm, prm)
+    views = detail_views(bm, found)
+    digest, piece = mesh_digest(obj.data), CUT_ROLE in obj.data
+    clear_scene()
+    verts, tris = found.fine
+    show_spots(verts, tris, spot_ids(len(tris), found.spots), found.spots)
+    wide, _, marks = views
+    render_pictures(p["outputs"], wide, list(marks.values()))
+    closeups = closeup_pictures(p["outputs"], views)
+    return {"metrics": {"spots": [details.spot_row(s) for s in found.spots], "broad": found.broad,
+                        "grid_mm": found.grid_mm, "skipped": found.skipped, "mesh": digest,
+                        "piece": piece, "closeups": closeups, "faces": len(bm.faces)}}
+
+
+def op_detail_fix(p):
+    details, detail_check = detail_modules()
+    obj, bm, prm = detail_model(p)
+    if mesh_digest(obj.data) != prm["mesh"]:
+        raise OpFailed(DETAILS_CHANGED)
+    found, sizes, down = find_details(details, bm, prm)
+    if [details.spot_row(s) for s in found.spots] != prm["spots"]:
+        raise OpFailed(DETAILS_CHANGED)
+    asked = {c["spot"]: c for c in prm["choices"]}
+    choices = [details.Choice(s, asked[s.id]["fix"], asked[s.id]["face"])
+               for s in found.spots if s.id in asked]
+    piece = CUT_ROLE in obj.data
+    for choice in choices:
+        if piece and choice.fix not in ("flatten", "leave"):
+            raise OpFailed(f"spot {choice.spot.id}: only flatten or leave on a cut piece")
+    keeps = [(Vector(k["at"]), k["radius"]) for k in prm["keep"]]
+    if piece:
+        keeps += cap_keeps(bm, found, choices)
+
+    tagged = bm.copy()
+    old = tagged.faces.layers.int.new(OLD)
+    for number, face in enumerate(tagged.faces, 1):
+        face[old] = number
+    try:
+        fixed = details.apply(tagged, found, choices, sizes, down, keeps, manifold_boolean)
+    except details.DetailFailed as exc:
+        raise OpFailed(str(exc)) from None
+    out = fixed.bm
+    carry_paint(bm, out)
+    out.faces.layers.int.remove(out.faces.layers.int[OLD])
+    out.normal_update()
+    check = detail_check.compare(bm, out, fixed.regions)
+    for row, choice in zip(fixed.rows, choices):
+        row["changed"] = bool(row["removed_mm3"] or row["added_mm3"]
+                              or choice.spot.id in fixed.solid_spots)
+        if choice.fix == "thicken":
+            thickness = detail_check.reached(out, found, choice.spot)
+            row["reached_mm"] = None if thickness is None else round(thickness, 2)
+    changed = [c for c, row in zip(choices, fixed.rows) if row["changed"]]
+    try:
+        weak = detail_check.still_weak(out, found, changed, sizes, down)
+    except details.DetailFailed as exc:
+        if check["verdict"] == "pass":
+            raise OpFailed(str(exc)) from None
+        weak = []  # a broken result cannot be measured; its check says why
+
+    views = detail_views(bm, found)
+    out.to_mesh(obj.data)
+    obj.data.update()
+    if check["verdict"] != "pass":
+        obj.data[DETAIL_FAILED] = True
+    faces = len(obj.data.polygons)
+    save_blend(p["outputs"]["blend"])
+    after = fixed_surface(details, out, found, fixed.regions)
+
+    folder = Path(p["scratch"])
+    sides = []
+    for side, mesh, (verts, tris, ids) in (
+            ("before", bm, (*found.fine, spot_ids(len(found.fine[1]), found.spots))),
+            ("after", out, after)):
+        names = {name: str(folder / f"{side}-{name}.png") for name in p["outputs"]}
+        clear_scene()
+        show_painted(mesh)
+        render_pictures(names, views[0])  # no tags: the owner judges the look on these
+        clear_scene()
+        show_spots(verts, tris, ids, found.spots)
+        closeups = closeup_pictures(names, views)
+        sides.append(names)
+    for name in (*CUT_VIEWS, *(f"closeup-{n}" for n in closeups)):
+        side_by_side(sides[0][name], sides[1][name], p["outputs"][name])
+
+    solid = fixed.solid is not None and check["verdict"] == "pass"
+    if solid:
+        clear_scene()
+        temp_object("fab_solid", fixed.solid)
+        export_stl(p["outputs"]["solid"])
+    return {"metrics": {"check": check, "fixed": fixed.rows, "weak": weak,
+                        "solid": solid, "closeups": closeups,
+                        "specks": fixed.specks, "faces": faces}}
 
 
 def island_volume(faces):
