@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.14.0](https://github.com/mattjenks/cta-skills/compare/build-v1.13.0...build-v1.14.0) (2026-12-29)
+
+
+### Features
+
+* **build:** run independent tasks in parallel ([ccc9bc0](https://github.com/mattjenks/cta-skills/commit/ccc9bc03d903159e5a38b774869f117c0fbf2c78))
+* **build:** run independent tasks in parallel and combine them into one PR ([2108891](https://github.com/mattjenks/cta-skills/commit/2108891fa3041b5bc6de8c0a53a117a6188b7ff7))
+
 ## [1.13.0](https://github.com/mattjenks/cta-skills/compare/build-v1.12.0...build-v1.13.0) (2026-12-27)
 
 
