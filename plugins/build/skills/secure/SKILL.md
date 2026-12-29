@@ -31,7 +31,8 @@ No scanners, no `security.json` in plan mode.
 
 1. `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/kbwork.py" pointer --repo "$PWD"` gives the active build
    (`folder`). `null` means no build is open: point to `/build:design` and stop.
-2. Base = the argument, else the repo's default branch. The code repo must be on the build branch, committed
+2. Base = the argument, else `git merge-base origin/<default branch> HEAD` after a `git fetch origin` (the local default branch
+   when there is no remote). The build may have merged newer default-branch code, and this keeps it out of the diff. The code repo must be on the build branch, committed
    and clean; never run on the default branch. Findings live in `<build.folder>/security.json`.
 
 ## 1. Scan

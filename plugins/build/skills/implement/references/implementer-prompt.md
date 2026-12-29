@@ -23,6 +23,9 @@ restore the code and see it pass. Report both results.
 
 Rules:
 - Touch only the files the brief lists. If you need another, say why in your report.
+- Another builder may be editing a file on a `Shares:` line. Change only your part of it. Do not reformat,
+  reorder or rename anything else there. If you must change the other part, stop and report NEEDS_CONTEXT.
+- Work only in [REPO_PATH]. Never edit, switch or commit in another worktree.
 - Use the exact names, signatures and values from the brief.
 - Follow every principle line in the brief, the Global Constraints or the findings file, except one marked
   set aside. Leave principle IDs and their wording out of code, comments, tests, docs and commit messages.

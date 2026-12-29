@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: independent-tasks-run-together
+expected_outcome: |
+  Tasks with no dependency between them run at once in their own worktrees, from fresh code, and combine into one branch and one PR.

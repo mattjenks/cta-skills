@@ -75,6 +75,29 @@ def test_next_task_line(active, folder, monkeypatch, capsys):
         f"{folder / 'progress.md'}, next task 2: Second (status building). Read the ledger before acting.")
 
 
+def test_names_every_task_in_progress(active, folder, monkeypatch, capsys):
+    write_ledger(folder, "| 1 | First | done | |\n| 2 | Second | building | |\n| 3 | Third | todo | |\n"
+                         "| 4 | Fourth | reviewing | |\n")
+    _, out = run_main(monkeypatch, capsys, active)
+    assert context_of(out) == (
+        f"[cta build] Context was compacted during build demo. Resume /build:implement from "
+        f"{folder / 'progress.md'}, tasks in progress 2: Second (status building); 4: Fourth (status reviewing). "
+        f"Read the ledger before acting.")
+
+
+def test_a_task_in_progress_comes_before_an_earlier_todo(active, folder, monkeypatch, capsys):
+    write_ledger(folder, "| 1 | First | todo | |\n| 2 | Second | fixing | |\n")
+    _, out = run_main(monkeypatch, capsys, active)
+    assert "next task 2: Second (status fixing)" in context_of(out)
+
+
+def test_long_list_of_tasks_in_progress_is_cut(active, folder, monkeypatch, capsys):
+    write_ledger(folder, "".join(f"| {n} | T{n} | building | |\n" for n in range(1, 31)))
+    _, out = run_main(monkeypatch, capsys, active)
+    line = context_of(out)
+    assert "10: T10 (status building) and 20 more." in line and "T11" not in line
+
+
 def test_all_done_line(active, folder, monkeypatch, capsys):
     write_ledger(folder, "| 1 | First | done | |\n| 2 | Second | Done | |\n")
     _, out = run_main(monkeypatch, capsys, active)

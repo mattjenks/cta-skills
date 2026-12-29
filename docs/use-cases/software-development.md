@@ -89,8 +89,8 @@ The loop works in its own git worktree, so your main checkout stays as it is. It
 |---|---|---|
 | 1 | `/build:prime` | Reads the repo. |
 | 2 | `/build:design` | Asks what you want, compares approaches and writes the design. |
-| 3 | `/build:plan` | Splits a normal change into tasks. A reviewer approves the plan. |
-| 4 | `/build:implement` | Builds each task with tests first, then commits and pushes. |
+| 3 | `/build:plan` | Splits a normal change into tasks and records which depend on each other. A reviewer approves the plan. |
+| 4 | `/build:implement` | Builds each task with tests first, then commits and pushes. Independent tasks run in parallel, and all of them land in one PR. |
 | 5 | `/build:secure` | Runs Semgrep, Gitleaks and a dependency audit. |
 | 6 | `/build:review` | Reviews the whole branch once, with at most two fix rounds. Runs the tests the change affects. |
 | 7 | `/build:pr` | Opens the code PR and the knowledge-base PR, then reads the CI result. |

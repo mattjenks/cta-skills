@@ -15,7 +15,8 @@ branch (design, plan, ledger, security record). Merges are the owner's; this ski
 
 1. `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/kbwork.py" pointer --repo "$PWD"` gives the build
    (`worktree`, `folder`, `branch`). `null`: no build is open, point to `/build:design` and stop.
-2. Base = the argument, else the code repo's default branch. The code repo is on the build branch, clean, and
+2. Base = the argument, else the code repo's default branch. For `secure.py` and `waivers.py`, BASE is
+   `git merge-base origin/<base> HEAD` after a `git fetch origin`, as in `/build:review`. The code repo is on the build branch, clean, and
    not on the default branch (never push there). `/build:review` has run.
 
 ## 1. Verify the security record

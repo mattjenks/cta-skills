@@ -34,7 +34,7 @@ Setup, principles and tools for making your own skills and hooks.
 | `/build:prime` | Reads a repo and summarizes it. |
 | `/build:design` | Agrees what to build and writes the design. |
 | `/build:plan` | Splits an approved design into tasks. |
-| `/build:implement` | Builds the approved tasks with tests first. |
+| `/build:implement` | Builds the approved tasks with tests first, independent ones in parallel. |
 | `/build:secure` | Runs the security scanners and fixes findings. |
 | `/build:review` | Reviews the whole branch before the PR. |
 | `/build:pr` | Opens the code and knowledge-base PRs. |
