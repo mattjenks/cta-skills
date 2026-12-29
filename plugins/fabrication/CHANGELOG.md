@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.20.1](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.20.0...fabrication-v0.20.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **fabrication:** closeout exports the final photos without asking ([30afded](https://github.com/mattjenks/cta-skills/commit/30afdedcd2d6cdbbc892cec0a40846d3ed3ab779))
+* **fabrication:** closeout exports the final photos without asking ([fe2a9d1](https://github.com/mattjenks/cta-skills/commit/fe2a9d199265b528b120e3759142a813a245fe27))
+
 ## [0.20.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.19.0...fabrication-v0.20.0) (2026-12-27)
 
 
