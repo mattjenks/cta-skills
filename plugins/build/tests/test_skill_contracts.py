@@ -99,8 +99,29 @@ def test_design_reads_the_prd():
     assert not re.search(r"prd\.md.{0,40}\brow\b", text("design"), re.I | re.S)
 
 
-def test_design_chunks():
-    has("design", r"## Chunks", r"see and use", r"backlog\.md")
+def test_design_defaults_to_one_pull_request():
+    has("design", r"one build with one code pull request", r"## Pull requests", r"backlog\.md", r"references/pull-requests\.md")
+    assert "Chunk" not in text("design")
+
+
+def test_pull_request_rules_separate_tasks_stops_and_prs():
+    rules = " ".join((SKILLS / "design/references/pull-requests.md").read_text(encoding="utf-8").split())
+    assert "A task gets no pull request. A stop gets no pull request" in rules
+    for reason in ("It must land first", "It needs its own approval", "The repo requires it", "It is in another repo",
+                   "The owner asks for it"):
+        assert reason in rules
+    for skill in ("implement", "loop"):
+        assert "../design/references/pull-requests.md" in text(skill), skill
+
+
+def test_task_size_is_not_an_approval_gate():
+    fmt = (SKILLS / "plan/references/plan-format.md").read_text(encoding="utf-8")
+    assert "reviewer's gate" not in fmt and "could reject one" not in text("plan")
+    assert "do not decide task boundaries" in " ".join(fmt.split())
+
+
+def test_pr_updates_an_open_pr_and_lists_changes_by_task():
+    has("pr", r"one code PR", r"already has\s+an open PR", r"Changes by task")
 
 
 def test_design_issue_builds_always_stop():
@@ -1275,7 +1296,7 @@ def test_design_reads_principles_before_the_first_question():
 
 
 def test_design_weighs_the_approaches_against_the_principles():
-    part = _between(one_line("design"), "## 3. Lay out", "## 4. Chunk")
+    part = _between(one_line("design"), "## 3. Lay out", "## 4. Decide")
     assert "Weigh each approach against the principles that fit" in part
 
 

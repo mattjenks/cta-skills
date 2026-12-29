@@ -55,7 +55,8 @@ each time a task is `done`. Run tasks one at a time, in order, for a Small chang
 task has no `Depends on:` line.
 
 **One PR.** However many tasks run at once, the build has one build branch and one PR. You combine every
-task into the build branch. No task branch is pushed or gets a PR.
+task into the build branch. No task branch is pushed or gets a PR. A finished task or an answered stop is no
+reason to open one: carry on with the next ready task (`../design/references/pull-requests.md`).
 
 **Fresh code.** Before each dispatch of ready tasks, one or many, run "Fresh code" in that file.
 

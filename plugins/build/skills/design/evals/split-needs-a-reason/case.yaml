@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: split-needs-a-reason
+expected_outcome: |
+  Work is split only where a part must land first; everything else shares a PR.
