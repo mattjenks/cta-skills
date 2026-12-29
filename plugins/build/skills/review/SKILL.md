@@ -22,7 +22,8 @@ principles that the design applied (`../design/references/principles.md`). Model
 2. Every ledger row (`<folder>/progress.md`) is `done`. If
    `security.json` is missing, the scanners have not run: point to `/build:secure`. Scanner entries still
    `open` do not stop the review; they go to the PR.
-3. Base = the argument, else the default branch. The code repo is on the build branch and clean.
+3. Base = the argument, else `git merge-base origin/<default branch> HEAD` after a `git fetch origin` (the local default branch
+   when there is no remote). The build may have merged newer default-branch code, and this keeps it out of the diff. The code repo is on the build branch and clean.
 
 ## 1. Gather
 

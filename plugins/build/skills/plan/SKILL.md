@@ -26,6 +26,9 @@ design, which tests prove each task. It lives in the build folder of the knowled
 
 ## 1. Research
 
+Plan against current code. In the code repo's build worktree, run "Fresh code" in
+`../implement/references/parallel-tasks.md` first, so file names, line numbers and overlaps are true today.
+
 Map what the plan must name exactly, from the code and the web where it helps:
 
 - the files to create or change, and the existing patterns to mirror (file and line);
@@ -51,9 +54,14 @@ fixes the header, the Global Constraints and Review Focus sections, and the task
   first; each gets a test in the task that owns the code.
 - **Tasks:** each with Files, Interfaces (consumes and produces, exact signatures), and steps that start with a
   failing test, then implement, then verify, then commit.
+- **Task order:** each task has a `Depends on:` line, with a reason for each dependency, or `none`. Name the
+  functions, classes or sections each task changes, not only its files. Two tasks may edit different parts of
+  one file at the same time. Read the code both tasks touch before deciding, and follow "Task order" in
+  `references/plan-format.md`.
 - Right-size tasks: split only where a reviewer could reject one and approve its neighbor.
 
-Then self-review: every design requirement has a task; names and types agree across tasks; no step is a
+Then self-review: every design requirement has a task; names and types agree across tasks; every `Consumes` from another
+task is in `Depends on:`; no dependency exists only because of the task numbers; no step is a
 placeholder ("TBD", "handle edge cases"); the plan is not several times longer than the design.
 
 ## 3. Production dependencies
@@ -81,7 +89,7 @@ still `CHANGES REQUESTED` after the second round: give the owner the open findin
 On `APPROVED`, write `Status: approved (plan review, <YYYY-MM-DD>)` under the plan's title, then commit and
 push the knowledge-base worktree (`docs(<slug>): plan for <topic>`; push to the build branch only, never the
 knowledge base's default branch). Hand off to `/build:implement` without waiting for the owner; say the path, the
-task count and the verdict in one message. Execution is always subagent-driven; do not ask which method to use.
+task count, which tasks can run together and the verdict in one message. Execution is always subagent-driven; do not ask which method to use.
 
 ## Resources
 

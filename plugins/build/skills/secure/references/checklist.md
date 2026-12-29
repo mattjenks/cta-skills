@@ -11,7 +11,9 @@ You are doing the security review of a planned change in [REPO_PATH], before any
 
 Read [DESIGN_PATH] (with its Accepted gaps) and [PLAN_PATH]. Open the existing code the plan changes and
 the code that calls it. First check the plan's quality against the design: every design part has a task,
-names and types agree across tasks, no step is a placeholder, Review Focus is present. Then apply each of
+names and types agree across tasks, no step is a placeholder, Review Focus is present.
+Check each task's `Depends on:` and `Shares:` lines against the code: a missing dependency is High, a
+dependency with no real reason is Low. Then apply each of
 the nine checks below to what the plan will build. Report only
 routes you can trace to a concrete input an attacker or a malformed file could control. Do not edit files.
 

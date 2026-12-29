@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: same-file-different-functions
+expected_outcome: |
+  Tasks that edit different functions of one file stay independent and get Shares lines; a real use of another task's output is a dependency.

@@ -54,9 +54,12 @@ the gaps it accepts on purpose live. The final code review grades against both.
 
 **Files:**
 - Create: `exact/path.py`
-- Modify: `exact/existing.py:123-145`
+- Modify: `exact/existing.py:123-145` (`load_config()`, new `save_config()`)
 - Test: `tests/exact/test_path.py`
 - Also run: `tests/test_manifest.py`
+
+**Depends on:** Task 1 (calls `parse_config()`)
+**Shares:** `exact/existing.py` with Task 3 (this task: `load_config()`; Task 3: `render()`)
 
 **Interfaces:**
 - Consumes: what this task uses from earlier tasks, exact signatures.
@@ -74,8 +77,35 @@ the gaps it accepts on purpose live. The final code review grades against both.
 manifest or budget test). Write `none` when there is none.
 
 Optional per-task lines where they help: `PATTERN:` (file and line to mirror), `GOTCHA:` (a known trap),
-`SATISFIES:` (which requirement or acceptance criterion the task advances), `Depends on:` when order is not
-simply top to bottom.
+`SATISFIES:` (which requirement or acceptance criterion the task advances).
+
+## Task order
+
+`/build:implement` runs tasks at the same time when neither depends on the other. Every task has a
+`Depends on:` line: task numbers, each with its reason, or `none`. Task numbers alone set no order.
+
+For each `Modify:` entry, name the functions, classes, components, config keys or document sections the task
+changes. Then compare each pair of tasks by those names. Task B depends on task A when any of these is true:
+
+- **Uses its output:** B calls, imports, tests or documents something A creates or changes. Every `Consumes`
+  from another task is one of these.
+- **Changes the same part:** both edit the same function, class, component, config key or document section.
+- **Changes what the other relies on:** A changes a signature, type, schema, shared fixture or default that
+  B's code or tests use, even in another file.
+- **Changes the whole file:** A renames, moves, splits or reformats a file that B edits.
+- **Writes a one-writer file:** both change a lockfile, a generated file or a numbered migration sequence.
+- **Shares a test resource:** both tasks' tests need the same port, database, device or account.
+
+Two tasks that edit different functions or components of one file are independent when none of these is true.
+So are two tasks that each add an import, a list entry or a test to the same file. Git merges most such edits,
+and `/build:implement` resolves the rest. For each file that two independent tasks edit, add a `Shares:`
+line to both tasks. It names the other task and the part each one changes.
+
+Decide from the code, not from the file list: open the shared file and find the callers of each changed name.
+If you still cannot tell, add the dependency and give the doubt as its reason.
+
+When several tasks wait on one small piece (a type, a signature, a fixture), put that piece in its own early
+task if it can carry its own test. The others can then run together.
 
 ## What a step contains
 

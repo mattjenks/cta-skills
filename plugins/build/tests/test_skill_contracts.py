@@ -1371,3 +1371,57 @@ def test_principles_evals_exist(case):
     assert graders
     for grader in graders:
         assert grader.read_text(encoding="utf-8").startswith("---\ntype: llm\n"), grader.name
+
+
+# --- parallel tasks ---
+
+
+def ref(path: str) -> str:
+    return " ".join((SKILLS / path).read_text(encoding="utf-8").split())
+
+
+def test_plan_format_requires_a_dependency_line_with_a_reason():
+    fmt = ref("plan/references/plan-format.md")
+    assert "Every task has a `Depends on:` line: task numbers, each with its reason, or `none`" in fmt
+    assert "**Depends on:** Task 1 (calls `parse_config()`)" in fmt
+    assert "when order is not simply top to bottom" not in fmt
+
+
+def test_plan_format_compares_parts_of_a_file_not_only_files():
+    fmt = ref("plan/references/plan-format.md")
+    assert "Two tasks that edit different functions or components of one file are independent" in fmt
+    assert "`Shares:` line to both tasks" in fmt
+    assert "Decide from the code, not from the file list" in fmt
+
+
+def test_plan_review_checks_the_dependency_lines():
+    assert "a missing dependency is High" in ref("secure/references/checklist.md")
+
+
+def test_plan_and_implement_start_from_fresh_code():
+    assert "Fresh code" in ref("plan/SKILL.md") and "parallel-tasks.md" in ref("plan/SKILL.md")
+    assert re.search(r"Before each dispatch of ready tasks, one or many, run \"Fresh code\"", ref("implement/SKILL.md"))
+    fresh = ref("implement/references/parallel-tasks.md").split("## Fresh code")[1].split("## Start")[0]
+    assert "git fetch origin" in fresh and "git merge --no-edit origin/<default branch>" in fresh
+
+
+def test_implement_runs_ready_tasks_together_in_their_own_worktrees():
+    body = ref("implement/SKILL.md")
+    assert "never in parallel" not in body
+    assert "Start every ready task at once" in body
+    assert "for a plan where any task has no `Depends on:` line" in body
+    assert "cut a worktree from the build branch's current head" in ref("implement/references/parallel-tasks.md")
+
+
+def test_parallel_tasks_combine_into_one_branch_and_one_pr():
+    assert "the build has one build branch and one PR" in ref("implement/SKILL.md")
+    assert "No task branch is pushed or gets a PR" in ref("implement/SKILL.md")
+    combine = ref("implement/references/parallel-tasks.md").split("## Combine")[1]
+    order = [combine.index(s) for s in ("git merge --no-edit <build-branch>", "/build:validate", "git merge --ff-only <task-branch>",
+                                        "Push the build branch", "git worktree remove")]
+    assert order == sorted(order)
+
+
+@pytest.mark.parametrize("skill", ["secure", "review", "pr"])
+def test_diff_base_leaves_out_merged_default_branch_code(skill):
+    assert re.search(r"git merge-base origin/<(default branch|base)> HEAD", ref(f"{skill}/SKILL.md"))

@@ -1,6 +1,6 @@
 ---
 name: implement
-description: Builds an approved design or plan task by task with subagents, tests first, a spec check and at most two fix rounds per task on Normal changes, and a commit and push after each. Use after /build:design (Small) or /build:plan (Normal) is approved, or when asked to "implement this", "build it" or "start the tasks". Refuses unapproved work.
+description: Builds an approved design or plan with subagents, independent tasks in parallel, tests first, a spec check and at most two fix rounds per task on Normal changes, and a commit and push after each. Use after /build:design (Small) or /build:plan (Normal) is approved, or when asked to "implement this", "build it" or "start the tasks". Refuses unapproved work.
 argument-hint: "[topic] [--unattended]"
 ---
 
@@ -48,11 +48,22 @@ prompts pass file paths, never pasted content. Model map: `references/models.md`
 
 ## 2. Per task
 
-Repeat for each task in order, never in parallel.
+**Order.** A task is ready when every task on its `Depends on:` line is `done`. Start every ready task at
+once. When two or more tasks run at the same time, follow `references/parallel-tasks.md`: it gives each task
+its own worktree, cut from current code, and says how you combine finished work. Go through the list again
+each time a task is `done`. Run tasks one at a time, in order, for a Small change or for a plan where any
+task has no `Depends on:` line.
+
+**One PR.** However many tasks run at once, the build has one build branch and one PR. You combine every
+task into the build branch. No task branch is pushed or gets a PR.
+
+**Fresh code.** Before each dispatch of ready tasks, one or many, run "Fresh code" in that file.
+
+Then, for each task:
 
 1. **Usage gate.** Before dispatching, read plan usage with the app's usage tool. If any window labelled
-   `Weekly…` is at 90% or more, stop at this task boundary and tell the owner the window, percent, reset
-   time and the resume line `resume /build:implement from <ledger>`. The 5-hour window never stops a
+   `Weekly…` is at 90% or more, stop at this task boundary: start no new task, let
+   running tasks finish, then tell the owner the window, percent, reset time and the resume line `resume /build:implement from <ledger>`. The 5-hour window never stops a
    build. With no usage tool, carry on, treat context as unknown and note `usage unknown` in the row's
    notes. Then read context: at 80% or more, confirm ledger and code are committed and pushed, then
    continue. In either mode, attended or unattended, there is no hand-off for context or task count:
@@ -114,3 +125,4 @@ happens in `/build:review`. Commit the ledger as in step 9, then tell the owner.
 - `references/reviewer-prompt.md`: the per-task spec check (Normal only), severities.
 - `references/re-review-prompt.md`: the re-review of a fix, small diff.
 - `references/fix-loop.md`: two rounds, then `open at PR`.
+- `references/parallel-tasks.md`: fresh code, task worktrees, combining finished tasks into one branch.

@@ -5,7 +5,8 @@
 """SessionStart (matcher `compact`) hook: tell a compacted build controller where to resume.
 
 Reads `.cta/active-build` (found from the payload `cwd`) and `<folder>/progress.md`, and emits one
-`additionalContext` line with paths, the task number, title and status. Read-only: it writes
+`additionalContext` line with paths and the number, title and status of the next task, or of every
+task in progress when several run at once. Read-only: it writes
 nothing, runs only `git rev-parse` and `git ls-files`, never exits non-zero, and prints nothing
 when no build is active or on any error.
 
@@ -28,6 +29,7 @@ STATUSES = {"todo", "building", "reviewing", "fixing", "done", "blocked"}
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f  ]")
 SEPARATOR_CELL = re.compile(r":?-+:?")
 TITLE_MAX = 80
+TASKS_MAX = 10  # the ledger is untrusted, so the injected list has a limit
 PREFIX = "[cta build] Context was compacted during build"
 
 
@@ -136,10 +138,15 @@ def resume_line(root: Path) -> str | None:
     if not rows:
         return (f"{PREFIX} {topic}. No ledger yet; resume /build:loop from the design's "
                 f"Status: line in {folder}.")
-    for number, title, status in rows:
-        if status != "done":
-            return (f"{PREFIX} {topic}. Resume /build:implement from {ledger}, next task "
-                    f"{number}: {_title(title)} (status {status}). Read the ledger before acting.")
+    started = [row for row in rows if row[2] not in ("todo", "done")]
+    pending = started or [row for row in rows if row[2] == "todo"][:1]
+    if pending:
+        label = "tasks in progress" if len(pending) > 1 else "next task"
+        listed = "; ".join(f"{number}: {_title(title)} (status {status})"
+                           for number, title, status in pending[:TASKS_MAX])
+        more = f" and {len(pending) - TASKS_MAX} more" if len(pending) > TASKS_MAX else ""
+        return (f"{PREFIX} {topic}. Resume /build:implement from {ledger}, {label} "
+                f"{listed}{more}. Read the ledger before acting.")
     return (f"{PREFIX} {topic}. All tasks are done; continue /build:loop after implement: check "
             f"{folder} for security.json and pr-notes.md to see which of validate, secure, review and pr "
             f"already ran (ledger {ledger}).")
