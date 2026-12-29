@@ -214,8 +214,8 @@ def test_closeout_steps_and_definition():
 def test_closeout_writes_links_and_photos_without_asking():
     full = _norm(text("closeout"))
     for phrase in ("job candidates", "asset candidates", "closeout accept",
-                   "`job link`, `asset add` and `asset update --view` are written without asking",
-                   "more than five rows", "ask before `gallery export`", "photos selection"):
+                   "`job link`, `asset add`, `asset update --view` and `gallery export` run without asking",
+                   "more than five rows", "run `gallery export` without asking", "photos selection"):
         assert phrase in full, phrase
     assert "final photos are still missing" not in full
 

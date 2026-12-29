@@ -57,7 +57,7 @@ about the toy.
 
 ## Photos permission
 
-`photos selection` and `gallery export` drive Photos. The first time, macOS asks once whether the terminal
+`photos selection` and `gallery export` drive Photos. The first time, macOS will ask once whether the terminal
 (or Claude) may control Photos. Say so in one line and run the step; do not wait for a reply. If it is denied the error mentions -1743: tell the owner to allow it in System Settings, Privacy &
 Security, Automation, and rerun that step.
 
