@@ -1,4 +1,4 @@
 schema_version: "1.1"
 name: links-jobs-and-photos-without-asking
 expected_outcome: |
-  Jobs and photos the finders return are written at once, each echoed in one line, with no question.
+  Jobs and photos the finders return are written at once and the final photos go to the gallery, each echoed in one line, with no question.

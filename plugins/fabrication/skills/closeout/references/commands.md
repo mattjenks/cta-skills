@@ -117,7 +117,7 @@ Answer: `{"design", "one_shot", "hand_tools", "defaulted": ["one_shot", "hand_to
 
 ## 6. Gallery export
 
-Ask first. Run it on a yes.
+Run it without asking when the design has a final photo. Skip it only when the owner said not to export.
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" gallery export '2026-12-08-small-dragon'
