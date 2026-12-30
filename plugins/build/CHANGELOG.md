@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.15.0](https://github.com/mattjenks/cta-skills/compare/build-v1.14.0...build-v1.15.0) (2026-12-30)
+
+
+### Features
+
+* **build:** open one pull request per build and split only for a reason ([5eda91e](https://github.com/mattjenks/cta-skills/commit/5eda91e99564aa9796b57c93030178e13b494680))
+* **build:** open one pull request per build and split only for a reason ([2232354](https://github.com/mattjenks/cta-skills/commit/2232354e9bdf039105fedbdda8ca79a10f11a97b))
+
+
+### Bug Fixes
+
+* **build:** grade a broken principle on its own scale ([1733c23](https://github.com/mattjenks/cta-skills/commit/1733c23560c71febdf7ed8547cb049c31ae948bc))
+
 ## [1.14.0](https://github.com/mattjenks/cta-skills/compare/build-v1.13.0...build-v1.14.0) (2026-12-29)
 
 
