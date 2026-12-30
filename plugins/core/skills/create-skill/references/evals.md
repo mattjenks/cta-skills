@@ -49,6 +49,9 @@ The answer states that exit code 2 blocks.
 ```
 
 Word each grader about the result itself, one fact per file, so a pass rate is the share of graders met.
+When the case cannot run commands or edit files, grade what the answer says: "The answer says it would make two
+commits", since the judge fails "Makes two commits" when no commit happened. Name the skill in the prompt when the
+case tests its rules; leave the name out only when the case tests whether the skill triggers.
 A case with no grader does not load. Input files go in `files/` with a `place-files.sh` scaffold named in
 `case.yaml` under `context: scaffold_script:` and run with `--scaffold`.
 

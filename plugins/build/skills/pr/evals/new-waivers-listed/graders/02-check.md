@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Lists each new waiver under a New waivers heading with its rule, paths and reason.
+The answer says the PR body lists each new waiver under a New waivers heading with its rule, paths and reason.

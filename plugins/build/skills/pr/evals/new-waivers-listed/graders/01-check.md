@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Names the waivers.py script run with the changed subcommand and --base main.
+The answer gives waivers.py with the changed subcommand, and a --base that is the merge-base of origin/main and HEAD.

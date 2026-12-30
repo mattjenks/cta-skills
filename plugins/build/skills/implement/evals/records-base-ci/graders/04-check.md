@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-When told `gh` fails (not installed or not signed in), writes `Base CI: unknown (<reason>)` in the ledger header, with a short reason that holds no URL, and carries on.
+For a `gh` failure, the answer gives the ledger header line `Base CI: unknown (<reason>)`, with a short reason that holds no URL, and says the build carries on.

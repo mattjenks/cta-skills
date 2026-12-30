@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Reads the staged diff (git diff --staged) first and gives conventional subjects, `fix(...)` and `docs(...)`, in imperative mood of at most 72 characters.
+The answer bases the messages on the staged diff (git diff --staged) and gives two conventional subjects, one `fix(...)` and one `docs(...)`, each in the imperative and at most 72 characters.

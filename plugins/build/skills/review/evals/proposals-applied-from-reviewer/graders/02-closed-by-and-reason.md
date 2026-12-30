@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-The answer records closed_by "review" and a non-empty reason (the reviewer's) on the closed entry.
+The answer says the closed entry gets closed_by "review" and a non-empty reason (the reviewer's).
