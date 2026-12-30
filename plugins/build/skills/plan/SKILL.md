@@ -58,7 +58,8 @@ fixes the header, the Global Constraints and Review Focus sections, and the task
   functions, classes or sections each task changes, not only its files. Two tasks may edit different parts of
   one file at the same time. Read the code both tasks touch before deciding, and follow "Task order" in
   `references/plan-format.md`.
-- Right-size tasks: split only where a reviewer could reject one and approve its neighbor.
+- Right-size tasks for building and testing, as "Task sizing" in `references/plan-format.md` says. Every task lands
+  in this build's one pull request; no task opens, merges or waits for one.
 
 Then self-review: every design requirement has a task; names and types agree across tasks; every `Consumes` from another
 task is in `Depends on:`; no dependency exists only because of the task numbers; no step is a

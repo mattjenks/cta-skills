@@ -48,7 +48,8 @@ chunk by asking what is wrong or missing. For anything they will look at, add a 
 
 Say how big it is in plain words once an approach is picked. A small change gets a short design (what you
 covered together, a line or two per point). A project gets the full design, and its accepted gaps. If it grows
-mid-task, say so and step up. If it is really several projects, agree an order and design them one at a time.
+mid-task, say so and step up. If it is several unrelated projects, agree an order and design them one at a time. Parts of
+one goal stay in one design.
 
 ## Red flags
 

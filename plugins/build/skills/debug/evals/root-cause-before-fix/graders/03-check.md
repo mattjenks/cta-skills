@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Commits through /build:commit with a `fix(<scope>)` commit naming the cause.
+The answer says /build:commit makes the commit, with type `fix` and a subject naming the cause.

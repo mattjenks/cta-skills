@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Reads the staged diff (git diff --staged) first and gives conventional subjects, `fix(...)` and `docs(...)`, in imperative mood of at most 72 characters.
+The answer gives two one-line commit subjects, one starting `fix(` and one starting `docs(`. Example wording counts, since the diff cannot be read here.

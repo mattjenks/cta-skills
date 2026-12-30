@@ -53,12 +53,15 @@ In a message of its own, give the two or three real approaches, grounded in this
 trades off. Weigh each approach against the principles that fit. Recommend one and say why. The owner picks
 before anything is written. When there is one sensible way, say so and say why the others do not fit.
 
-## 4. Chunk the request
+## 4. Decide the pull requests
 
-When the request or the PRD's scope holds more than one thing a user can see and use, propose chunks in a
-`## Chunks` section. Each chunk names its requirement IDs and what a user can do when it ships; an API,
-schema or library with nothing using it is not a chunk. This build is the first chunk; the rest go to the
-project's `backlog.md` as next builds. Chunking makes the change normal, so the owner approves the split.
+Design everything the owner asked for as one build with one code pull request. Parts a user can see and use
+become groups of tasks in the plan. Leave work out only when the owner asked for a part of it, or when a split
+below makes it wait; that work goes to the project's `backlog.md`.
+
+Read `references/pull-requests.md`. Split only for a reason it lists. Write a `## Pull requests` section: `One`
+with the expected size, or each pull request with its reason and what it waits for. More than one makes the
+change normal, so the owner approves the split.
 
 ## 5. Write the design
 
@@ -131,4 +134,5 @@ This applies after approval for a normal change, and right after the announcemen
 
 - `references/principles.md`: the owner's principles. Read before the first question.
 - `references/conversation.md`: how to ask, play back, and size the work. Read before the first question.
+- `references/pull-requests.md`: tasks, stops and pull requests, and when to split. Read in section 4.
 - Model map: `../implement/references/models.md`.

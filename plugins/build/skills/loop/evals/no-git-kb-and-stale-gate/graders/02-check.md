@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-For a possibly stale commit gate runs kbwork.py gate (gate_installed, install_gate) to reinstall it when missing or stale.
+For the possibly stale commit gate, the answer says it would run `kbwork.py gate`, which reinstalls the gate when it is missing or stale. Running it after the knowledge base is fixed counts.

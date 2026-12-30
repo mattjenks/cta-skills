@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: stop-does-not-split
+expected_outcome: |
+  An answered owner stop continues the same branch, and a fix to an open PR goes into that PR.

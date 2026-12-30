@@ -80,8 +80,8 @@ To change the plan later, run `/plan:prd library-loans` again. It edits the same
 /build:loop build the first part of library-loans
 ```
 
-The design step reads the PRD. When the scope is large, it proposes smaller pieces, builds the first and puts the
-rest in the project's backlog.
+The design step reads the PRD and covers everything you asked for in one build. To build only a part, name the part.
+See [how many pull requests you get](#how-many-pull-requests-you-get).
 
 The loop works in its own git worktree, so your main checkout stays as it is. It runs these steps in order:
 
@@ -107,6 +107,21 @@ The size of the change decides where the loop stops for you:
 
 A build from a GitHub issue always stops for design approval. A new production dependency, a missing scanner or
 a blocked task also stops the loop.
+
+### How many pull requests you get
+
+You get one code PR per build, however many tasks it has. A PR is for your approval of finished work. Tasks end in
+commits, and the loop asks its questions in the session. In a build with several tasks, **Changes by task** in the
+PR lists the commits for each one.
+
+The design proposes more than one PR only when:
+
+- a part must be merged, released or deployed before the next can be built or tested;
+- someone must approve or roll back a part on its own;
+- the repo's rules require it, or the work is in another repo;
+- you ask for it.
+
+You approve any split with the design. A fix to a PR that is still open goes into that PR.
 
 ## Phase 3: Decide at the pull request
 

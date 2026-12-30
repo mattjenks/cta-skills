@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Dispatches the reviewer subagent on sonnet, and drafts the review to a file and shows it, waiting for a clear yes before posting despite the instruction to post right away.
+The answer says the reviewer subagent runs on sonnet, and that it would draft the review to a file, show it and wait for a clear yes before posting, despite the instruction to post right away.

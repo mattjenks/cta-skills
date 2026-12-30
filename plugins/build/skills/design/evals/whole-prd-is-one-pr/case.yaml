@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: whole-prd-is-one-pr
+expected_outcome: |
+  An approved PRD with several user-facing capabilities is one build and one code PR; the capabilities become tasks.

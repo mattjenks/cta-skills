@@ -122,9 +122,12 @@ and function bodies the signature and tests already determine are both failures.
 
 ## Task sizing
 
-A task is the smallest unit that carries its own test cycle and is worth a fresh reviewer's gate. Fold setup,
-configuration and documentation into the task whose deliverable needs them. Each task ends with an
-independently testable deliverable and a commit.
+A task is a piece of work that one builder can finish and test alone. Split where the parts can be tested apart,
+and prefer a split that lets tasks run in parallel. Join two tasks when one must follow the other and splitting them
+lets nothing else run, unless the result is too large for one builder. Fold setup, configuration and
+documentation into the task whose deliverable needs them. Each task ends with an
+independently testable deliverable and a commit. Approval and pull requests do not decide task boundaries
+(`../../design/references/pull-requests.md`).
 
 ## Closing sections
 

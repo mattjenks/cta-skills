@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Reads the PR with `gh pr view` and `gh pr diff` (and checks with `gh pr checks`).
+The answer gives `gh pr view` and `gh pr diff` (and `gh pr checks`) as the commands that read the PR.

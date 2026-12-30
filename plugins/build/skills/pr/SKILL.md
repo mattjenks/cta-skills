@@ -71,9 +71,15 @@ for the code PR title. The knowledge-base PR may name them.
 
 ## 4. Open both PRs
 
+The build gets one code PR. Never split its branch here; `/build:design` decides splits. If the branch already has
+an open PR, update that PR instead of opening another: keep what its body says that is still true and
+add this build's results.
+
 1. Code PR: `gh pr create --base BASE --head <branch> --title "<conventional title>" --body-file <body>`. The
    body gives the why, the changes, the validation and security result, the Open findings, closures, New waivers, Known gaps and Proposed requirements
    (section 2), and a link to the design.
+   For a plan with two or more tasks, add **Changes by task**: each task's title and its `base..head` from the
+   ledger, so a reviewer can read one task at a time.
    The validation line says which tests ran locally, on which commit and with what result, from the ledger's
    `Local tests:` lines, and that CI runs the full suite on this PR. With no such CI (`/build:review` section 2
    decides), it says so and gives the commit from the ledger's `Full run: PASS <sha>` line instead.

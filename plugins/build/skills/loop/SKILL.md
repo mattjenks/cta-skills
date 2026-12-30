@@ -23,6 +23,8 @@ step is `/build:<skill>`, and each skill's own preconditions apply. Execution al
    as a main checkout). In a linked worktree, carry on. In the main checkout, never switch, stash in or commit
    in it, and never ask whether to use a worktree. If a worktree in `git worktree list` holds
    `.cta/active-build`, enter it with `EnterWorktree` (its path) and resume from its ledger (step 2).
+   If the request corrects or adds to an open pull request (`../design/references/pull-requests.md`), use that
+   branch's worktree, or add one for the branch, and build on it.
    Otherwise enter a new one with `EnterWorktree` before cutting any branch. With no such tool, run
    `git worktree add -b <branch> .claude/worktrees/<name> <base>` (`git check-ignore` must show the folder
    ignored), `cd` into it so every later `--repo "$PWD"` means it, and say so. `<base>` is the default branch,
@@ -71,6 +73,8 @@ plan review (step 3), a spec check per task (step 4) and the code review (step 6
 ## 2. Rules
 
 - Never skip or reorder steps; a failed step is fixed in place or reported, not routed around.
+- One build ends in one code pull request. Several requests given together for one goal are one build. A stop is a
+  question in the session: after the answer, carry on in the same branch.
 - Never proceed past a STOP on silence. A step that cannot run (a missing scanner, no remote) is announced,
   not hidden.
 - After a usage stop or compaction, the session resumes at the next unfinished step from the ledger and the
