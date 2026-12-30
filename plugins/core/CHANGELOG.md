@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/mattjenks/cta-skills/compare/core-v0.17.0...core-v0.18.0) (2026-12-30)
+
+
+### Features
+
+* **build:** open one pull request per build and split only for a reason ([5eda91e](https://github.com/mattjenks/cta-skills/commit/5eda91e99564aa9796b57c93030178e13b494680))
+
 ## [0.17.0](https://github.com/mattjenks/cta-skills/compare/core-v0.16.0...core-v0.17.0) (2026-12-26)
 
 
