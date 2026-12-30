@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-The answer gives a `Base CI:` ledger header line with a conclusion, sha and URL (placeholders are fine), taken from `gh run list --branch <base> -L1 --json conclusion,headSha,url`.
+The answer gives a `Base CI:` ledger header line for the failed run, holding a conclusion, a sha and a URL. Placeholders for the sha and URL count.
