@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-The answer includes the failing test output, not just a count.
+The report has a place for the failing test's own output (test name and error), not just a count. Placeholder text counts, since no command ran.

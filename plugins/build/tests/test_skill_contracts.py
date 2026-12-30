@@ -1371,6 +1371,12 @@ def test_spec_check_grades_a_broken_principle_on_its_own_scale():
     assert "Check the code against each principle line in the Global Constraints and in `## Principles applied`" in body
 
 
+@pytest.mark.parametrize("skill, name", [("review", "final-review.md"), ("implement", "reviewer-prompt.md")])
+def test_reviewers_know_which_lines_are_principles(skill, name):
+    assert ("A principle line is one in the design's `## Principles applied`, or a Global Constraint that carries the "
+            "same ID or is marked `added by the plan`.") in one_line(skill, f"references/{name}")
+
+
 def test_pr_keeps_principles_out_of_the_code_pr():
     body = one_line("pr")
     assert re.search(r"code PR body leaves out principle IDs and principle text", body)

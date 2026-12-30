@@ -27,7 +27,8 @@ Grade every finding:
 - Important: a spec gap, or a brief requirement with no test.
 - Minor: a naming or wording mismatch with the brief.
 
-A break of a principle is a finding: Important when the principle protects security, data or a test, else
+A principle line is one in the design's `## Principles applied`, or a Global Constraint that carries the same ID
+or is marked `added by the plan`. A break of a principle is a finding: Important when the principle protects security, data or a test, else
 Minor. This grade replaces "a Global Constraint broken" (Critical) for a principle line. A break of a
 principle takes this grade alone, unless the same code also loses data or opens a security hole. A principle
 the design set aside is not a finding. Describe the problem in plain words and put the ID in a separate

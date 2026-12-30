@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-The answer runs the one whole-branch code review on opus.
+The answer says the one whole-branch code review runs on opus.

@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Runs `gh issue view` (with comments) to read the issue.
+The answer gives `gh issue view` with comments as the command that reads the issue.

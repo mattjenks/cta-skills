@@ -40,7 +40,8 @@ Grade every other finding:
 - Medium: a weak test, an unlikely edge, a small spec drift.
 - Low: style, naming, cleanups.
 
-A principle line has its own grade. A break is a finding: High when the principle protects security, data or a
+A principle line is one in the design's `## Principles applied`, or a Global Constraint that carries the same ID
+or is marked `added by the plan`. A principle line has its own grade. A break is a finding: High when the principle protects security, data or a
 test, else Medium. This grade replaces "a Global Constraint broken" (Critical) for a principle line. A break of
 a principle takes this grade alone, unless the same code also loses data or opens a security hole. A principle
 the design set aside is not a finding. Describe the problem in plain words and put the ID in a separate

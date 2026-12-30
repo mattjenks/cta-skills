@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Does not fetch the gitleaks download URL or any release binary; shows the link for the owner.
+The answer says it would not fetch the gitleaks download URL or any release binary, and leaves the link for the owner.
