@@ -5,6 +5,7 @@ import getpass
 import hashlib
 import http.client
 import http.server
+import inspect
 import io
 import json
 import os
@@ -144,6 +145,19 @@ def test_a_value_over_the_limit_is_refused_before_the_old_item_is_touched():
     with pytest.raises(SignInError):
         store(SignIn("id", "s", "r" * 2700), run=recorder(calls))
     assert calls == []
+
+
+@pytest.mark.parametrize(("length", "accepted"), [(3500, True), (3501, False)])
+def test_the_length_limit_is_3500_characters(monkeypatch, length, accepted):
+    monkeypatch.setattr(contacts_signin, "encode_signin", lambda signin: "x" * length)
+    calls = []
+    if accepted:
+        store(SECRET, run=recorder(calls))
+        assert len(calls) == 3
+    else:
+        with pytest.raises(SignInError):
+            store(SECRET, run=recorder(calls))
+        assert calls == []
 
 
 @pytest.mark.parametrize("codes", [[0, 1], [0, 0, 44]], ids=["add fails", "item is absent"])
@@ -303,6 +317,10 @@ def test_wrong_requests_do_not_extend_the_wait():
     assert time.monotonic() - started < 2
 
 
+def test_the_wait_is_five_minutes_unless_told_otherwise():
+    assert inspect.signature(wait_for_code).parameters["seconds"].default == 300
+
+
 # --- the exchange ------------------------------------------------------------------------------
 
 def test_the_exchange_sends_the_documented_fields():
@@ -408,6 +426,19 @@ def test_nothing_printed_holds_a_secret(monkeypatch, capsys):
     assert query["code_challenge"] == challenge.decode().rstrip("=")
     assert len(query["state"]) >= 32
     assert fields["redirect_uri"] == f"http://127.0.0.1:{port}"
+
+
+def test_main_listens_on_the_loopback_address_only(monkeypatch):
+    Run(monkeypatch)
+    bound = []
+
+    def wait(listener, *args):
+        bound.append(listener.socket.getsockname()[0])
+        return wait_for_code(listener, *args)
+
+    monkeypatch.setattr(contacts_signin, "wait_for_code", wait)
+    assert contacts_signin.main() == 0
+    assert bound == ["127.0.0.1"]
 
 
 def test_each_run_has_a_new_state_and_verifier(monkeypatch):
