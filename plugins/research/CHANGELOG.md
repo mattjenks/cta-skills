@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.0](https://github.com/mattjenks/cta-skills/compare/research-v0.5.0...research-v0.6.0) (2026-12-31)
+
+
+### Features
+
+* **orders:** track 3D print orders, with final files, zipped backups and masked telemetry ([cbc5ae8](https://github.com/mattjenks/cta-skills/commit/cbc5ae8240f0539feccd6f812becb06b61bd5560))
+* **telemetry:** zip every backup and keep 7 days ([e70cfe5](https://github.com/mattjenks/cta-skills/commit/e70cfe5ba6ffd1aa4d488b9cc9703d66b95bd710))
+
 ## [0.5.0](https://github.com/mattjenks/cta-skills/compare/research-v0.4.0...research-v0.5.0) (2026-12-26)
 
 
