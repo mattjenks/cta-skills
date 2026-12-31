@@ -127,3 +127,4 @@ The `/cta-reports` pane lists your reports and lets you decide on each item.
 | `/fabrication:capture` | Saves a setting, lesson or issue. |
 | `/fabrication:recall` | Looks up what past prints taught you. |
 | `/fabrication:closeout` | Collects final photos and closes a design. |
+| `/fabrication:files` | Finds, checks and opens a design's final model files. |

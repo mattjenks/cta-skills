@@ -17,6 +17,7 @@ import stat
 import sys
 from pathlib import Path
 
+import orders_capture
 import orders_db
 from orders_db import OrdersDbError, OrdersError
 
@@ -67,6 +68,7 @@ def build_parser() -> orders_db.OrdersParser:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("init", help="create the database").set_defaults(func=cmd_init)
     sub.add_parser("undo", help="undo the newest change").set_defaults(func=cmd_undo)
+    orders_capture.register(sub)
     return parser
 
 
