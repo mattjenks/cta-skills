@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: add-reads-back-first
+expected_outcome: |
+  A search runs first, each value is read back, and one add is made with the label Customer.

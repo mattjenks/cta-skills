@@ -27,6 +27,7 @@ Start a new session, then run `/core:init-kb` to create your knowledge base. Add
 | Know where my packages are | `logistics`, `inventory` | [Track packages and orders](docs/use-cases/logistics.md) |
 | Design and print an object | `fabrication`, `inventory` | [Design and print in 3D](docs/use-cases/fabrication.md) |
 | Keep track of who wants what | `orders`, `fabrication`, `inventory` | [Keep track of print orders](docs/use-cases/orders.md) |
+| Find a person, or add one | `contacts` | [Find and add contacts](docs/use-cases/contacts.md) |
 | Keep up with newsletters, X and releases | `core`, `monitor`, `research` | [Keep your ideas fresh](docs/use-cases/staying-current.md) |
 | Find out what to improve, and fix it | `core`, `learn`, `monitor`, `build` | [Improve how you work](docs/use-cases/process-improvement.md) |
 | Check a repo before I open it | `core`, `build` | [Check a repo before you trust it](docs/use-cases/repo-safety.md) |
@@ -102,6 +103,15 @@ Save sales, gifts and your own ideas from one sentence, then ask what is due and
 
 [Full guide](docs/use-cases/orders.md)
 
+### Find and add contacts
+
+Ask for a phone number or an address from Google Contacts, and add a person when you allow it.
+
+> "what's Sam's number?"\
+> "add Sam to my contacts"
+
+[Full guide](docs/use-cases/contacts.md)
+
 ### Keep your ideas fresh
 
 Get a digest twice a day with new releases and the articles and X posts that fit your work.
@@ -154,7 +164,7 @@ Turn a repeated procedure into a skill, and a hard rule into a hook.
 | [Configuration](docs/configuration.md) | Settings in `~/.config/cta/config.toml` |
 | [Commit gate and waivers](docs/commit-gate.md) | What blocks a commit, and how to waive a finding |
 | [Telemetry](telemetry/README.md) | Ports, retention, backup and restore |
-| Plugin references | [fabrication](plugins/fabrication/README.md), [learn](plugins/learn/README.md), [logistics](plugins/logistics/README.md), [monitor](plugins/monitor/README.md), [orders](plugins/orders/README.md), [research](plugins/research/README.md) |
+| Plugin references | [contacts](plugins/contacts/README.md), [fabrication](plugins/fabrication/README.md), [learn](plugins/learn/README.md), [logistics](plugins/logistics/README.md), [monitor](plugins/monitor/README.md), [orders](plugins/orders/README.md), [research](plugins/research/README.md) |
 
 ## Requirements
 

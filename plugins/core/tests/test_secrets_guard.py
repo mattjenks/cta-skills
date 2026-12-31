@@ -554,3 +554,41 @@ def test_x_token_code_and_tests_stay_editable(path):
     assert check("Read", {"file_path": str(path)}) is None
     assert check("Write", {"file_path": str(path), "content": text}) is None
     assert check("Edit", {"file_path": str(path), "new_string": text}) is None
+
+
+# The Google token is read only by the contacts server. Spelled from fragments, so a live guard never sees it.
+_C_SERVICE = "cta-" + "contacts"
+_C_SCRIPTS = ["contacts" + "_server", "contacts" + "_signin"]
+
+
+@pytest.mark.parametrize("script", _C_SCRIPTS)
+def test_contacts_scripts_block_in_bash(script):
+    import secrets_guard
+    for command in (f"uv run --script plugins/contacts/scripts/{script}.py",
+                    f"cd plugins/contacts/scripts && python3 -c 'import {script}'",
+                    f"echo $(uv run {script.upper()}.py)"):
+        assert check("Bash", {"command": command}) == secrets_guard.BLOCKED_CONTACTS
+
+
+def test_contacts_keychain_item_blocks():
+    import secrets_guard
+    assert check("Bash", {"command": f"security {_KC_READ} -s {_C_SERVICE}"}) == secrets_guard.BLOCKED_CONTACTS
+    assert check("Write", {"file_path": "x.sh", "content": f"security {_KC_READ} -s {_C_SERVICE}\n"}) \
+        == secrets_guard.BLOCKED_CONTACTS
+
+
+@pytest.mark.parametrize("command", [
+    "git add plugins/contacts",
+    "ls plugins/contacts/scripts",
+    "uv run --with pytest pytest -q plugins/contacts/tests/test_contacts_mcp.py",
+])
+def test_other_contacts_commands_pass(command):
+    assert check("Bash", {"command": command}) is None
+
+
+@pytest.mark.parametrize("script", _C_SCRIPTS)
+def test_contacts_code_stays_readable(script):
+    path = f"plugins/contacts/scripts/{script}.py"
+    assert check("Read", {"file_path": path}) is None
+    assert check("Grep", {"pattern": script, "path": path}) is None
+    assert check("Edit", {"file_path": path, "new_string": f"# {script}\n"}) is None
