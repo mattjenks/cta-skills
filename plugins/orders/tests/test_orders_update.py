@@ -558,3 +558,14 @@ def test_job_label_with_contact_details_is_refused(conn, tmp_path, capsys, label
     code, answer = update(tmp_path, capsys, order, jobs=[{"label": label, "role": "final"}])
     assert (code, answer) == (2, {"error": "jobs.label: contact details are not stored"})
     assert snapshot(conn) == before
+
+
+def test_the_same_change_again_leaves_undo_on_the_real_change(conn, tmp_path, capsys):
+    order = add(tmp_path, capsys)
+    assert update(tmp_path, capsys, order, occasion="birthday")[0] == 0
+    before = snapshot(conn)
+    code, answer = update(tmp_path, capsys, order, occasion="birthday")
+    assert code == 0 and answer["changed"] == [], answer
+    assert snapshot(conn) == before  # last_activity_at too
+    assert run(capsys, "undo")[0] == 0
+    assert order_row(conn, order)["occasion"] is None

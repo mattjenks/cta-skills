@@ -218,3 +218,13 @@ def test_design_refuses_an_unknown_design(conn, tmp_path, capsys):
     code, answer = run(capsys, "design", order, "--designs-file", path)
     assert (code, answer) == (2, {"error": "designs.design_id: unknown design"})
     assert linked(conn) == [] and state(conn) == before
+
+
+def test_design_that_changes_nothing_leaves_undo_on_the_link(conn, tmp_path, capsys):
+    order = add(tmp_path, capsys)
+    design(tmp_path, capsys, order)
+    before = state(conn), linked(conn)
+    design(tmp_path, capsys, order)
+    assert (state(conn), linked(conn)) == before  # last_activity_at too
+    assert run(capsys, "undo")[0] == 0
+    assert linked(conn) == []
