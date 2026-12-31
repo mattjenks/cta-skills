@@ -1,6 +1,7 @@
 import json
 import sqlite3
-from datetime import date
+import zipfile
+from datetime import date, timedelta
 
 import fab
 import fab_db
@@ -40,11 +41,13 @@ def test_write_makes_dated_copy(capsys, tmp_path, monkeypatch):
     bk = use_bk(tmp_path, monkeypatch)
     code, _, err = add_design(capsys)
     assert code == 0
-    copy = bk / f"fab-{TODAY}.db"
+    copy = bk / f"fab-{TODAY}.zip"
     assert copy.is_file()
     assert note(err) == str(copy)
     assert copy.stat().st_mode & 0o777 == 0o600
-    conn = sqlite3.connect(copy)
+    with zipfile.ZipFile(copy) as zf:
+        zf.extract("fab.db", tmp_path / "restored")
+    conn = sqlite3.connect(tmp_path / "restored" / "fab.db")
     try:
         assert [r[0] for r in conn.execute("SELECT design_id FROM design")] == [DID]
     finally:
@@ -94,7 +97,7 @@ def test_telemetry_folder_parent(capsys, tmp_path, monkeypatch):
     write_config(tmp_path, monkeypatch, f'[telemetry]\nbackup_dir = "{tmp_path}/CTA/telemetry"\n')
     code, _, err = add_design(capsys)
     assert code == 0, err
-    assert (tmp_path / "CTA" / "fabrication" / f"fab-{TODAY}.db").is_file()
+    assert (tmp_path / "CTA" / "fabrication" / f"fab-{TODAY}.zip").is_file()
 
 
 def test_fabrication_backup_dir_wins(capsys, tmp_path, monkeypatch):
@@ -103,7 +106,7 @@ def test_fabrication_backup_dir_wins(capsys, tmp_path, monkeypatch):
                  f'[telemetry]\nbackup_dir = "{tmp_path}/CTA/telemetry"\n')
     code, _, _ = add_design(capsys)
     assert code == 0
-    assert (tmp_path / "own" / f"fab-{TODAY}.db").is_file()
+    assert (tmp_path / "own" / f"fab-{TODAY}.zip").is_file()
     assert not (tmp_path / "CTA").exists()
 
 
@@ -111,7 +114,7 @@ def test_env_wins_over_config(capsys, tmp_path, monkeypatch):
     bk = use_bk(tmp_path, monkeypatch)
     write_config(tmp_path, monkeypatch, f'[fabrication]\nbackup_dir = "{tmp_path}/own"\n')
     add_design(capsys)
-    assert (bk / f"fab-{TODAY}.db").is_file()
+    assert (bk / f"fab-{TODAY}.zip").is_file()
     assert not (tmp_path / "own").exists()
 
 
@@ -122,18 +125,38 @@ def test_relative_config_rejected(capsys, tmp_path, monkeypatch):
     assert '"failed:' in err
 
 
-def test_prune_keeps_30(tmp_path, monkeypatch):
+def test_backup_is_a_zip_kept_seven_days(tmp_path, monkeypatch):
     bk = use_bk(tmp_path, monkeypatch)
     bk.mkdir()
-    for i in range(31):
-        (bk / f"fab-2026-01-{i + 1:02d}.db").write_text("x")
-    (bk / "notes.txt").write_text("keep")
+    day = date(2026, 12, 20)
+    old, edge, recent, later = (day - timedelta(days=n) for n in (8, 7, 1, -2))
+    names = [f"fab-{old}.db", f"fab-{old}.zip", f"fab-{edge}.db", f"fab-{recent}.zip",
+             f"fab-{later}.zip", "fab-old.db", "fab-2026-99-99.db", f"inventory-{old}.db",
+             "notes.txt"]
+    for name in names:
+        (bk / name).write_text("x")
     fab_db.connect().close()
-    fab_db.backup(day=date(2026, 12, 12))
-    dated = sorted(p.name for p in bk.glob("fab-*.db"))
-    assert len(dated) == 30
-    assert "fab-2026-01-01.db" not in dated and "fab-2026-12-12.db" in dated
-    assert (bk / "notes.txt").read_text() == "keep"
+    target = fab_db.backup(day=day)
+    assert target == bk / f"fab-{day}.zip"
+    assert sorted(p.name for p in bk.iterdir()) == sorted([*names[2:], target.name])
+    with zipfile.ZipFile(target) as zf:
+        assert zf.namelist() == ["fab.db"] and zf.testzip() is None
+        assert zf.getinfo("fab.db").compress_type == zipfile.ZIP_DEFLATED
+    assert fab_db.backup(day=day) == target  # a second run the same day replaces the zip
+
+
+def test_backup_temporary_name_holds_the_process_id(tmp_path, monkeypatch):
+    use_bk(tmp_path, monkeypatch)
+    fab_db.connect().close()
+    seen = []
+    real = fab_db.os.replace
+
+    def spy(src, dst):
+        seen.append(str(src))
+        real(src, dst)
+    monkeypatch.setattr(fab_db.os, "replace", spy)
+    fab_db.backup()
+    assert f".{fab_db.os.getpid()}." in seen[0] and seen[0].endswith(".tmp")
 
 
 def _assert_write_kept_with_failed_note(capsys, code, out, err):
