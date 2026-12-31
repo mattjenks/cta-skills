@@ -20,7 +20,6 @@ from pathlib import Path
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit
 
 import pytest
-from conftest import NAMED
 
 import contacts_signin
 from contacts_google import GoogleError, SignIn, decode_signin, encode_signin
@@ -131,7 +130,6 @@ def test_the_readme_command_leaves_the_current_folder_first():
     assert 'scripts="$(ls -td ~/.claude/plugins/cache/cta/contacts/*/ | head -1)scripts"' in readme
 
 
-@NAMED
 def test_a_project_folder_cannot_run_its_code_at_sign_in(planted, named):
     """Run it as the README says. With no terminal, the script ends before it reads, sends or stores anything."""
     scripts = planted.installed / "scripts"

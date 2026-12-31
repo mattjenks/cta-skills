@@ -9,7 +9,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from conftest import NAMED
 
 from contacts_google import ERRORS, GoogleContacts, SignIn, encode_signin
 from fake_google import FakeGoogle
@@ -651,7 +650,6 @@ def test_the_plugin_starts_the_server():
         "--script", "${CLAUDE_PLUGIN_ROOT}/scripts/" + NAME + ".py"]}
 
 
-@NAMED
 def test_a_project_folder_cannot_run_its_code_in_the_server(planted, named):
     """Standard input ends at once, so the server does too. With no call, it reads nothing from the Keychain."""
     entry = server_entry()

@@ -64,4 +64,7 @@ def planted(tmp_path):
     return PlantedProject(tmp_path)
 
 
-NAMED = pytest.mark.parametrize("named", [False, True], ids=["venv in folder", "VIRTUAL_ENV names it"])
+@pytest.fixture(params=[False, True], ids=["venv in folder", "VIRTUAL_ENV names it"])
+def named(request):
+    """Whether `VIRTUAL_ENV` names the planted `.venv`. A fixture, because every plugin has a module named conftest."""
+    return request.param
