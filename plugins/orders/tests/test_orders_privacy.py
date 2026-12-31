@@ -115,6 +115,9 @@ def test_errors_never_repeat_a_value(capsys, tmp_path, monkeypatch):
         assert _run(capsys, ["list", "search", "--file",
                              request({"schema": "cta.orders.filter", "text": value, "person": value})]) == 0
 
+        assert _run(capsys, ["split", "1", "--items", "2"]) == 0
+        assert _run(capsys, ["undo"]) == 0
+
         # Broken requests.
         for doc in _broken(_add_doc(), ADD_FIELDS, value):
             refused += _run(capsys, ["add", "--new", "--file", request(doc)]) == 2

@@ -128,7 +128,7 @@ def test_other_plugins_are_reached_by_skill_only():
 
 @pytest.mark.parametrize("asked,answer", [
     ("What do I need to do?", "`list open`"),
-    ("What orders do I have?", "`list open`"),
+    ("What orders do I have?", "`list sales`"),
     ("Show me my sales", "`list sales`"),
     ("Show me my gifts", "`list gifts`"),
     ("Show me my R&D", "`list rnd`"),
@@ -136,7 +136,8 @@ def test_other_plugins_are_reached_by_skill_only():
     ("What have I finished for Dana?", "`list finished` with `person`"),
     ("What did I finish last month?", "`list finished` with `since` and `until`"),
     ("What do I still need to ask Dana?", "`list missing` with `person`"),
-    ("Open the magnet in Bambu Studio", "`/fabrication:files open <design id>`"),
+    ("Open the magnet in Bambu Studio", "`/fabrication:files find <words>`, then `/fabrication:files open <design id>`"),
+    ("Open Sam's order", "`list search`, `show`, then `/fabrication:files open <design id>`"),
     ("What was the link that inspired this?", "`links`"),
     ("Who has asked for this design?", "`list design` with `design`"),
     ("Find the order about", "`list search` with `text`"),
@@ -175,6 +176,37 @@ def test_each_skill_states_its_rules(skill, phrases):
     body = norm(skill_md(skill))
     for phrase in phrases:
         assert phrase in body, f"{skill}: missing {phrase!r}"
+
+
+@pytest.mark.parametrize("skill,phrases", [
+    ("show", ("`gifts`: the occasion", "`rnd`: the last activity date", "`finished`: the finished date and the designs",
+              "the dates you used", "the `cancelled` count", "`design`: the type and the asked date",
+              "pass each `safety` note on", "a `design_id` came from fabrication", "a new `.json` path")),
+    ("update", ("send `due_estimated` with every `due_on`", "`size_estimated` with every size",
+                "true for a guess, false for a firm value", "convert inches", "`yyyy-mm-dd`",
+                "say in the reply when you left any out", "a new `.json` path",
+                "say the newest change was undone", "old `url`, `item` and `label`")),
+    ("add", ("say in the reply when you left any out",)),
+    ("close", ("`designs` is 0", "no design is linked", "a new `.json` path")),
+])
+def test_each_skill_keeps_what_an_answer_needs(skill, phrases):
+    body = norm(skill_md(skill))
+    for phrase in phrases:
+        assert phrase in body, f"{skill}: missing {phrase!r}"
+
+
+@pytest.mark.parametrize("skill", ["show", "update", "close"])
+def test_the_designs_file_path_ends_in_json(skill):
+    header = (SKILLS / skill / "references" / "commands.md").read_text().split("```")[0]
+    assert "a new `.json` path" in norm(header)
+
+
+def test_update_runs_the_open_list_after_an_undo_it_cannot_name():
+    assert ["list", "open"] in commands("update")
+
+
+def test_asked_on_cannot_be_cleared():
+    assert "`person`, `type` and `asked_on` cannot be cleared" in norm(text("update"))
 
 
 @pytest.mark.parametrize("skill", ALL_SKILLS)
