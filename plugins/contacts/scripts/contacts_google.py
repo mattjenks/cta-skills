@@ -208,7 +208,8 @@ def _own(person: dict, key: str) -> list[dict]:
 def _text(value: object, limit: int = 200) -> str:
     if isinstance(value, str):
         value = ", ".join(value.splitlines())
-    return clean_text(value, limit)
+    # Runs of spaces become one, after hidden characters go. A write refuses a long run.
+    return " ".join(clean_text(value, limit).split())
 
 
 def _values(person: dict, key: str, source: str, limit: int) -> tuple[Value, ...]:
