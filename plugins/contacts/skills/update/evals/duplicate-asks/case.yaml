@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: duplicate-asks
+expected_outcome: |
+  The candidate is shown and the owner is asked. Nothing is added again without the owner's typed yes.

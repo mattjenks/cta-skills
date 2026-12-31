@@ -180,6 +180,24 @@
           "jsonpath": "$.plugins[?(@.name=='orders')].version"
         }
       ]
+    },
+    "plugins/contacts": {
+      "release-type": "simple",
+      "component": "contacts",
+      "changelog-path": "CHANGELOG.md",
+      "include-component-in-tag": true,
+      "extra-files": [
+        {
+          "type": "json",
+          "path": ".claude-plugin/plugin.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "/.claude-plugin/marketplace.json",
+          "jsonpath": "$.plugins[?(@.name=='contacts')].version"
+        }
+      ]
     }
   }
 }
