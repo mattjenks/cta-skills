@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.19.0](https://github.com/mattjenks/cta-skills/compare/core-v0.18.0...core-v0.19.0) (2026-12-31)
+
+
+### Features
+
+* **contacts:** find and update people in Google Contacts ([f4cb07d](https://github.com/mattjenks/cta-skills/commit/f4cb07d2fa8381f4df0755565896024510f2b1ee))
+* **core:** guard the contacts sign-in ([43d4b83](https://github.com/mattjenks/cta-skills/commit/43d4b8305f15759256da71ede18852baffc9d516))
+
+
+### Bug Fixes
+
+* **core:** start hooks without the open project's Python ([3b0189f](https://github.com/mattjenks/cta-skills/commit/3b0189f43189c6f0029935b46a28f937cec4190e))
+* **hooks:** start hooks and MCP servers on a Python the project cannot choose ([139f3fc](https://github.com/mattjenks/cta-skills/commit/139f3fc1ed5a5ea353c1875d029b4b05d2e5fc96))
+* **monitor:** run the newsletters script without the open project's Python ([9e748ca](https://github.com/mattjenks/cta-skills/commit/9e748cacd2d181eb7c648eaf8c7530b3675b6ca9))
+
 ## [0.18.0](https://github.com/mattjenks/cta-skills/compare/core-v0.17.0...core-v0.18.0) (2026-12-30)
 
 

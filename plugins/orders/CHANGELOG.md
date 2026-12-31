@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.3.0](https://github.com/mattjenks/cta-skills/compare/orders-v0.2.0...orders-v0.3.0) (2026-12-31)
+
+
+### Features
+
+* **fabrication,orders,monitor:** selling answers on designs and print orders in the digest ([dd0c9e3](https://github.com/mattjenks/cta-skills/commit/dd0c9e3c1c708373666a712c051183a0cd8af465))
+* **orders:** say when a sale uses a design not cleared to sell ([797bbca](https://github.com/mattjenks/cta-skills/commit/797bbca3ea49091a523b359fb8d745db91a957c8))
+* **orders:** write the orders digest file ([9d2a5ec](https://github.com/mattjenks/cta-skills/commit/9d2a5ec3a89c8b295a7f5f0ce9d3cf3e282092e1))
+
+
+### Bug Fixes
+
+* **orders:** drop every invisible character before the digest's contact filter ([6641c67](https://github.com/mattjenks/cta-skills/commit/6641c6700ab23a8c02afc859b301db440698df89))
+* **orders:** drop hidden characters before the digest's contact filter ([2926068](https://github.com/mattjenks/cta-skills/commit/2926068331f8af4296259236350f02ba47c00b08))
+* **orders:** keep the recorded answer beside check again ([0a2409e](https://github.com/mattjenks/cta-skills/commit/0a2409ed6caf55a16a3871f6cb0b11f2a807e33a))
+* **orders:** leave the order number out of the digest ([81e62e0](https://github.com/mattjenks/cta-skills/commit/81e62e0e9beb95c3d86b136f74af9f7efc54b2fd))
+
 ## [0.2.0](https://github.com/mattjenks/cta-skills/compare/orders-v0.1.0...orders-v0.2.0) (2026-12-31)
 
 

@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.19.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.18.0...monitor-v0.19.0) (2026-12-31)
+
+
+### Features
+
+* **fabrication,orders,monitor:** selling answers on designs and print orders in the digest ([dd0c9e3](https://github.com/mattjenks/cta-skills/commit/dd0c9e3c1c708373666a712c051183a0cd8af465))
+* **monitor:** print orders section in the digest ([94a7d54](https://github.com/mattjenks/cta-skills/commit/94a7d5425bcfcfbb0335d2e1752ddbb62822807a))
+
+
+### Bug Fixes
+
+* **hooks:** start hooks and MCP servers on a Python the project cannot choose ([139f3fc](https://github.com/mattjenks/cta-skills/commit/139f3fc1ed5a5ea353c1875d029b4b05d2e5fc96))
+* **monitor:** run the newsletters script without the open project's Python ([9e748ca](https://github.com/mattjenks/cta-skills/commit/9e748cacd2d181eb7c648eaf8c7530b3675b6ca9))
+* **orders:** leave the order number out of the digest ([81e62e0](https://github.com/mattjenks/cta-skills/commit/81e62e0e9beb95c3d86b136f74af9f7efc54b2fd))
+
 ## [0.18.0](https://github.com/mattjenks/cta-skills/compare/monitor-v0.17.0...monitor-v0.18.0) (2026-12-26)
 
 

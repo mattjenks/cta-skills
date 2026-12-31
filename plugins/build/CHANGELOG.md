@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.15.1](https://github.com/mattjenks/cta-skills/compare/build-v1.15.0...build-v1.15.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **build:** a chained git hook keeps the owner's own Python ([91e4553](https://github.com/mattjenks/cta-skills/commit/91e4553a96438924bcadad83c9d8b4c4ee880a93))
+* **build:** a chained hook keeps the variable names Windows gave it ([16b94ae](https://github.com/mattjenks/cta-skills/commit/16b94ae23318b5a279af5eaa702c78b75b7ae59f))
+* **build:** start hooks and the commit gate without the open project's Python ([2e1c689](https://github.com/mattjenks/cta-skills/commit/2e1c689d90ded9caec8356b960643b82f9e7304c))
+* **hooks:** start hooks and MCP servers on a Python the project cannot choose ([139f3fc](https://github.com/mattjenks/cta-skills/commit/139f3fc1ed5a5ea353c1875d029b4b05d2e5fc96))
+
 ## [1.15.0](https://github.com/mattjenks/cta-skills/compare/build-v1.14.0...build-v1.15.0) (2026-12-30)
 
 
