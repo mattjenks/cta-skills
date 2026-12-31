@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.7.2](https://github.com/mattjenks/cta-skills/compare/logistics-v1.7.1...logistics-v1.7.2) (2026-12-31)
+
+
+### Bug Fixes
+
+* **logistics:** drop received packages from the board ([5171d4c](https://github.com/mattjenks/cta-skills/commit/5171d4caff2af3d5c35ff767dddc59b26afef806))
+* **logistics:** drop received packages from the board ([6d91d03](https://github.com/mattjenks/cta-skills/commit/6d91d03acfd78de2be6559c9cac6b6eae0df04b4))
+
 ## [1.7.1](https://github.com/mattjenks/cta-skills/compare/logistics-v1.7.0...logistics-v1.7.1) (2026-12-21)
 
 
