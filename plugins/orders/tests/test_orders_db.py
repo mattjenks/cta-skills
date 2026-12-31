@@ -39,20 +39,24 @@ def test_me(tmp_path):
 def test_connect_makes_a_private_folder_and_the_lists(conn):
     assert stat.S_IMODE(orders_db.orders_dir().stat().st_mode) == 0o700
     lists = {
-        "order_type": "SELECT code FROM order_type ORDER BY sort",
-        "order_status": "SELECT code FROM order_status ORDER BY sort",
-        "waiting_on": "SELECT code FROM waiting_on ORDER BY sort",
-        "arrival": "SELECT code FROM arrival ORDER BY sort",
-        "link_role": "SELECT code FROM link_role ORDER BY sort",
+        "order_type": "SELECT code, label FROM order_type ORDER BY sort",
+        "order_status": "SELECT code, label FROM order_status ORDER BY sort",
+        "waiting_on": "SELECT code, label FROM waiting_on ORDER BY sort",
+        "arrival": "SELECT code, label FROM arrival ORDER BY sort",
+        "link_role": "SELECT code, label FROM link_role ORDER BY sort",
     }
-    codes = lambda table: [r[0] for r in conn.execute(lists[table])]
-    assert codes("order_type") == ["sale", "gift", "rnd"]
-    assert codes("order_status") == [
-        "requested", "designing", "prototyping", "approved", "printing", "finishing", "ready",
-        "delivered", "closed", "on_hold", "cancelled"]
-    assert codes("waiting_on") == ["me", "them", "nobody"]
-    assert codes("arrival") == ["text", "in_person", "phone", "email", "passed_on", "own_idea"]
-    assert codes("link_role") == ["inspiration", "reference", "source_model"]
+    pairs = lambda table: [tuple(r) for r in conn.execute(lists[table])]
+    assert pairs("order_type") == [("sale", "Sale"), ("gift", "Gift"), ("rnd", "R&D")]
+    assert pairs("order_status") == [
+        ("requested", "Requested"), ("designing", "Designing"), ("prototyping", "Prototyping"),
+        ("approved", "Approved"), ("printing", "Printing"), ("finishing", "Finishing"), ("ready", "Ready"),
+        ("delivered", "Delivered"), ("closed", "Closed"), ("on_hold", "On hold"), ("cancelled", "Cancelled")]
+    assert pairs("waiting_on") == [("me", "Me"), ("them", "Them"), ("nobody", "Nobody")]
+    assert pairs("arrival") == [
+        ("text", "Text"), ("in_person", "In person"), ("phone", "Phone"), ("email", "Email"),
+        ("passed_on", "Passed on by someone"), ("own_idea", "My own idea")]
+    assert pairs("link_role") == [
+        ("inspiration", "Inspiration"), ("reference", "Reference"), ("source_model", "Source model")]
 
 
 def test_readonly_connection_cannot_write(conn):
@@ -70,6 +74,21 @@ def test_every_foreign_key_is_indexed_and_nothing_cascades(conn):
         for fk in conn.execute("SELECT * FROM pragma_foreign_key_list(?)", (table,)):
             assert fk["from"] in leading, (table, fk["from"])
             assert fk["on_delete"] == "NO ACTION", (table, fk["from"])
+
+
+def test_indexes_and_unique_rules(conn):
+    found = set()
+    for table in ("print_order", "item_design", "item_job", "photo", "status_change"):
+        for index in conn.execute("SELECT * FROM pragma_index_list(?)", (table,)).fetchall():
+            columns = conn.execute("SELECT name FROM pragma_index_info(?) ORDER BY seqno", (index["name"],))
+            found.add((table, tuple(r[0] for r in columns), index["unique"]))
+    wanted = {
+        ("print_order", ("status", "due_on"), 0), ("print_order", ("display_name",), 0),
+        ("print_order", ("contact_id",), 0), ("print_order", ("customer_number",), 0),
+        ("item_design", ("design_id",), 0), ("status_change", ("order_id", "new_status", "id"), 0),
+        ("status_change", ("new_status", "on_date"), 0), ("item_design", ("item_id", "design_id"), 1),
+        ("item_job", ("item_id", "job_label"), 1), ("photo", ("order_id", "sha256"), 1)}
+    assert wanted - found == set()
 
 
 # ---- contact details
@@ -128,6 +147,11 @@ def test_reprint_needs_a_reason(conn, item):
                             {"item_id": item, "job_label": "a", "role": "reprint", "reason": reason})
     assert orders_db.write(conn, "item_job", "insert",
                            {"item_id": item, "job_label": "a", "role": "reprint", "reason": "cracked"})
+
+
+def test_an_unknown_job_role_is_refused(conn, item):
+    with pytest.raises(orders_db.OrdersError):
+        orders_db.write(conn, "item_job", "insert", {"item_id": item, "job_label": "a", "role": "draft"})
 
 
 @pytest.mark.parametrize("column,value", [("quantity", 0), ("quantity", 1.5), ("width_mm", -1), ("depth_mm", "wide")])
