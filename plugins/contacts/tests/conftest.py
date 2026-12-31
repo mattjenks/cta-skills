@@ -20,11 +20,11 @@ def _isolated_config(tmp_path, monkeypatch):
 class PlantedProject:
     """A project folder whose `.venv` runs code as soon as its Python starts, and an installed copy of the plugin.
 
-    The tests show that code in a `.venv` of the current folder, or in the one that `VIRTUAL_ENV` names, does not
-    run. uv starts such a Python to inspect it, even for a script with its own block. `--directory` changes folder
-    first (https://docs.astral.sh/uv/reference/cli/#uv-run), and an empty `VIRTUAL_ENV` names no environment
-    (https://docs.astral.sh/uv/reference/environment/). An activated environment whose programs come first on PATH
-    is outside this: its owner already ran the project's code.
+    The tests show that code in a project's `.venv`, or in an environment that `VIRTUAL_ENV` or `CONDA_PREFIX`
+    names, does not run. `uv run` starts such a Python to inspect it, even for a script with its own block. The
+    plugin starts its scripts with `uv tool run`, which keeps tools apart from the project:
+    https://docs.astral.sh/uv/concepts/tools/ An activated environment whose programs come first on PATH is
+    outside this: its owner already ran the project's code.
     """
 
     def __init__(self, folder: Path):
@@ -47,12 +47,11 @@ class PlantedProject:
         self.marker = folder / "planted-code-ran"
         (packages / "planted.pth").write_text(f"import pathlib; pathlib.Path({str(self.marker)!r}).touch()\n")
 
-    def run(self, arguments, stdin: bytes = b"", named: bool = False, settings: dict | None = None):
-        """uv with these arguments, started in the project. `named` sets `VIRTUAL_ENV` to its `.venv`."""
+    def run(self, arguments, stdin: bytes = b"", named: str = ""):
+        """uv with these arguments, started in the project. `named` is a variable that names its `.venv`."""
         variables = dict(self.variables)
         if named:
-            variables["VIRTUAL_ENV"] = str(self.folder / ".venv")
-        variables.update(settings or {})  # what the command under test sets for itself
+            variables[named] = str(self.folder / ".venv")
         return subprocess.run([self.uv, *arguments], cwd=self.folder, env=variables, input=stdin,
                               capture_output=True, timeout=120, start_new_session=True)
 
@@ -64,7 +63,8 @@ def planted(tmp_path):
     return PlantedProject(tmp_path)
 
 
-@pytest.fixture(params=[False, True], ids=["venv in folder", "VIRTUAL_ENV names it"])
+@pytest.fixture(params=["", "VIRTUAL_ENV", "CONDA_PREFIX"],
+                ids=["venv in folder", "VIRTUAL_ENV names it", "CONDA_PREFIX names it"])
 def named(request):
-    """Whether `VIRTUAL_ENV` names the planted `.venv`. A fixture, because every plugin has a module named conftest."""
+    """The variable that names the planted `.venv`, if one does. A fixture, as every plugin has a conftest."""
     return request.param

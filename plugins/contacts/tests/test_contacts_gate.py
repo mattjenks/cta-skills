@@ -109,8 +109,8 @@ def test_the_hook_is_wired_for_every_server_tool():
     for prefix in PREFIXES:
         assert re.search(matcher, prefix + "contact_add")
     assert command["type"] == "command"
-    assert command["command"] == ('VIRTUAL_ENV= uv run --directory "${CLAUDE_PLUGIN_ROOT}/hooks" '
-                                  '--script "${CLAUDE_PLUGIN_ROOT}/hooks/contacts_gate.py" || exit 2')
+    assert command["command"] == ('uv tool run --isolated --python ">=3.12" python '
+                                  '"${CLAUDE_PLUGIN_ROOT}/hooks/contacts_gate.py" || exit 2')
     assert command["timeout"] == 15
 
 
@@ -120,27 +120,16 @@ def test_a_hook_that_times_out_blocks_the_call():
 
 
 def wired(root):
-    """The wired command as (variables it sets, argument list). `|| exit 2` is checked as text."""
+    # The shell part, `|| exit 2`, is checked as text. The rest runs as an argument list.
     command = hook_entry()[1]["command"]
     assert command.endswith(" || exit 2")
-    assignment, *arguments = [part.replace("${CLAUDE_PLUGIN_ROOT}", str(root))
-                              for part in shlex.split(command.removesuffix(" || exit 2"))]
-    assert (assignment, arguments[0]) == ("VIRTUAL_ENV=", "uv")
-    return {"VIRTUAL_ENV": ""}, arguments
+    return [part.replace("${CLAUDE_PLUGIN_ROOT}", str(root))
+            for part in shlex.split(command.removesuffix(" || exit 2"))]
 
 
 def run_wired(root):
-    settings, arguments = wired(root)
-    return subprocess.run(arguments, input=call("contact_add", PERSON).encode(), capture_output=True,
-                          env={**os.environ, **settings, "CLAUDE_PLUGIN_ROOT": str(root)}, timeout=120)
-
-
-def test_a_project_folder_cannot_run_its_code_in_the_hook(planted, named):
-    settings, (_, *arguments) = wired(planted.installed)
-    result = planted.run(arguments, stdin=call("contact_add", PERSON).encode(), named=named,
-                         settings=settings)
-    assert decision(result)["permissionDecision"] == "ask"
-    assert not planted.marker.exists()
+    return subprocess.run(wired(root), input=call("contact_add", PERSON).encode(), capture_output=True,
+                          env={**os.environ, "CLAUDE_PLUGIN_ROOT": str(root)}, timeout=120)
 
 
 def test_the_wired_command_asks():

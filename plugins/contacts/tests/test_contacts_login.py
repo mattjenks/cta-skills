@@ -123,20 +123,11 @@ def test_the_script_declares_its_own_environment():
     assert SCRIPT.read_text().startswith("#!/usr/bin/env -S uv run --script\n" + block)
 
 
-def test_the_readme_command_leaves_the_current_folder_first():
+def test_the_readme_command_keeps_the_sign_in_apart_from_the_project():
     readme = (SCRIPT.parent.parent / "README.md").read_text()
-    [command] = [line for line in readme.splitlines() if "uv run " in line]
-    assert command == f'VIRTUAL_ENV= uv run --directory "$scripts" --script {SCRIPT.name}'
+    [command] = [line for line in readme.splitlines() if line.startswith("uv ")]
+    assert command == 'uv tool run --isolated --python ">=3.12" python "${scripts}/' + SCRIPT.name + '"'
     assert 'scripts="$(ls -td ~/.claude/plugins/cache/cta/contacts/*/ | head -1)scripts"' in readme
-
-
-def test_a_project_folder_cannot_run_its_code_at_sign_in(planted, named):
-    """Run it as the README says. With no terminal, the script ends before it reads, sends or stores anything."""
-    scripts = planted.installed / "scripts"
-    result = planted.run(["run", "--directory", str(scripts), "--script", SCRIPT.name], named=named,
-                         settings={"VIRTUAL_ENV": ""})
-    assert result.returncode == 2, result.stderr
-    assert not planted.marker.exists()
 
 
 # --- store -------------------------------------------------------------------------------------

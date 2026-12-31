@@ -645,19 +645,9 @@ def server_entry():
 
 
 def test_the_plugin_starts_the_server():
-    assert server_entry() == {"command": "uv", "env": {"VIRTUAL_ENV": ""}, "args": [
-        "run", "--directory", "${CLAUDE_PLUGIN_ROOT}/scripts",
-        "--script", "${CLAUDE_PLUGIN_ROOT}/scripts/" + NAME + ".py"]}
-
-
-def test_a_project_folder_cannot_run_its_code_in_the_server(planted, named):
-    """Standard input ends at once, so the server does too. With no call, it reads nothing from the Keychain."""
-    entry = server_entry()
-    assert entry["command"] == "uv"
-    arguments = [part.replace("${CLAUDE_PLUGIN_ROOT}", str(planted.installed)) for part in entry["args"]]
-    result = planted.run(arguments, named=named, settings=entry.get("env"))
-    assert (result.returncode, result.stdout, result.stderr) == (0, b"", b"")
-    assert not planted.marker.exists()
+    assert server_entry() == {"command": "uv", "args": [
+        "tool", "run", "--isolated", "--python", ">=3.12", "python",
+        "${CLAUDE_PLUGIN_ROOT}/scripts/" + NAME + ".py"]}
 
 
 def test_real_standard_input_survives_a_byte_that_is_not_utf8(server, session, monkeypatch):

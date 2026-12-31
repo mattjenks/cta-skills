@@ -53,12 +53,13 @@ def test_the_contract_names_every_tool():
 
 
 @pytest.mark.parametrize("needed", [
-    'uv run --directory "$scripts" --script ' + SIGNIN_FILE,
+    'uv tool run --isolated --python ">=3.12" python "${scripts}/' + SIGNIN_FILE + '"',
     "cta-contacts",
     "customer_label",
     "2.1.295",
     "six months",
-    "code in a `.venv` of your current folder, or in the one that `VIRTUAL_ENV` names, does not run",
+    "Code in a project's `.venv`, or in an environment that `VIRTUAL_ENV` or `CONDA_PREFIX` names, does not run.",
+    "0.5.26 or later",
     "Do not run the sign-in from a terminal where a downloaded project's environment is active.",
 ])
 def test_the_readme_holds(needed):
