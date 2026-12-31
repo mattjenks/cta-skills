@@ -594,3 +594,12 @@ def test_the_plugin_starts_the_server():
     assert config == {"mcpServers": {"contacts": {
         "command": "uv", "args": ["run", "--script", "${CLAUDE_PLUGIN_ROOT}/scripts/" + NAME + ".py"]}}}
 
+
+
+def test_real_standard_input_survives_a_byte_that_is_not_utf8(server, session, monkeypatch):
+    lines = b'\xff\n{"jsonrpc": "2.0", "id": 1, "method": "ping"}\n'
+    monkeypatch.setattr(server.sys, "stdin", SimpleNamespace(buffer=io.BytesIO(lines)))
+    stdout = io.StringIO()
+    server.main(stdout=stdout, session=session)
+    replies = [json.loads(line) for line in stdout.getvalue().splitlines()]
+    assert replies[0]["error"]["code"] == -32700 and replies[1]["result"] == {}
