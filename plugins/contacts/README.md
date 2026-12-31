@@ -57,6 +57,7 @@ uv tool run --isolated --python ">=3.12" python "${scripts}/contacts_signin.py"
 
 Run it in this form. It keeps uv apart from the project in your current folder.
 Code in a project's `.venv`, or in an environment that `VIRTUAL_ENV` or `CONDA_PREFIX` names, does not run.
+One exception: uv trusts the environment in `CONDA_PREFIX` when `CONDA_DEFAULT_ENV` is `base`.
 
 Do not run the sign-in from a terminal where a downloaded project's environment is active.
 

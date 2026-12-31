@@ -38,6 +38,7 @@ def start(name: str, root: Path = PLUGIN) -> list[str]:
 def assert_ran(name: str, result) -> None:
     assert result.returncode == EXIT_CODES[name], result.stderr
     assert name != "hook" or b'"ask"' in result.stdout
+    assert name != "server" or (result.stdout, result.stderr) == (b"", b"")
 
 
 @pytest.mark.parametrize("name", SCRIPTS)
@@ -58,9 +59,12 @@ def test_a_project_folder_cannot_run_its_code(planted, named, name):
     assert not planted.marker.exists()
 
 
-def test_a_plain_script_start_does_run_it(planted, named):
-    """The control: without it, a test above could pass because nothing was planted."""
-    result = planted.run(["run", "--script", str(planted.installed / SCRIPTS["sign-in"])], named=named)
+def test_an_older_start_does_run_it(planted, named):
+    """The control: without it, a test above could pass because nothing was planted, or its variable did nothing.
+    When a variable names the `.venv`, uv leaves the project folder first, so only the variable can lead to it."""
+    script = planted.installed / SCRIPTS["sign-in"]
+    leave = ["--directory", str(script.parent)] if named else []
+    result = planted.run(["run", *leave, "--script", str(script)], named=named)
     assert result.returncode == EXIT_CODES["sign-in"], result.stderr
     assert planted.marker.exists()
 
