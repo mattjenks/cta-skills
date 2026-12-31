@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from conftest import ACTIVATED
 
 from contacts_google import ERRORS, GoogleContacts, SignIn, encode_signin
 from fake_google import FakeGoogle
@@ -626,11 +627,27 @@ def test_protocol_errors_then_serving_continues(drive, fake):
     assert fake.requests == []  # a notification never runs a tool
 
 
-def test_the_plugin_starts_the_server():
+def server_entry():
     config = json.loads((PLUGIN / ".mcp.json").read_text())
-    assert config == {"mcpServers": {"contacts": {
-        "command": "uv", "args": ["run", "--script", "${CLAUDE_PLUGIN_ROOT}/scripts/" + NAME + ".py"]}}}
+    assert list(config["mcpServers"]) == ["contacts"]
+    return config["mcpServers"]["contacts"]
 
+
+def test_the_plugin_starts_the_server():
+    assert server_entry() == {"command": "uv", "env": {"VIRTUAL_ENV": ""}, "args": [
+        "run", "--directory", "${CLAUDE_PLUGIN_ROOT}/scripts",
+        "--script", "${CLAUDE_PLUGIN_ROOT}/scripts/" + NAME + ".py"]}
+
+
+@ACTIVATED
+def test_a_project_folder_cannot_run_its_code_in_the_server(planted, activated):
+    """Standard input ends at once, so the server does too. With no call, it reads nothing from the Keychain."""
+    entry = server_entry()
+    assert entry["command"] == "uv"
+    arguments = [part.replace("${CLAUDE_PLUGIN_ROOT}", str(planted.installed)) for part in entry["args"]]
+    result = planted.run(arguments, activated=activated, settings=entry.get("env"))
+    assert (result.returncode, result.stdout, result.stderr) == (0, b"", b"")
+    assert not planted.marker.exists()
 
 
 def test_real_standard_input_survives_a_byte_that_is_not_utf8(server, session, monkeypatch):

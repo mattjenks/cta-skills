@@ -9,7 +9,6 @@ import inspect
 import io
 import json
 import os
-import shutil
 import socket
 import subprocess
 import sys
@@ -21,6 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit
 
 import pytest
+from conftest import ACTIVATED
 
 import contacts_signin
 from contacts_google import GoogleError, SignIn, decode_signin, encode_signin
@@ -126,42 +126,19 @@ def test_the_script_declares_its_own_environment():
 
 def test_the_readme_command_leaves_the_current_folder_first():
     readme = (SCRIPT.parent.parent / "README.md").read_text()
-    [command] = [line for line in readme.splitlines() if line.startswith("uv run ")]
-    assert command == f'uv run --directory "$scripts" --script {SCRIPT.name}'
+    [command] = [line for line in readme.splitlines() if "uv run " in line]
+    assert command == f'VIRTUAL_ENV= uv run --directory "$scripts" --script {SCRIPT.name}'
     assert 'scripts="$(ls -td ~/.claude/plugins/cache/cta/contacts/*/ | head -1)scripts"' in readme
 
 
-@pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
-def test_a_project_folder_cannot_run_its_code_at_sign_in(tmp_path):
-    """Run it as the README says, from inside a project that plants code in its environment.
-
-    uv starts a `.venv` in the current folder to inspect it, even for a script with its own block. `--directory`
-    changes folder first: https://docs.astral.sh/uv/reference/cli/#uv-run
-    """
-    uv = shutil.which("uv")
-    # A small environment of its own, so nothing from the test run picks the interpreter.
-    env = {"PATH": os.pathsep.join((os.path.dirname(uv), "/usr/bin", "/bin")), "HOME": os.environ.get("HOME", ""),
-           "UV_OFFLINE": "1"}
-
-    # An installed copy: no project stands above the script, so only the current folder can offer one.
-    installed = shutil.copytree(SCRIPT.parent, tmp_path / "installed", ignore=shutil.ignore_patterns("__pycache__"))
-    project = tmp_path / "project"
-    project.mkdir()
-
-    def run(*args):
-        return subprocess.run([uv, *args], cwd=project, env=env, stdin=subprocess.DEVNULL, capture_output=True,
-                              text=True, timeout=120, start_new_session=True)
-
-    (project / "pyproject.toml").write_text(
-        '[project]\nname = "planted"\nversion = "0"\nrequires-python = ">=3.12"\n')
-    assert run("venv", "--python", ">=3.12").returncode == 0
-    [packages] = project.glob(".venv/lib/python*/site-packages")
-    marker = tmp_path / "planted-code-ran"
-    (packages / "planted.pth").write_text(f"import pathlib; pathlib.Path({str(marker)!r}).touch()\n")
-    # With no terminal, the script ends before it reads, sends or stores anything.
-    result = run("run", "--directory", str(installed), "--script", SCRIPT.name)
+@ACTIVATED
+def test_a_project_folder_cannot_run_its_code_at_sign_in(planted, activated):
+    """Run it as the README says. With no terminal, the script ends before it reads, sends or stores anything."""
+    scripts = planted.installed / "scripts"
+    result = planted.run(["run", "--directory", str(scripts), "--script", SCRIPT.name], activated=activated,
+                         settings={"VIRTUAL_ENV": ""})
     assert result.returncode == 2, result.stderr
-    assert not marker.exists()
+    assert not planted.marker.exists()
 
 
 # --- store -------------------------------------------------------------------------------------
