@@ -18,13 +18,15 @@ import json
 import os
 import re
 import sqlite3
+import tempfile
 import tomllib
 import urllib.parse
-from datetime import date, datetime
+import zipfile
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import BinaryIO, Literal
 
-FABRICATION_KEEP = 30
+KEEP_DAYS = 7
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 BUSY_TIMEOUT_MS = 5000  # keep in step with the literal PRAGMA busy_timeout=5000 below
 DESIGN_ID_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -120,11 +122,12 @@ def backup_dir() -> Path | None:
     return base.parent / "fabrication" if base is not None else None
 
 
-def backup(src: Path | None = None, day: date | None = None, keep: int = FABRICATION_KEEP) -> Path:
-    """Copy fab.db to <backup_dir>/fab-<day>.db and keep the newest `keep` dated copies.
+def backup(src: Path | None = None, day: date | None = None) -> Path:
+    """Zip a copy of fab.db to <backup_dir>/fab-<day>.zip and drop copies older than KEEP_DAYS.
 
-    Reads the source read-only through SQLite's online backup, checks the copy with
-    `PRAGMA integrity_check`, then renames it into place. Only `fab-<date>.db` names are pruned.
+    Reads the source read-only through SQLite's online backup in a local temporary folder, checks the
+    copy with `PRAGMA integrity_check`, zips it and renames the zip into place. Only `fab-<date>.db`
+    and `fab-<date>.zip` names are pruned, and the copy just written is never one of them.
     Raises FabDbError on any failure.
     """
     src = Path(src) if src is not None else db_path()
@@ -134,33 +137,52 @@ def backup(src: Path | None = None, day: date | None = None, keep: int = FABRICA
         raise FabDbError("no backup folder configured")
     if not src.is_file():
         raise FabDbError("fab.db does not exist")
-    target = folder / f"fab-{day.isoformat()}.db"
-    tmp = folder / f".fab-{day.isoformat()}.{os.getpid()}.db.tmp"
+    target = folder / f"fab-{day.isoformat()}.zip"
+    # The process id keeps this apart from the nightly job, which writes to the same folder.
+    tmp = folder / f".fab-{day.isoformat()}.{os.getpid()}.zip.tmp"
     try:
         folder.mkdir(parents=True, exist_ok=True)
         tmp.unlink(missing_ok=True)
-        source = sqlite3.connect("file:" + urllib.parse.quote(str(src)) + "?mode=ro", uri=True)
-        copy = sqlite3.connect(tmp)
-        try:
-            source.backup(copy)
-            result = copy.execute("PRAGMA integrity_check").fetchall()
-        finally:
-            copy.close()
-            source.close()
-        if result != [("ok",)]:
-            raise FabDbError(f"backup failed the integrity check: {result[:1]}")
-        os.chmod(tmp, 0o600)  # a copy is as private as the database
+        with tempfile.TemporaryDirectory() as local:
+            snapshot = Path(local) / "fab.db"
+            source = sqlite3.connect("file:" + urllib.parse.quote(str(src)) + "?mode=ro", uri=True)
+            copy = sqlite3.connect(snapshot)
+            try:
+                source.backup(copy)
+                result = copy.execute("PRAGMA integrity_check").fetchall()
+            finally:
+                copy.close()
+                source.close()
+            if result != [("ok",)]:
+                raise FabDbError(f"backup failed the integrity check: {result[:1]}")
+            # 600 from the first byte: a copy is as private as the database
+            with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
+                with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as zf:
+                    zf.write(snapshot, "fab.db")
+        with zipfile.ZipFile(tmp) as zf:
+            if zf.testzip() is not None:
+                raise FabDbError("backup failed the zip check")
         os.replace(tmp, target)
-        snapshot = re.compile(r"fab-(\d{4}-\d{2}-\d{2})\.db")
-        snaps = sorted((m.group(1), p) for p in folder.iterdir() if (m := snapshot.fullmatch(p.name)))
-        for _, old in snaps[: max(len(snaps) - keep, 0)]:
-            old.unlink(missing_ok=True)
-    except (sqlite3.Error, OSError, ValueError) as exc:
+        _prune_backups(folder, day - timedelta(days=KEEP_DAYS))
+    except (sqlite3.Error, OSError, ValueError, zipfile.BadZipFile, zipfile.LargeZipFile) as exc:
         raise FabDbError(f"backup failed: {exc}") from exc
     finally:
         with contextlib.suppress(OSError, ValueError):
             tmp.unlink(missing_ok=True)
     return target
+
+
+def _prune_backups(folder: Path, cutoff: date) -> None:
+    for path in folder.iterdir():
+        match = re.fullmatch(r"fab-(\d{4}-\d{2}-\d{2})\.(?:db|zip)", path.name)
+        if not match:
+            continue
+        try:
+            dated = date.fromisoformat(match.group(1))
+        except ValueError:  # not a date, so not one of ours
+            continue
+        if dated < cutoff:
+            path.unlink(missing_ok=True)
 
 
 def workspace() -> Path:
