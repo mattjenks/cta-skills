@@ -110,10 +110,12 @@ def test_no_name_or_text_on_a_command_line(skill):
 
 def test_other_plugins_are_reached_by_skill_only():
     for path in PLUGIN.rglob("*"):
-        if not path.is_file() or {"tests", "__pycache__"} & set(path.relative_to(PLUGIN).parts):
+        if not path.is_file() or "__pycache__" in path.parts or path == Path(__file__):
             continue
         body = path.read_text(errors="ignore")
         for name in ("fab.py", "inv.py", "fab.db", "inventory.db"):
+            if name == "fab.py" and path.name == "test_orders_fabrication_join.py":
+                continue  # the one test that joins the two plugins
             assert name not in body, f"{path.relative_to(PLUGIN)}: {name}"
     for skill, call in (
         ("show", "/fabrication:files open <design id>"),
