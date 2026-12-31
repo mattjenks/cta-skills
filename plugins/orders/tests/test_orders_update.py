@@ -479,3 +479,82 @@ def test_split_of_a_cancelled_order_waits_on_nobody(conn, tmp_path, capsys):
     code, answer = split(capsys, order, "--items", str(first), "--waiting-on", "them")
     assert code == 0, answer
     assert order_row(conn, answer["new_order"])["waiting_on"] == "nobody"
+
+
+# ---------------------------------------------------------------- remove and add in one request
+
+def undo_restores(conn, capsys, before: dict) -> None:
+    assert run(capsys, "undo")[0] == 0
+    assert snapshot(conn) == before
+
+
+def test_a_photo_moves_between_items_in_one_request(conn, tmp_path, capsys):
+    order, first, second = full_order(conn, tmp_path, capsys)
+    photo = rows(conn, "SELECT id FROM photo WHERE item_id=?", first)[0]["id"]
+    before = snapshot(conn)
+    code, answer = update(tmp_path, capsys, order, photos=[{"path": picture(tmp_path), "item": second}],
+                          remove=[{"table": "photo", "id": photo}])
+    assert code == 0 and answer["changed"] == ["photos", "remove"], answer
+    assert len(rows(conn, "SELECT id FROM photo")) == 2
+    assert photo_file(conn, second).is_file()
+    undo_restores(conn, capsys, before)
+
+
+def test_a_removed_items_picture_goes_to_another_item(conn, tmp_path, capsys):
+    order, first, second = full_order(conn, tmp_path, capsys)
+    before = snapshot(conn)
+    code, answer = update(tmp_path, capsys, order, photos=[{"path": picture(tmp_path), "item": second}],
+                          remove=[{"table": "item", "id": first}])
+    assert code == 0 and answer["changed"] == ["photos", "remove"], answer
+    assert [r["id"] for r in rows(conn, "SELECT id FROM item")] == [second]
+    assert photo_file(conn, second).is_file()
+    undo_restores(conn, capsys, before)
+
+
+@pytest.mark.parametrize("key,table,entry", [
+    ("not_needed", "not_needed", {"detail": "size"}),
+    ("jobs", "item_job", {"label": "widget-1", "role": "final"})])
+def test_a_row_removed_and_added_again_stays(conn, tmp_path, capsys, key, table, entry):
+    order, first, _ = full_order(conn, tmp_path, capsys)
+    [old] = [r for r in snapshot(conn)[table] if r["item_id"] == first]
+    before = snapshot(conn)
+    code, answer = update(tmp_path, capsys, order, remove=[{"table": table, "id": old["id"]}],
+                          **{key: [{**entry, "item": first}]})
+    assert code == 0 and answer["changed"] == [key, "remove"], answer
+    assert len([r for r in snapshot(conn)[table] if r["item_id"] == first]) == 1
+    undo_restores(conn, capsys, before)
+
+
+# ---------------------------------------------------------------- repeats
+
+def test_the_same_address_is_saved_once(conn, tmp_path, capsys):
+    order = add(tmp_path, capsys)
+    [first] = item_ids(conn, order)
+    whole = {"url": "https://example.com/m/1"}
+    on_item = {**whole, "item": first}
+    code, answer = update(tmp_path, capsys, order, links=[whole, whole, on_item])
+    assert code == 0 and answer["changed"] == ["links"], answer
+    code, answer = update(tmp_path, capsys, order, links=[whole, on_item])
+    assert code == 0 and answer["changed"] == [], answer
+    assert rows(conn, "SELECT item_id FROM link ORDER BY id") == [{"item_id": None}, {"item_id": first}]
+
+
+def test_the_same_status_with_another_date_is_kept(conn, tmp_path, capsys):
+    order = add(tmp_path, capsys, asked_on=today(9))
+    update(tmp_path, capsys, order, status="delivered", status_on=today(2))
+    code, answer = update(tmp_path, capsys, order, status="delivered", status_on=today(4))
+    assert code == 0 and answer["changed"] == ["status"], answer
+    assert history(conn, order)[-1]["on_date"] == today(4) and len(history(conn, order)) == 3
+    for fields in ({"status_on": today(4)}, {}):
+        code, answer = update(tmp_path, capsys, order, status="delivered", **fields)
+        assert code == 0 and answer["changed"] == [], answer
+    assert len(history(conn, order)) == 3
+
+
+@pytest.mark.parametrize("label", ["call 804-555-0100", "sam@example.com"])
+def test_job_label_with_contact_details_is_refused(conn, tmp_path, capsys, label):
+    order = add(tmp_path, capsys)
+    before = snapshot(conn)
+    code, answer = update(tmp_path, capsys, order, jobs=[{"label": label, "role": "final"}])
+    assert (code, answer) == (2, {"error": "jobs.label: contact details are not stored"})
+    assert snapshot(conn) == before

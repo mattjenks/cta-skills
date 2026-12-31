@@ -198,3 +198,23 @@ def test_closing_twice_adds_no_history(conn, tmp_path, capsys):
     code, answer = run(capsys, "close", order)
     assert (code, answer) == (0, {"closed": True, "designs": 1})
     assert state(conn) == before
+
+
+# ---------------------------------------------------------------- designs that are refused
+
+def test_design_refuses_a_closed_order(conn, tmp_path, capsys):
+    order = add(tmp_path, capsys)
+    assert run(capsys, "close", order)[0] == 0
+    before = state(conn)
+    code, answer = run(capsys, "design", order, "--designs-file", result_file(tmp_path, design_entry()))
+    assert (code, answer) == (2, {"error": "order: closed; reopen it first"})
+    assert linked(conn) == [] and state(conn) == before
+
+
+def test_design_refuses_an_unknown_design(conn, tmp_path, capsys):
+    order = add(tmp_path, capsys)
+    before = state(conn)
+    path = result_file(tmp_path, design_entry(), design_entry("2026-12-03-zz", None, ("design",)))
+    code, answer = run(capsys, "design", order, "--designs-file", path)
+    assert (code, answer) == (2, {"error": "designs.design_id: unknown design"})
+    assert linked(conn) == [] and state(conn) == before
