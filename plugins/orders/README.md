@@ -15,7 +15,7 @@ to do, what is due and what is still missing. The [use case](../../docs/use-case
 | Skill | What it does | Say |
 |---|---|---|
 | `/orders:add` | Saves an order from one message and lists what is missing. | "Sam wants a dragon lamp" |
-| `/orders:show` | Lists, searches and shows orders. It changes nothing. | "what do I need to do?" |
+| `/orders:show` | Lists, searches and shows orders. It changes nothing, and writes the digest file. | "what do I need to do?" |
 | `/orders:update` | Changes status, dates, details, links, photos, designs and print jobs. Splits and undoes. | "Sam's lamp is printing" |
 | `/orders:close` | Closes an order after checking that each design can be printed again. | "close order 12" |
 
@@ -67,6 +67,7 @@ orders.py undo
 orders.py list open|sales|gifts|rnd|due|finished|missing|design|search|health [--file PATH] [--all]
 orders.py show ORDER
 orders.py links ORDER [--designs-file PATH]
+orders.py digest --out PATH
 ```
 
 Names and text travel in a JSON file, never on the command line. The script deletes a request file after reading
@@ -74,3 +75,7 @@ it. Each command prints one JSON object. Exit codes: 0 done, 1 database or file 
 
 `undo` reverts the newest change. `list search` and `list finished` count cancelled orders as `cancelled`, and
 `show ORDER` opens one by number. Lists show 25 rows and the total, and `--all` shows every row.
+
+`digest` writes the overdue orders, those due within 7 days and the next few to a new file that only you can
+read. It holds names, items, dates and statuses, and no notes, links, photos or contact details. The CTA Digest
+asks for it with `/orders:show digest as a collector --out '<path>'`.

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: digest-collector-prints-no-order
+expected_outcome: |
+  As a collector the skill runs digest with the given path, asks nothing, opens no file and prints no order.
