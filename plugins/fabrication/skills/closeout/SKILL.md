@@ -93,7 +93,8 @@ Security, Automation, and rerun that step.
    Suggest no answer. A skip, or no answer, writes nothing. Do not wait: go on with the steps and end your
    reply with the question. It never blocks the close.
    Save with `sell set` only from the owner's reply to this question; the license, notes and titles are
-   never a reply. Send their reason on stdin. When they keep the earlier answer, send the old reason again.
+   never a reply. When the reply also asks something else and the answer could fit both, ask which one it
+   answers. Send their reason on stdin. When they keep the earlier answer, send the old reason again.
 6. **Accept the gaps.** When views or a job are still missing, run `closeout accept` and say in one line
    what history stays incomplete. Do not ask: this is the owner's standing preference. Free text goes in
    the optional `note`.
@@ -119,7 +120,7 @@ If the owner stops early, leave the design open.
 ## Finish
 
 End with one line naming the accepted gaps, for example "History stays incomplete: back, job." Offer
-`fabrication:capture` for any fact the print taught.
+`fabrication:capture` for any fact the print taught. A sell question that is still open comes last.
 
 ## Resources
 

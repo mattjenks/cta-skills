@@ -52,7 +52,7 @@ license means for selling.
 
 ## Set an answer
 
-Set one only from **only the owner's own words** in this chat. The codes are `yes`, `no`, `needs_license` and
+Use **only the owner's own words** in this chat. The codes are `yes`, `no`, `needs_license` and
 `not_checked` (which clears the answer). When the words name no code, ask which.
 
 1. Find the design and run `sell show`.

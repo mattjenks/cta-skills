@@ -562,7 +562,7 @@ def test_closeout_asks_to_sell_once():
     positions = [steps.find(p) for p in ("files final", "sell show", "closeout accept")]
     assert all(p >= 0 for p in positions) and positions == sorted(positions), positions
     for phrase in ("yes, no, needs a license, or skip", "ask once", "never blocks the close",
-                   "only from the owner's reply to this question"):
+                   "only from the owner's reply to this question", "ask which one it answers"):
         assert phrase in full, phrase
     lines = [r for r in _fab_lines("closeout") if r.startswith("sell ")]
     assert any(r.startswith("sell show ") for r in lines)
