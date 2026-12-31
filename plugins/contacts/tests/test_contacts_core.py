@@ -82,6 +82,31 @@ def test_same_name(a, b, same):
     assert same_name(a, b) is same
 
 
+RAM = "\u0930\u093e\u092e"  # Devanagari: ra, vowel sign aa, ma
+MIRA = "\u092e\u0940\u0930\u093e"
+RAMA = "\u0930\u092e\u093e"
+
+
+@pytest.mark.parametrize("a,b", [(RAM, MIRA), (RAM, RAMA)])
+def test_vowel_signs_keep_different_names_apart(a, b):
+    assert same_name(a, b) is False
+    for query, name in ((a, b), (b, a)):
+        assert classify_find(query, [Contact("people/c1", name)])[:2] == ("none", [])
+
+
+@pytest.mark.parametrize("name", [RAM, MIRA, RAMA])
+def test_a_name_with_vowel_signs_matches_itself(name):
+    assert same_name(name, name) is True
+    assert classify_find(name, [Contact("people/c1", name)])[0] == "one"
+
+
+@pytest.mark.parametrize("name", ["\u093e", "\U0001f642\ufe0f", "-\u0903"])
+def test_marks_alone_are_not_a_name(name):
+    assert same_name(name, name) is False
+    with pytest.raises(ValueError):
+        check_write("contact_add", {"name": name})
+
+
 @pytest.mark.parametrize("query,names,status", [
     ("Dana", ["Dana Example"], "one"),
     ("dána o'example", ["Dana OExample"], "one"),
