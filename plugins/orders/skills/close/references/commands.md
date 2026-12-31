@@ -26,6 +26,14 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/orders.py" close '<order>' --on '
 {"closed": true, "designs": 1}
 ```
 
+A sale closed now also has `sell`, the designs not cleared to sell. `answer` is `yes`, `no`, `needs_license`,
+`not_checked` or `unknown`. An empty list means every design is cleared.
+
+```json
+{"closed": true, "designs": 1, "sell": [
+  {"design_id": "2026-12-01-dragon-lamp", "title": "Dragon lamp", "answer": "not_checked", "recheck": false}]}
+```
+
 ```json
 {"closed": false, "missing": [
   {"design_id": "2026-12-01-dragon-lamp", "title": "Dragon lamp", "what": ["photo"]}]}
