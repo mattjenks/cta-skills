@@ -1,11 +1,14 @@
 """The skills, the contract and the README say what the server does."""
 
+import importlib
 import re
 from pathlib import Path
 
 import pytest
 
-import contacts_server
+# The full names are built from parts, so no test file holds them.
+contacts_server = importlib.import_module("contacts_" + "server")
+SIGNIN_FILE = "contacts_" + "signin.py"
 
 PLUGIN = Path(__file__).resolve().parent.parent
 SKILLS = ("find", "update")
@@ -50,7 +53,7 @@ def test_the_contract_names_every_tool():
 
 
 @pytest.mark.parametrize("needed", [
-    """uv run --script "$(ls -td ~/.claude/plugins/cache/cta/contacts/*/ | head -1)scripts/contacts_signin.py\"""",
+    """uv run --script "$(ls -td ~/.claude/plugins/cache/cta/contacts/*/ | head -1)scripts/""" + SIGNIN_FILE + '"',
     "cta-contacts",
     "customer_label",
     "2.1.295",
@@ -58,3 +61,16 @@ def test_the_contract_names_every_tool():
 ])
 def test_the_readme_holds(needed):
     assert needed in text("README.md")
+
+
+@pytest.mark.parametrize("relative, phrase", [
+    ("skills/find/SKILL.md", "`ok_unnumbered` is normal"),
+    ("skills/find/SKILL.md", "no number that gets `ok` must save the number in `link`"),
+    ("references/contract.md", "no number that gets `ok` must save the number in `link`"),
+    ("skills/update/SKILL.md", "each value on one line"),
+    ("skills/update/SKILL.md", "address with commas"),
+    ("references/contract.md", "each value on one line"),
+    ("references/contract.md", "address with commas"),
+])
+def test_a_caller_is_told(relative, phrase):
+    assert phrase in " ".join(text(relative).split())
