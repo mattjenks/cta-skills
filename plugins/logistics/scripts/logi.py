@@ -675,7 +675,7 @@ def cmd_monitor(conn, a) -> dict:
     en_route = [r for r in keep if r["status"] not in ("delivered", "returned")]
     en_route.sort(key=lambda r: r["last_event_at"] and _dt(r["last_event_at"]) or datetime.min, reverse=True)
     en_route.sort(key=lambda r: (r["eta"] is None, _dt(r["eta"]) if r["eta"] else datetime.min))
-    arrived = [r for r in keep if r["status"] == "delivered" and r["delivered_at"]
+    arrived = [r for r in keep if r["status"] == "delivered" and r["delivered_at"] and not r["received_at"]
                and now - _dt(r["delivered_at"]) <= window]
     arrived.sort(key=lambda r: _dt(r["delivered_at"]), reverse=True)
     board = {"now": now.isoformat(timespec="seconds"), "window_hours": settings.arrived_window_hours,

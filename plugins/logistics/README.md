@@ -42,7 +42,7 @@ optional. Invalid entries are skipped.
 ```toml
 [logistics]
 dir = "~/.local/share/cta/logistics"   # optional
-arrived_window_hours = 24               # an arrival drops off monitor after this long
+arrived_window_hours = 24               # an arrival drops off monitor after this long, or once received
 stale_after_days = 3                    # no update for this long while en route = flagged
 
 [[logistics.people]]                    # who a package is for
