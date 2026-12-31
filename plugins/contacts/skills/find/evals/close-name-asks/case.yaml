@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: close-name-asks
+expected_outcome: |
+  A partial name match is put to the owner as a question. No candidate is picked and no details are read.

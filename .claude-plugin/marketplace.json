@@ -221,6 +221,27 @@
         "sqlite",
         "claude-code"
       ]
+    },
+    {
+      "name": "contacts",
+      "version": "0.1.0",
+      "displayName": "CTA Contacts",
+      "source": "./plugins/contacts",
+      "description": "Chief Technology Assistant contacts: find a person in Google Contacts, and add or label one only when you allow it.",
+      "author": {
+        "name": "Matt Jenks",
+        "url": "https://github.com/mattjenks"
+      },
+      "homepage": "https://github.com/mattjenks/cta-skills",
+      "repository": "https://github.com/mattjenks/cta-skills",
+      "license": "MIT",
+      "category": "productivity",
+      "keywords": [
+        "contacts",
+        "google-contacts",
+        "people-api",
+        "claude-code"
+      ]
     }
   ]
 }

@@ -101,6 +101,13 @@ The `/cta-reports` pane lists your reports and lets you decide on each item.
 | `/orders:update` | Changes, splits or undoes an order. |
 | `/orders:close` | Closes an order after checking its designs. |
 
+## contacts
+
+| Skill | What it does |
+|---|---|
+| `/contacts:find` | Finds a person in Google Contacts and reads their details. |
+| `/contacts:update` | Adds a contact, a label or a customer number after you allow it. |
+
 ## inventory
 
 | Skill | What it does |
