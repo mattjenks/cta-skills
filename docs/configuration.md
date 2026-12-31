@@ -53,6 +53,7 @@ Each plugin's settings are described in its own README.
 | `[learn]`, `[learn.kb_audit]`, `[learn.delivery]` | [learn](../plugins/learn/README.md#config) |
 | `[logistics]` | [logistics](../plugins/logistics/README.md#config) |
 | `[orders]` | [orders](../plugins/orders/README.md#config) |
+| `[contacts]` | [contacts](../plugins/contacts/README.md#config) |
 | `[fabrication]` | [fabrication](../plugins/fabrication/README.md#config) |
 | `[research]` | [research](../plugins/research/README.md#database) |
 
