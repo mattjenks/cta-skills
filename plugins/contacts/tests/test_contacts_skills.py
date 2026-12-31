@@ -53,7 +53,7 @@ def test_the_contract_names_every_tool():
 
 
 @pytest.mark.parametrize("needed", [
-    """uv run --script "$(ls -td ~/.claude/plugins/cache/cta/contacts/*/ | head -1)scripts/""" + SIGNIN_FILE + '"',
+    'uv run --directory "$scripts" --script ' + SIGNIN_FILE,
     "cta-contacts",
     "customer_label",
     "2.1.295",
