@@ -4,13 +4,14 @@
 
 ## The six pitfalls
 
-1. **The venv trap.** A hook runs under `uv run` in a throwaway environment with none of the project's packages,
-   and it is not the user's shell, so the project's `.venv` is not on `PATH`. Never rebuild a project command with
-   `sys.executable` or a bare `["python", "-m", ...]` list. Run the user's command verbatim as a shell string in
-   the project directory (`cwd` from the payload), with uv's ephemeral venv removed from `PATH` and `VIRTUAL_ENV`,
-   and the project's own `.venv` (or `venv`) `bin` directory put first. Keep the command in one named constant at
-   the top of the file. If it must run in a subdirectory, pass `cwd=Path(data["cwd"]) / "subdir"`. Getting this
-   wrong yields a hook that blocks on green exactly as it does on red.
+1. **The venv trap.** A hook runs in a throwaway environment from `uv tool run`, with none of the project's
+   packages. It is not the user's shell, so the project's `.venv` is not on `PATH`. The user's `VIRTUAL_ENV` stays
+   as it was. Never rebuild a project command with `sys.executable` or a bare `["python", "-m", ...]` list. Run
+   the user's command verbatim as a shell string in the project directory (`cwd` from the payload), with uv's
+   ephemeral venv removed from `PATH`, and the project's own `.venv` (or `venv`) `bin` directory put first. Keep
+   the command in one named constant at the top of the file. If it must run in a subdirectory, pass
+   `cwd=Path(data["cwd"]) / "subdir"`. Getting this wrong yields a hook that blocks on green exactly as it does
+   on red.
 2. **`@file` mentions bypass PreToolUse.** A file the user attaches with `@path` arrives without a tool call, so
    no PreToolUse hook fires. A guard covers what the assistant reaches for, not what the user hands it.
 3. **`additionalContext` must be nested.** It goes inside `hookSpecificOutput`

@@ -77,3 +77,6 @@ A blocking hook needs at least one block and one allow case. A hook that runs a 
 needs both directions with the command green and red; if it exits 2 in both, the command is not resolving (see
 pitfall 1). Also test the wiring: run the command from `hooks.json` with `${CLAUDE_PLUGIN_ROOT}` substituted, as
 `tests/test_manifests.py` does for the secrets guard.
+
+A new hook's start also needs a planted-project test. It shows that the start never runs the Python of the open
+project. Use `tests/planted_project.py`, and follow `plugins/core/tests/test_safe_start.py`.

@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "uv run --script \"${CLAUDE_PLUGIN_ROOT}/hooks/session_context.py\"",
+            "command": "uv tool run --isolated --python \">=3.12\" python \"${CLAUDE_PLUGIN_ROOT}/hooks/session_context.py\"",
             "timeout": 30
           }
         ]
@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "uv run --script \"${CLAUDE_PLUGIN_ROOT}/hooks/secrets_guard.py\"",
+            "command": "uv tool run --isolated --python \">=3.12\" python \"${CLAUDE_PLUGIN_ROOT}/hooks/secrets_guard.py\"",
             "timeout": 15
           }
         ]
@@ -29,7 +29,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "uv run --script \"${CLAUDE_PLUGIN_ROOT}/hooks/turn_start.py\"",
+            "command": "uv tool run --isolated --python \">=3.12\" python \"${CLAUDE_PLUGIN_ROOT}/hooks/turn_start.py\"",
             "timeout": 10
           }
         ]
@@ -40,7 +40,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "uv run --script \"${CLAUDE_PLUGIN_ROOT}/hooks/notify.py\"",
+            "command": "uv tool run --isolated --python \">=3.12\" python \"${CLAUDE_PLUGIN_ROOT}/hooks/notify.py\"",
             "timeout": 10
           }
         ]
@@ -51,7 +51,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "uv run --script \"${CLAUDE_PLUGIN_ROOT}/hooks/notify.py\"",
+            "command": "uv tool run --isolated --python \">=3.12\" python \"${CLAUDE_PLUGIN_ROOT}/hooks/notify.py\"",
             "timeout": 10
           }
         ]
