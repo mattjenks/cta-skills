@@ -59,7 +59,7 @@ every marked file, broken ones too, so only `ready` and `missing` say whether th
 | `design` | No design has that id. |
 | `final model` | No file is marked, or a marked file is gone, damaged or holds no model. |
 | `print settings` | A marked model has no print settings. Ask the owner to save the project from Bambu Studio as a 3MF. |
-| `photo` | The design has no final photos. `fabrication:closeout` records them. |
+| `photo` | No final photo is recorded and on disk. `fabrication:closeout` records them. |
 
 ## Mark the final files
 

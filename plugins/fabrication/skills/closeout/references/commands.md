@@ -97,8 +97,8 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" files final --design '202
 FAB_EOF
 ```
 
-Answer: `{"design_id", "final": [{"asset_id", "path"}]}`. Exit 2 means a file is not a 3MF with a model and print
-settings: ask the owner to save the project from Bambu Studio.
+Answer: `{"design_id", "final": [{"asset_id", "path"}]}`. Exit 2: the error says why. For a 3MF with no
+model or print settings, ask the owner to save the project from Bambu Studio.
 
 ## 5. Accept the gaps
 
