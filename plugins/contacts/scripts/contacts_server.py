@@ -86,6 +86,11 @@ class Session:
     def forget(self) -> None:
         self._client = None
 
+    def forget_if_signed_out(self, error: Exception) -> None:
+        """For a failure that is answered in another way than `unavailable`."""
+        if isinstance(error, GoogleError) and error.kind == "signed_out":
+            self.forget()
+
 
 def _checked(check, *values):
     try:
@@ -174,26 +179,25 @@ def _label_new(session: Session, client, contact_id: str, label: str) -> str:
         return ""
     try:
         client.add_label(contact_id, label)
-    except GoogleError as error:
-        if error.kind == "signed_out":
-            session.forget()
-        return "failed"
-    except Exception:
+    except Exception as error:
+        session.forget_if_signed_out(error)
         return "failed"
     return "added"
 
 
-def _find_created(client, number: str, name: str):
+def _find_created(session: Session, client, number: str, name: str):
     """The contact that holds a number after a create with no answer, as (ID, name), or None. Never a retry."""
     try:
         holders = _holders(client, number)
-    except Exception:
+    except Exception as error:
+        session.forget_if_signed_out(error)
         return None
     if not holders:
         return None
     try:
         contact = client.get(holders[0])
-    except Exception:
+    except Exception as error:
+        session.forget_if_signed_out(error)
         contact = None
     return holders[0], contact.display_name if contact else name
 
@@ -215,7 +219,7 @@ def contact_add(session: Session, arguments: object) -> dict:
     except GoogleError as error:
         if error.kind != "unknown_outcome":
             raise
-        created = _find_created(client, number, request.name)
+        created = _find_created(session, client, number, request.name)
         if created is None:
             return _unconfirmed()
         contact_id, name = created
@@ -259,18 +263,20 @@ def contact_number(session: Session, arguments: object) -> dict:
             raise
         try:
             written = client.get(request.contact_id)
-        except Exception:
+        except Exception as error:
+            session.forget_if_signed_out(error)
             return _unconfirmed()
         if written is None or number not in written.numbers:
             return _unconfirmed()
     return {"status": "written", "link": asdict(link_for(written, number))}
 
 
-def _has_label(client, contact_id: str, label: str) -> bool:
+def _has_label(session: Session, client, contact_id: str, label: str) -> bool:
     try:
         labels = client.labels()
         contact = client.get(contact_id)
-    except Exception:
+    except Exception as error:
+        session.forget_if_signed_out(error)
         return False
     wanted = {group for group, name in labels.items() if name == label}
     wanted = wanted or {group for group, name in labels.items() if name.casefold() == label.casefold()}
@@ -287,7 +293,8 @@ def contact_label(session: Session, arguments: object) -> dict:
     except GoogleError as error:
         if error.kind != "unknown_outcome":
             raise
-        return {"status": "labelled"} if _has_label(client, request.contact_id, request.label) else _unconfirmed()
+        done = _has_label(session, client, request.contact_id, request.label)
+        return {"status": "labelled"} if done else _unconfirmed()
     return {"status": "labelled" if added else "already"}
 
 
