@@ -559,9 +559,10 @@ def orders_lines(data: dict) -> list[str]:
     if not total:
         return ["No open orders."]
     lines = [f"{more} more {'is' if more == 1 else 'are'} due."] if more else []
-    return lines + [f"{total} open order{'' if total == 1 else 's'}. "
-                    f"{undated} {'has' if undated == 1 else 'have'} no due date. "
-                    f"{waiting} {'is' if waiting == 1 else 'are'} waiting on someone else."]
+    counts = (f"{total} open order{'' if total == 1 else 's'}. "
+              f"{undated} {'has' if undated == 1 else 'have'} no due date. "
+              f"{waiting} {'is' if waiting == 1 else 'are'} waiting on someone else.")
+    return [*lines, counts]
 
 
 def orders_html(data) -> list[str]:
