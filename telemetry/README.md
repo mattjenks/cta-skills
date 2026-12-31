@@ -105,7 +105,9 @@ Before anything is stored, the collector (`transform/private` in `otelcol.yaml`)
 - masks email addresses, phone numbers and street addresses in prompts as `[email]`, `[phone]` and
   `[address]`;
 - deletes replies, tool inputs, full commands, file paths and error text. It keeps skill, subagent
-  and MCP tool names.
+  and MCP tool names;
+- deletes your account's email address (`user.email`) from every event, span and metric. Account ids such
+  as `user.id` stay.
 
 Names stay. An unusual address or phone number can get through. `smoke_test.py` fails when its
 made-up phone number or reply is stored.
