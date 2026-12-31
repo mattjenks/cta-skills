@@ -371,6 +371,15 @@ def test_a_label_is_added_once(call, fake):
     assert call("contact_label", **values) == {"status": "already"}
 
 
+@pytest.mark.parametrize("stored", ["Dana    Example", "Dana \u00a0\t Example", "Dana \u200b \u200b Example"])
+def test_a_name_stored_with_runs_of_spaces_can_be_labelled(call, fake, stored):
+    fake.add("people/c1", stored)
+    (found,) = call("contact_find", name="Dana Example")["candidates"]
+    assert found["display_name"] == "Dana Example"
+    reply = call("contact_label", contact_id=found["contact_id"], name=found["display_name"], label="Customer")
+    assert reply == {"status": "labelled"}
+
+
 def test_a_lost_label_reply_is_settled_by_one_read(call, fake):
     fake.add("people/c1", "Dana Example")
     fake.lose_reply = {"members:modify"}
