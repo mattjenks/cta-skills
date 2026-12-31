@@ -61,12 +61,16 @@ _PRINT_ENV = "print" + "env"
 # start. Spelled from fragments, like _PRINT_ENV, so this file never trips a guard. The Keychain read is
 # blocked from every tool; any Bash command naming the launcher or the server package is blocked too, so
 # the launcher cannot be run in a shell as a key-holding server. No path is exempted.
+# The Google token (the fourth service) is read only by the contacts plugin's server. The owner runs the
+# sign-in in their own terminal.
 _KEYCHAIN_READ = "find-generic" + "-password"
-_KEYCHAIN_SERVICES = ("cta-" + "meshy", "cta-" + "printer", "cta-" + "x")
+_KEYCHAIN_SERVICES = ("cta-" + "meshy", "cta-" + "printer", "cta-" + "x", "cta-" + "contacts")
 # The X bearer token (the third service) is read only by the monitor plugin's newsletters script. A Bash
 # command naming the function that reads it is blocked, so a one-line import cannot print it. Files, Read
 # and Grep may name it.
 _X_TOKEN_FUNCTION = re.compile("read_x" + "_token", re.IGNORECASE)
+# A Bash command naming the contacts server or the sign-in script is blocked. Files, Read and Grep may name them.
+_CONTACTS_SCRIPTS = re.compile("contacts" + "_server|contacts" + "_signin", re.IGNORECASE)
 # Printer access codes (one Keychain item per printer, account = the printer's name) are read only by the
 # fabrication plugin's printer server. The account is a well-known name, so beyond the service the guard
 # blocks every password read that prints the secret (-w or -g, alone or in a short-flag cluster) and every
@@ -195,6 +199,10 @@ BLOCKED_X = (
     "BLOCKED: the X token is read only by the monitor plugin's newsletters script.\n"
     "Do not read the Keychain item or call its token function from a shell."
 )
+BLOCKED_CONTACTS = (
+    "BLOCKED: the Google sign-in is read only by the contacts plugin's server.\n"
+    "The owner runs the sign-in in their own terminal."
+)
 BLOCKED_COMPLEX = "BLOCKED: command too complex for the secrets guard to inspect"
 MAX_COMMAND = 20_000
 MAX_OPENERS = 256
@@ -296,6 +304,8 @@ def _keychain_service_reason(text: str) -> str | None:
         return BLOCKED_PRINTER
     if _KEYCHAIN_SERVICES[2] in low:
         return BLOCKED_X
+    if _KEYCHAIN_SERVICES[3] in low:
+        return BLOCKED_CONTACTS
     return None
 
 
@@ -324,6 +334,8 @@ def _bash_reason(variant: str) -> str | None:
         return BLOCKED_PRINTER
     if _X_TOKEN_FUNCTION.search(variant):
         return BLOCKED_X
+    if _CONTACTS_SCRIPTS.search(variant):
+        return BLOCKED_CONTACTS
     if _keychain_print_read(variant):
         return BLOCKED_SECRET
     if _env_dump(variant) or BARE_ENV.search(variant):
