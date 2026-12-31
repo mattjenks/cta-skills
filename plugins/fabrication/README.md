@@ -196,8 +196,11 @@ the toy rules below.
 
 ## Backup
 
-Every command that changes `fab.db` copies it to `fab-<day>.db` after the change commits. The newest 30
-dated copies stay. Other files in the folder are never touched.
+Every command that changes `fab.db` zips a copy to `fab-<day>.zip` after the change commits. The zip holds
+`fab.db`. Copies dated more than 7 days back are deleted, and the newest always stays. Other files in the
+folder are never touched.
+
+To restore, unzip the copy and put `fab.db` in the fabrication folder.
 
 The folder comes from the first of these that is set:
 
