@@ -1,7 +1,7 @@
 # monitor
 
 Watches the GitHub repos you list and reports releases that are new since the last check, and builds the CTA digest
-(packages, new releases, unread research topics and problems) twice a day, reads newsletters, feeds and X posts in the morning run only, and runs the weekly learn report every Monday. The collectors read data only and never send, notify or schedule
+(packages, print orders, new releases, unread research topics and problems) twice a day, reads newsletters, feeds and X posts in the morning run only, and runs the weekly learn report every Monday. The collectors read data only and never send, notify or schedule
 anything; `monitor:digest` and `monitor:weekly-report` send only through `core:deliver`, to the owner address.
 
 ## Install
@@ -34,6 +34,11 @@ the articles not yet shown and those first shown today. "Previous research topic
 section groups its articles under a subheader for each source. Articles with no source come last, under "Other".
 Each line is the linked title. An article counts as shown only when the digest was emailed. Without the `research`
 plugin, the digest shows a Problems line instead.
+
+With the `orders` plugin, every digest also has a "Print orders" section after the packages. It lists overdue
+orders, orders due in the next seven days and the next ones due, then how many are open, undated or waiting on
+someone else. It holds names, items, dates and statuses. If the orders step fails or the plugin is missing, the
+digest shows a Problems line instead.
 
 Newsletters and feeds are optional. The morning digest reads the senders and feeds you list, picks the articles
 that fit what you have built and what you need, and files the mail after the digest is delivered. It needs the `research` plugin:
@@ -182,7 +187,7 @@ changes no file.
 | Skill | What it does |
 |---|---|
 | `monitor:releases` | Reports new releases for the watch list as collector JSON, and adds repos to the list. |
-| `monitor:digest` | Collects mail scan, carrier refresh, package board and releases, then sends one email through `core:deliver`. It lists unread research topics. With `--newsletters` it first stores new picks and files the newsletters after delivery. |
+| `monitor:digest` | Collects mail scan, carrier refresh, package board and releases, then sends one email through `core:deliver`. It lists print orders and unread research topics. With `--newsletters` it first stores new picks and files the newsletters after delivery. |
 | `monitor:newsletters` | Scores newsletter articles, feed articles and X posts against your open needs and what you have built, stores the picks with `research:add`, and files the mail. The digest calls it. |
 | `monitor:weekly-report` | Runs the KB audit, rules drift and the report, then emails the report through `core:deliver`. |
 | `monitor:tidy` | Called by a scheduled task after a delivery: moves older copies of the digest or the weekly report to Gmail's Trash and keeps the newest. Never a permanent delete. |

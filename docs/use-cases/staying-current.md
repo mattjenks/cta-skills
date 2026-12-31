@@ -57,6 +57,7 @@ The scheduled morning run looks for new articles and X posts. The afternoon run 
 The digest shows:
 
 - packages on their way and arrived, when [logistics](logistics.md) is installed
+- print orders that need attention, under "Print orders", when [orders](orders.md) is installed
 - new releases from the repos you watch
 - unread articles, under "Today's research topics" and "Previous research topics"
 - problems the run hit

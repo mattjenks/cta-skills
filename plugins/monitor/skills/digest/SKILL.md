@@ -1,6 +1,6 @@
 ---
 name: digest
-description: Builds the CTA digest (packages en route and arrived, new releases on the watch list, unread research topics, problems) and emails it to the owner. Use when asked to "run the digest", "send me the digest", "morning digest", "evening digest", "what's new today", or when the cta-digest-am or cta-digest-pm task fires.
+description: Builds the CTA digest (packages en route and arrived, print orders, new releases on the watch list, unread research topics, problems) and emails it to the owner. Use when asked to "run the digest", "send me the digest", "morning digest", "evening digest", "what's new today", or when the cta-digest-am or cta-digest-pm task fires.
 ---
 
 # Digest
@@ -59,17 +59,22 @@ in every run, with or without `--newsletters`, and after the newsletters step wh
 unread articles and reports `ok` or `failed:` and the error. Never open `<dir>/research.json`. If Research is not
 installed, or the skill reports `failed`, carry on; `render` reports the missing file as a Problems line.
 
+Then load `/orders:show digest as a collector --out '<dir>/orders.json'` yourself (no subagent). Do this in every
+run. `<dir>` is a full path here, with no `~`. It writes the orders that need attention and reports `ok` or
+`failed:` and the error. Never open `<dir>/orders.json`. If Orders is not installed, or the skill reports
+`failed`, carry on; `render` reports the missing file as a Problems line.
+
 ## 3. Write and render
 
 Write the scan reply to `<dir>/scan.json`, the refresh reply to `<dir>/refresh.json`, the monitor reply to
 `<dir>/board.json` and the inventory status reply to `<dir>/status.json`, verbatim, with the Write tool. Then run:
 
-`digest.py render --scan '<dir>/scan.json' --refresh '<dir>/refresh.json' --board '<dir>/board.json' --releases '<dir>/releases.json' --status '<dir>/status.json' --research '<dir>/research.json' --out '<dir>'`
+`digest.py render --scan '<dir>/scan.json' --refresh '<dir>/refresh.json' --board '<dir>/board.json' --releases '<dir>/releases.json' --status '<dir>/status.json' --research '<dir>/research.json' --orders '<dir>/orders.json' --out '<dir>'`
 
 Add `--newsletters '<dir>/newsletters.json'` to this command only when `<dir>/newsletters.json` exists (the step was skipped otherwise). A failed step writes it with `ok` false; `render` then shows a `newsletters:` Problems line; the flag only adds Problems lines.
 
-Always pass `--research`. `render` lists the unread articles under "Today's research topics" and "Previous
-research topics".
+Always pass `--research` and `--orders`. `render` lists the unread articles under "Today's research topics" and
+"Previous research topics", and the orders under "Print orders".
 
 It prints `subject`, `html_path`, `md_path` and `problems`. Exit 2: report the message and stop.
 
