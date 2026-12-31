@@ -3,6 +3,8 @@ import sqlite3
 import zipfile
 from datetime import date, timedelta
 
+import pytest
+
 import fab
 import fab_db
 
@@ -145,6 +147,22 @@ def test_backup_is_a_zip_kept_seven_days(tmp_path, monkeypatch):
     assert fab_db.backup(day=day) == target  # a second run the same day replaces the zip
 
 
+def test_a_failed_backup_deletes_nothing(tmp_path, monkeypatch):
+    bk = use_bk(tmp_path, monkeypatch)
+    bk.mkdir()
+    day = date(2026, 12, 20)
+    old = bk / f"fab-{day - timedelta(days=8)}.zip"
+    old.write_text("x")
+    fab_db.connect().close()
+
+    def full(src, dst):
+        raise OSError("full")
+    monkeypatch.setattr(fab_db.os, "replace", full)
+    with pytest.raises(fab_db.FabDbError):
+        fab_db.backup(day=day)
+    assert old.is_file()
+
+
 def test_backup_temporary_name_holds_the_process_id(tmp_path, monkeypatch):
     use_bk(tmp_path, monkeypatch)
     fab_db.connect().close()
@@ -192,7 +210,6 @@ def test_unexpected_backup_error_keeps_write(capsys, monkeypatch):
 
 def test_backup_cleanup_error_does_not_replace_failure(tmp_path, monkeypatch):
     import pathlib
-    import pytest
     bk = tmp_path / "bk"
     monkeypatch.setenv("CTA_FABRICATION_BACKUP_DIR", str(bk))
     assert fab.main(["init"]) == 0
