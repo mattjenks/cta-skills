@@ -191,6 +191,31 @@ def test_a_write_refuses_hidden_text(bad):
     assert bad not in str(err.value)
 
 
+BLANK_LETTERS = ["\u115f", "\u1160", "\u2800", "\u3164", "\uffa0"]
+
+
+@pytest.mark.parametrize("blank", BLANK_LETTERS)
+@pytest.mark.parametrize("tool,key", [
+    ("contact_add", "name"), ("contact_add", "phone"), ("contact_add", "email"), ("contact_add", "address"),
+    ("contact_add", "label"), ("contact_number", "contact_id"), ("contact_number", "customer_number"),
+    ("contact_label", "name"), ("contact_label", "label"), ("contact_label", "contact_id"),
+])
+def test_a_write_refuses_letters_that_show_as_blank(tool, key, blank):
+    arguments = {"name": "Dana Example"}
+    if tool != "contact_add":
+        arguments["contact_id"] = "people/c1"
+    if tool == "contact_label":
+        arguments["label"] = "Customer"
+    arguments[key] = f"Dana{blank}x"
+    with pytest.raises(ValueError, match="hidden character"):
+        check_write(tool, arguments)
+
+
+@pytest.mark.parametrize("blank", BLANK_LETTERS)
+def test_clean_text_drops_letters_that_show_as_blank(blank):
+    assert clean_text(f"Dana{blank} Example") == "Dana Example"
+
+
 @pytest.mark.parametrize("key,limit", [("phone", 40), ("email", 254), ("address", 300), ("label", 60)])
 def test_each_value_has_a_limit(key, limit):
     check_write("contact_add", {"name": "Dana Example", key: "x" * limit})
@@ -284,6 +309,9 @@ def test_needs_scan(link, by_id, scan):
     (UNSURE, None, [], "ask", None),
     (LINK, replace(BARE, contact_id="people/c9"), [], "ask", None),
     (UNSURE, replace(DANA, contact_id="people/c9"), [], "ask", None),
+    # An ID that now differs and lacks the number counts as gone.
+    (LINK, replace(BARE, contact_id="people/c9"), [OTHER], "moved", OTHER),
+    (LINK, replace(BARE, contact_id="people/c9"), [OTHER, replace(OTHER, contact_id="people/c3")], "ask", None),
 ])
 def test_identity_table(link, by_id, holders, result, contact):
     status, chosen, _ = decide_identity(link, by_id, holders)
