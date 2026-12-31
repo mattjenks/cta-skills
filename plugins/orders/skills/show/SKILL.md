@@ -70,6 +70,7 @@ also needs:
 - `finished`: the finished date and the designs. Also give the dates you used and the `cancelled` count.
 - `design`: the type and the asked date.
 - `missing`: each order's missing details.
+- `search`: the `cancelled` count, also when the total is 0. Say that `show` opens one by number.
 
 Then, for any answer:
 

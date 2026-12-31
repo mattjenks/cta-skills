@@ -72,4 +72,5 @@ orders.py links ORDER [--designs-file PATH]
 Names and text travel in a JSON file, never on the command line. The script deletes a request file after reading
 it. Each command prints one JSON object. Exit codes: 0 done, 1 database or file failure, 2 bad input.
 
-`undo` reverts the newest change. Lists show 25 rows and the total, and `--all` shows every row.
+`undo` reverts the newest change. `list search` and `list finished` count cancelled orders as `cancelled`, and
+`show ORDER` opens one by number. Lists show 25 rows and the total, and `--all` shows every row.

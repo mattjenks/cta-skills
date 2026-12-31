@@ -37,7 +37,7 @@ A list refuses a filter it does not use.
 | `finished` | `person`, `type`, `since`, `until`, `design` | Closed orders, newest first |
 | `missing` | `person`, `type` | Open orders with missing details, by person |
 | `design` | `design` (required) | Every order with that design |
-| `search` | `text`, `person` (one or both) | Names, items, notes and links. Cancelled orders are left out |
+| `search` | `text`, `person` (one or both) | Names, items, notes and links. Cancelled orders are counted, not listed |
 | `health` | none | Items with prototypes or reprints, and the figures |
 
 `person` matches when every word of the shorter name is in the longer. `type` is `sale`, `gift` or `rnd`.
@@ -52,7 +52,8 @@ A list refuses a filter it does not use.
 ```
 
 - Some lists add `occasion`, `asked_on`, `last_activity_at`, `finished_on`, `designs` or `missing` to a row.
-- `finished` adds `cancelled`, the number of cancelled orders that pass the same filters.
+- `finished` and `search` add `cancelled`, the number of cancelled orders that pass the same filters.
+  `show` opens a cancelled order by number.
 - `health` rows are `{"order", "item", "description", "prototypes", "reprints"}`. The answer adds `no_person`
   (open orders with no linked contact), `missing_details`, `on_time` (`on_time`, `late`, `undated`, `share`)
   and `median_days` from asked to delivered. A `null` means there is nothing to count.

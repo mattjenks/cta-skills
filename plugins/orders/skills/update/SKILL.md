@@ -33,7 +33,8 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/orders.py" list search --file '<f
 ```
 
 One match: go on. **Ask only when several orders match**, showing number, person, items and status. No match:
-say so. Search leaves out cancelled orders, but `show` opens one by number.
+say so. Search does not list cancelled orders: say the `cancelled` count when it is above 0.
+`show` opens one by number.
 
 Read the order before changing items, links, notes or jobs. It gives the row ids:
 

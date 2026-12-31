@@ -186,12 +186,14 @@ def _select(conn, kind: str, filters: dict, orders: list) -> tuple[list, dict, d
         more = {o["id"]: {"asked_on": o["asked_on"], "designs": designs[o["id"]]} for o in found}
         return found, extra, more
     if kind == "search":
-        found = _keep([o for o in orders if o["status"] != "cancelled"], filters)
+        found = _keep(orders, filters)
         if "text" in filters:
             text = filters["text"].replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             ids = {r[0] for r in conn.execute(_SEARCH_SQL, (f"%{text}%",))}
             found = [o for o in found if o["id"] in ids]
-        return found[::-1], extra, {o["id"]: {"asked_on": o["asked_on"]} for o in found}
+        kept = [o for o in found if o["status"] != "cancelled"]
+        extra = {"cancelled": len(found) - len(kept)}
+        return kept[::-1], extra, {o["id"]: {"asked_on": o["asked_on"]} for o in kept}
 
     found = _keep([o for o in orders if _is_open(o)], filters)
     if kind in ONE_TYPE:
