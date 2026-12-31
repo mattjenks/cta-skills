@@ -39,6 +39,7 @@ import fab_meshy
 import fab_photos
 import fab_printer
 import fab_project
+import fab_sell
 import fab_slice
 from fab_db import FabDbError, FabError
 
@@ -2667,6 +2668,20 @@ def cmd_design_list(conn, a) -> dict:
     return {"designs": [dict(r) for r in rows]}
 
 
+# ------------------------------------------------------------------ may it be sold
+
+def cmd_sell_show(conn, a) -> dict:
+    return fab_sell.show(conn, a.design)
+
+
+def cmd_sell_set(conn, a) -> dict:
+    return fab_sell.set_answer(conn, a.design, a.answer, _stdin_object(a, {"note"}).get("note"))
+
+
+def cmd_sell_list(conn, a) -> dict:
+    return fab_sell.listing(conn, a.answer, a.recheck)
+
+
 # ------------------------------------------------------------------ finished files
 
 # What reading a damaged 3MF can raise. One bad file is reported for that file only.
@@ -2804,7 +2819,7 @@ def _files_state(conn, design_id: str) -> dict:
     design = _files_design(conn, design_id)
     if design is None:
         return {"design_id": design_id, "title": None, "license": None, "links": [], "final": [],
-                "candidates": [], "missing": ["design"], "ready": False}
+                "candidates": [], "missing": ["design"], "ready": False, "sell": None}
     links = [dict(r) for r in conn.execute(
         "SELECT url, label, role FROM design_link WHERE design_id=? ORDER BY id", (design_id,))]
     if design["source_url"]:
@@ -2818,7 +2833,7 @@ def _files_state(conn, design_id: str) -> dict:
     return {"design_id": design_id, "title": design["title"], "license": design["license"],
             "links": links, "final": _listed_assets(final),
             "candidates": _listed_assets([r for r in models if not r["approved"]]),
-            "missing": missing, "ready": not missing}
+            "missing": missing, "ready": not missing, "sell": fab_sell.summary(conn, design)}
 
 
 def _write_result(raw: str, result: dict) -> None:
@@ -6315,6 +6330,19 @@ def build_parser() -> argparse.ArgumentParser:
     d = job.add_parser("check")
     _opts(d, "design", "job")
     d.set_defaults(fn=cmd_job_check)
+    sell = top.add_parser("sell").add_subparsers(dest="sub", required=True)
+    d = sell.add_parser("show")
+    d.add_argument("--design", required=True)
+    d.set_defaults(fn=cmd_sell_show)
+    d = sell.add_parser("set")
+    d.add_argument("--design", required=True)
+    d.add_argument("--answer", required=True)
+    d.add_argument("--stdin-json", action="store_true")
+    d.set_defaults(fn=cmd_sell_set)
+    d = sell.add_parser("list")
+    d.add_argument("--answer")
+    d.add_argument("--recheck", action="store_true")
+    d.set_defaults(fn=cmd_sell_list)
     files = top.add_parser("files").add_subparsers(dest="sub", required=True)
     d = files.add_parser("final")
     d.add_argument("--design", required=True)
