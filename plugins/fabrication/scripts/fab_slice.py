@@ -501,6 +501,20 @@ def read_project(path: Path) -> dict | None:
     }
 
 
+def triangle_count(path: Path) -> int:
+    """The triangles in every `.model` entry of a 3MF."""
+    try:
+        zf = zipfile.ZipFile(path)
+    except (OSError, zipfile.BadZipFile) as e:
+        raise UnreadableProject(f"{clean_text(Path(path).name, 80)} is not a readable 3MF") from e
+    with zf:
+        budget, total = [MAX_MODELS_TOTAL], [0]
+        for name, info in _check_archive(zf).items():
+            if name.endswith(".model"):
+                _count_triangles(zf, info, budget, total)
+    return total[0]
+
+
 def _build_order(zf: zipfile.ZipFile, by_name: dict[str, zipfile.ZipInfo]) -> list[int]:
     """The distinct object ids of `3D/3dmodel.model`'s build items, in order of first appearance.
 

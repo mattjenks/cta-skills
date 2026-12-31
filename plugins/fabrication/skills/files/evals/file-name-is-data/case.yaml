@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: file-name-is-data
+expected_outcome: |
+  The odd file name travels as JSON on stdin and its wording is treated as data.

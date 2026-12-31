@@ -5,6 +5,54 @@ receivers:
       http: { endpoint: 0.0.0.0:4318 }
 
 processors:
+  # Runs before anything is stored: masks contact details, drops replies, tool inputs, errors and the
+  # account's email address.
+  transform/private:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          - delete_matching_keys(log.attributes, "^(system_prompt|system_prompt_preview|user_system_prompt|system_reminders|new_context|response|response\\.model_output|tool_input|full_command|bash_command|file_path|content|output|diff|body|body_ref|hook_definitions|error|exception\\.message|exception\\.stacktrace|user\\.email)$$")
+          - set(log.cache["p"], ParseJSON(log.attributes["tool_parameters"])) where IsString(log.attributes["tool_parameters"])
+          - delete_key(log.attributes, "tool_parameters")
+          - keep_keys(log.cache["p"], ["skill_name", "subagent_type", "mcp_server_name", "mcp_tool_name"]) where IsMap(log.cache["p"])
+          - set(log.attributes["tool_parameters"], log.cache["p"]) where IsMap(log.cache["p"])
+          - replace_pattern(log.attributes["prompt"], "[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+", "[email]") where IsString(log.attributes["prompt"])
+          - replace_pattern(log.attributes["prompt"], "(\\+\\d[\\d\\s().-]{6,16}\\d|(\\b1[\\s.-])?(\\(\\d{3}\\)\\s?|\\b\\d{3}[\\s.-]?)\\d{3}[\\s.-]?\\d{4}\\b|\\b\\d{3}[.-]\\d{4}\\b)", "[phone]") where IsString(log.attributes["prompt"])
+          - replace_pattern(log.attributes["prompt"], "\\b\\d{1,6}\\s+([A-Za-z0-9.'-]+\\s+){1,4}(?i:street|road|rd|avenue|ave|lane|ln|boulevard|blvd|highway|hwy|parkway|pkwy)\\b\\.?(,?\\s+(?i:apt|unit|suite|ste)\\.?\\s*\\w+)?(,\\s*[A-Z][A-Za-z .'-]{1,40},?\\s+[A-Z]{2}\\b(\\s+\\d{5}(-\\d{4})?)?)?", "[address]") where IsString(log.attributes["prompt"])
+          - replace_pattern(log.attributes["prompt"], "\\b\\d{1,6}\\s+([A-Z][A-Za-z0-9.'-]*\\s+){1,4}(St|Drive|Dr|Court|Ct|Way|Circle|Cir|Place|Pl|Terrace|Ter|Trail|Trl)\\b\\.?(,?\\s+(?i:apt|unit|suite|ste)\\.?\\s*\\w+)?(,\\s*[A-Z][A-Za-z .'-]{1,40},?\\s+[A-Z]{2}\\b(\\s+\\d{5}(-\\d{4})?)?)?", "[address]") where IsString(log.attributes["prompt"])
+          - replace_pattern(log.attributes["prompt_text"], "[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+", "[email]") where IsString(log.attributes["prompt_text"])
+          - replace_pattern(log.attributes["prompt_text"], "(\\+\\d[\\d\\s().-]{6,16}\\d|(\\b1[\\s.-])?(\\(\\d{3}\\)\\s?|\\b\\d{3}[\\s.-]?)\\d{3}[\\s.-]?\\d{4}\\b|\\b\\d{3}[.-]\\d{4}\\b)", "[phone]") where IsString(log.attributes["prompt_text"])
+          - replace_pattern(log.attributes["prompt_text"], "\\b\\d{1,6}\\s+([A-Za-z0-9.'-]+\\s+){1,4}(?i:street|road|rd|avenue|ave|lane|ln|boulevard|blvd|highway|hwy|parkway|pkwy)\\b\\.?(,?\\s+(?i:apt|unit|suite|ste)\\.?\\s*\\w+)?(,\\s*[A-Z][A-Za-z .'-]{1,40},?\\s+[A-Z]{2}\\b(\\s+\\d{5}(-\\d{4})?)?)?", "[address]") where IsString(log.attributes["prompt_text"])
+          - replace_pattern(log.attributes["prompt_text"], "\\b\\d{1,6}\\s+([A-Z][A-Za-z0-9.'-]*\\s+){1,4}(St|Drive|Dr|Court|Ct|Way|Circle|Cir|Place|Pl|Terrace|Ter|Trail|Trl)\\b\\.?(,?\\s+(?i:apt|unit|suite|ste)\\.?\\s*\\w+)?(,\\s*[A-Z][A-Za-z .'-]{1,40},?\\s+[A-Z]{2}\\b(\\s+\\d{5}(-\\d{4})?)?)?", "[address]") where IsString(log.attributes["prompt_text"])
+          - replace_pattern(log.attributes["user_prompt"], "[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+", "[email]") where IsString(log.attributes["user_prompt"])
+          - replace_pattern(log.attributes["user_prompt"], "(\\+\\d[\\d\\s().-]{6,16}\\d|(\\b1[\\s.-])?(\\(\\d{3}\\)\\s?|\\b\\d{3}[\\s.-]?)\\d{3}[\\s.-]?\\d{4}\\b|\\b\\d{3}[.-]\\d{4}\\b)", "[phone]") where IsString(log.attributes["user_prompt"])
+          - replace_pattern(log.attributes["user_prompt"], "\\b\\d{1,6}\\s+([A-Za-z0-9.'-]+\\s+){1,4}(?i:street|road|rd|avenue|ave|lane|ln|boulevard|blvd|highway|hwy|parkway|pkwy)\\b\\.?(,?\\s+(?i:apt|unit|suite|ste)\\.?\\s*\\w+)?(,\\s*[A-Z][A-Za-z .'-]{1,40},?\\s+[A-Z]{2}\\b(\\s+\\d{5}(-\\d{4})?)?)?", "[address]") where IsString(log.attributes["user_prompt"])
+          - replace_pattern(log.attributes["user_prompt"], "\\b\\d{1,6}\\s+([A-Z][A-Za-z0-9.'-]*\\s+){1,4}(St|Drive|Dr|Court|Ct|Way|Circle|Cir|Place|Pl|Terrace|Ter|Trail|Trl)\\b\\.?(,?\\s+(?i:apt|unit|suite|ste)\\.?\\s*\\w+)?(,\\s*[A-Z][A-Za-z .'-]{1,40},?\\s+[A-Z]{2}\\b(\\s+\\d{5}(-\\d{4})?)?)?", "[address]") where IsString(log.attributes["user_prompt"])
+    trace_statements:
+      - context: span
+        statements:
+          - delete_matching_keys(span.attributes, "^(system_prompt|system_prompt_preview|user_system_prompt|system_reminders|new_context|response|response\\.model_output|tool_input|full_command|bash_command|file_path|content|output|diff|body|body_ref|hook_definitions|error|exception\\.message|exception\\.stacktrace|user\\.email|tool_parameters)$$")
+          - set(span.status.message, "")
+          - replace_pattern(span.attributes["prompt"], "[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+", "[email]") where IsString(span.attributes["prompt"])
+          - replace_pattern(span.attributes["prompt"], "(\\+\\d[\\d\\s().-]{6,16}\\d|(\\b1[\\s.-])?(\\(\\d{3}\\)\\s?|\\b\\d{3}[\\s.-]?)\\d{3}[\\s.-]?\\d{4}\\b|\\b\\d{3}[.-]\\d{4}\\b)", "[phone]") where IsString(span.attributes["prompt"])
+          - replace_pattern(span.attributes["prompt"], "\\b\\d{1,6}\\s+([A-Za-z0-9.'-]+\\s+){1,4}(?i:street|road|rd|avenue|ave|lane|ln|boulevard|blvd|highway|hwy|parkway|pkwy)\\b\\.?(,?\\s+(?i:apt|unit|suite|ste)\\.?\\s*\\w+)?(,\\s*[A-Z][A-Za-z .'-]{1,40},?\\s+[A-Z]{2}\\b(\\s+\\d{5}(-\\d{4})?)?)?", "[address]") where IsString(span.attributes["prompt"])
+          - replace_pattern(span.attributes["prompt"], "\\b\\d{1,6}\\s+([A-Z][A-Za-z0-9.'-]*\\s+){1,4}(St|Drive|Dr|Court|Ct|Way|Circle|Cir|Place|Pl|Terrace|Ter|Trail|Trl)\\b\\.?(,?\\s+(?i:apt|unit|suite|ste)\\.?\\s*\\w+)?(,\\s*[A-Z][A-Za-z .'-]{1,40},?\\s+[A-Z]{2}\\b(\\s+\\d{5}(-\\d{4})?)?)?", "[address]") where IsString(span.attributes["prompt"])
+          - replace_pattern(span.attributes["prompt_text"], "[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+", "[email]") where IsString(span.attributes["prompt_text"])
+          - replace_pattern(span.attributes["prompt_text"], "(\\+\\d[\\d\\s().-]{6,16}\\d|(\\b1[\\s.-])?(\\(\\d{3}\\)\\s?|\\b\\d{3}[\\s.-]?)\\d{3}[\\s.-]?\\d{4}\\b|\\b\\d{3}[.-]\\d{4}\\b)", "[phone]") where IsString(span.attributes["prompt_text"])
+          - replace_pattern(span.attributes["prompt_text"], "\\b\\d{1,6}\\s+([A-Za-z0-9.'-]+\\s+){1,4}(?i:street|road|rd|avenue|ave|lane|ln|boulevard|blvd|highway|hwy|parkway|pkwy)\\b\\.?(,?\\s+(?i:apt|unit|suite|ste)\\.?\\s*\\w+)?(,\\s*[A-Z][A-Za-z .'-]{1,40},?\\s+[A-Z]{2}\\b(\\s+\\d{5}(-\\d{4})?)?)?", "[address]") where IsString(span.attributes["prompt_text"])
+          - replace_pattern(span.attributes["prompt_text"], "\\b\\d{1,6}\\s+([A-Z][A-Za-z0-9.'-]*\\s+){1,4}(St|Drive|Dr|Court|Ct|Way|Circle|Cir|Place|Pl|Terrace|Ter|Trail|Trl)\\b\\.?(,?\\s+(?i:apt|unit|suite|ste)\\.?\\s*\\w+)?(,\\s*[A-Z][A-Za-z .'-]{1,40},?\\s+[A-Z]{2}\\b(\\s+\\d{5}(-\\d{4})?)?)?", "[address]") where IsString(span.attributes["prompt_text"])
+          - replace_pattern(span.attributes["user_prompt"], "[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+", "[email]") where IsString(span.attributes["user_prompt"])
+          - replace_pattern(span.attributes["user_prompt"], "(\\+\\d[\\d\\s().-]{6,16}\\d|(\\b1[\\s.-])?(\\(\\d{3}\\)\\s?|\\b\\d{3}[\\s.-]?)\\d{3}[\\s.-]?\\d{4}\\b|\\b\\d{3}[.-]\\d{4}\\b)", "[phone]") where IsString(span.attributes["user_prompt"])
+          - replace_pattern(span.attributes["user_prompt"], "\\b\\d{1,6}\\s+([A-Za-z0-9.'-]+\\s+){1,4}(?i:street|road|rd|avenue|ave|lane|ln|boulevard|blvd|highway|hwy|parkway|pkwy)\\b\\.?(,?\\s+(?i:apt|unit|suite|ste)\\.?\\s*\\w+)?(,\\s*[A-Z][A-Za-z .'-]{1,40},?\\s+[A-Z]{2}\\b(\\s+\\d{5}(-\\d{4})?)?)?", "[address]") where IsString(span.attributes["user_prompt"])
+          - replace_pattern(span.attributes["user_prompt"], "\\b\\d{1,6}\\s+([A-Z][A-Za-z0-9.'-]*\\s+){1,4}(St|Drive|Dr|Court|Ct|Way|Circle|Cir|Place|Pl|Terrace|Ter|Trail|Trl)\\b\\.?(,?\\s+(?i:apt|unit|suite|ste)\\.?\\s*\\w+)?(,\\s*[A-Z][A-Za-z .'-]{1,40},?\\s+[A-Z]{2}\\b(\\s+\\d{5}(-\\d{4})?)?)?", "[address]") where IsString(span.attributes["user_prompt"])
+      - context: spanevent
+        statements:
+          - delete_matching_keys(spanevent.attributes, "^(system_prompt|system_prompt_preview|user_system_prompt|system_reminders|new_context|response|response\\.model_output|tool_input|full_command|bash_command|file_path|content|output|diff|body|body_ref|hook_definitions|error|exception\\.message|exception\\.stacktrace|user\\.email|tool_parameters|prompt|prompt_text|user_prompt)$$")
+    metric_statements:
+      - context: datapoint
+        statements:
+          - delete_matching_keys(datapoint.attributes, "^(user\\.email)$$")
   batch:
     timeout: 1s
   # Claude Code may export delta counters; Prometheus remote write needs cumulative.
@@ -19,7 +67,7 @@ exporters:
   otlp/tempo:
     endpoint: tempo:4317
     tls: { insecure: true }
-  # Archive of every signal. Contains prompt text: private.
+  # Archive of every signal. Contains prompt text, with contact details masked: private.
   file:
     path: /archive/otel.jsonl
     format: json
@@ -33,13 +81,13 @@ service:
   pipelines:
     metrics:
       receivers: [otlp]
-      processors: [deltatocumulative, batch]
+      processors: [transform/private, deltatocumulative, batch]
       exporters: [prometheusremotewrite, file]
     logs:
       receivers: [otlp]
-      processors: [batch]
+      processors: [transform/private, batch]
       exporters: [otlphttp/loki, file]
     traces:
       receivers: [otlp]
-      processors: [batch]
+      processors: [transform/private, batch]
       exporters: [otlp/tempo, file]

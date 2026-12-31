@@ -155,8 +155,8 @@ Reports stay on this machine, in `[learn] reports_dir` (default `~/.local/share/
 | `rules-drift.json`, `rules-drift.md` | The rules drift ledger: current claims and a log of each run |
 | `kb-fix/<YYYY-MM-DD>` | The worktree `learn:kb-fix` edits, on branch `kb-fix/<YYYY-MM-DD>` |
 
-The decision log is local too. The nightly telemetry backup keeps a copy; on a new machine, restore it
-first (see the Restore steps in [telemetry/README.md](../../telemetry/README.md)) so dismissed items stay dismissed.
+The decision log is local too. The nightly telemetry backup zips it with the reports; on a new machine, restore
+both first (see the Restore steps in [telemetry/README.md](../../telemetry/README.md)) so dismissed items stay dismissed.
 
 ## Config
 
