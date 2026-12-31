@@ -198,6 +198,9 @@ The run reports the reason, exits 1 and keeps the earlier zips when:
 - a file changes while it is copied: that group is tried again on the next run
 - the workspace is missing or has no files, and designs were backed up before
 
+If you removed every design on purpose, delete the `designs` entry from `file-backup.json` to stop that
+last report.
+
 **Restore:** unzip the copy you want, then copy the file to the plugin's folder. For example, unzip
 `research/research-<day>.zip` and copy `research.db` to `~/.local/share/cta/research/`. For design
 files, unzip into the workspace folder. For order photos, unzip into the orders folder's `photos/`.
