@@ -18,6 +18,8 @@ _APOSTROPHES = str.maketrans("", "", "'\u2018\u2019\u02bc\uff07")
 _LIMITS = {"name": 200, "phone": 40, "email": 254, "address": 300, "label": 60,
            "contact_id": 200, "customer_number": 10, "display_name": 200}
 _MAX_SPACES = 2
+# Letters and symbols that show as blank: Hangul fillers and the empty braille pattern.
+_BLANKS = frozenset("\u115f\u1160\u2800\u3164\uffa0")
 
 
 @dataclass(frozen=True)
@@ -60,9 +62,9 @@ class WriteRequest:
 
 
 def _hidden(character: str) -> bool:
-    """Control, format, unassigned and line or paragraph separator characters."""
+    """Control, format, unassigned, line or paragraph separator and blank-looking characters."""
     category = unicodedata.category(character)
-    return category[0] == "C" or category in ("Zl", "Zp")
+    return category[0] == "C" or category in ("Zl", "Zp") or character in _BLANKS
 
 
 def clean_text(text: object, limit: int = 200) -> str:
@@ -229,9 +231,10 @@ def decide_identity(link: Link, by_id: Contact | None,
         return ("ok" if same_id else "moved"), by_id, []
     others = [c for c in holders
               if number and number in c.numbers and (by_id is None or c.contact_id != by_id.contact_id)]
+    # One other holder wins over an ID that now differs: that ID counts as gone.
+    if len(others) == 1 and not same_id:
+        return "moved", others[0], []
     if by_id is None:
-        if len(others) == 1:
-            return "moved", others[0], []
         return "ask", None, others
     # A matching name alone never relinks: the ID must be the order's own.
     if same_id and not others and same_name(by_id.display_name, link.display_name):
