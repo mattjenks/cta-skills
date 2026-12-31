@@ -66,7 +66,7 @@ def refresh_doc(browser="builtin", states=()):
 
 
 def render(tmp_path, capsys, scan_doc=DEFAULT, board_doc=DEFAULT, releases_doc=DEFAULT, status_doc=None,
-           refresh_doc=None, newsletters_doc=None, research_doc=None):
+           refresh_doc=None, newsletters_doc=None, research_doc=None, orders_doc=None):
     scan_doc = scan() if scan_doc is DEFAULT else scan_doc
     board_doc = board() if board_doc is DEFAULT else board_doc
     releases_doc = releases() if releases_doc is DEFAULT else releases_doc
@@ -83,7 +83,10 @@ def render(tmp_path, capsys, scan_doc=DEFAULT, board_doc=DEFAULT, releases_doc=D
                           if newsletters_doc is not None else [])
                        + (["--research", str(write(tmp_path, "research.json",
                                                    None if research_doc is MISSING else research_doc))]
-                          if research_doc is not None else []))
+                          if research_doc is not None else [])
+                       + (["--orders", str(write(tmp_path, "orders.json",
+                                                 None if orders_doc is MISSING else orders_doc))]
+                          if orders_doc is not None else []))
     result = json.loads(capsys.readouterr().out)
     assert code == 0
     return result, Path(result["html_path"]).read_text(), Path(result["md_path"]).read_text()
@@ -917,3 +920,138 @@ def test_bad_stored_rule_is_not_shown(over, tmp_path, capsys):
 def test_rule_of_the_wrong_shape_is_not_shown(value, tmp_path, capsys):
     html, md = render_mail(tmp_path, capsys, {**article(), "rule": value})
     assert html == OTHER_HTML + LINK_HTML + "</li></ul>" and md == OTHER_MD + LINK_MD
+
+
+# --- print orders --------------------------------------------------------------------------------------------
+
+ORDERS = "Print orders"
+COUNTS = "8 open orders. 1 has no due date. 0 are waiting on someone else."
+
+
+def order_row(**extra):
+    return {"when": "week", "order": 14, "person": "Dana Lee", "items": ["wall hook (2)", "clip"],
+            "due_on": "2027-01-09", "due_estimated": False, "status": "Requested", **extra}
+
+
+def orders_doc(rows=None, **extra):
+    rows = [order_row()] if rows is None else rows
+    return {"schema": "cta.orders.digest", "version": 1, "ok": True, "errors": [], "rows": rows, "more": 0,
+            "open": 8, "undated": 1, "waiting_on_them": 0, **extra}
+
+
+def orders_of(text, html_text):
+    """The body of the print orders section."""
+    start, end = (f"<h2>{ORDERS}</h2>", "<h2>") if html_text else (f"## {ORDERS}\n", "\n## ")
+    return text.split(start, 1)[1].split(end, 1)[0].strip()
+
+
+@pytest.mark.parametrize("status_reply,last", [(None, "Arrived"), ("not json", "Arrived"), (True, "To resolve")])
+def test_orders_section_sits_after_packages(status_reply, last, tmp_path, capsys):
+    if status_reply is True:
+        status_reply = {"schema": "cta.inventory.status", "version": 1, "ok": True, "errors": [], "ordered": [],
+                        "to_me": [], "delivered": [], "not_received": [], "exceptions": [], "to_resolve": [],
+                        "shipment_uids": []}
+    _, html, md = render(tmp_path, capsys, status_doc=status_reply, orders_doc=orders_doc())
+    for text in (html, md):
+        order = [text.index(h) for h in (last, ORDERS, "Reference skills")]
+        assert order == sorted(order)
+
+
+def test_orders_table_and_count_line(tmp_path, capsys):
+    rows = [order_row(when="overdue", order=12, person="Sam Rivera", items=["dragon lamp"], due_on="2027-01-03",
+                      status="Printing"),
+            order_row(due_estimated=True),
+            order_row(when="next", order=9, person="Alex Kim", items=["plant stand"], due_on="2027-02-01",
+                      status="Designing")]
+    result, html, md = render(tmp_path, capsys, orders_doc=orders_doc(rows))
+    assert result["problems"] == 1  # status: no reply
+    assert orders_of(md, False) == (
+        "| When | Order | For | Item | Due | Status |\n|---|---|---|---|---|---|\n"
+        "| Overdue | 12 | Sam Rivera | dragon lamp | 2027-01-03 | Printing |\n"
+        "| This week | 14 | Dana Lee | wall hook \\(2\\), clip | 2027-01-09 \\(estimated\\) | Requested |\n"
+        f"| Next | 9 | Alex Kim | plant stand | 2027-02-01 | Designing |\n\n{COUNTS}")
+    body = orders_of(html, True)
+    assert [c.split("</th>")[0].rsplit(">", 1)[1] for c in body.split("<th ")[1:]] == [
+        "When", "Order", "For", "Item", "Due", "Status"]
+    assert ">2027-01-09 (estimated)</td>" in body and body.endswith(f"<p>{COUNTS}</p>") and "<a " not in body
+
+
+@pytest.mark.parametrize("counts,line", [
+    ((1, 0, 0), "1 open order. 0 have no due date. 0 are waiting on someone else."),
+    ((3, 2, 2), "3 open orders. 2 have no due date. 2 are waiting on someone else."),
+    ((2, 1, 1), "2 open orders. 1 has no due date. 1 is waiting on someone else."),
+])
+def test_count_line_wording(counts, line, tmp_path, capsys):
+    total, undated, waiting = counts
+    doc = orders_doc(open=total, undated=undated, waiting_on_them=waiting)
+    _, html, md = render(tmp_path, capsys, orders_doc=doc)
+    assert f"<p>{line}</p>" in html and line in md
+
+
+@pytest.mark.parametrize("more,line", [(2, "2 more are due."), (1, "1 more is due.")])
+def test_more_rows_line(more, line, tmp_path, capsys):
+    _, html, md = render(tmp_path, capsys, orders_doc=orders_doc(more=more))
+    assert f"</table>\n<p>{line}</p>" in html
+    assert f"|\n\n{line}\n\n8 open" in md
+
+
+def test_no_rows_and_no_open_orders(tmp_path, capsys):
+    _, html, md = render(tmp_path, capsys, orders_doc=orders_doc([]))
+    assert orders_of(md, False) == f"Nothing due.\n\n{COUNTS}"
+    assert orders_of(html, True) == f"<p>Nothing due.</p>\n<p>{COUNTS}</p>"
+    _, html, md = render(tmp_path, capsys, orders_doc=orders_doc([], open=0, undated=0))
+    assert orders_of(md, False) == "No open orders."
+    assert orders_of(html, True) == "<p>No open orders.</p>"
+
+
+def test_order_text_is_escaped(tmp_path, capsys):
+    bad = "<script>x</script> a|b [a](https://example.com)"
+    _, html, md = render(tmp_path, capsys, orders_doc=orders_doc([order_row(person=bad, items=[bad], status=bad)]))
+    body_html, body_md = orders_of(html, True), orders_of(md, False)
+    assert "<script" not in body_html and "<a " not in body_html and body_html.count("<td ") == 6
+    assert "<script" not in body_md and "](https://example.com)" not in body_md
+    assert body_md.splitlines()[2].replace("\\|", "").count("|") == 7
+
+
+@pytest.mark.parametrize("doc", [
+    MISSING,
+    orders_doc(schema="cta.orders.other"),
+    orders_doc(rows={}),
+    orders_doc([order_row(when="later")]),
+    orders_doc([order_row(items="hook")]),
+    *[orders_doc(**{key: value}) for key in ("open", "undated", "waiting_on_them", "more")
+      for value in (True, 1.5, "1", -1, None)],
+])
+def test_missing_orders_file_is_one_problem(doc, tmp_path, capsys):
+    result, html, md = render(tmp_path, capsys, orders_doc=doc)
+    lines = [ln for ln in problems_of(md).splitlines() if ln.startswith("- orders:")]
+    assert len(lines) == 1 and result["problems"] == 2  # status, orders
+    if doc is MISSING:
+        assert lines == ["- orders: no reply \\(file missing\\)"]
+    assert ORDERS not in html and ORDERS not in md
+
+
+def test_without_the_flag_nothing_changes(tmp_path, capsys):
+    result, html, md = render(tmp_path, capsys)
+    assert result["problems"] == 1 and ORDERS not in html and ORDERS not in md
+
+
+def test_real_orders_file_renders(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("CTA_ORDERS_DIR", str(tmp_path / "orders"))
+    orders = load_script("orders_for_digest", "orders", "orders.py")
+    db = sys.modules["orders_db"]
+    conn = db.connect()
+    order = db.write(conn, "print_order", "insert", {
+        "type": "sale", "display_name": "Sam Rivera", "asked_on": "2026-12-01", "due_on": "2026-12-03",
+        "waiting_on": "me"})
+    db.write(conn, "item", "insert", {"order_id": order, "description": "widget", "quantity": 2})
+    db.set_status(conn, order, "requested", "2026-12-01")
+    conn.commit()
+    conn.close()
+    path = tmp_path / "real.json"
+    assert orders.main(["digest", "--out", str(path)]) == 0
+    capsys.readouterr()
+    result, _, md = render(tmp_path, capsys, orders_doc=path.read_text())
+    assert result["problems"] == 1  # status: no reply
+    assert "| Overdue | 1 | Sam Rivera | widget \\(2\\) | 2026-12-03 | Requested |" in md
+    assert "1 open order. 0 have no due date." in md

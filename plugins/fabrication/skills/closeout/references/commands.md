@@ -100,7 +100,27 @@ FAB_EOF
 Answer: `{"design_id", "final": [{"asset_id", "path"}]}`. Exit 2: the error says why. For a 3MF with no
 model or print settings, ask the owner to save the project from Bambu Studio.
 
-## 5. Accept the gaps
+## 5. Sell answer
+
+Read the answer on record. It writes nothing:
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" sell show --design '2026-12-08-small-dragon'
+```
+
+Answer: `{"design_id", "title", "answer", "checked_on", "note", "recheck", "changed", "license", "source_url",
+"links"}`. Ask only when `answer` is `not_checked` or `recheck` is true.
+
+Save only from the owner's reply to the question. The code is `yes`, `no` or `needs_license`; a skip runs
+nothing. The reason goes on stdin, or `{}` when there is none. It replaces the earlier reason.
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" sell set --design '2026-12-08-small-dragon' --answer 'no' --stdin-json <<'FAB_EOF'
+{"note": "The owner's reason, in their words."}
+FAB_EOF
+```
+
+## 6. Accept the gaps
 
 Stores the views still missing, plus `job` when none is linked, as accepted. Exit 2 when nothing is missing
 or the design is dropped or closed. The note is optional.
@@ -113,7 +133,7 @@ FAB_EOF
 
 Answer: `{"design": {...}, "accepted_missing": ["back", "job"]}`.
 
-## 6. One-shot and hand tools
+## 7. One-shot and hand tools
 
 Never ask. Record what the owner has said, only the answer the owner spoke to (`yes` or `no`; `note` is optional free
 text). Leave the other key out; it stays as it is:
@@ -135,7 +155,7 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" closeout default '2026-12
 Answer: `{"design", "one_shot", "hand_tools", "defaulted": ["one_shot", "hand_tools"], "rule"}`.
 `closeout record` removes each answer it sets from `defaulted`, also after the design is closed.
 
-## 7. Gallery export
+## 9. Gallery export
 
 Run it without asking when the design has a final photo. Skip it only when the owner said not to export.
 
@@ -148,7 +168,7 @@ is the design's final photos only. Work-in-progress (`prototype_photo`), idea, r
 stay in the database.
 One file is imported per call and each is stamped at once, so after a failure part-way a rerun resumes.
 
-## 8. Close
+## 11. Close
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" closeout close '2026-12-08-small-dragon'

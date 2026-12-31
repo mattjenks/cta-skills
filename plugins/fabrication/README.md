@@ -13,8 +13,9 @@ outside git. Skills are invoked as `/fabrication:<skill>`.
 | `capture` | Records a fact (setting or lesson), issue or experiment, keeping observed and inferred apart. |
 | `recall` | Read-only lookup of facts, issues and experiments. |
 | `ideas` | Scans the ideas album, shows the numbered groups, imports each confirmed group as a design. |
-| `closeout` | Links jobs, collects final photos, marks the final model files, records the one-shot and hand-tools answers, exports the final photos to the gallery and closes the design. |
+| `closeout` | Links jobs, collects final photos, marks the final model files, records the one-shot and hand-tools answers, asks whether the design may be sold, exports the final photos to the gallery and closes the design. |
 | `files` | Finds a design's final 3MF files, opens one in Bambu Studio, marks them and reports what a reprint still lacks. |
+| `sell` | Reports and saves the owner's answer on whether a design may be sold, with the license and source; lists unchecked designs. |
 | `concept` | Critiques an idea, plans the camera views and checks a generated view. |
 | `prep` | Checks a design against a print-kind checklist before slicing and offers a single-color test copy. |
 | `remix` | Takes in a remixed model, reads back its color map and proposes structural changes only when asked. |

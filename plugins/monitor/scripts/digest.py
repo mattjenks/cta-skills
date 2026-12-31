@@ -6,7 +6,7 @@
 
 Usage:
   digest.py render --scan PATH --board PATH --releases PATH [--status PATH] [--refresh PATH] [--newsletters PATH]
-                   [--research PATH] --out DIR [--now ISO]
+                   [--research PATH] [--orders PATH] --out DIR [--now ISO]
 
 Each PATH holds a collector's raw reply, which may not be JSON. A missing or empty file is no reply, and a file
 over 1 MB is not read; each becomes a Problems line. `--status` is the inventory status collector's reply; without
@@ -17,7 +17,8 @@ collector's envelope; it only adds Problems lines. `--research` is the research 
 render as linked titles under "Today's research topics" and "Previous research topics", grouped under a
 subheader for each source ("Other", last, for an article with none) and each linked to any https host. An article
 linked to its email also shows a Gmail search by sender and subject, for a phone that cannot open the link. An
-article with a suggested rule shows it on one line, when its text passes the rule check. The
+article with a suggested rule shows it on one line, when its text passes the rule check. `--orders` is the orders
+digest file; it renders as "Print orders", before "Reference skills", and without it there is no section. The
 research file has no size limit, because our own script writes it. Writes DIR/digest.html and
 DIR/digest.md and prints `{"subject", "html_path", "md_path", "problems"}`. It reads and writes files only; it never sends anything.
 
@@ -58,6 +59,7 @@ SCHEMAS = {
     "refresh": "cta.logistics.refresh",
     "newsletters": "cta.monitor.newsletters",
     "research": "cta.research.digest",
+    "orders": "cta.orders.digest",
 }
 STYLE = {
     "body": "font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:15px;color:#1f2933;max-width:760px;",
@@ -69,6 +71,8 @@ UNIT_COLUMNS = ("Item", "Qty", "Store", "Order", "Status", "Shipment", "When", "
 RESOLVE_COLUMNS = ("Store", "Order", "Item", "Qty", "Reason", "Held status", "Created")
 COLUMNS = ("For", "Arrives", "Where", "Carrier", "Tracking")
 OUT_COLUMNS = ("To", "Arrives", "Where", "Carrier", "Tracking")
+ORDER_COLUMNS = ("When", "Order", "For", "Item", "Due", "Status")
+ORDER_WHEN = {"overdue": "Overdue", "week": "This week", "next": "Next"}
 CARRIER_NAMES = {"ups": "UPS", "fedex": "FedEx", "usps": "USPS", "dhl": "DHL", "ontrac": "OnTrac", "amazon": "Amazon"}
 BLOCKED_LISTED = 5
 MAIL_HOST = "mail.google.com"
@@ -362,7 +366,32 @@ def read_research(doc) -> dict:
             for name in ("today", "previous")}
 
 
-READERS = {"newsletters": read_newsletters, "scan": read_scan, "board": read_board, "releases": read_releases, "status": read_status,
+def order_row(item) -> dict:
+    item = as_dict(item, "an orders row")
+    when = item.get("when")
+    if when not in ORDER_WHEN:
+        raise ValueError("a row when is not overdue, week or next")
+    due = clean(item.get("due_on"), 20)
+    return {
+        "When": ORDER_WHEN[when], "Order": clean(item.get("order"), 20), "For": clean(item.get("person")),
+        "Item": ", ".join(clean(i) for i in as_list(item.get("items"), "items")),
+        "Due": f"{due} (estimated)" if item.get("due_estimated") is True else due,
+        "Status": clean(item.get("status"), 40),
+    }
+
+
+def as_count(value, what: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{what} is not a whole number")
+    return value
+
+
+def read_orders(doc) -> dict:
+    counts = {k: as_count(doc.get(k), k) for k in ("more", "open", "undated", "waiting_on_them")}
+    return {"rows": [order_row(r) for r in as_list(doc.get("rows"), "rows")], **counts}
+
+
+READERS = {"orders": read_orders, "newsletters": read_newsletters, "scan": read_scan, "board": read_board, "releases": read_releases, "status": read_status,
            "refresh": read_refresh, "research": read_research}
 
 
@@ -524,7 +553,39 @@ def research_md(data) -> list[str]:
     return out
 
 
-def render_html(subject: str, scan, board, rel, problems: list[str], status=None, research=None) -> str:
+def orders_lines(data: dict) -> list[str]:
+    """The lines under the orders table: how many rows were left out, then the counts."""
+    total, undated, waiting, more = data["open"], data["undated"], data["waiting_on_them"], data["more"]
+    if not total:
+        return ["No open orders."]
+    lines = [f"{more} more {'is' if more == 1 else 'are'} due."] if more else []
+    counts = (f"{total} open order{'' if total == 1 else 's'}. "
+              f"{undated} {'has' if undated == 1 else 'have'} no due date. "
+              f"{waiting} {'is' if waiting == 1 else 'are'} waiting on someone else.")
+    return [*lines, counts]
+
+
+def orders_html(data) -> list[str]:
+    if data is None:
+        return []
+    out = ["<h2>Print orders</h2>"]
+    if data["open"]:
+        out.append(html_table(data["rows"], ORDER_COLUMNS, "") if data["rows"] else "<p>Nothing due.</p>")
+    return out + [f"<p>{esc(line)}</p>" for line in orders_lines(data)]
+
+
+def orders_md(data) -> list[str]:
+    if data is None:
+        return []
+    out = ["## Print orders", ""]
+    if data["open"]:
+        out += [md_table(data["rows"], ORDER_COLUMNS, "") if data["rows"] else "Nothing due.", ""]
+    for line in orders_lines(data):
+        out += [md_text(line), ""]
+    return out
+
+
+def render_html(subject: str, scan, board, rel, problems: list[str], status=None, research=None, orders=None) -> str:
     out = [f"<h1>{esc(subject)}</h1>"]
     if status:
         if scan_line(scan):
@@ -540,6 +601,7 @@ def render_html(subject: str, scan, board, rel, problems: list[str], status=None
             out.append(f"<h3>{title}</h3>")
             rows = board[key] if board else []
             out.append(html_table(rows) if rows else f"<p>{empty}</p>")
+    out += orders_html(orders)
     out.append("<h2>Reference skills</h2>")
     if rel and rel["new"]:
         items = "".join(
@@ -558,7 +620,7 @@ def render_html(subject: str, scan, board, rel, problems: list[str], status=None
             f'<body style="{STYLE["body"]}">' + "\n".join(out) + "</body></html>\n")
 
 
-def render_md(subject: str, scan, board, rel, problems: list[str], status=None, research=None) -> str:
+def render_md(subject: str, scan, board, rel, problems: list[str], status=None, research=None, orders=None) -> str:
     out = [f"# {md_text(subject)}", ""]
     if status:
         if scan_line(scan):
@@ -573,6 +635,7 @@ def render_md(subject: str, scan, board, rel, problems: list[str], status=None, 
             out += [f"### {title}", ""]
             rows = board[key] if board else []
             out += [md_table(rows) if rows else empty, ""]
+    out += orders_md(orders)
     out += ["## Reference skills", ""]
     if rel and rel["new"]:
         out += [f"- {md_text(r['repo'])} {md_link(r['tag'], r['url'])}: {md_text(r['name'])} "
@@ -615,12 +678,13 @@ def cmd_render(args) -> int:
         collect("newsletters", args.newsletters, problems)
     # No size limit: our own script writes this file, and every unread article is listed.
     research = collect("research", args.research, problems, limit=None) if args.research else None
+    orders = collect("orders", args.orders, problems) if args.orders else None
     subject = f"CTA daily digest {now:%Y-%m-%d}"
     out = Path(args.out).expanduser()
     out.mkdir(parents=True, exist_ok=True)
     html_path, md_path = out / "digest.html", out / "digest.md"
-    html_path.write_text(render_html(subject, scan, board, rel, problems, status, research))
-    md_path.write_text(render_md(subject, scan, board, rel, problems, status, research))
+    html_path.write_text(render_html(subject, scan, board, rel, problems, status, research, orders))
+    md_path.write_text(render_md(subject, scan, board, rel, problems, status, research, orders))
     print(json.dumps({"subject": subject, "html_path": str(html_path), "md_path": str(md_path),
                       "problems": len(problems)}))
     return 0
@@ -636,6 +700,7 @@ def build_parser() -> argparse.ArgumentParser:
     render.add_argument("--refresh")
     render.add_argument("--newsletters")
     render.add_argument("--research")
+    render.add_argument("--orders")
     render.add_argument("--now")
     render.set_defaults(func=cmd_render)
     return parser

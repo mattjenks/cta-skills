@@ -745,3 +745,39 @@ def test_docs_document_the_principles_folder():
     for phrase in ("[principles]", "## Topics", "`top`", "`high`", "`medium`", "`apply`", "`inform`",
                    "`mention`"):
         assert phrase in part, phrase
+
+
+ORDERS_DIGEST = "/orders:show digest as a collector --out '<dir>/orders.json'"
+
+
+def test_digest_runs_the_orders_step_in_every_run():
+    body = read("digest", "SKILL.md")
+    collect = " ".join(section(body, "collect").split())
+    assert ORDERS_DIGEST in collect
+    assert collect.index(SEARCH_DIGEST) < collect.index(ORDERS_DIGEST)
+    after = collect[collect.index(ORDERS_DIGEST):]
+    assert "Do this in every run" in after
+    assert "Never open `<dir>/orders.json`" in after
+    assert "If Orders is not installed, or the skill reports `failed`, carry on" in after
+
+
+def test_digest_always_passes_orders_to_render():
+    write = " ".join(section(read("digest", "SKILL.md"), "write and render").split())
+    command = write[write.index("digest.py render"):]
+    assert "--orders '<dir>/orders.json'" in command[:command.index("` ", 1)]
+    assert "Always pass `--research` and `--orders`" in write
+
+
+def test_digest_description_names_print_orders():
+    assert "print orders" in read("digest", "SKILL.md").split("---")[1]
+
+
+def test_digest_orders_eval_exists():
+    case = SKILLS / "digest" / "evals" / "orders-step-fails"
+    assert (case / "case.yaml").is_file() and (case / "prompt.md").is_file()
+    assert list((case / "graders").glob("01-*.md"))
+
+
+def test_docs_name_the_print_orders_section():
+    for doc in (SKILLS.parent / "README.md", STAYING_CURRENT):
+        assert "Print orders" in doc.read_text(), doc
