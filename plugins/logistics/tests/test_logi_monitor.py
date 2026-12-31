@@ -77,6 +77,16 @@ def test_date_only_delivered_counts_from_midnight(capsys):
     assert mon(capsys, now="2026-12-01T00:00:01")["arrived"] == []
 
 
+def test_received_package_leaves_the_board_inside_the_window(capsys):
+    add(capsys, N1, "--status", "delivered", "--at", "2026-11-30T09:00")
+    add(capsys, N2, "--status", "delivered", "--at", "2026-11-30T09:00")
+    ok(capsys, "receive", N1, "--condition", "ok", "--at", "2026-11-30T10:00")
+    out = mon(capsys)
+    assert out["en_route"] == []
+    assert nums(out["arrived"]) == [N2]
+    assert nums(mon(capsys, "--direction", "all", "--collector")["arrived"]) == [N2]
+
+
 def test_window_from_config(capsys, tmp_path, monkeypatch):
     cfg = tmp_path / "config.toml"
     cfg.write_text("[logistics]\narrived_window_hours = 12\n")
