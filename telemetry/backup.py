@@ -2,27 +2,26 @@
 # /// script
 # requires-python = ">=3.12"
 # ///
-"""Back up the raw telemetry archive to the folder set by `[telemetry] backup_dir`.
+"""Back up telemetry, learn files and the plugin databases beside `[telemetry] backup_dir`.
 
-Copies rotated archive files (mtime date <= day) not yet at the destination, plus a dated
-snapshot of the live otel.jsonl (`otel-live-<day>.jsonl`, replaced on same-day re-run).
-Every copy goes to a temp file, is verified by size and SHA-256, then renamed into place.
-Then it mirrors the 5 newest learn reports to `<backup_dir>/../learn/reports` and copies the
-verdict log (`verdicts.jsonl`, or `decisions.jsonl` before learn renames it) to
-`<backup_dir>/../learn/verdicts.jsonl` (never over a longer backup).
-The source is never modified or deleted. After a successful run only the newest
-LIVE_KEEP live snapshots (by date) are kept at the destination; rotated copies are never pruned.
-Last, it copies the inventory database (`<[inventory] dir>/inventory.db`) with SQLite's online
-backup to `<backup_dir>/../inventory/inventory-<day>.db`, checks the copy with
-`PRAGMA integrity_check`, and keeps the newest 30 dated copies. A missing database is skipped;
-a corrupt one fails the run and prunes nothing.
-Then the fabrication (`<[fabrication] dir>/fab.db`), logistics (`<[logistics] dir>/logistics.db`),
-research (`<[research] dir>/research.db`) and
-Grafana (`<telemetry data>/grafana/grafana.db`) databases are copied the same way to
-`<backup_dir>/../<folder>/<stem>-<day>.db`, keeping the newest 30 dated copies of each. Every database
-the plugins open is listed in DATABASES; a test fails when one is missing.
-On any failure it exits 1 and, on macOS, raises one notification with the reason(s), a
-reports-backup failure sharing it with a telemetry one.
+Every copy is a dated zip with mode 600, built as a temporary file, checked, then renamed into
+place. Sources are never modified or deleted.
+
+- Rotated telemetry (mtime date <= day): `<backup_dir>/<name>.jsonl.zip`, written once. The date
+  is the one in the name.
+- Live telemetry: `<backup_dir>/otel-live-<day>.jsonl.zip`, cut at the last whole line.
+- Learn: `<backup_dir>/../learn/learn-<day>.zip` holds `reports/` for every valid report date and
+  `verdicts.jsonl` (`decisions.jsonl` before learn renames it). No zip is written when the local
+  log is missing or shorter than the backed-up one, or the backup has reports and none are found.
+- Databases: `<backup_dir>/../<folder>/<stem>-<day>.zip` holds `<stem>.db`, taken with SQLite's
+  online backup and checked with `PRAGMA integrity_check`. A missing database is skipped. Every
+  database the plugins open is listed in DATABASES; a test fails when one is missing.
+
+Copies dated more than KEEP_DAYS before the day are deleted, and only after tonight's copy of the
+same thing succeeded. The newest copy always stays.
+
+On any failure it exits 1 and, on macOS, raises one notification with every reason. One failed
+backup never stops the others.
 """
 import argparse
 import hashlib
@@ -34,24 +33,25 @@ import shutil
 import subprocess
 import sqlite3
 import sys
+import tempfile
 import time
 import tomllib
 import urllib.parse
-from datetime import date, datetime
+import zipfile
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 HOOKS = Path(__file__).resolve().parent.parent / "plugins" / "core" / "hooks"
 ARCHIVE = Path(os.environ.get("CTA_DATA", Path.home() / ".local/share/cta/telemetry")) / "archive"
-LIVE_KEEP = 7
-_LIVE_SNAPSHOT = re.compile(r"otel-live-(\d{4}-\d{2}-\d{2})\.jsonl")
-REPORTS_KEEP = 5
+KEEP_DAYS = 7
+_ROTATED = re.compile(r"otel-(\d{4}-\d{2}-\d{2})T\d{2}-\d{2}-\d{2}\.\d{3}\.jsonl(?:\.zip)?")
+_LIVE_SNAPSHOT = re.compile(r"otel-live-(\d{4}-\d{2}-\d{2})\.jsonl(?:\.zip)?")
+_LEARN_ZIP = re.compile(r"learn-(\d{4}-\d{2}-\d{2})\.zip")
 DEFAULT_REPORTS_DIR = Path.home() / ".local/share/cta/learn"
 _REPORT_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _REPORT_FILE = re.compile(r"(\d{4}-\d{2}-\d{2})\.(?:json|md|html|delivery\.json)")
 _REPORT_KINDS = ("json", "md", "html", "delivery.json")
-INVENTORY_KEEP = 30
 DEFAULT_INVENTORY_DIR = Path.home() / ".local/share/cta/inventory"
-DB_KEEP = 30
 RETRY_SECONDS = 2
 
 
@@ -100,37 +100,98 @@ def _copy_verified(src: Path, target: Path, growing: bool = False) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def write_zip(target: Path, members: list[tuple[Path, str]]) -> None:
+    """Zip the (file, name in the zip) members into target, mode 600.
+
+    The zip is built and checked beside target, then renamed over it, so a failure leaves any
+    earlier target as it was.
+    """
+    tmp = target.with_name(f".{target.name}.tmp")
+    try:
+        tmp.unlink(missing_ok=True)
+        tmp.touch(mode=0o600)
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
+            for path, name in members:
+                z.write(path, name)
+        with zipfile.ZipFile(tmp) as z:
+            bad = z.testzip()
+        if bad is not None:
+            raise BackupError(f"checksum mismatch zipping {bad}")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _dated(folder: Path, pattern: re.Pattern) -> list[tuple[date, Path]]:
+    """The files in folder whose whole name matches pattern, with the date each name holds."""
+    found = []
+    for p in folder.iterdir():
+        m = pattern.fullmatch(p.name)
+        if m and _valid_report_date(m.group(1)) and p.is_file():
+            found.append((date.fromisoformat(m.group(1)), p))
+    return found
+
+
+def prune(copies: list[tuple[date, Path]], day: date, *, replaced: bool = False) -> None:
+    """Delete copies dated more than KEEP_DAYS before day. The newest copy always stays.
+
+    With `replaced`, age counts from when a copy was replaced: it goes only when the next newer
+    copy is that old.
+    """
+    cutoff = day - timedelta(days=KEEP_DAYS)
+    dates = sorted({d for d, _ in copies})
+    newer = dict(zip(dates, dates[1:]))
+    for d, path in copies:
+        if d in newer and (newer[d] if replaced else d) < cutoff:
+            path.unlink(missing_ok=True)
+
+
+def _already_copied(f: Path, dest: Path) -> bool:
+    """True when dest holds this rotated file, as a plain copy or a zip, at the same size."""
+    size = f.stat().st_size
+    plain = dest / f.name
+    if plain.is_file() and plain.stat().st_size == size:
+        return True
+    try:
+        with zipfile.ZipFile(dest / f"{f.name}.zip") as z:
+            return z.getinfo(f.name).file_size == size
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return False
+
+
 def backup(src: Path, dest: Path, day: date) -> int:
-    """Copy archive files to dest. Returns the number of files copied."""
+    """Zip archive files into dest. Returns the number of files written."""
     if not src.is_dir():
         return 0
     copied = 0
+    held = False  # a rotated file of tonight's archive is in the backup
+    cutoff = day - timedelta(days=KEEP_DAYS)
     for f in sorted(src.glob("otel-*.jsonl")):
         if datetime.fromtimestamp(f.stat().st_mtime).date() > day:
             continue
-        target = dest / f.name
-        if target.exists() and target.stat().st_size == f.stat().st_size:
-            continue
-        dest.mkdir(parents=True, exist_ok=True)
-        _copy_verified(f, target)
-        copied += 1
+        m = _ROTATED.fullmatch(f.name)
+        if m and _valid_report_date(m.group(1)) and date.fromisoformat(m.group(1)) < cutoff:
+            continue  # too old to keep: never copy what pruning would delete
+        if not _already_copied(f, dest):
+            dest.mkdir(parents=True, exist_ok=True)
+            write_zip(dest / f"{f.name}.zip", [(f, f.name)])
+            copied += 1
+        held = True
+    if held:
+        prune(_dated(dest, _ROTATED), day)
     live = src / "otel.jsonl"
     if live.is_file() and live.stat().st_size > 0:
-        dest.mkdir(parents=True, exist_ok=True)
-        _copy_verified(live, dest / f"otel-live-{day.isoformat()}.jsonl", growing=True)
-        copied += 1
-    if dest.is_dir():
-        prune_live_snapshots(dest)
+        name = f"otel-live-{day.isoformat()}.jsonl"
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot = Path(tmp) / name
+            _copy_verified(live, snapshot, growing=True)
+            if snapshot.stat().st_size:  # no whole line yet: keep what the backup has
+                dest.mkdir(parents=True, exist_ok=True)
+                write_zip(dest / f"{name}.zip", [(snapshot, name)])
+                copied += 1
+                prune(_dated(dest, _LIVE_SNAPSHOT), day)
     return copied
-
-
-def prune_live_snapshots(dest: Path, keep: int = LIVE_KEEP) -> None:
-    """Delete all but the newest `keep` otel-live-<date>.jsonl files. Rotated copies are untouched."""
-    snaps = sorted(
-        (m.group(1), p) for p in dest.iterdir() if (m := _LIVE_SNAPSHOT.fullmatch(p.name))
-    )
-    for _, path in snaps[: max(len(snaps) - keep, 0)]:
-        path.unlink(missing_ok=True)
 
 
 def _valid_report_date(value: object) -> bool:
@@ -147,74 +208,76 @@ def _is_plain_file(p: Path) -> bool:
     return not p.is_symlink() and p.is_file()
 
 
-def _copy_if_changed(src: Path, target: Path) -> bool:
-    if (_is_plain_file(target) and target.stat().st_size == src.stat().st_size
-            and sha256(target) == sha256(src)):
-        return False
-    _copy_verified(src, target)
-    return True
+def _report_files(src: Path) -> list[Path]:
+    """The report files for every valid date, and index.json.
 
-
-def backup_reports(src: Path, dest: Path, keep: int = REPORTS_KEEP) -> int:
-    """Mirror the `keep` newest learn reports (and index.json) to dest. Returns files copied.
-
-    Dates come from src/index.json and are used only when they are real YYYY-MM-DD dates;
-    only regular, non-symlink files are copied. Once `keep` dates are found locally,
-    report-named files at dest dated before the oldest of them are deleted; with fewer, nothing
-    is deleted. Anything else at dest is left alone. A missing src is success. With no valid
-    date selected (missing, corrupt or empty index) nothing is copied or deleted.
+    Dates come from src/index.json and count only when they are real YYYY-MM-DD dates with a
+    report; only regular, non-symlink files are listed. Empty when no date is found.
     """
-    if not src.is_dir():
-        return 0
     try:
         entries = json.loads((src / "index.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        entries = []
-    found = set()
+        return []
+    dates = set()
     for e in entries if isinstance(entries, list) else []:
         d = e.get("date") if isinstance(e, dict) else None
         if _valid_report_date(d) and _is_plain_file(src / f"{d}.json"):
-            found.add(d)
-    dates = sorted(found, reverse=True)[:keep]
-    if not dates:  # unreadable or empty index: keep the existing backup untouched
-        return 0
-    copied = 0
-    pairs = [(src / f"{d}.{k}", dest / f"{d}.{k}") for d in dates for k in _REPORT_KINDS]
-    pairs.append((src / "index.json", dest / "index.json"))
-    for s_path, target in pairs:
-        if not _is_plain_file(s_path):
-            continue
-        dest.mkdir(parents=True, exist_ok=True)
-        copied += _copy_if_changed(s_path, target)
-    # Prune only with a full set locally, and only dates older than the oldest kept: a reset or
-    # partly empty local folder (new Mac, changed reports_dir) never wipes the backed-up history.
-    if len(dates) >= keep and dest.is_dir():
-        oldest = min(dates)
-        for p in dest.iterdir():
-            m = _REPORT_FILE.fullmatch(p.name)
-            if m and m.group(1) < oldest:
-                p.unlink(missing_ok=True)
-    return copied
+            dates.add(d)
+    if not dates:
+        return []
+    files = [src / f"{d}.{k}" for d in sorted(dates) for k in _REPORT_KINDS]
+    return [p for p in [*files, src / "index.json"] if _is_plain_file(p)]
 
 
-def decisions_shorter(src: Path, dest: Path) -> bool:
-    """True when the local decision log is a plain file smaller than the backup (a reset folder or
-    new Mac): the owner has to restore it, and the backup is never overwritten."""
-    return _is_plain_file(src) and dest.exists() and src.stat().st_size < dest.stat().st_size
+def _last_learn_backup(dest: Path) -> tuple[Path, int | None, bool]:
+    """(where it is, size of its verdict log or None, whether it has reports).
 
-
-def backup_decisions(src: Path, dest: Path) -> int:
-    """Copy the local decision log to dest. Returns 1 when copied, else 0. Never deletes dest.
-
-    Only a plain file is copied, and only when it is at least as large as the backup: the log
-    is append-only, so a shorter one means a reset folder or new Mac and must not overwrite it.
+    The newest learn zip, else the plain copies earlier versions made.
     """
-    if not _is_plain_file(src):
-        return 0
-    if decisions_shorter(src, dest):
-        return 0
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    return int(_copy_if_changed(src, dest))
+    zips = _dated(dest, _LEARN_ZIP) if dest.is_dir() else []
+    if zips:
+        newest = max(zips)[1]
+        try:
+            with zipfile.ZipFile(newest) as z:
+                sizes = {i.filename: i.file_size for i in z.infolist()}
+        except (OSError, zipfile.BadZipFile) as exc:
+            raise BackupError(f"cannot read the last learn backup ({newest})") from exc
+        return (newest, sizes.get("verdicts.jsonl"),
+                any(n.startswith("reports/") for n in sizes))
+    log, reports = dest / "verdicts.jsonl", dest / "reports"
+    size = log.stat().st_size if log.is_file() else None
+    has_reports = reports.is_dir() and any(_REPORT_FILE.fullmatch(p.name) for p in reports.iterdir())
+    return dest, size, has_reports
+
+
+def backup_learn(reports: Path, log: Path, dest: Path, day: date) -> Path | None:
+    """Zip the learn reports and verdict log into dest. Returns the zip, or None with nothing local.
+
+    The log is append-only, so a missing or shorter one means a reset folder or a new Mac. That,
+    or finding no report when the backup has some, raises BackupError: nothing is written or
+    deleted until the owner restores the files.
+    """
+    where, size, had_reports = _last_learn_backup(dest)
+    has_log = _is_plain_file(log)
+    files = _report_files(reports)
+    problems = []
+    if size is not None and (not has_log or log.stat().st_size < size):
+        problems.append("local decision log is missing or shorter than the backup; "
+                        f"restore it ({where})")
+    if had_reports and not files:
+        problems.append(f"no local learn report found but the backup has some; restore them ({where})")
+    if problems:
+        raise BackupError("; ".join(problems))
+    members = [(p, f"reports/{p.name}") for p in files]
+    if has_log:
+        members.append((log, "verdicts.jsonl"))
+    if not members:
+        return None
+    dest.mkdir(parents=True, exist_ok=True)
+    target = dest / f"learn-{day.isoformat()}.zip"
+    write_zip(target, members)
+    prune(_dated(dest, _LEARN_ZIP), day)
+    return target
 
 
 def local_reports_dir() -> Path:
@@ -319,8 +382,8 @@ def local_grafana_db() -> Path:
     return ARCHIVE.parent / "grafana" / "grafana.db"
 
 
-# Every SQLite database: (label, stem, destination folder, locator). Inventory is copied first,
-# by backup_inventory; the rest in this order. A test fails when a plugin database is missing here.
+# Every SQLite database: (label, stem, destination folder, locator), copied in this order.
+# A test fails when a plugin database is missing here.
 DATABASES = (
     ("inventory", "inventory", "inventory", lambda: local_inventory_db()),
     ("fabrication", "fab", "fabrication", lambda: local_fabrication_db()),
@@ -330,46 +393,38 @@ DATABASES = (
 )
 
 
-def backup_sqlite(src: Path, dest_dir: Path, stem: str, day: date, keep: int) -> bool:
-    """Copy the SQLite database src to dest_dir/<stem>-<day>.db. False when src is missing.
+def backup_sqlite(src: Path, dest_dir: Path, stem: str, day: date) -> bool:
+    """Zip a copy of the SQLite database src into dest_dir/<stem>-<day>.zip. False when src is missing.
 
     Uses SQLite's online backup from a read-only connection, so rows being written are either
-    in the copy whole or not at all. The copy is checked with `PRAGMA integrity_check` before
-    it is renamed into place; only after that are copies beyond the newest `keep` dated ones
-    removed. Only names matching `<stem>-<date>.db` are ever pruned; others are never touched.
+    in the copy whole or not at all. The copy is made in a local temporary folder and checked
+    with `PRAGMA integrity_check`; older copies are pruned only after tonight's zip is in place.
     """
     if not src.is_file():
         return False
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    target = dest_dir / f"{stem}-{day.isoformat()}.db"
-    tmp = dest_dir / f".{stem}-{day.isoformat()}.db.tmp"
-    tmp.unlink(missing_ok=True)
     try:
-        source = sqlite3.connect("file:" + urllib.parse.quote(str(src)) + "?mode=ro", uri=True)
-        copy = sqlite3.connect(tmp)
-        try:
-            source.backup(copy)
-            result = copy.execute("PRAGMA integrity_check").fetchall()
-        finally:
-            copy.close()
-            source.close()
-        if result != [("ok",)]:
-            raise BackupError(f"{stem} backup failed the integrity check: {result[:1]}")
-        os.chmod(tmp, 0o600)  # copies can hold password and session hashes (Grafana)
-        os.replace(tmp, target)
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / f"{stem}.db"
+            source = sqlite3.connect("file:" + urllib.parse.quote(str(src)) + "?mode=ro", uri=True)
+            copy = sqlite3.connect(db)
+            try:
+                source.backup(copy)
+                result = copy.execute("PRAGMA integrity_check").fetchall()
+            finally:
+                copy.close()
+                source.close()
+            if result != [("ok",)]:
+                raise BackupError(f"{stem} backup failed the integrity check: {result[:1]}")
+            os.chmod(db, 0o600)  # an unzipped copy can hold password and session hashes (Grafana)
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            write_zip(dest_dir / f"{stem}-{day.isoformat()}.zip", [(db, db.name)])
     except sqlite3.Error as exc:
         raise BackupError(f"{stem} backup failed: {exc}") from exc
-    finally:
-        tmp.unlink(missing_ok=True)
-    snapshot = re.compile(rf"{re.escape(stem)}-(\d{{4}}-\d{{2}}-\d{{2}})\.db")
-    snaps = sorted((m.group(1), p) for p in dest_dir.iterdir()
-                   if (m := snapshot.fullmatch(p.name)))
-    for _, path in snaps[: max(len(snaps) - keep, 0)]:
-        path.unlink(missing_ok=True)
+    prune(_dated(dest_dir, re.compile(rf"{re.escape(stem)}-(\d{{4}}-\d{{2}}-\d{{2}})\.(?:db|zip)")), day)
     return True
 
 
-def backup_with_retry(src: Path, dest_dir: Path, stem: str, day: date, keep: int) -> bool:
+def backup_with_retry(src: Path, dest_dir: Path, stem: str, day: date) -> bool:
     """`backup_sqlite`, tried once more after a failure.
 
     A database written by another process (Grafana in its container, a plugin mid-write) can be
@@ -378,15 +433,10 @@ def backup_with_retry(src: Path, dest_dir: Path, stem: str, day: date, keep: int
     of Grafana's database is consistent only as far as the integrity check can tell.
     """
     try:
-        return backup_sqlite(src, dest_dir, stem, day, keep)
+        return backup_sqlite(src, dest_dir, stem, day)
     except BackupError:
         time.sleep(RETRY_SECONDS)
-        return backup_sqlite(src, dest_dir, stem, day, keep)
-
-
-def backup_inventory(src: Path, dest_dir: Path, day: date, keep: int = INVENTORY_KEEP) -> bool:
-    """Copy the inventory database to dest_dir/inventory-<day>.db. False when src is missing."""
-    return backup_sqlite(src, dest_dir, "inventory", day, keep)
+        return backup_sqlite(src, dest_dir, stem, day)
 
 
 def configured_dest() -> Path | None:
@@ -417,44 +467,27 @@ def _run_backup(day: date | None) -> str | None:
     dest = configured_dest()
     if dest is None:
         return "backup_dir not configured"
+    day = day or date.today()  # one date for the whole run, even across midnight
     reasons = []
     try:
-        n = backup(ARCHIVE, dest, day or date.today())
+        n = backup(ARCHIVE, dest, day)
         print(f"backed up {n} file(s) to {dest}" if n else "nothing to back up")
     except (BackupError, OSError) as exc:
         reasons.append(str(exc))
-    reports_dest = dest.parent / "learn" / "reports"
-    try:  # a reports failure never stops the telemetry backup, which has already run
-        r = backup_reports(local_reports_dir(), reports_dest)
-        if r:
-            print(f"backed up {r} report file(s) to {reports_dest}")
+    try:  # a learn failure never stops the other copies
+        reports = local_reports_dir()
+        log = reports.parent / "verdicts.jsonl"
+        if not log.exists() and (reports.parent / "decisions.jsonl").exists():
+            log = reports.parent / "decisions.jsonl"  # learn has not renamed it yet
+        written = backup_learn(reports, log, dest.parent / "learn", day)
+        if written:
+            print(f"backed up the learn reports and decision log to {written}")
     except Exception as exc:
-        reasons.append(f"reports backup failed: {type(exc).__name__}: {exc}")
-    decisions_dest = dest.parent / "learn" / "verdicts.jsonl"
-    try:  # likewise: a decision-log failure never stops the telemetry or reports copies
-        local = local_reports_dir().parent
-        decisions_src = local / "verdicts.jsonl"
-        if not decisions_src.exists() and (local / "decisions.jsonl").exists():
-            decisions_src = local / "decisions.jsonl"  # learn has not renamed it yet
-        if decisions_shorter(decisions_src, decisions_dest):
-            reasons.append(f"local decision log is shorter than the backup; restore it "
-                           f"({decisions_dest})")
-        elif backup_decisions(decisions_src, decisions_dest):
-            print(f"backed up the decision log to {decisions_dest}")
-    except Exception as exc:
-        reasons.append(f"decisions backup failed: {type(exc).__name__}: {exc}")
-    inventory_dest = dest.parent / "inventory"
-    try:  # an inventory failure never stops the copies above
-        if backup_inventory(local_inventory_db(), inventory_dest, day or date.today()):
-            print(f"backed up the inventory database to {inventory_dest}")
-    except Exception as exc:
-        reasons.append(f"inventory backup failed: {type(exc).__name__}: {exc}")
+        reasons.append(f"learn backup failed: {type(exc).__name__}: {exc}")
     for label, stem, folder, locate in DATABASES:
-        if label == "inventory":  # copied above, by backup_inventory
-            continue
         target = dest.parent / folder
         try:  # one database failing never stops the copies above or the others
-            if backup_with_retry(locate(), target, stem, day or date.today(), DB_KEEP):
+            if backup_with_retry(locate(), target, stem, day):
                 print(f"backed up the {label} database to {target}")
         except Exception as exc:
             reasons.append(f"{label} backup failed: {type(exc).__name__}: {exc}")

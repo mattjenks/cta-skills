@@ -35,7 +35,7 @@ You can say filler words such as "the", "one" and "article" around a title. `mat
 dir = "~/notes/research"
 ```
 
-The nightly telemetry backup copies the database to `research/research-<day>.db`.
+The nightly telemetry backup zips the database to `research/research-<day>.zip` and keeps 7 days of copies.
 
 ## Script
 
