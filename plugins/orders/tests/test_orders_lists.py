@@ -134,7 +134,7 @@ def test_due_takes_overdue_and_the_next_seven_days(conn, capsys, tmp_path):
     make(conn, status="delivered")               # 8
     answer = listed(capsys, tmp_path, "due")
     assert numbers(answer) == [4, 3, 1]
-    assert (answer["total"], answer["undated"]) == (3, 1)
+    assert (answer["total"], answer["undated"]) == (3, 2)        # 6 and the delivered 8
 
 
 # ---- finished
@@ -154,6 +154,27 @@ def test_finished_is_newest_first_and_counts_cancelled(conn, capsys, tmp_path):
     assert answer["cancelled"] == 2
     filtered = listed(capsys, tmp_path, "finished", person="Sam", since=day(-3), until=day())
     assert numbers(filtered) == [3, 2] and filtered["cancelled"] == 1
+
+
+def test_finished_filters_by_design_and_counts_cancelled_the_same_way(conn, capsys, tmp_path):
+    make(conn, status="closed")                  # 1
+    make(conn, status="closed")                  # 2 other design
+    make(conn, status="cancelled")               # 3
+    make(conn, status="cancelled")               # 4 no design
+    for order, design_id in ((1, "d-one"), (2, "d-two"), (3, "d-one")):
+        put(conn, "item_design", item_id=item_of(conn, order), design_id=design_id, title="Dragon lamp")
+    answer = listed(capsys, tmp_path, "finished", design="d-one")
+    assert (numbers(answer), answer["total"], answer["cancelled"]) == ([1], 1, 1)
+
+
+def test_finished_rows_carry_dates_and_designs(conn, capsys, tmp_path):
+    make(conn, status="closed", on=-2, items=("lamp", "stand"))  # 1
+    make(conn, status="closed", on=-3)                           # 2 no design
+    for item in (1, 2):
+        put(conn, "item_design", item_id=item, design_id="d-one", title="Dragon lamp")
+    rows = listed(capsys, tmp_path, "finished")["rows"]
+    assert [(r["finished_on"], r["designs"]) for r in rows] == [
+        (day(-2), [{"design_id": "d-one", "title": "Dragon lamp"}]), (day(-3), [])]
 
 
 def test_reopened_order_leaves_the_finished_list(conn, capsys, tmp_path):
@@ -199,6 +220,7 @@ def test_search_covers_names_items_notes_and_links(conn, capsys, tmp_path):
     make(conn)                                               # 4 order link
     make(conn)                                               # 5 item link label
     make(conn)                                               # 6 no match
+    make(conn, items=("cancelled lamp",), status="cancelled")        # 7 left out
     put(conn, "link", order_id=4, url="https://example.com/lamp")
     put(conn, "link", item_id=item_of(conn, 5), url="https://example.com/1", label="Lamp idea")
     assert numbers(listed(capsys, tmp_path, "search", text="lamp")) == [5, 4, 3, 2, 1]
@@ -274,7 +296,7 @@ def test_filters_narrow_an_open_list(conn, capsys, tmp_path):
 
 @pytest.mark.parametrize("kind,filters,field", [
     ("open", {"text": "secret"}, "text"), ("sales", {"type": "gift"}, "type"), ("health", {"person": "Sam"}, "person"),
-    ("design", {"design": "x", "since": "2026-01-01"}, "since"), ("finished", {"design": "secret"}, "design")])
+    ("design", {"design": "x", "since": "2026-01-01"}, "since")])
 def test_filter_a_list_does_not_use_is_refused(conn, capsys, tmp_path, kind, filters, field):
     path = tmp_path / "filter.json"
     path.write_text(json.dumps({"schema": "cta.orders.filter", **filters}))
@@ -415,3 +437,23 @@ def test_unknown_order_is_refused(conn, capsys, command):
     for number in ("99", "9" * 30):
         code, answer = run(capsys, command, number)
         assert code == 2 and answer["error"] == "order: no such order"
+
+
+# ---- before there is a database
+
+@pytest.mark.parametrize("kind,filters", [
+    *((kind, {}) for kind in ("open", "sales", "gifts", "rnd", "due", "finished", "missing", "health")),
+    ("design", {"design": "d-one"}), ("search", {"text": "lamp"})])
+def test_list_with_no_database_is_empty_and_creates_nothing(capsys, tmp_path, monkeypatch, kind, filters):
+    monkeypatch.chdir(tmp_path)
+    answer = listed(capsys, tmp_path, kind, **filters)
+    assert (answer["total"], answer["rows"]) == (0, [])
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("command", ["show", "links"])
+def test_one_order_with_no_database_is_unknown_and_creates_nothing(capsys, tmp_path, monkeypatch, command):
+    monkeypatch.chdir(tmp_path)
+    code, answer = run(capsys, command, "1")
+    assert code == 2 and answer["error"] == "order: no such order"
+    assert list(tmp_path.iterdir()) == []
