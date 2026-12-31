@@ -382,13 +382,14 @@ def test_show_gives_the_order_in_full(conn, capsys, linked):
     first, second = answer["items"]
     assert (first["description"], second["description"]) == ("dragon lamp", "stand")
     assert first["colors"] == [{"part": "body", "color": "green"}]
-    assert first["designs"] == [{"design_id": "d-one", "title": "Dragon lamp"},
-                                {"design_id": "d-two", "title": "Dragon lamp"}]
-    assert first["jobs"] == [{"job_label": "2026-11-29-widget", "role": "final", "reason": None, "checked": None}]
+    assert first["designs"] == [{"id": 1, "design_id": "d-one", "title": "Dragon lamp"},
+                                {"id": 2, "design_id": "d-two", "title": "Dragon lamp"}]
+    assert first["jobs"] == [
+        {"id": 1, "job_label": "2026-11-29-widget", "role": "final", "reason": None, "checked": None}]
     assert [link["url"] for link in answer["links"]] == ["https://example.com/idea", "https://example.com/ref"]
     assert answer["photos"] == []
     assert [h["new_status"] for h in answer["history"]] == ["requested"]
-    assert answer["not_needed"] == [{"detail": "arrived_by", "item": None}]
+    assert answer["not_needed"] == [{"id": 1, "detail": "arrived_by", "item": None}]
     assert answer["missing"] == orders_capture.missing_details(conn, linked)
 
 
@@ -457,3 +458,17 @@ def test_one_order_with_no_database_is_unknown_and_creates_nothing(capsys, tmp_p
     code, answer = run(capsys, command, "1")
     assert code == 2 and answer["error"] == "order: no such order"
     assert list(tmp_path.iterdir()) == []
+
+
+def test_show_gives_each_row_the_id_that_remove_needs(conn, capsys, tmp_path, linked):
+    put(conn, "photo", order_id=linked, path="photos/1/a.jpg", sha256="a")
+    code, answer = run(capsys, "show", str(linked))
+    assert code == 0, answer
+    item = answer["items"][0]
+    rows = [("link", answer["links"]), ("photo", answer["photos"]), ("item_design", item["designs"]),
+            ("item_job", item["jobs"]), ("not_needed", answer["not_needed"])]
+    path = tmp_path / "update.json"
+    path.write_text(json.dumps({"schema": "cta.orders.update",
+                                "remove": [{"table": table, "id": found[0]["id"]} for table, found in rows]}))
+    code, answer = run(capsys, "update", str(linked), "--file", str(path))
+    assert code == 0 and answer["changed"] == ["remove"], answer

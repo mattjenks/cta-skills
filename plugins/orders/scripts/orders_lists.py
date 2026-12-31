@@ -257,15 +257,15 @@ def run_list(conn, kind: str, given: dict, *, show_all: bool = False) -> dict:
 # ---------------------------------------------------------------- one order
 
 _ORDER_SQL = "SELECT * FROM print_order WHERE id=?"
-_LINKS_SQL = ("SELECT l.url, l.label, l.role, l.item_id AS item, r.label AS role_label"
+_LINKS_SQL = ("SELECT l.id, l.url, l.label, l.role, l.item_id AS item, r.label AS role_label"
               " FROM link l LEFT JOIN link_role r ON r.code = l.role"
               " WHERE l.order_id = ?1 OR l.item_id IN (SELECT id FROM item WHERE order_id = ?1) ORDER BY l.id")
 _COLORS_SQL = "SELECT part, color FROM item_color WHERE item_id=? ORDER BY id"
-_ITEM_DESIGNS_SQL = "SELECT design_id, title FROM item_design WHERE item_id=? ORDER BY id"
-_JOBS_SQL = "SELECT job_label, role, reason, checked FROM item_job WHERE item_id=? ORDER BY id"
-_PHOTOS_SQL = "SELECT path, caption, item_id AS item FROM photo WHERE order_id=? ORDER BY id"
+_ITEM_DESIGNS_SQL = "SELECT id, design_id, title FROM item_design WHERE item_id=? ORDER BY id"
+_JOBS_SQL = "SELECT id, job_label, role, reason, checked FROM item_job WHERE item_id=? ORDER BY id"
+_PHOTOS_SQL = "SELECT id, path, caption, item_id AS item FROM photo WHERE order_id=? ORDER BY id"
 _HISTORY_SQL = "SELECT old_status, new_status, on_date, note FROM status_change WHERE order_id=? ORDER BY id"
-_NOT_NEEDED_SQL = "SELECT detail, item_id AS item FROM not_needed WHERE order_id=? ORDER BY id"
+_NOT_NEEDED_SQL = "SELECT id, detail, item_id AS item FROM not_needed WHERE order_id=? ORDER BY id"
 
 
 def _order(conn, order_id: int):
