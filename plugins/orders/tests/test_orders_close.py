@@ -1,10 +1,8 @@
 import json
-from datetime import date, datetime, timedelta, timezone
-
-import pytest
+from datetime import UTC, date, datetime, timedelta
 
 import orders
-import orders_db
+import pytest
 
 LAMP = "2026-12-01-dragon-lamp"
 STAND = "2026-12-02-stand"
@@ -33,7 +31,7 @@ def design_entry(design_id: str = LAMP, title: str = "Dragon lamp", missing: tup
 
 def result_file(tmp_path, *designs: dict, age_minutes: float = 0, **fields):
     """A result file as the fabrication `files show` command writes it."""
-    made = datetime.now(timezone.utc) - timedelta(minutes=age_minutes)
+    made = datetime.now(UTC) - timedelta(minutes=age_minutes)
     path = tmp_path / "designs.json"
     path.write_text(json.dumps({"schema": "cta.fabrication.files", "schema_version": 1,
                                 "created_at": made.isoformat(timespec="seconds"), "designs": list(designs),

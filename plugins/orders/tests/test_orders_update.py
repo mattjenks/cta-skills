@@ -1,10 +1,9 @@
 import json
 from datetime import date, timedelta
 
-import pytest
-
 import orders
 import orders_db
+import pytest
 
 TABLES = ("print_order", "item", "item_color", "item_design", "item_job", "link", "photo", "status_change",
           "not_needed")
@@ -357,7 +356,7 @@ def test_remove_one_row_and_undo(conn, tmp_path, capsys, table):
 
 
 def test_remove_an_item_and_one_of_its_rows(conn, tmp_path, capsys):
-    order, first, second = full_order(conn, tmp_path, capsys)
+    order, first, _ = full_order(conn, tmp_path, capsys)
     link = rows(conn, "SELECT id FROM link WHERE item_id=?", first)[0]["id"]
     code, answer = update(tmp_path, capsys, order, remove=[{"table": "item", "id": first},
                                                            {"table": "link", "id": link}])
@@ -366,7 +365,7 @@ def test_remove_an_item_and_one_of_its_rows(conn, tmp_path, capsys):
 
 @pytest.mark.parametrize("table", ["item", "link", "photo", "item_design", "item_job", "not_needed"])
 def test_remove_refuses_another_orders_row(conn, tmp_path, capsys, table):
-    other, first, _ = full_order(conn, tmp_path, capsys)
+    _, first, _ = full_order(conn, tmp_path, capsys)
     order = add(tmp_path, capsys, "vase")
     before = snapshot(conn)
     theirs = next(r["id"] for r in before[table] if table == "item" or r.get("item_id") == first)
