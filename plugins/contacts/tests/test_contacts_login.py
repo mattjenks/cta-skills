@@ -473,6 +473,18 @@ def test_no_traceback_reaches_the_terminal(monkeypatch, capsys, failure):
     assert "MARKER" not in "".join(capsys.readouterr())
 
 
+def test_a_stop_during_the_keychain_step_claims_nothing_about_it(monkeypatch, capsys):
+    Run(monkeypatch)
+
+    def stop(argv, **options):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(subprocess, "run", stop)
+    assert contacts_signin.main() == 1
+    err = capsys.readouterr().err
+    assert "stopped" in err and "Nothing was stored" not in err
+
+
 # --- the real Keychain tool --------------------------------------------------------------------
 
 @pytest.mark.skipif(sys.platform != "darwin" or os.environ.get("CTA_KEYCHAIN_TEST") != "1",
