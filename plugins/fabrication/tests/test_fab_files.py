@@ -1,5 +1,6 @@
 """`files final | show | find | open`: the finished files of a design."""
 
+import hashlib
 import io
 import json
 import os
@@ -48,8 +49,8 @@ def ws(capsys, monkeypatch):
     return root
 
 
-def model(ws, name="final.3mf", *, settings=True, faces=True):
-    mesh = box(10, 10, 10)
+def model(ws, name="final.3mf", *, settings=True, faces=True, size=10):
+    mesh = box(size, 10, 10)
     if not faces:
         mesh.triangles, mesh.slots = array("i"), array("B")
     path = ws / "exports" / DID / name
@@ -128,12 +129,12 @@ def test_final_marks_the_set_and_unmarks_the_old_one(ws, capsys, monkeypatch):
     register(capsys, monkeypatch, ws / rel("old.3mf"), approved=True)
     register(capsys, monkeypatch, ws / rel("base.3mf"))
     before = assets()[rel("base.3mf")]["sha256"]
-    model(ws, "base.3mf", settings=True).write_bytes(model(ws, "shade.3mf").read_bytes())
+    changed = model(ws, "base.3mf", size=20).read_bytes()
     final(capsys, monkeypatch, "base.3mf", "shade.3mf")
     got = assets()
     assert {p: r["approved"] for p, r in got.items()} == {
         rel("old.3mf"): 0, rel("base.3mf"): 1, rel("shade.3mf"): 1}
-    assert got[rel("base.3mf")]["sha256"] == got[rel("shade.3mf")]["sha256"] != before
+    assert got[rel("base.3mf")]["sha256"] == hashlib.sha256(changed).hexdigest() != before
     ok(capsys, monkeypatch, "undo")
     got = assets()
     assert {p: r["approved"] for p, r in got.items()} == {rel("old.3mf"): 1, rel("base.3mf"): 0}
@@ -211,7 +212,7 @@ def test_show_missing_values(ws, capsys, monkeypatch):
     picture = photo(capsys, monkeypatch, ws)
     ok(capsys, monkeypatch, "design", "update", DID, "--source-url", "https://example.com/m/1",
        "--license", "CC-BY")
-    ok(capsys, monkeypatch, "design", "link", "add", "--design", DID, "--url",
+    ok(capsys, monkeypatch, "design", "link", "add", DID, "--url",
        "https://example.com/m/2", "--label", "Base")
     design = shown(capsys, monkeypatch)
     assert design == {
