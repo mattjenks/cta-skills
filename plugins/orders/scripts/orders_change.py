@@ -19,6 +19,7 @@ from orders_capture import (
     _item,
     _known,
     _text,
+    _url,
     add_link,
     add_photo,
     clean_fields,
@@ -86,7 +87,15 @@ def _order_fields(doc: dict, left_out: list[str]) -> dict:
     return fields
 
 
-def _status(doc: dict, order: dict, left_out: list[str]) -> tuple[str, str, str | None] | None:
+def _status_date(conn, order_id: int) -> str | None:
+    """The date of the newest row in the order's history."""
+    row = conn.execute("SELECT on_date FROM status_change WHERE order_id=? ORDER BY id DESC LIMIT 1",
+                       (order_id,)).fetchone()
+    return row[0] if row else None
+
+
+def _status(doc: dict, order: dict, since: str | None,
+            left_out: list[str]) -> tuple[str, str, str | None] | None:
     """The status to record as (code, date, note), or None when the order's history stays as it is."""
     if "status" not in doc:
         if "status_on" in doc or "status_note" in doc:
@@ -101,7 +110,8 @@ def _status(doc: dict, order: dict, left_out: list[str]) -> tuple[str, str, str 
           else orders_db.iso_date("status_on", doc["status_on"], future=False))
     cleaned, names = clean_fields("status_change", {"note": _text("status_note", doc.get("status_note"))})
     left_out += ["status_note" for _ in names]
-    if status == order["status"] and cleaned["note"] is None:
+    redated = doc.get("status_on") is not None and on != since
+    if status == order["status"] and cleaned["note"] is None and not redated:
         return None
     return status, on, cleaned["note"]
 
@@ -173,11 +183,18 @@ def _items(conn, order_id: int, entries: list[dict], removed: set[int], left_out
 
 
 def _links(conn, order_id: int, entries: list[dict], items: list[int], left_out: list[str]) -> bool:
+    """Add the links. An address the order or item already has is skipped."""
+    changed = False
     for entry in entries:
         cleaned, names = clean_fields("link", entry)
         left_out += names
-        add_link(conn, order_id, _item_or_order("links.item", entry.get("item"), items), cleaned)
-    return bool(entries)
+        item_id = _item_or_order("links.item", entry.get("item"), items)
+        if conn.execute("SELECT 1 FROM link WHERE order_id=? AND item_id IS ? AND url=?",
+                        (order_id, item_id, _url(entry.get("url")))).fetchone():
+            continue
+        add_link(conn, order_id, item_id, cleaned)
+        changed = True
+    return changed
 
 
 def _photos(conn, order_id: int, entries: list[dict], items: list[int], left_out: list[str],
@@ -218,6 +235,8 @@ def _jobs(conn, entries: list[dict], items: list[int], left_out: list[str]) -> b
         label = _text("jobs.label", entry.get("label"))
         if label is None:
             raise OrdersError("jobs.label: required")
+        if orders_db.strip_contacts(label)[1]:
+            raise OrdersError("jobs.label: contact details are not stored")
         have = conn.execute("SELECT * FROM item_job WHERE item_id=? AND job_label=?", (item_id, label)).fetchone()
         row = dict(have) if have else {"role": None, "reason": None, "checked": 0}
         given = {}
@@ -291,7 +310,7 @@ def update(conn, order_id: int, doc: dict, created: list[Path]) -> dict:
     order = _order(conn, order_id)
     left_out: list[str] = []
     fields = _order_fields(doc, left_out)
-    status = _status(doc, order, left_out)
+    status = _status(doc, order, _status_date(conn, order_id), left_out)
     fields.update(_waiting_on(doc, order["status"], status[0] if status else order["status"]))
     changes = {c: v for c, v in fields.items() if v != order[c]}
     changed = ["person" if c == "display_name" else c for c in changes]
@@ -317,13 +336,15 @@ def update(conn, order_id: int, doc: dict, created: list[Path]) -> dict:
         ids = [i for i in _ids(conn, order_id) if i not in removed]
         if not ids:
             raise OrdersError("remove: an order keeps at least one item")
+        # Before the adds, so a request can remove a row and add it again.
+        did_remove = _remove(conn, targets)
         for name, did in (("links", _links(conn, order_id, links, ids, left_out)),
                           ("photos", _photos(conn, order_id, photos, ids, left_out, created)),
                           ("not_needed", _not_needed(conn, order_id, not_needed, ids)),
                           ("jobs", _jobs(conn, jobs, ids, left_out))):
             if did:
                 changed.append(name)
-        if _remove(conn, targets):
+        if did_remove:
             changed.append("remove")
         orders_db.touch(conn, order_id)
     return {"order": order_id, "changed": changed, "missing": missing_details(conn, order_id),
@@ -356,8 +377,7 @@ def split(conn, order_id: int, chosen: list[int], waiting_on: str | None = None)
     if len(moving) == len(items):
         raise OrdersError("--items: an order keeps at least one item")
     status = order["status"]
-    since = conn.execute("SELECT on_date FROM status_change WHERE order_id=? ORDER BY id DESC LIMIT 1",
-                         (order_id,)).fetchone()
+    since = _status_date(conn, order_id)
     copy = {c: v for c, v in order.items()
             if c not in ("id", "status", "created_at", "updated_at", "last_activity_at")}
 
@@ -368,7 +388,7 @@ def split(conn, order_id: int, chosen: list[int], waiting_on: str | None = None)
             copy["waiting_on"] = "nobody"
         new_id = orders_db.write(conn, "print_order", "insert", copy)
         # The history keeps the date the status was reached, so a finished order stays finished that day.
-        orders_db.set_status(conn, new_id, status, since[0] if since else date.today().isoformat(),
+        orders_db.set_status(conn, new_id, status, since or date.today().isoformat(),
                              f"moved from order {order_id}")
         for item_id in moving:
             orders_db.write(conn, "item", "update", {"order_id": new_id}, item_id)
@@ -407,13 +427,16 @@ def _design_id(entry) -> str:
 
 def design(conn, order_id: int, item_id: int | None, doc: dict) -> dict:
     """Link every design in the result file to one item. The caller commits."""
-    _order(conn, order_id)
+    if _order(conn, order_id)["status"] == "closed":
+        raise OrdersError("order: closed; reopen it first")
     item_id = _item_id("--item", item_id, _ids(conn, order_id))
     if not _fresh(doc):
         raise OrdersError("created_at: the designs file is not from the last 10 minutes")
     entries = doc.get("designs")
     if not isinstance(entries, list) or not entries or not all(isinstance(e, dict) for e in entries):
         raise OrdersError("designs: must be a list of at least one design")
+    if any(isinstance(e.get("missing"), list) and "design" in e["missing"] for e in entries):
+        raise OrdersError("designs.design_id: unknown design")
 
     linked, left_out = 0, []
     with orders_db.write_group(conn):
