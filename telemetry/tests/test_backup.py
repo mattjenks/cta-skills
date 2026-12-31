@@ -321,6 +321,28 @@ def test_failed_run_does_not_prune(dirs, monkeypatch):
     assert names(dest) == sorted(old)
 
 
+def test_an_unexpected_telemetry_error_never_stops_the_databases(dirs, monkeypatch, tmp_path, capsys):
+    src, dest = dirs
+    make(src / rotated("2026-03-08"), b"old", date(2026, 3, 8))
+    local = tmp_path / "research-local"
+    local.mkdir()
+    make_inv_db(local / "research.db", rows=1)
+    monkeypatch.setenv("CTA_RESEARCH_DIR", str(local))
+    monkeypatch.setattr(backup_mod, "configured_dest", lambda: dest)
+    monkeypatch.setattr(backup_mod, "ARCHIVE", src)
+    real = backup_mod.write_zip
+
+    def broken_for_telemetry(target, members):
+        if target.name.startswith("otel-"):
+            raise zipfile.BadZipFile("bad telemetry zip")
+        real(target, members)
+
+    monkeypatch.setattr(backup_mod, "write_zip", broken_for_telemetry)
+    assert backup_mod.main(["--day", "2026-03-10"], run=FakeRun()) == 1
+    assert (tmp_path / "research" / "research-2026-03-10.zip").is_file()
+    assert "bad telemetry zip" in capsys.readouterr().err
+
+
 def test_unexpected_error_notifies(monkeypatch):
     monkeypatch.setattr(backup_mod.platform, "system", lambda: "Darwin")
 
@@ -590,13 +612,17 @@ def test_database_copy_is_a_private_zip(tmp_path):
 def test_same_day_run_replaces_the_zip(tmp_path):
     src = make_inv_db(tmp_path / "src.db", rows=1)
     dest = tmp_path / "out"
+    dest.mkdir()
+    week_old = dest / "x-2026-03-03.db"  # exactly KEEP_DAYS before DAY
+    week_old.write_bytes(b"x")
     backup_mod.backup_sqlite(src, dest, "x", DAY)
+    assert week_old.exists()
     conn = sqlite3.connect(src)
     conn.execute("INSERT INTO t (v) VALUES ('more')")
     conn.commit()
     conn.close()
     assert backup_mod.backup_sqlite(src, dest, "x", DAY) is True
-    assert names(dest) == ["x-2026-03-10.zip"]
+    assert names(dest) == [week_old.name, "x-2026-03-10.zip"]
     conn = opened(dest / "x-2026-03-10.zip", "x.db", tmp_path)
     assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 2
     conn.close()
