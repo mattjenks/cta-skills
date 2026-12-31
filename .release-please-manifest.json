@@ -1,12 +1,12 @@
 {
   "plugins/core": "0.18.0",
   "plugins/build": "1.15.0",
-  "plugins/learn": "1.3.0",
+  "plugins/learn": "1.4.0",
   "plugins/inventory": "0.6.2",
-  "plugins/fabrication": "0.20.1",
+  "plugins/fabrication": "0.21.0",
   "plugins/plan": "0.4.0",
   "plugins/logistics": "1.7.2",
   "plugins/monitor": "0.18.0",
-  "plugins/research": "0.5.0",
-  "plugins/orders": "0.1.0"
+  "plugins/research": "0.6.0",
+  "plugins/orders": "0.2.0"
 }
