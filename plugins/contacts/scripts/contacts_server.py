@@ -79,7 +79,7 @@ class Session:
     def client(self, seconds: float):
         """The Google client, with `seconds` to do its work, counted after the Keychain read."""
         if self._client is None:
-            self._client = self._connect(self._read_signin())
+            self._client = self._connect(self._read_signin(), sleep=self.sleep)
         self._client.start(seconds)
         return self._client
 
@@ -144,7 +144,7 @@ def contact_find(session: Session, arguments: object) -> dict:
     client = session.client(LOOKUP_SECONDS)
     status, matches, more = classify_find(name, client.search(name))
     if status == "none":
-        session.sleep(LAG_SECONDS)
+        client.wait(LAG_SECONDS)
         status, matches, more = classify_find(name, client.search(name))
     return {"status": status, "candidates": _candidates(client, matches), "more": more}
 

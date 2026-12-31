@@ -23,6 +23,9 @@ _API = "https://people.googleapis.com/v1"
 _TOKEN_URL = "https://oauth2.googleapis.com/token"
 _ALLOWED = {(parts.scheme, parts.netloc) for parts in map(urlsplit, (_API, _TOKEN_URL))}
 _REQUEST_SECONDS = 5
+# People API guide "Read and Manage Contacts", section "Search the user's contacts": after the warm-up, "Send
+# search request after several seconds". The method reference for people.searchContacts asks for the warm-up.
+_WARMUP_SECONDS = 3
 _MAX_BYTES = 20 * 1024 * 1024
 _CHUNK = 65536
 
@@ -249,10 +252,11 @@ def _check_contact_id(contact_id: object) -> None:
 
 
 class GoogleContacts:
-    def __init__(self, signin: SignIn, send: Send = http_send, clock=time.monotonic):
+    def __init__(self, signin: SignIn, send: Send = http_send, clock=time.monotonic, sleep=time.sleep):
         self._signin = signin
         self._send = send
         self._clock = clock
+        self._sleep = sleep
         self._deadline: float | None = None
         self._token = ""
         self._warm = False
@@ -267,6 +271,12 @@ class GoogleContacts:
         if left <= 0:
             raise GoogleError("slow")
         return min(_REQUEST_SECONDS, left)
+
+    def wait(self, seconds: float) -> None:
+        """Sleep, unless the deadline leaves less time than that."""
+        if self._deadline is not None and self._deadline - self._clock() < seconds:
+            raise GoogleError("slow")
+        self._sleep(seconds)
 
     def check(self) -> None:
         fields = {"client_id": self._signin.client_id, "client_secret": self._signin.client_secret,
@@ -308,9 +318,10 @@ class GoogleContacts:
                 return
 
     def search(self, query: str) -> list[Contact]:
-        # Google asks for an empty search first, to fill its cache.
+        # Google asks for an empty search first, to fill its cache, and then a short wait.
         if not self._warm:
             self._read("people:searchContacts", {"query": "", "readMask": "names"})
+            self.wait(_WARMUP_SECONDS)
             self._warm = True
         reply = self._read("people:searchContacts",
                            {"query": query, "pageSize": SEARCH_LIMIT, "readMask": _SEARCH_FIELDS})

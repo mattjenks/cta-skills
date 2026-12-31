@@ -201,6 +201,8 @@ def test_get_gives_none_for_a_missing_contact(google):
 
 
 def test_search_warms_up_once_waits_and_asks_for_the_fields(fake):
+    # https://developers.google.com/people/v1/contacts#search_the_users_contacts
+    # https://developers.google.com/people/api/rest/v1/people/searchContacts
     events = []
 
     def send(method, url, headers, body, seconds):
