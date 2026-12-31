@@ -38,14 +38,14 @@ def test_me(tmp_path):
 
 def test_connect_makes_a_private_folder_and_the_lists(conn):
     assert stat.S_IMODE(orders_db.orders_dir().stat().st_mode) == 0o700
-    def codes(table):
-        found = {}
-        for line in conn.iterdump():
-            if line.startswith(f'INSERT INTO "{table}" '):
-                code, _, sort, _ = line.split("VALUES(", 1)[1].rstrip(");").split(",")
-                found[code.strip("'")] = int(sort)
-        return sorted(found, key=found.get)
-
+    lists = {
+        "order_type": "SELECT code FROM order_type ORDER BY sort",
+        "order_status": "SELECT code FROM order_status ORDER BY sort",
+        "waiting_on": "SELECT code FROM waiting_on ORDER BY sort",
+        "arrival": "SELECT code FROM arrival ORDER BY sort",
+        "link_role": "SELECT code FROM link_role ORDER BY sort",
+    }
+    codes = lambda table: [r[0] for r in conn.execute(lists[table])]
     assert codes("order_type") == ["sale", "gift", "rnd"]
     assert codes("order_status") == [
         "requested", "designing", "prototyping", "approved", "printing", "finishing", "ready",
