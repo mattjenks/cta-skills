@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
+import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import unquote
@@ -2664,6 +2665,222 @@ def cmd_design_list(conn, a) -> dict:
         "SELECT * FROM design WHERE (? IS NULL OR status=?) AND (? IS NULL OR kind=?) ORDER BY id",
         (a.status, a.status, a.kind, a.kind)).fetchall()
     return {"designs": [dict(r) for r in rows]}
+
+
+# ------------------------------------------------------------------ finished files
+
+# What reading a damaged 3MF can raise. One bad file is reported for that file only.
+_UNREADABLE = (*fab_project._DAMAGED, fab_slice.SliceError, ET.ParseError, LookupError, ValueError)
+
+
+def _files_stdin(a, key: str):
+    """The value of `key`, the one key of the JSON object on stdin."""
+    raw = sys.stdin.read(SLICE_STDIN_BYTES + 1)
+    if len(raw.encode("utf-8")) > SLICE_STDIN_BYTES:
+        raise FabError("--stdin-json: input is too large (1 MiB at most)")
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, RecursionError):
+        raise FabError("--stdin-json: not valid JSON") from None
+    if not isinstance(data, dict) or set(data) != {key}:
+        raise FabError(f"--stdin-json: expected one JSON object with only the key {key!r}")
+    return data[key]
+
+
+def _files_design(conn, design_id: str) -> dict | None:
+    row = conn.execute("SELECT * FROM design WHERE design_id=?", (design_id,)).fetchone()
+    return None if row is None else dict(row)
+
+
+def _known_design(conn, design_id: str) -> None:
+    if _files_design(conn, design_id) is None:
+        raise FabError("--design: no such design")
+
+
+def _model_assets(conn, design_id: str) -> list[dict]:
+    return [dict(r) for r in conn.execute(
+        "SELECT * FROM asset WHERE design_id=? AND kind='model_3mf' ORDER BY id", (design_id,))]
+
+
+def _listed_assets(rows: list[dict]) -> list[dict]:
+    return [{"asset_id": r["id"], "path": r["path"]} for r in rows]
+
+
+def _workspace_3mf(raw) -> Path:
+    """The real 3MF file in the workspace that `raw` names; FabError says why there is none."""
+    try:
+        path = _sent_path(raw)
+        if not path.is_file():
+            raise FabError("the file is not in the workspace")
+    except (OSError, ValueError, RuntimeError):  # a name the file system cannot take
+        raise FabError("the file cannot be read") from None
+    return path
+
+
+def _model_fault(path: Path) -> str | None:
+    """The `missing` value this file earns as a final model, or None."""
+    try:
+        project = fab_slice.read_project(path)
+        if not fab_slice.triangle_count(path):
+            return "final model"
+    except _UNREADABLE:
+        return "final model"
+    return None if project else "print settings"
+
+
+def _asset_fault(row: dict) -> str | None:
+    try:
+        path = _workspace_3mf(row["path"])
+    except FabError:
+        return "final model"
+    return _model_fault(path)
+
+
+def _has_photo(conn, design_id: str) -> bool:
+    for row in conn.execute("SELECT path FROM asset WHERE design_id=? AND kind='final_photo'",
+                            (design_id,)):
+        try:
+            if fab_db.inside_workspace(row["path"]).is_file():
+                return True
+        except (FabError, OSError, ValueError, RuntimeError):
+            continue
+    return False
+
+
+def cmd_files_final(conn, a) -> dict:
+    if a.stdin_json:
+        if a.path:
+            raise FabError("--stdin-json: 'paths' is also given on the command line")
+        given = _files_stdin(a, "paths")
+        if not isinstance(given, list) or not all(isinstance(p, str) and p for p in given):
+            raise FabError("--stdin-json: paths must be a list of file paths")
+    else:
+        given = a.path or []
+        if not all(CLI_PATH_RE.fullmatch(p) for p in given):
+            raise FabError("--path has characters that must go through --stdin-json (key paths)")
+    if not given:
+        raise FabError("--path is required")
+    _known_design(conn, a.design)
+    root = fab_db.workspace().resolve()
+    rows = {r["path"]: dict(r) for r in conn.execute(
+        "SELECT * FROM asset WHERE design_id=?", (a.design,))}
+
+    chosen: dict[str, Path] = {}
+    for number, raw in enumerate(given, 1):  # every file is checked before anything is written
+        try:
+            path = _workspace_3mf(raw)
+            fault = _model_fault(path)
+            if fault == "print settings":
+                raise FabError("the 3MF has no print settings")
+            if fault:
+                raise FabError("the file is not a readable 3MF with a model")
+            rel = path.relative_to(root).as_posix()
+            if rel in rows and rows[rel]["kind"] != "model_3mf":
+                raise FabError("the file is registered as another kind of asset")
+        except FabError as exc:
+            raise FabError(f"--path {number}: {exc}") from None
+        chosen[rel] = path
+
+    marked = []
+    with fab_db.write_group(conn):
+        for rel, path in chosen.items():
+            row = rows.get(rel)
+            if row is None:
+                asset_id = add_asset(conn, a.design, "model_3mf", path, approved=True)
+            else:
+                asset_id = row["id"]
+                new = {"sha256": _sha256(path), "approved": 1}
+                changes = {k: v for k, v in new.items() if row[k] != v}
+                if changes:
+                    fab_db.write(conn, "asset", "update", changes, asset_id)
+            marked.append({"asset_id": asset_id, "path": rel})
+        for rel, row in rows.items():
+            if row["kind"] == "model_3mf" and row["approved"] and rel not in chosen:
+                fab_db.write(conn, "asset", "update", {"approved": 0}, row["id"])
+    return {"design_id": a.design, "final": marked}
+
+
+def _files_state(conn, design_id: str) -> dict:
+    design = _files_design(conn, design_id)
+    if design is None:
+        return {"design_id": design_id, "title": None, "license": None, "links": [], "final": [],
+                "candidates": [], "missing": ["design"], "ready": False}
+    links = [dict(r) for r in conn.execute(
+        "SELECT url, label, role FROM design_link WHERE design_id=? ORDER BY id", (design_id,))]
+    if design["source_url"]:
+        links.insert(0, {"url": design["source_url"], "label": "Original", "role": "original"})
+    models = _model_assets(conn, design_id)
+    final = [r for r in models if r["approved"]]
+    faults = {_asset_fault(r) for r in final} if final else {"final model"}
+    missing = [value for value in ("final model", "print settings") if value in faults]
+    if not _has_photo(conn, design_id):
+        missing.append("photo")
+    return {"design_id": design_id, "title": design["title"], "license": design["license"],
+            "links": links, "final": _listed_assets(final),
+            "candidates": _listed_assets([r for r in models if not r["approved"]]),
+            "missing": missing, "ready": not missing}
+
+
+def _write_result(raw: str, result: dict) -> None:
+    """Create the result file, private to the owner. An existing file or link is never written."""
+    refusal = "--out must be an absolute .json path that does not exist, in an existing folder"
+    path = Path(raw)
+    if not path.is_absolute() or path.suffix != ".json":
+        raise FabError(refusal)
+    try:
+        handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except (OSError, ValueError):
+        raise FabError(refusal) from None
+    with open(handle, "w", encoding="utf-8") as out:
+        json.dump(result, out)
+
+
+def cmd_files_show(conn, a) -> dict:
+    result = {"schema": "cta.fabrication.files", "schema_version": 1,
+              "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+              "designs": [_files_state(conn, d) for d in dict.fromkeys(a.design)]}
+    if a.out is not None:
+        _write_result(a.out, result)
+    return result
+
+
+def cmd_files_find(conn, a) -> dict:
+    if not a.stdin_json:
+        raise FabError("--stdin-json is required (key words)")
+    words = _plain_text("--stdin-json: words", _files_stdin(a, "words"), 200).casefold().split()
+    if not words:
+        raise FabError("--stdin-json: words must hold at least one word")
+    found = []
+    for row in conn.execute(
+            "SELECT d.design_id, d.title, COUNT(a.id) AS final FROM design d "
+            "LEFT JOIN asset a ON a.design_id = d.design_id AND a.kind = 'model_3mf' "
+            "AND a.approved = 1 GROUP BY d.id ORDER BY d.id"):
+        text = f"{row['title']} {row['design_id']}".casefold()
+        if all(word in text for word in words):
+            found.append(dict(row))
+    return {"designs": found}
+
+
+def cmd_files_open(conn, a) -> dict:
+    """Open one final file in Bambu Studio, or list them to choose from. Writes nothing."""
+    _known_design(conn, a.design)
+    models = _model_assets(conn, a.design)
+    if a.asset is None:
+        final = [r for r in models if r["approved"]]
+        if len(final) != 1:
+            return {"opened": None, "choose": _listed_assets(final)}
+        row = final[0]
+    else:
+        row = next((r for r in models if str(r["id"]) == a.asset), None)
+        if row is None:
+            raise FabError("--asset: no 3MF of this design has that id")
+    path = _workspace_3mf(row["path"])
+    try:
+        fab_slice.read_project(path)
+    except _UNREADABLE:
+        raise FabError("the file is damaged or unsafe, so it was not opened") from None
+    _open_in_bambu(path)
+    return {"opened": str(path)}
 
 
 # ------------------------------------------------------------------ job links, undo, export
@@ -5337,6 +5554,17 @@ def cmd_slice_match_ams(conn, a) -> dict:
     return {"label": a.label, "matches": fab_slice.match_ams(job, data["ams"])}
 
 
+def _open_in_bambu(path: Path) -> None:
+    app = Path(os.environ.get("CTA_BAMBU_STUDIO") or fab_slice.DEFAULT_APP)
+    try:
+        proc = subprocess.run(["open", "-a", str(app), str(path)], shell=False, check=False,
+                              timeout=OPEN_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise FabDbError(f"could not run open: {exc}") from None
+    if proc.returncode != 0:
+        raise FabDbError(f"open failed (exit {proc.returncode})")
+
+
 def cmd_slice_open(conn, a) -> dict:
     _need(a, "design", "label")
     row = _slice_row(conn, a.design, a.label)
@@ -5351,14 +5579,7 @@ def cmd_slice_open(conn, a) -> dict:
         if conn.execute("SELECT 1 FROM job_context WHERE design_id=? AND job_label=?",
                         (a.design, job)).fetchone():
             raise FabError(f"job {job!r} already has a context for design {a.design!r}")
-    app = Path(os.environ.get("CTA_BAMBU_STUDIO") or fab_slice.DEFAULT_APP)
-    try:
-        proc = subprocess.run(["open", "-a", str(app), str(path)], shell=False, check=False,
-                              timeout=OPEN_TIMEOUT_S)
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise FabDbError(f"could not run open: {exc}") from None
-    if proc.returncode != 0:
-        raise FabDbError(f"open failed (exit {proc.returncode})")
+    _open_in_bambu(path)
     out = {"opened": str(path)}
     if job is not None:
         out["job_context"] = _open_job(conn, a, row, path)
@@ -6094,6 +6315,23 @@ def build_parser() -> argparse.ArgumentParser:
     d = job.add_parser("check")
     _opts(d, "design", "job")
     d.set_defaults(fn=cmd_job_check)
+    files = top.add_parser("files").add_subparsers(dest="sub", required=True)
+    d = files.add_parser("final")
+    d.add_argument("--design", required=True)
+    d.add_argument("--path", nargs="+", action="extend")
+    d.add_argument("--stdin-json", action="store_true")
+    d.set_defaults(fn=cmd_files_final)
+    d = files.add_parser("show")
+    d.add_argument("--design", required=True, nargs="+", action="extend")
+    d.add_argument("--out")
+    d.set_defaults(fn=cmd_files_show)
+    d = files.add_parser("find")
+    d.add_argument("--stdin-json", action="store_true")
+    d.set_defaults(fn=cmd_files_find)
+    d = files.add_parser("open")
+    d.add_argument("--design", required=True)
+    d.add_argument("--asset")
+    d.set_defaults(fn=cmd_files_open)
     ev = top.add_parser("evidence").add_subparsers(dest="sub", required=True)
     d = ev.add_parser("add")
     _opts(d, flags=("stdin_json",))

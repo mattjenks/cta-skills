@@ -377,6 +377,10 @@ def local_research_db() -> Path:
     return _plugin_db("research", "CTA_RESEARCH_DIR", "research.db")
 
 
+def local_orders_db() -> Path:
+    return _plugin_db("orders", "CTA_ORDERS_DIR", "orders.db")
+
+
 def local_grafana_db() -> Path:
     """Grafana's own database, in the telemetry data folder the compose file mounts."""
     return ARCHIVE.parent / "grafana" / "grafana.db"
@@ -389,6 +393,7 @@ DATABASES = (
     ("fabrication", "fab", "fabrication", lambda: local_fabrication_db()),
     ("logistics", "logistics", "logistics", lambda: local_logistics_db()),
     ("research", "research", "research", lambda: local_research_db()),
+    ("orders", "orders", "orders", lambda: local_orders_db()),
     ("grafana", "grafana", "grafana", lambda: local_grafana_db()),
 )
 

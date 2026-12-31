@@ -9,7 +9,7 @@ plus a rotating JSONL archive of every signal, and Grafana with a provisioned **
 ```sh
 docker compose -f telemetry/compose.yaml up -d      # start (Colima or Docker Desktop must be running)
 docker compose -f telemetry/compose.yaml down       # stop; data is kept
-uv run telemetry/smoke_test.py                      # exit 0 if a log, a metric and the archive all landed
+uv run telemetry/smoke_test.py                      # exit 0 if log, trace, metric and archive landed, with no private text
 ```
 
 If the stack is down, Claude Code behaves normally; it just exports nothing.
@@ -36,9 +36,9 @@ Claude Code exports nothing until telemetry is turned on. Add these keys under `
 }
 ```
 
-**Privacy:** `OTEL_LOG_USER_PROMPTS=1` records the text of your prompts. It stays on this machine,
-but it is kept in Loki for 90 days and in the archive and its backups indefinitely. It is optional:
-drop the key to log prompt lengths only. Without `OTEL_LOG_TOOL_DETAILS=1`, skill names from
+**Privacy:** `OTEL_LOG_USER_PROMPTS=1` records the text of your prompts, with contact details
+masked (see [Privacy](#privacy)). Loki keeps it for 90 days and backups keep it for 7 days. It is
+optional: drop the key to log prompt lengths only. Without `OTEL_LOG_TOOL_DETAILS=1`, skill names from
 third-party plugins are anonymized, so the dashboard cannot tell those skills apart.
 
 ## Ports (all bound to 127.0.0.1 only)
@@ -99,6 +99,16 @@ or the file has been idle for 5 minutes.
 
 **The archive contains prompt text** (`claude_code.user_prompt`) and is private. Never commit it,
 share it or sync it to a shared location. Loki holds the same content.
+
+Before anything is stored, the collector (`transform/private` in `otelcol.yaml`):
+
+- masks email addresses, phone numbers and street addresses in prompts as `[email]`, `[phone]` and
+  `[address]`;
+- deletes replies, tool inputs, full commands, file paths and error text. It keeps skill, subagent
+  and MCP tool names.
+
+Names stay. An unusual address or phone number can get through. `smoke_test.py` fails when its
+made-up phone number or reply is stored.
 
 ## Nightly backup and schedules (launchd)
 
