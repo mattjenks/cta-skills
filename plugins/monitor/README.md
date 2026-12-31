@@ -13,7 +13,7 @@ anything; `monitor:digest` and `monitor:weekly-report` send only through `core:d
 
 ## Requirements
 
-- `uv` on your `PATH`; the script runs as `uv run --script`. Standard library only.
+- `uv` 0.5.26 or later on your `PATH`. Standard library only.
 - Network access to `api.github.com` and to each configured feed's host. These need no token and no account.
 - For X posts only: macOS, network access to `api.x.com`, and an X bearer token in the Keychain.
 

@@ -60,6 +60,14 @@ def test_the_secrets_guard_still_blocks_there(planted, route):
     assert not planted.ran()
 
 
+def test_a_conda_environment_activated_by_path_is_not_used(planted):
+    # `conda activate <path>` sets both variables to the path.
+    planted.env("CONDA_PREFIX")
+    extra = {"CONDA_DEFAULT_ENV": str(planted.venv)}
+    _assert_blocked(planted.shell(GUARD, _read(planted, ".env"), "CONDA_PREFIX", extra))
+    assert not planted.ran()
+
+
 def test_a_pinned_python_version_does_not_stop_the_guard(planted):
     (planted.project / ".python-version").write_text("3.99\n", encoding="utf-8")
     _assert_blocked(planted.shell(GUARD, _read(planted, ".env")))

@@ -16,8 +16,9 @@ Never open `items.jsonl`, `candidates.json`, `batch-*.json` or a `post` item's `
 
 ## Rules
 
-- **Run the script** as `uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/newsletters.py" <command> ...`. Below,
-  `nl` means that. `DIR` is the run directory the caller gives with `--run`.
+- **Run the script** as
+  `uv tool run --isolated --python ">=3.12" python "${CLAUDE_PLUGIN_ROOT}/scripts/newsletters.py" <command> ...`.
+  Below, `nl` means that. `DIR` is the run directory the caller gives with `--run`.
 - **Single quotes only.** Every argument value goes in single quotes.
 - **Write tool only.** Write each answer verbatim to its file with the Write tool, never through Bash, `echo`,
   a heredoc or `printf`. Pass subagents file paths, never pasted text.

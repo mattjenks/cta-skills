@@ -162,7 +162,9 @@ Turn a repeated procedure into a skill, and a hard rule into a hook.
   stack (Docker via Colima or Docker Desktop) are macOS-only. Off macOS the hooks still run, but
   notifications are skipped.
 - **[uv](https://docs.astral.sh/uv/) 0.5.26 or later on your `PATH`.** Every hook and MCP server
-  starts with `uv tool run`, which never uses a Python from the project you have open.
+  starts with `uv tool run`, so files in the project you have open cannot choose its Python. One setting
+  of your own still can: a `CONDA_PREFIX` that names the project's environment while
+  `CONDA_DEFAULT_ENV` is `base` or another name. A normal `conda activate` does not set that.
   Without uv the hooks fail to start, and **the secrets guard is OFF**: nothing blocks reads of
   secret files or environment dumps. An older uv has the same effect.
 - **Claude Code** with plugin marketplaces (`/plugin`) and the `SessionStart`, `PreToolUse`,
