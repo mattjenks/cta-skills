@@ -220,7 +220,8 @@ def test_show_missing_values(ws, capsys, monkeypatch):
         "links": [{"url": "https://example.com/m/1", "label": "Original", "role": "original"},
                   {"url": "https://example.com/m/2", "label": "Base", "role": "part"}],
         "final": [{"asset_id": asset_id, "path": rel("final.3mf")}],
-        "candidates": [], "missing": [], "ready": True}
+        "candidates": [], "missing": [], "ready": True,
+        "sell": {"answer": "not_checked", "checked_on": None, "note": None, "recheck": False}}
     good = path.read_bytes()
 
     model(ws, settings=False)
@@ -242,7 +243,13 @@ def test_show_missing_values(ws, capsys, monkeypatch):
 
     assert shown(capsys, monkeypatch, UNKNOWN) == {
         "design_id": UNKNOWN, "title": None, "license": None, "links": [], "final": [],
-        "candidates": [], "missing": ["design"], "ready": False}
+        "candidates": [], "missing": ["design"], "ready": False, "sell": None}
+
+
+def test_show_carries_the_sell_answer(ws, capsys, monkeypatch):
+    assert shown(capsys, monkeypatch)["sell"] == {
+        "answer": "not_checked", "checked_on": None, "note": None, "recheck": False}
+    assert shown(capsys, monkeypatch, UNKNOWN)["sell"] is None
 
 
 def test_show_checks_every_marked_model(ws, capsys, monkeypatch):
