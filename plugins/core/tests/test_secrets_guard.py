@@ -529,6 +529,7 @@ def test_x_keychain_read_in_written_content_blocks():
 
 @pytest.mark.parametrize("command", [
     "uv run --script plugins/monitor/scripts/newsletters.py posts --run DIR --known FILE",
+    'uv tool run --isolated --python ">=3.12" python plugins/monitor/scripts/newsletters.py posts --run DIR',
     f"security add-generic-password -s {_X_SERVICE} -a bearer -T /usr/bin/security -U -w",
     "cat plugins/monitor/scripts/newsletters.py",
     "grep -rn KEYCHAIN plugins",

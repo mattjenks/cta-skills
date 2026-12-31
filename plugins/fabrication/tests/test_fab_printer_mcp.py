@@ -302,4 +302,5 @@ def test_mcp_json_has_the_printer_server():
     config = json.loads((PLUGIN / ".mcp.json").read_text())
     assert config["mcpServers"]["printer"] == {
         "command": "uv",
-        "args": ["run", "--script", "${CLAUDE_PLUGIN_ROOT}/scripts/" + SERVER_NAME + ".py"]}
+        "args": ["tool", "run", "--isolated", "--python", ">=3.12", "python",
+                 "${CLAUDE_PLUGIN_ROOT}/scripts/" + SERVER_NAME + ".py"]}

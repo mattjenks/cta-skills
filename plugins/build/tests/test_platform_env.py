@@ -13,6 +13,12 @@ WINDOWS = sys.platform == "win32"
 GITLEAKS_URL = "https://github.com/gitleaks/gitleaks/releases"
 
 
+@pytest.fixture(autouse=True)
+def _restore_path(monkeypatch):
+    """run_hook changes this process's PATH, so put it back after each test."""
+    monkeypatch.setenv("PATH", os.environ["PATH"])
+
+
 def set_system(monkeypatch, name):
     monkeypatch.setattr(sys, "platform", name)
 
@@ -239,6 +245,29 @@ def test_run_hook_unix_runs_path_directly(monkeypatch):
     monkeypatch.setattr(platform_env.subprocess, "run", fake_run)
     assert platform_env.run_hook(Path("/x/pre-commit"), ["a"]) == 7
     assert calls == [[str(Path("/x/pre-commit")), "a"]]
+
+
+@pytest.mark.parametrize("name,folder", [("linux", "bin"), ("win32", "Scripts")])
+def test_run_hook_leaves_its_own_environment_off_path(monkeypatch, tmp_path, name, folder):
+    set_system(monkeypatch, name)
+    monkeypatch.setattr(platform_env, "git_sh", lambda: "sh")
+    seen = []
+
+    def fake_run(argv, **kw):
+        assert "env" not in kw  # on Windows a copy of os.environ has upper-case names
+        seen.append(os.environ["PATH"])
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(platform_env.subprocess, "run", fake_run)
+    own, other = str(tmp_path / "own" / folder), str(tmp_path / "other" / folder)
+    monkeypatch.setenv("PATH", os.pathsep.join([own, other]))
+    monkeypatch.setattr(sys, "base_prefix", str(tmp_path / "base"))
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "own"))
+    platform_env.run_hook(Path("hook"), [])
+    monkeypatch.setenv("PATH", os.pathsep.join([own, other]))
+    monkeypatch.setattr(sys, "base_prefix", str(tmp_path / "own"))  # a system Python has no environment to leave out
+    platform_env.run_hook(Path("hook"), [])
+    assert seen == [other, os.pathsep.join([own, other])]
 
 
 def test_run_hook_windows_uses_sh(monkeypatch):

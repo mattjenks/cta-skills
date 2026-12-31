@@ -26,9 +26,12 @@ ask what the hook should guarantee.
 3. **Exit codes.** Exit 0 to allow, exit 2 to block with the reason on stderr. Never exit 1 to block. Any
    unexpected exception exits 0 (fail open): a bug in a hook must not brick a session. The only deliberate
    non-zero exit is the block.
-4. **Wiring.** The command is `uv run --script "${CLAUDE_PLUGIN_ROOT}/hooks/<name>.py"`, never a bare
-   `python`. Write the literal text `${CLAUDE_PLUGIN_ROOT}` in `hooks.json`; the harness expands it, so never
-   substitute a path. Scope the `matcher` to the tools the guarantee needs, not every call.
+4. **Wiring.** The command is
+   `uv tool run --isolated --python ">=3.12" python "${CLAUDE_PLUGIN_ROOT}/hooks/<name>.py"`, never a bare
+   `python`. Do not use `uv run --script`: it starts the `.venv` Python of the open project, so a downloaded
+   project could run code before the hook does. `--isolated` keeps the hook from waiting on uv's tool lock, which
+   could let it time out. Write the literal text `${CLAUDE_PLUGIN_ROOT}` in `hooks.json`; the harness expands it,
+   so never substitute a path. Scope the `matcher` to the tools the guarantee needs, not every call.
 5. **Tests through a subprocess.** Every hook ships block and allow tests that execute the real script in a
    subprocess and assert the exit code, in `plugins/<plugin>/tests/test_<name>.py`. Reading the code is not
    proof. See `references/skeleton-and-tests.md`.
@@ -104,4 +107,4 @@ Read it at once if a hook never blocks, always blocks or has its output ignored.
 - `references/pitfalls.md`: the six pitfalls, debugging flags and coverage limits. Read before writing the script, or when a hook misbehaves.
 - `${CLAUDE_PLUGIN_ROOT}/hooks/secrets_guard.py`: the house blocking hook, the model for structure and fail-open handling.
 - `tests/test_secrets_guard.py` in the plugin: the model for policy rows plus the subprocess exit-code test.
-- `${CLAUDE_PLUGIN_ROOT}/hooks/hooks.json`: the wiring format and `uv run --script` command form.
+- `${CLAUDE_PLUGIN_ROOT}/hooks/hooks.json`: the wiring format and `uv tool run` command form.

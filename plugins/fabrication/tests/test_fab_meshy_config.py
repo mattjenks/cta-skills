@@ -52,12 +52,12 @@ def _stub_security(tmp_path, monkeypatch, body):
 
 def test_mcp_json_runs_the_launcher_and_holds_no_key():
     raw = (PLUGIN / ".mcp.json").read_text()
+    start = ["tool", "run", "--isolated", "--python", ">=3.12", "python"]
     assert json.loads(raw) == {"mcpServers": {
         "meshy": {"command": "uv",
-                  "args": ["run", "--script", "${CLAUDE_PLUGIN_ROOT}/scripts/" + LAUNCHER_NAME + ".py"]},
+                  "args": [*start, "${CLAUDE_PLUGIN_ROOT}/scripts/" + LAUNCHER_NAME + ".py"]},
         "printer": {"command": "uv",
-                    "args": ["run", "--script",
-                             "${CLAUDE_PLUGIN_ROOT}/scripts/" + "printer" + "_server.py"]}}}
+                    "args": [*start, "${CLAUDE_PLUGIN_ROOT}/scripts/" + "printer" + "_server.py"]}}}
     assert KEY_VAR not in raw
     assert KEY_PREFIX not in raw
 
