@@ -52,11 +52,11 @@ The sign-in command:
 
 ```bash
 scripts="$(ls -td ~/.claude/plugins/cache/cta/contacts/*/ | head -1)scripts"
-uv run --directory "$scripts" --script contacts_signin.py
+VIRTUAL_ENV= uv run --directory "$scripts" --script contacts_signin.py
 ```
 
-Keep `--directory`. Without it, uv starts the Python in a `.venv` of your current folder, and code planted there
-runs.
+Keep both settings. Without them, uv starts the Python of a `.venv` in your current folder, or of an active one,
+and code planted there runs.
 
 The sign-in asks for one permission, `https://www.googleapis.com/auth/contacts`. It gives no access to your mail,
 calendar or files. It also allows deleting contacts, and the plugin has no code that does.
