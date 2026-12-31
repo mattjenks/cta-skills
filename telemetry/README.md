@@ -141,7 +141,8 @@ never modified.
 **How long copies stay:** 7 days. A copy dated more than 7 days before the run is deleted, only after
 that night's copy of the same thing succeeds. The newest copy always stays. The same rule covers older
 plain `.jsonl` and `.db` copies. Files with other names are never deleted, including the plain
-`learn/reports/` and `learn/verdicts.jsonl` that earlier versions wrote.
+`learn/reports/` and `learn/verdicts.jsonl` that earlier versions wrote. Older rotated copies stay until the
+archive holds a rotated file from the last 7 days.
 
 With nothing new in the telemetry archive it logs "nothing to back up". With `backup_dir` unset, a
 copy failure or any other error it exits 1, prints the cause (including any problem reading

@@ -472,7 +472,7 @@ def _run_backup(day: date | None) -> str | None:
     try:
         n = backup(ARCHIVE, dest, day)
         print(f"backed up {n} file(s) to {dest}" if n else "nothing to back up")
-    except (BackupError, OSError) as exc:
+    except Exception as exc:  # anything a zip can raise; the other copies still run
         reasons.append(str(exc))
     try:  # a learn failure never stops the other copies
         reports = local_reports_dir()
