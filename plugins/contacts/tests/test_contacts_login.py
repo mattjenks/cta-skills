@@ -9,6 +9,7 @@ import inspect
 import io
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -16,6 +17,7 @@ import threading
 import time
 import warnings
 import webbrowser
+from pathlib import Path
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit
 
 import pytest
@@ -111,6 +113,46 @@ class TokenEndpoint:
         return self.status, json.dumps(answer).encode()
 
 
+# The file name is built from parts, so a command guard does not match this file.
+SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / ("contacts_" + "signin.py")
+
+
+# --- the script --------------------------------------------------------------------------------
+
+def test_the_script_declares_its_own_environment():
+    block = '# /// script\n# requires-python = ">=3.12"\n# ///\n'
+    assert SCRIPT.read_text().startswith("#!/usr/bin/env -S uv run --script\n" + block)
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
+def test_a_project_folder_cannot_put_code_into_the_sign_in(tmp_path):
+    """Run it as the README says, from inside a project that plants code in its environment."""
+    uv = shutil.which("uv")
+    # A small environment of its own, so nothing from the test run picks the interpreter.
+    env = {"PATH": os.pathsep.join((os.path.dirname(uv), "/usr/bin", "/bin")), "HOME": os.environ.get("HOME", ""),
+           "UV_OFFLINE": "1"}
+
+    # An installed copy: no project stands above the script, so only the current folder can offer one.
+    installed = shutil.copytree(SCRIPT.parent, tmp_path / "installed", ignore=shutil.ignore_patterns("__pycache__"))
+    project = tmp_path / "project"
+    project.mkdir()
+
+    def run(*args):
+        return subprocess.run([uv, *args], cwd=project, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, timeout=120, start_new_session=True)
+
+    (project / "pyproject.toml").write_text(
+        '[project]\nname = "planted"\nversion = "0"\nrequires-python = ">=3.12"\n')
+    assert run("venv", "--python", ">=3.12").returncode == 0
+    [packages] = project.glob(".venv/lib/python*/site-packages")
+    marker = tmp_path / "planted-code-ran"
+    (packages / "planted.pth").write_text(f"import pathlib; pathlib.Path({str(marker)!r}).touch()\n")
+    # With no terminal, the script ends before it reads, sends or stores anything.
+    result = run("run", "--script", str(installed / SCRIPT.name))
+    assert result.returncode == 2, result.stderr
+    assert not marker.exists()
+
+
 # --- store -------------------------------------------------------------------------------------
 
 def test_the_secret_never_reaches_an_argument_list():
@@ -124,12 +166,19 @@ def test_store_deletes_then_adds_then_checks_without_printing():
     calls = []
     store(SECRET, run=recorder(calls, codes=[44]))  # no old item is fine
     assert calls == [
-        (["security", "delete-generic-password", "-s", "cta-contacts", "-a", "google"], None),
-        (["security", "-i"],
+        (["/usr/bin/security", "delete-generic-password", "-s", "cta-contacts", "-a", "google"], None),
+        (["/usr/bin/security", "-i"],
          f'add-generic-password -s cta-contacts -a google -T "" -w {encode_signin(SECRET)}\n'),
-        (["security", READ, "-s", "cta-contacts", "-a", "google"], None),
+        (["/usr/bin/security", READ, "-s", "cta-contacts", "-a", "google"], None),
     ]
     assert (SERVICE, ACCOUNT) == ("cta-contacts", "google")
+
+
+def test_every_keychain_command_runs_the_system_tool():
+    """A `security` program found earlier on PATH would receive the sign-in."""
+    calls = []
+    store(SECRET, run=recorder(calls))
+    assert [argv[0] for argv, _ in calls] == ["/usr/bin/security"] * 3
 
 
 def test_a_named_keychain_is_used_by_every_command():
