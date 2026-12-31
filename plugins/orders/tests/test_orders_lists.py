@@ -485,3 +485,12 @@ def test_search_counts_the_cancelled_orders_that_match(conn, capsys, tmp_path):
     assert (numbers(answer), answer["total"], answer["cancelled"]) == ([], 0, 1)
     assert listed(capsys, tmp_path, "search", person="Sam")["cancelled"] == 2
     assert listed(capsys, tmp_path, "search", text="vase")["cancelled"] == 0
+
+
+@pytest.mark.parametrize("column", ["material", "special_requirements"])
+def test_search_reads_the_item_details(conn, capsys, tmp_path, column):
+    make(conn)                                                       # 1
+    make(conn)                                                       # 2 no match
+    orders_db.write(conn, "item", "update", {column: "glow PETG"}, item_of(conn, 1))
+    conn.commit()
+    assert numbers(listed(capsys, tmp_path, "search", text="petg")) == [1]
