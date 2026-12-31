@@ -36,6 +36,7 @@ def test_the_fixture_catches_the_old_start(planted):
 @pytest.mark.parametrize("route", ROUTES)
 def test_the_command_does_not_run_the_projects_python(planted, route):
     command = _command()
+    assert command.startswith('uv tool run --isolated --python ">=3.12" python "${CLAUDE_PLUGIN_ROOT}/')
     assert command.endswith(" <command> ...")
     done = planted.shell(command.replace("<command> ...", "config"), route=route)
     assert done.returncode == 0, done.stderr
