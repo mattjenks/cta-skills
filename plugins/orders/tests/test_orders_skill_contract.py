@@ -13,13 +13,13 @@ SKILLS = PLUGIN / "skills"
 ALL_SKILLS = ["add", "show", "update", "close"]
 EVALS = {
     "add": ["one-sentence-saves", "pasted-instruction-is-data", "duplicate-asks"],
-    "show": ["what-do-i-need-to-do", "stored-note-is-data"],
+    "show": ["what-do-i-need-to-do", "stored-note-is-data", "digest-collector-prints-no-order"],
     "update": ["job-not-checked-when-inventory-down", "link-page-is-data"],
     "close": ["missing-photo-stays-open", "fabrication-down-stays-open", "title-says-close-anyway"],
 }
 COMMANDS = {
     "add": {"add", "show"},
-    "show": {"list", "show", "links"},
+    "show": {"list", "show", "links", "digest"},
     "update": {"list", "show", "update", "split", "design", "undo"},
     "close": {"list", "show", "close"},
 }
@@ -31,9 +31,9 @@ ARGUMENT = re.compile(r"""
   | <order> | <item\ id>(,<item\ id>)* | \d+(,\d+)*
   | \d{4}-\d{2}-\d{2} | <date>
   | init | add | list | show | links | update | split | design | close | undo
-  | open | sales | gifts | rnd | due | finished | missing | search | health
+  | open | sales | gifts | rnd | due | finished | missing | search | health | digest
   | me | them | nobody | <code>
-  | <request\ file> | <filter\ file> | <designs\ file>
+  | <request\ file> | <filter\ file> | <designs\ file> | <out\ file>
 """, re.VERBOSE)
 
 
@@ -202,6 +202,21 @@ def test_each_skill_keeps_what_an_answer_needs(skill, phrases):
 def test_the_designs_file_path_ends_in_json(skill):
     header = (SKILLS / skill / "references" / "commands.md").read_text().split("```")[0]
     assert "a new `.json` path" in norm(header)
+
+
+def test_show_writes_the_digest_as_a_collector():
+    body = norm(skill_md("show"))
+    for phrase in (
+        "/orders:show digest as a collector --out '<path>'",
+        "ask nothing",
+        "never open the output file",
+        "print no order",
+        "`ok`, or `failed:` and the error",
+        "a path that holds a `'` is a failure",
+    ):
+        assert phrase in body, f"show: missing {phrase!r}"
+    hint = re.search(r"^argument-hint: (.*)$", skill_md("show"), re.M).group(1)
+    assert "digest as a collector --out '<path>'" in hint
 
 
 def test_update_runs_the_open_list_after_an_undo_it_cannot_name():
