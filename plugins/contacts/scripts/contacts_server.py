@@ -22,7 +22,7 @@ from dataclasses import asdict
 
 from contacts_core import (check_link, check_write, classify_find, decide_identity, likely_duplicates, link_for,
                            needs_scan, new_number, same_name)
-from contacts_google import ERRORS, GoogleContacts, GoogleError, decode_signin
+from contacts_google import ERRORS, GoogleContacts, GoogleError, decode_signin, one_space
 
 SERVER_INFO = {"name": "cta-contacts", "version": "1"}
 # The revisions that open with `initialize`, newest first. 2025-03-26 is left out: it requires batches.
@@ -278,6 +278,7 @@ def _has_label(session: Session, client, contact_id: str, label: str) -> bool:
     except Exception as error:
         session.forget_if_signed_out(error)
         return False
+    label = one_space(label)  # group names are read that way
     wanted = {group for group, name in labels.items() if name == label}
     wanted = wanted or {group for group, name in labels.items() if name.casefold() == label.casefold()}
     return contact is not None and bool(wanted.intersection(contact.label_ids))

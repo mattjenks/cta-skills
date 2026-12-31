@@ -168,7 +168,7 @@ def store(signin: SignIn, keychain: str = "", ask: bool = True, run=subprocess.r
     def security(args, text=None):
         try:
             # By full path, so no `security` program on PATH can receive the sign-in.
-            return run(["/usr/bin/security", *args],input=text, capture_output=True, text=True,
+            return run(["/usr/bin/security", *args], input=text, capture_output=True, text=True,
                        timeout=_KEYCHAIN_SECONDS).returncode
         except (OSError, subprocess.SubprocessError):
             raise SignInError("The Keychain tool did not finish. Run the sign-in again.") from None

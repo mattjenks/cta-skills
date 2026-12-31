@@ -205,11 +205,16 @@ def _own(person: dict, key: str) -> list[dict]:
     return [item for item in _objects(person, key) if _from_contact(item)]
 
 
+def one_space(text: str) -> str:
+    """Each run of whitespace as one space, as every value from Google is kept."""
+    return " ".join(text.split())
+
+
 def _text(value: object, limit: int = 200) -> str:
     if isinstance(value, str):
         value = ", ".join(value.splitlines())
     # Runs of spaces become one, after hidden characters go. A write refuses a long run.
-    return " ".join(clean_text(value, limit).split())
+    return one_space(clean_text(value, limit))
 
 
 def _values(person: dict, key: str, source: str, limit: int) -> tuple[Value, ...]:
@@ -397,6 +402,7 @@ class GoogleContacts:
 
     def _label_id(self, label: str, any_case: bool = False) -> str | None:
         fold = str.casefold if any_case else str
+        label = one_space(label)
         return next((group_id for group_id, name in self.labels().items() if fold(name) == fold(label)), None)
 
     def _new_label(self, label: str) -> str:
