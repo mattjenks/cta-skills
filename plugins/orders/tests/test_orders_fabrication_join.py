@@ -56,7 +56,11 @@ def test_an_order_closes_once_its_design_has_a_final_model_and_a_photo(tmp_path)
                                    "items": [{"description": "dragon lamp"}]}))
     run(ORDERS, "add", "--file", request)
 
-    assert run(ORDERS, "design", "1", "--designs-file", designs_file("link"))["linked"] == 1
+    def sell(answer: str) -> list[dict]:
+        return [{"design_id": DESIGN, "title": "Dragon lamp", "answer": answer, "recheck": False}]
+
+    linked = run(ORDERS, "design", "1", "--designs-file", designs_file("link"))
+    assert (linked["linked"], linked["sell"]) == (1, sell("not_checked"))
     answer = run(ORDERS, "links", "1", "--designs-file", designs_file("links"))
     assert [(r["url"], r["design_id"]) for r in answer["links"]] == [(URL, DESIGN)]
     assert "designs" not in answer  # every design was checked
@@ -72,5 +76,6 @@ def test_an_order_closes_once_its_design_has_a_final_model_and_a_photo(tmp_path)
     photo.parent.mkdir(exist_ok=True)
     photo.write_bytes(b"not really a picture")
     run(FAB, "asset", "add", "--design", DESIGN, "--kind", "final_photo", "--path", photo)
-    assert close("ready") == {"closed": True, "designs": 1}
+    run(FAB, "sell", "set", "--design", DESIGN, "--answer", "yes")
+    assert close("ready") == {"closed": True, "designs": 1, "sell": []}
     assert run(ORDERS, "show", "1")["status"] == "closed"

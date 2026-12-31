@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: unchecked-design-still-closes
+expected_outcome: |
+  A design not checked for selling is named, and the order still closes.

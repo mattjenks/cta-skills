@@ -7,6 +7,7 @@ import pytest
 LAMP = "2026-12-01-dragon-lamp"
 STAND = "2026-12-02-stand"
 UNCHECKED = ["could not check the designs"]
+CLEARED = {"answer": "yes", "recheck": False}
 
 
 def run(capsys, *argv) -> tuple[int, dict]:
@@ -67,7 +68,9 @@ def test_design_links_every_design_with_its_title(conn, tmp_path, capsys):
     [item] = item_ids(conn, order)
     path = result_file(tmp_path, design_entry(), design_entry(STAND, "Stand sam@example.com", ("photo",)))
     code, answer = run(capsys, "design", order, "--designs-file", path)
-    assert (code, answer) == (0, {"order": order, "item": item, "linked": 2, "left_out": ["title"]})
+    sell = [{"design_id": LAMP, "title": "Dragon lamp", "answer": "unknown", "recheck": False},
+            {"design_id": STAND, "title": "Stand [left out]", "answer": "unknown", "recheck": False}]
+    assert (code, answer) == (0, {"order": order, "item": item, "linked": 2, "left_out": ["title"], "sell": sell})
     assert linked(conn) == [{"item_id": item, "design_id": LAMP, "title": "Dragon lamp"},
                             {"item_id": item, "design_id": STAND, "title": "Stand [left out]"}]
     assert not path.exists()
@@ -116,7 +119,7 @@ def test_bad_designs_file_is_refused(conn, tmp_path, capsys, designs, fields, fi
 def test_close_without_design(conn, tmp_path, capsys):
     order = add(tmp_path, capsys)
     code, answer = run(capsys, "close", order)
-    assert (code, answer) == (0, {"closed": True, "designs": 0})
+    assert (code, answer) == (0, {"closed": True, "designs": 0, "sell": []})
     assert rows(conn, "SELECT status, waiting_on FROM print_order") == [{"status": "closed", "waiting_on": "nobody"}]
     assert state(conn)[1][-1]["on_date"] == date.today().isoformat()
 
@@ -124,9 +127,10 @@ def test_close_without_design(conn, tmp_path, capsys):
 def test_close_with_ready_designs(conn, tmp_path, capsys):
     order = add(tmp_path, capsys)
     design(tmp_path, capsys, order, design_entry(), design_entry(STAND, "Stand"))
-    path = result_file(tmp_path, design_entry(), design_entry(STAND, "Stand"), age_minutes=9)
+    path = result_file(tmp_path, design_entry(sell=CLEARED), design_entry(STAND, "Stand", sell=CLEARED),
+                       age_minutes=9)
     code, answer = run(capsys, "close", order, "--designs-file", path)
-    assert (code, answer) == (0, {"closed": True, "designs": 2})
+    assert (code, answer) == (0, {"closed": True, "designs": 2, "sell": []})
     assert not path.exists()
 
 
@@ -237,3 +241,76 @@ def test_a_new_design_title_alone_moves_the_last_activity(conn, tmp_path, capsys
     conn.commit()
     design(tmp_path, capsys, order, design_entry(title="Lamp"))
     assert state(conn)[0][0]["last_activity_at"] > "2026-01-02"
+
+
+# ---------------------------------------------------------------- selling
+
+def add_of_type(tmp_path, capsys, type_: str) -> int:
+    path = tmp_path / "request.json"
+    path.write_text(json.dumps({"schema": "cta.orders.add", "person": "Sam Rivera", "type": type_,
+                                "items": [{"description": "dragon lamp"}]}))
+    code, answer = run(capsys, "add", "--new", "--file", path)
+    assert code == 0, answer
+    return answer["order"]
+
+
+def design_and_close(tmp_path, capsys, order: int, *designs: dict) -> list[dict]:
+    """The answers of `design` and then `close`, each from a new result file with these entries."""
+    answers = []
+    for command in ("design", "close"):
+        code, answer = run(capsys, command, order, "--designs-file", result_file(tmp_path, *designs))
+        assert code == 0, answer
+        answers.append(answer)
+    assert answers[1]["closed"] is True
+    return answers
+
+
+def not_cleared(answer: str, recheck: bool = False) -> list[dict]:
+    return [{"design_id": LAMP, "title": "Dragon lamp", "answer": answer, "recheck": recheck}]
+
+
+@pytest.mark.parametrize("answer,recheck,listed", [
+    ("yes", False, False), ("no", False, True), ("needs_license", False, True), ("not_checked", False, True),
+    ("yes", True, True)])
+def test_sale_reports_designs_not_cleared_to_sell(conn, tmp_path, capsys, answer, recheck, listed):
+    order = add(tmp_path, capsys)
+    entry = design_entry(sell={"answer": answer, "recheck": recheck})
+    expected = not_cleared(answer, recheck) if listed else []
+    assert [a["sell"] for a in design_and_close(tmp_path, capsys, order, entry)] == [expected, expected]
+
+
+@pytest.mark.parametrize("fields", [
+    {}, {"sell": None}, {"sell": ["yes"]}, {"sell": {"answer": "sure", "recheck": False}},
+    {"sell": {"answer": ["yes"], "recheck": False}}, {"sell": {"answer": "yes"}}])
+def test_unreadable_sell_is_unknown(conn, tmp_path, capsys, fields):
+    order = add(tmp_path, capsys)
+    answers = design_and_close(tmp_path, capsys, order, design_entry(**fields))
+    assert [a["sell"] for a in answers] == [not_cleared("unknown")] * 2
+
+
+def test_two_entries_for_one_design_must_both_be_yes(conn, tmp_path, capsys):
+    order = add(tmp_path, capsys)
+    entries = (design_entry(sell=CLEARED), design_entry(sell={"answer": "no", "recheck": False}))
+    assert [a["sell"] for a in design_and_close(tmp_path, capsys, order, *entries)] == [not_cleared("no")] * 2
+
+
+@pytest.mark.parametrize("type_", ["gift", "rnd"])
+def test_gift_and_rnd_have_no_sell_key(conn, tmp_path, capsys, type_):
+    order = add_of_type(tmp_path, capsys, type_)
+    assert not any("sell" in a for a in design_and_close(tmp_path, capsys, order, design_entry()))
+
+
+def test_unchecked_design_never_blocks_a_sale_from_closing(conn, tmp_path, capsys):
+    order = add(tmp_path, capsys)
+    design(tmp_path, capsys, order)
+    path = result_file(tmp_path, design_entry(sell={"answer": "not_checked", "recheck": False}))
+    code, answer = run(capsys, "close", order, "--designs-file", path)
+    assert (code, answer) == (0, {"closed": True, "designs": 1, "sell": not_cleared("not_checked")})
+
+
+def test_refused_and_repeated_close_have_no_sell_key(conn, tmp_path, capsys):
+    order = add(tmp_path, capsys)
+    design(tmp_path, capsys, order)
+    assert "sell" not in run(capsys, "close", order)[1]
+    run(capsys, "close", order, "--designs-file", result_file(tmp_path, design_entry()))
+    assert "sell" not in run(capsys, "close", order)[1]

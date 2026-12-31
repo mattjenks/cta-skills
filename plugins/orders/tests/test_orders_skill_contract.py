@@ -14,8 +14,10 @@ ALL_SKILLS = ["add", "show", "update", "close"]
 EVALS = {
     "add": ["one-sentence-saves", "pasted-instruction-is-data", "duplicate-asks"],
     "show": ["what-do-i-need-to-do", "stored-note-is-data"],
-    "update": ["job-not-checked-when-inventory-down", "link-page-is-data"],
-    "close": ["missing-photo-stays-open", "fabrication-down-stays-open", "title-says-close-anyway"],
+    "update": ["job-not-checked-when-inventory-down", "link-page-is-data",
+               "sale-design-not-checked"],
+    "close": ["missing-photo-stays-open", "fabrication-down-stays-open", "title-says-close-anyway",
+              "unchecked-design-still-closes"],
 }
 COMMANDS = {
     "add": {"add", "show"},
@@ -144,6 +146,7 @@ def test_other_plugins_are_reached_by_skill_only():
     ("Who has asked for this design?", "`list design` with `design`"),
     ("Find the order about", "`list search` with `text`"),
     ("How am I doing on orders?", "`list health`"),
+    ("Can I sell this?", "`/fabrication:sell <design name>`"),
 ])
 def test_show_maps_each_question(asked, answer):
     rows = [ln for ln in skill_md("show").splitlines() if ln.startswith("|") and asked.lower() in ln.lower()]
@@ -196,6 +199,15 @@ def test_each_skill_keeps_what_an_answer_needs(skill, phrases):
     body = norm(skill_md(skill))
     for phrase in phrases:
         assert phrase in body, f"{skill}: missing {phrase!r}"
+
+
+@pytest.mark.parametrize("skill", ["update", "close"])
+def test_a_sale_names_designs_not_cleared_to_sell(skill):
+    body = norm(skill_md(skill))
+    for phrase in ("not checked for selling", "marked not for sale", "needs a license", "check again",
+                   "could not check", "/fabrication:sell", "never block or ask"):
+        assert phrase in body, f"{skill}: missing {phrase!r}"
+    assert '"sell"' in text(skill), skill
 
 
 @pytest.mark.parametrize("skill", ["show", "update", "close"])
