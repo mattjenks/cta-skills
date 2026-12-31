@@ -42,7 +42,7 @@ def fake():
 
 @pytest.fixture
 def google(fake):
-    return GoogleContacts(SECRET, fake.send)
+    return GoogleContacts(SECRET, fake.send, sleep=lambda seconds: None)
 
 
 def calls(fake, method, part=""):
@@ -200,14 +200,47 @@ def test_get_gives_none_for_a_missing_contact(google):
     assert google.get("people/gone") is None
 
 
-def test_search_warms_up_once_and_asks_for_the_fields(google, fake):
+def test_search_warms_up_once_waits_and_asks_for_the_fields(fake):
+    events = []
+
+    def send(method, url, headers, body, seconds):
+        if "searchContacts" in url:
+            events.append(query_of(url))
+        return fake.send(method, url, headers, body, seconds)
+
+    google = GoogleContacts(SECRET, send, sleep=events.append)
     assert google.search("Dana Ex&x=1") == []
     assert [c.contact_id for c in google.search("Dana")] == ["people/c1"]
     mask = "names,nicknames,organizations,memberships,phoneNumbers,emailAddresses,userDefined"
-    assert [query_of(url) for url in calls(fake, "GET", "searchContacts")] == [
+    assert events == [
         {"query": "", "readMask": "names"},
+        3,
         {"query": "Dana Ex&x=1", "pageSize": "30", "readMask": mask},
         {"query": "Dana", "pageSize": "30", "readMask": mask}]
+
+
+@pytest.mark.parametrize(("spent", "fits"), [(7, True), (7.5, False)])
+def test_the_warm_up_wait_counts_against_the_deadline(fake, spent, fits):
+    clock, waits = Clock(), []
+
+    def send(method, url, headers, body, seconds):
+        if "searchContacts" in url and not waits:
+            clock.now += spent  # a slow warm-up
+        return fake.send(method, url, headers, body, seconds)
+
+    def sleep(seconds):
+        waits.append(seconds)
+        clock.now += seconds - 0.1
+
+    google = GoogleContacts(SECRET, send, clock, sleep)
+    google.start(10)
+    if fits:
+        assert [c.contact_id for c in google.search("Dana")] == ["people/c1"]
+        assert waits == [3]
+    else:
+        assert kind_of(lambda: google.search("Dana")) == "slow"
+        assert waits == []
+        assert [query_of(url)["query"] for url in calls(fake, "GET", "searchContacts")] == [""]
 
 
 def test_a_failed_warm_up_is_sent_again(google, fake):

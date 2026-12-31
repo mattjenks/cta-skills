@@ -39,7 +39,8 @@ def sleeps():
 
 
 def make_session(server, fake, sleeps, read=lambda: SIGNIN, **connect):
-    return server.Session(read_signin=read, connect=lambda s: GoogleContacts(s, send=fake.send, **connect),
+    return server.Session(read_signin=read,
+                          connect=lambda s, sleep: GoogleContacts(s, send=fake.send, sleep=sleep, **connect),
                           sleep=sleeps.append)
 
 
@@ -114,14 +115,40 @@ def test_one_match_gives_a_candidate_with_two_phone_digits(call, fake):
 
 def test_none_comes_only_after_a_second_search_three_seconds_later(call, fake, sleeps):
     assert call("contact_find", name="Dana") == {"status": "none", "candidates": [], "more": False}
-    assert sleeps == [3]
+    assert sleeps == [3, 3]  # after the warm-up, then before the second search
     assert len([url for _, url in fake.requests if "query=Dana" in url]) == 2
 
 
 def test_the_second_search_can_find_the_person(server, call, fake):
-    late = server.Session(read_signin=lambda: SIGNIN, connect=lambda s: GoogleContacts(s, send=fake.send),
-                          sleep=lambda seconds: fake.add("people/c1", "Dana Example"))
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) == 2:
+            fake.add("people/c1", "Dana Example")
+
+    late = server.Session(read_signin=lambda: SIGNIN, sleep=sleep,
+                          connect=lambda s, sleep: GoogleContacts(s, send=fake.send, sleep=sleep))
     assert call("contact_find", late, name="Dana Example")["status"] == "one"
+
+
+@pytest.mark.parametrize(("each", "status"), [(0.5, "none"), (1.5, "unavailable")])
+def test_both_waits_fit_the_lookup_limit(server, call, fake, each, status):
+    now = [100.0]
+
+    def send(method, url, headers, body, seconds):
+        now[0] += min(each, seconds)
+        return fake.send(method, url, headers, body, seconds)
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    using = server.Session(read_signin=lambda: SIGNIN, sleep=sleep,
+                           connect=lambda s, sleep: GoogleContacts(s, send, lambda: now[0], sleep))
+    reply = call("contact_find", using, name="Dana")
+    assert reply["status"] == status
+    assert status == "none" or reply["reason"] == "slow"
+    assert now[0] - 100 <= 10
 
 
 # ---------------------------------------------------------------- get
@@ -468,7 +495,8 @@ def test_the_time_limit_starts_after_the_keychain_read(server, raw_call, fake, t
         events.append("keychain")
         return SIGNIN
 
-    using = server.Session(read_signin=read, connect=lambda s: Spy(s, send=fake.send), sleep=lambda s: None)
+    using = server.Session(read_signin=read, connect=lambda s, sleep: Spy(s, send=fake.send, sleep=sleep),
+                           sleep=lambda s: None)
     raw_call(tool, arguments, using)
     assert events == ["keychain", seconds]
 
