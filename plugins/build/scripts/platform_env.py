@@ -226,27 +226,28 @@ def install_hint(tools: list[str], managers: list[str] | None = None) -> str:
     return "; ".join(parts)
 
 
-def _env_without_own_python() -> dict:
-    """A copy of the environment whose PATH leaves out the virtual environment this process runs in.
+def _leave_own_python_off_path() -> None:
+    """Take the virtual environment this process runs in off PATH.
 
-    `uv tool run` puts that environment first on PATH. The repo's own hook must find the `python` its owner has."""
-    env = dict(os.environ)
-    if sys.prefix != sys.base_prefix:
-        own = os.path.join(sys.prefix, "Scripts" if system() == "windows" else "bin")
-        key = os.path.normcase(os.path.realpath(own))
-        env["PATH"] = os.pathsep.join(e for e in env.get("PATH", "").split(os.pathsep)
-                                      if not e or os.path.normcase(os.path.realpath(e)) != key)
-    return env
+    `uv tool run` puts that environment first on PATH. The repo's own hook must find the `python` its owner has.
+    This changes PATH in place: on Windows a copied environment would give the hook upper-case names."""
+    if sys.prefix == sys.base_prefix:
+        return
+    own = os.path.join(sys.prefix, "Scripts" if system() == "windows" else "bin")
+    key = os.path.normcase(os.path.realpath(own))
+    os.environ["PATH"] = os.pathsep.join(e for e in os.environ.get("PATH", "").split(os.pathsep)
+                                         if not e or os.path.normcase(os.path.realpath(e)) != key)
 
 
 def run_hook(path: Path, args: list[str]) -> int:
-    env = _env_without_own_python()
+    """Run the repo's own hook. It changes this process's PATH, so call it last."""
+    _leave_own_python_off_path()
     if system() == "windows":
         sh = git_sh()
         if not sh:
             raise FileNotFoundError("sh")
-        return subprocess.run([sh, str(path), *args], env=env).returncode
-    return subprocess.run([str(path), *args], env=env).returncode
+        return subprocess.run([sh, str(path), *args]).returncode
+    return subprocess.run([str(path), *args]).returncode
 
 
 if system() == "windows":
