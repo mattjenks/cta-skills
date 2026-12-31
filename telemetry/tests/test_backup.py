@@ -224,7 +224,8 @@ def test_copy_failure_notifies_with_reason(dirs, monkeypatch):
     monkeypatch.setattr(backup_mod, "backup", boom)
     run = FakeRun()
     assert backup_mod.main(["--day", "2026-03-10"], run=run) == 1
-    assert "CTA telemetry backup failed: checksum mismatch copying x" in run.calls[0][0][2]
+    assert ("CTA telemetry backup failed: telemetry backup failed: BackupError: "
+            "checksum mismatch copying x") in run.calls[0][0][2]
 
 
 def test_failure_off_macos_does_not_notify(monkeypatch, tmp_path):
@@ -947,3 +948,21 @@ def test_misconfigured_plugin_dir_fails_instead_of_default(dirs, monkeypatch, tm
     monkeypatch.setattr(backup_mod, "configured_dest", lambda: tmp_path / "CTA" / "telemetry")
     monkeypatch.setattr(backup_mod, "ARCHIVE", dirs[0])
     assert backup_mod.main(["--day", "2026-03-10"], run=FakeRun()) == 1
+
+
+def test_an_error_with_no_message_still_fails_the_run(dirs, monkeypatch, tmp_path, capsys):
+    src, dest = dirs
+    local = tmp_path / "research-local"
+    local.mkdir()
+    make_inv_db(local / "research.db", rows=1)
+    monkeypatch.setenv("CTA_RESEARCH_DIR", str(local))
+    monkeypatch.setattr(backup_mod, "configured_dest", lambda: dest)
+    monkeypatch.setattr(backup_mod, "ARCHIVE", src)
+
+    def short_data(*a, **kw):
+        raise EOFError()
+
+    monkeypatch.setattr(backup_mod, "backup", short_data)
+    assert backup_mod.main(["--day", "2026-03-10"], run=FakeRun()) == 1
+    assert (tmp_path / "research" / "research-2026-03-10.zip").is_file()
+    assert "telemetry backup failed: EOFError" in capsys.readouterr().err
