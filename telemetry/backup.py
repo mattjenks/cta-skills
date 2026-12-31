@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.12"
 # ///
-"""Back up telemetry, learn files and the plugin databases beside `[telemetry] backup_dir`.
+"""Back up telemetry, learn files, the plugin databases, design files and order photos beside `[telemetry] backup_dir`.
 
 Every copy is a dated zip with mode 600, built as a temporary file, checked, then renamed into
 place. Sources are never modified or deleted.
@@ -16,9 +16,14 @@ place. Sources are never modified or deleted.
 - Databases: `<backup_dir>/../<folder>/<stem>-<day>.zip` holds `<stem>.db`, taken with SQLite's
   online backup and checked with `PRAGMA integrity_check`. A missing database is skipped. Every
   database the plugins open is listed in DATABASES; a test fails when one is missing.
+- Design files: `<backup_dir>/../designs/<design id>-<day>.zip`, from the fabrication workspace.
+  Order photos: `<backup_dir>/../orders/photos/<order>-<day>.zip`. A group is zipped only when its
+  files' paths, sizes or times changed, or its last zip is gone. `file-backup.json` in the state
+  folder records them.
 
 Copies dated more than KEEP_DAYS before the day are deleted, and only after tonight's copy of the
-same thing succeeded. The newest copy always stays.
+same thing succeeded. The newest copy always stays. A design or photo zip counts its age from when a
+newer one replaced it, and goes only when its group was zipped or confirmed unchanged tonight.
 
 On any failure it exits 1 and, on macOS, raises one notification with every reason. One failed
 backup never stops the others.
@@ -30,6 +35,7 @@ import os
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sqlite3
 import sys
@@ -51,6 +57,7 @@ DEFAULT_REPORTS_DIR = Path.home() / ".local/share/cta/learn"
 _REPORT_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _REPORT_FILE = re.compile(r"(\d{4}-\d{2}-\d{2})\.(?:json|md|html|delivery\.json)")
 _REPORT_KINDS = ("json", "md", "html", "delivery.json")
+_DESIGN_ID = re.compile(r"\d{4}-\d{2}-\d{2}-[a-z0-9]+(-[a-z0-9]+)*")
 DEFAULT_INVENTORY_DIR = Path.home() / ".local/share/cta/inventory"
 RETRY_SECONDS = 2
 
@@ -326,43 +333,54 @@ def local_inventory_db() -> Path:
     return root / "inventory.db"
 
 
-def _plugin_db(section: str, var: str, filename: str) -> Path:
-    """A plugin database path, with the same rules as the plugins' own `db_path()`.
+def _plugin_path(section: str, var: str, key: str, default: Path) -> Path:
+    """A plugin's folder, with the same rules as the plugins' own.
 
-    The `var` environment variable if set (tests), else `[<section>] dir` in the config (absolute,
-    no `..`, `~` expanded), else `~/.local/share/cta/<section>`. Duplicated rather than imported:
-    this script must run without the plugins installed.
+    The `var` environment variable if set (tests), else `[<section>] <key>` in the config
+    (absolute, no `..`, `~` expanded), else `default`. Duplicated rather than imported: this
+    script must run without the plugins installed.
     """
     given = os.environ.get(var)
     if given:
-        return Path(given) / filename
+        return Path(given)
     override = os.environ.get("CTA_CONFIG")
     path = Path(override) if override else Path.home() / ".config/cta/config.toml"
-    root = Path.home() / ".local/share/cta" / section
     try:
         text = path.read_text()
     except FileNotFoundError:
-        return root / filename
+        return default
     except OSError as exc:
         raise BackupError(f"{section}: cannot read the config: {exc}") from exc
     try:
         table = tomllib.loads(text).get(section, {})
-        value = table.get("dir") if isinstance(table, dict) else None
+        value = table.get(key) if isinstance(table, dict) else None
     except (ValueError, AttributeError) as exc:
         raise BackupError(f"{section}: the config is not valid TOML") from exc
     if value is None or value == "":
-        return root / filename
-    # A set but unusable `dir` fails the run: the plugin itself cannot run with it, and falling
+        return default
+    # A set but unusable path fails the run: the plugin itself cannot run with it, and falling
     # back to the default folder could report a stale file as backed up.
     if not isinstance(value, str):
-        raise BackupError(f"{section}: [{section}] dir must be a string")
+        raise BackupError(f"{section}: [{section}] {key} must be a string")
     try:
         cand = Path(value).expanduser()
     except RuntimeError:  # ~user that does not exist
-        raise BackupError(f"{section}: [{section}] dir names an unknown user") from None
+        raise BackupError(f"{section}: [{section}] {key} names an unknown user") from None
     if not cand.is_absolute() or ".." in cand.parts:
-        raise BackupError(f"{section}: [{section}] dir must be absolute, with no '..'")
-    return cand / filename
+        raise BackupError(f"{section}: [{section}] {key} must be absolute, with no '..'")
+    return cand
+
+
+def _plugin_db(section: str, var: str, filename: str) -> Path:
+    """A plugin database path: `filename` in the plugin's `dir`, by default
+    `~/.local/share/cta/<section>`."""
+    return _plugin_path(section, var, "dir", Path.home() / ".local/share/cta" / section) / filename
+
+
+def local_workspace() -> Path:
+    """The fabrication workspace, which holds the design files."""
+    return _plugin_path("fabrication", "CTA_FABRICATION_WORKSPACE", "workspace",
+                        Path.home() / "ai-3d-printing")
 
 
 def local_fabrication_db() -> Path:
@@ -444,6 +462,150 @@ def backup_with_retry(src: Path, dest_dir: Path, stem: str, day: date) -> bool:
         return backup_sqlite(src, dest_dir, stem, day)
 
 
+def _walk(root: Path) -> tuple[list[Path], list[str]]:
+    """(the files to back up under root, the names of its folders).
+
+    Symlinks, anything that is not a regular file, `.blend1` and `.DS_Store` are left out. A folder
+    or file that cannot be listed or read raises BackupError, so it never looks deleted.
+    """
+    files, folders, todo = [], [], [root]
+    while todo:
+        folder = todo.pop()
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    mode = entry.stat(follow_symlinks=False).st_mode
+                    if stat.S_ISDIR(mode):
+                        folders.append(entry.name)
+                        todo.append(Path(entry.path))
+                    elif (stat.S_ISREG(mode) and entry.name != ".DS_Store"
+                          and not entry.name.endswith(".blend1")):
+                        files.append(Path(entry.path))
+        except OSError as exc:
+            raise BackupError(f"cannot read {exc.filename or folder}: {exc.strerror}") from exc
+    return sorted(files), folders
+
+
+def group_files(root: Path) -> dict[str, list[Path]]:
+    """The design files under root, by design id. Files of no known design are `other`.
+
+    A design is known by a folder named for it. A file joins the longest known design that is, or
+    starts, a part of its path, with no letter or digit after it.
+    """
+    files, folders = _walk(root)
+    designs = {n for n in folders if _DESIGN_ID.fullmatch(n)}
+    groups: dict[str, list[Path]] = {}
+    for f in files:
+        matches = [d for d in designs for part in f.relative_to(root).parts
+                   if part.startswith(d) and not part[len(d):len(d) + 1].isalnum()]
+        groups.setdefault(max(matches, key=len, default="other"), []).append(f)
+    return groups
+
+
+def _order_groups(root: Path) -> dict[str, list[Path]]:
+    """The order photos under root, by order folder. Files outside a folder are `other`."""
+    groups: dict[str, list[Path]] = {}
+    for f in _walk(root)[0]:
+        parts = f.relative_to(root).parts
+        groups.setdefault(parts[0] if len(parts) > 1 else "other", []).append(f)
+    return groups
+
+
+def _state_file() -> Path:
+    sys.path.insert(0, str(HOOKS))
+    from cta_config import state_dir
+
+    return state_dir() / "file-backup.json"
+
+
+def _load_state() -> dict[str, dict]:
+    """{label: {group: {"fingerprint", "zip"}}}. Anything missing or unreadable is left out, so
+    that group is zipped again."""
+    try:
+        state = json.loads(_state_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(state, dict):
+        return {}
+    return {label: groups for label, groups in state.items() if isinstance(groups, dict)}
+
+
+def _save_state(state: dict) -> None:
+    target = _state_file()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.tmp")
+    try:
+        tmp.write_text(json.dumps(state, indent=1, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _stamps(files: list[Path], root: Path) -> list[tuple[str, int, int]]:
+    """(path under root, size, mtime_ns) of each file, sorted."""
+    stamps = []
+    for f in files:
+        st = f.stat()
+        stamps.append((f.relative_to(root).as_posix(), st.st_size, st.st_mtime_ns))
+    return sorted(stamps)
+
+
+def backup_groups(label: str, groups: dict[str, list[Path]], root: Path, dest: Path,
+                  day: date) -> list[str]:
+    """Zip each group that changed into dest/<group>-<day>.zip. Returns one reason per failed group.
+
+    A group is unchanged when its files have the recorded paths, sizes and times, and the zip
+    recorded for them is still the newest one listed in dest. No file in dest is opened. Old zips of
+    a group go only after it was zipped or confirmed unchanged.
+    """
+    state = _load_state()
+    seen = state.setdefault(label, {})
+    reasons = []
+    for group, files in sorted(groups.items()):
+        try:  # one group failing never stops the others
+            pattern = re.compile(rf"{re.escape(group)}-(\d{{4}}-\d{{2}}-\d{{2}})\.zip")
+            stamps = _stamps(files, root)
+            fingerprint = hashlib.sha256(json.dumps(stamps).encode()).hexdigest()
+            copies = _dated(dest, pattern) if dest.is_dir() else []
+            newest = max(copies)[1].name if copies else None
+            if newest is None or seen.get(group) != {"fingerprint": fingerprint, "zip": newest}:
+                dest.mkdir(parents=True, exist_ok=True)
+                target = dest / f"{group}-{day.isoformat()}.zip"
+                # Built beside the target, so an earlier zip of today survives a failed copy.
+                part = target.with_name(f".{target.name}.part")
+                try:
+                    write_zip(part, [(root / name, name) for name, _, _ in stamps])
+                    if _stamps(files, root) != stamps:
+                        raise BackupError("a file changed while it was copied")
+                    os.replace(part, target)
+                finally:
+                    part.unlink(missing_ok=True)
+                seen[group] = {"fingerprint": fingerprint, "zip": target.name}
+                _save_state(state)
+                print(f"backed up {label} {group} to {target}")
+            prune(_dated(dest, pattern), day, replaced=True)
+        except Exception as exc:
+            reasons.append(f"{label} {group} backup failed: {type(exc).__name__}: {exc}")
+    return reasons
+
+
+def _exists(folder: Path) -> bool:
+    """False only when folder is not there. Any other problem raises."""
+    try:
+        folder.stat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+# The folders of files to back up: (label, destination folder, locator, grouping).
+FILE_GROUPS = (
+    ("designs", "designs", lambda: local_workspace(), lambda root: group_files(root)),
+    ("order photos", "orders/photos", lambda: local_orders_db().parent / "photos",
+     lambda root: _order_groups(root)),
+)
+
+
 def configured_dest() -> Path | None:
     sys.path.insert(0, str(HOOKS))
     from cta_config import load_config
@@ -494,6 +656,17 @@ def _run_backup(day: date | None) -> str | None:
         try:  # one database failing never stops the copies above or the others
             if backup_with_retry(locate(), target, stem, day):
                 print(f"backed up the {label} database to {target}")
+        except Exception as exc:
+            reasons.append(f"{label} backup failed: {type(exc).__name__}: {exc}")
+    for label, folder, locate, group in FILE_GROUPS:  # last: the design files are large
+        try:  # an unreadable folder stops its own kind only, before anything is zipped or pruned
+            root = locate()
+            groups = group(root) if _exists(root) else {}
+            # Designs that were backed up and are now all gone mean a folder that moved or is not
+            # there tonight. A Mac that never had a workspace has none recorded.
+            if label == "designs" and not groups and _load_state().get(label):
+                raise BackupError(f"no design files found in {root}; the earlier zips are kept")
+            reasons += backup_groups(label, groups, root, dest.parent / folder, day)
         except Exception as exc:
             reasons.append(f"{label} backup failed: {type(exc).__name__}: {exc}")
     return "; ".join(reasons) or None

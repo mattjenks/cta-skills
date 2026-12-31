@@ -144,6 +144,12 @@ def missing_details(conn, order_id: int) -> list[dict]:
         "SELECT c.item_id FROM item_color c JOIN item i ON i.id = c.item_id WHERE i.order_id=?", (order_id,))}
     dropped = {(r["detail"], r["item_id"]) for r in conn.execute(
         "SELECT detail, item_id FROM not_needed WHERE order_id=?", (order_id,))}
+    return missing_from_rows(order, items, colored, dropped)
+
+
+def missing_from_rows(order, items, colored, dropped) -> list[dict]:
+    """`missing_details` on rows already read: the order's row, its item rows in order, the ids of items
+    with a color, and its `not_needed` (detail, item id) pairs."""
     dropped_anywhere = {detail for detail, _ in dropped}
 
     rnd = order["type"] == "rnd"

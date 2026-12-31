@@ -147,12 +147,15 @@ never modified.
 | Live telemetry | `otel-live-<day>.jsonl.zip`, cut at the last whole line |
 | Learn reports and decision log | `../learn/learn-<day>.zip`, holding `reports/` and `verdicts.jsonl` |
 | Plugin and Grafana databases | `../<folder>/<stem>-<day>.zip`, holding `<stem>.db` |
+| [Design files](#design-files) | `../designs/<design id>-<day>.zip` |
+| Order photos | `../orders/photos/<order>-<day>.zip` |
 
 **How long copies stay:** 7 days. A copy dated more than 7 days before the run is deleted, only after
 that night's copy of the same thing succeeds. The newest copy always stays. The same rule covers older
 plain `.jsonl` and `.db` copies. Files with other names are never deleted, including the plain
 `learn/reports/` and `learn/verdicts.jsonl` that earlier versions wrote. Older rotated copies stay until the
-archive holds a rotated file from the last 7 days.
+archive holds a rotated file from the last 7 days. Design and photo zips count the 7 days differently;
+see [Design files](#design-files).
 
 With nothing new in the telemetry archive it logs "nothing to back up". With `backup_dir` unset, a
 copy failure or any other error it exits 1, prints the cause (including any problem reading
@@ -173,8 +176,34 @@ missing database is skipped; a corrupt one notifies and exits 1. `DATABASES` in 
 and a test fails when a plugin opens a database the list lacks. The fabrication plugin also backs up
 `fab.db` after each write.
 
+### Design files
+
+The backup copies the fabrication workspace (`[fabrication] workspace`, default `~/ai-3d-printing`)
+and the order photos (`photos/` in the orders folder). Symlinks, `.blend1` and `.DS_Store` files are
+left out.
+
+- **One zip per design.** A design is a folder named `<YYYY-MM-DD>-<name>`. A file belongs to the
+  design that is, or starts, a folder or file name in its path. Other files go in `other-<day>.zip`.
+- **One zip per order** for photos, from `photos/<order>/`. A photo outside an order folder goes in
+  `other-<day>.zip`.
+- **Only changes are copied.** A group is zipped when a file's path, size or modified time changed, or
+  its last zip is no longer the newest one in the backup folder. `file-backup.json` in
+  `~/.local/share/cta/state` records this.
+- **Old zips** go 7 days after a newer one replaced them, and only on a run that zipped the group or
+  confirmed it unchanged. A design or order with no files left keeps its zips.
+
+The run reports the reason, exits 1 and keeps the earlier zips when:
+
+- a folder or file cannot be read: no design (or no order) is zipped or deleted
+- a file changes while it is copied: that group is tried again on the next run
+- the workspace is missing or has no files, and designs were backed up before
+
+If you removed every design on purpose, delete the `designs` entry from `file-backup.json` to stop that
+last report.
+
 **Restore:** unzip the copy you want, then copy the file to the plugin's folder. For example, unzip
-`research/research-<day>.zip` and copy `research.db` to `~/.local/share/cta/research/`.
+`research/research-<day>.zip` and copy `research.db` to `~/.local/share/cta/research/`. For design
+files, unzip into the workspace folder. For order photos, unzip into the orders folder's `photos/`.
 
 On a new Mac:
 

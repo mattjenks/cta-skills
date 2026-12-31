@@ -20,6 +20,7 @@ from pathlib import Path
 import orders_capture
 import orders_change
 import orders_db
+import orders_lists
 from orders_db import OrdersDbError, OrdersError
 
 MAX_FILE_BYTES = 1_000_000
@@ -71,6 +72,7 @@ def build_parser() -> orders_db.OrdersParser:
     sub.add_parser("undo", help="undo the newest change").set_defaults(func=cmd_undo)
     orders_capture.register(sub)
     orders_change.register(sub)
+    orders_lists.register(sub)
     return parser
 
 
