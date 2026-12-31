@@ -5,6 +5,7 @@ import contextlib
 import json
 import statistics
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
 import orders_capture
 import orders_db
@@ -19,7 +20,7 @@ KINDS = {
     "gifts": ("person", "since", "until"),
     "rnd": ("person", "since", "until"),
     "due": ("person", "type"),
-    "finished": ("person", "type", "since", "until"),
+    "finished": ("person", "type", "since", "until", "design"),
     "missing": ("person", "type"),
     "design": ("design",),
     "search": ("person", "text"),
@@ -84,6 +85,17 @@ def _by_order(conn, sql: str, ids: list[int]) -> dict[int, list]:
     for row in conn.execute(sql, (json.dumps(ids),)):
         found.setdefault(row["order_id"], []).append(row)
     return found
+
+
+def _designs(conn, orders: list) -> dict[int, list[dict]]:
+    """Each order's designs, each design once, in one query."""
+    found = _by_order(conn, _DESIGNS_SQL, [o["id"] for o in orders])
+    return {o["id"]: list({d["design_id"]: {"design_id": d["design_id"], "title": d["title"]}
+                           for d in found.get(o["id"], [])}.values()) for o in orders}
+
+
+def _has_design(designs: list[dict], design_id: str) -> bool:
+    return any(d["design_id"] == design_id for d in designs)
 
 
 def _missing(conn, orders: list) -> dict[int, list[dict]]:
@@ -160,18 +172,19 @@ def _select(conn, kind: str, filters: dict, orders: list) -> tuple[list, dict, d
     extra, more = {}, {}
     if kind == "finished":
         finished = _keep([o for o in orders if o["status"] == "closed"], filters, "closed_on")
-        finished.sort(key=lambda o: o["closed_on"] or "", reverse=True)  # stable: ties stay by number
         cancelled = _keep([o for o in orders if o["status"] == "cancelled"], filters, "cancelled_on")
-        more = {o["id"]: {"finished_on": o["closed_on"]} for o in finished}
+        designs = _designs(conn, finished + cancelled)
+        if "design" in filters:
+            finished = [o for o in finished if _has_design(designs[o["id"]], filters["design"])]
+            cancelled = [o for o in cancelled if _has_design(designs[o["id"]], filters["design"])]
+        finished.sort(key=lambda o: o["closed_on"] or "", reverse=True)  # stable: ties stay by number
+        more = {o["id"]: {"finished_on": o["closed_on"], "designs": designs[o["id"]]} for o in finished}
         return finished, {"cancelled": len(cancelled)}, more
     if kind == "design":
-        designs = _by_order(conn, _DESIGNS_SQL, [o["id"] for o in orders])
-        for order in orders:
-            linked = [{"design_id": d["design_id"], "title": d["title"]} for d in designs.get(order["id"], [])]
-            if any(d["design_id"] == filters["design"] for d in linked):
-                more[order["id"]] = {"asked_on": order["asked_on"],
-                                     "designs": list({d["design_id"]: d for d in linked}.values())}
-        return [o for o in orders if o["id"] in more], extra, more
+        designs = _designs(conn, orders)
+        found = [o for o in orders if _has_design(designs[o["id"]], filters["design"])]
+        more = {o["id"]: {"asked_on": o["asked_on"], "designs": designs[o["id"]]} for o in found}
+        return found, extra, more
     if kind == "search":
         found = _keep([o for o in orders if o["status"] != "cancelled"], filters)
         if "text" in filters:
@@ -196,10 +209,10 @@ def _select(conn, kind: str, filters: dict, orders: list) -> tuple[list, dict, d
         more = {o["id"]: {"occasion": o["occasion"], "asked_on": o["asked_on"]} for o in found}
     else:
         if kind == "due":
-            waiting = [o for o in found if o["status"] != "delivered"]
-            extra = {"undated": sum(o["due_on"] is None for o in waiting)}
+            extra = {"undated": sum(o["due_on"] is None for o in found)}
             last = (date.today() + timedelta(days=DUE_DAYS)).isoformat()
-            found = [o for o in waiting if o["due_on"] is not None and o["due_on"] <= last]
+            found = [o for o in found
+                     if o["status"] != "delivered" and o["due_on"] is not None and o["due_on"] <= last]
         found.sort(key=_urgency)
     return found, extra, more
 
@@ -334,16 +347,22 @@ def links(conn, order_id: int, designs: dict[str, list[dict]] | None) -> dict:
 
 # ---------------------------------------------------------------- commands
 
+def _reader():
+    """A read-only connection. Before there is a database, an empty one in memory: reading creates no file."""
+    if orders_db.db_path().exists():
+        return orders_db.connect(readonly=True)
+    return orders_db.connect(Path(":memory:"))
+
 def cmd_list(args) -> dict:
     from orders import take_file  # here, because orders.py imports this module
 
     given = take_file(args.file, FILTER_SCHEMA) if args.file else {}
-    with contextlib.closing(orders_db.connect(readonly=True)) as conn:
+    with contextlib.closing(_reader()) as conn:
         return run_list(conn, args.kind, given, show_all=args.all)
 
 
 def cmd_show(args) -> dict:
-    with contextlib.closing(orders_db.connect(readonly=True)) as conn:
+    with contextlib.closing(_reader()) as conn:
         return show(conn, args.order)
 
 
@@ -351,7 +370,7 @@ def cmd_links(args) -> dict:
     from orders import take_file
 
     designs = _design_links(take_file(args.designs_file, DESIGNS_SCHEMA)) if args.designs_file else None
-    with contextlib.closing(orders_db.connect(readonly=True)) as conn:
+    with contextlib.closing(_reader()) as conn:
         return links(conn, args.order, designs)
 
 
