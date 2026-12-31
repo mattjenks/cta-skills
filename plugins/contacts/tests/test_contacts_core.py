@@ -1,4 +1,5 @@
 import dataclasses
+import unicodedata
 from dataclasses import replace
 
 import pytest
@@ -105,6 +106,31 @@ def test_marks_alone_are_not_a_name(name):
     assert same_name(name, name) is False
     with pytest.raises(ValueError):
         check_write("contact_add", {"name": name})
+
+
+# Each pair differs only by a mark that changes the name.
+MARKED_PAIRS = [
+    ("\u0915\u0930\u094d\u092e", "\u0915\u0930\u092e"),  # Devanagari virama
+    ("\u0e01\u0e38", "\u0e01\u0e39"),  # Thai vowels
+    ("\u0e21\u0e48\u0e32", "\u0e21\u0e49\u0e32"),  # Thai tone marks
+    ("\u304b", "\u304c"),  # Japanese voicing mark
+]
+
+
+@pytest.mark.parametrize("a,b", MARKED_PAIRS)
+def test_a_mark_that_changes_a_name_keeps_names_apart(a, b):
+    assert same_name(a, b) is False
+    for query, name in ((a, b), (b, a)):
+        assert classify_find(query, [Contact("people/c1", name)])[:2] == ("none", [])
+
+
+@pytest.mark.parametrize("name", [name for pair in MARKED_PAIRS for name in pair])
+def test_a_marked_name_matches_itself_in_either_form(name):
+    forms = [unicodedata.normalize(form, name) for form in ("NFC", "NFD")]
+    for query in forms:
+        for stored in forms:
+            assert same_name(query, stored) is True
+            assert classify_find(query, [Contact("people/c1", stored)])[0] == "one"
 
 
 @pytest.mark.parametrize("query,names,status", [
