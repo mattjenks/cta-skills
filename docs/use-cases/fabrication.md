@@ -78,6 +78,19 @@ find it, check it and open it again.
 A design is ready to reprint when it has a final model, print settings and a final photo. `/fabrication:closeout`
 records the photos.
 
+## Know what you may sell
+
+CTA keeps your own answer for each design. It gives no advice about licenses or the law.
+
+| You want to | Say | Skill |
+|---|---|---|
+| Check one design | "can I sell the dragon lamp?" | `/fabrication:sell` |
+| Record your answer | "mark this as OK to sell" | `/fabrication:sell` |
+| See what you never checked | "which designs haven't I checked?" | `/fabrication:sell` |
+
+`/fabrication:closeout` also asks once, and you can skip. When a license or source changes later, the answer
+says to check again.
+
 ## Learn from each print
 
 | When | Say | Skill |
