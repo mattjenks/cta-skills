@@ -603,3 +603,45 @@ def test_real_standard_input_survives_a_byte_that_is_not_utf8(server, session, m
     server.main(stdout=stdout, session=session)
     replies = [json.loads(line) for line in stdout.getvalue().splitlines()]
     assert replies[0]["error"]["code"] == -32700 and replies[1]["result"] == {}
+
+
+@pytest.mark.parametrize("tool, arguments, write, read, status", [
+    ("contact_add", {"name": "Dana Example"}, "createContact", "connections", "unknown"),
+    ("contact_add", {"name": "Dana Example"}, "createContact", "/v1/people/new1", "added"),
+    ("contact_number", {"contact_id": "people/c1", "name": "Dana Example"},
+     "updateContact", "/v1/people/c1", "unknown"),
+    ("contact_label", {"contact_id": "people/c1", "name": "Dana Example", "label": "Customer"},
+     "members:modify", "contactGroups", "unknown"),
+])
+def test_a_signed_out_follow_up_read_drops_the_signin(server, call, fake, sleeps, tool, arguments, write, read,
+                                                      status):
+    if tool != "contact_add":
+        fake.add("people/c1", "Dana Example")
+    real, lost = fake.send, []
+
+    def send(method, url, headers, body, seconds):
+        # The write is done and its reply is lost. Then the next read and the new token are refused.
+        if lost == [True] and (read in url or "token" in url):
+            return 401, b"{}"
+        reply = real(method, url, headers, body, seconds)
+        if write in url:
+            lost.append(True)
+            raise TimeoutError
+        return reply
+
+    fake.send = send
+    using, calls = keychain_session(server, fake, sleeps, 0, 0)
+    assert call(tool, using, **arguments)["status"] == status
+    assert len(calls) == 1
+    lost.clear()
+    call("contact_find", using, name="Dana")
+    assert len(calls) == 2
+
+
+def test_a_new_number_for_a_contact_is_not_one_already_held(server, call, fake, monkeypatch):
+    fake.add("people/c1", "Dana Example")
+    fake.add("people/c2", "Robin Sample", numbers=[OTHER])
+    picks = iter([OTHER, NUMBER])
+    monkeypatch.setattr(server, "new_number", lambda: next(picks))
+    reply = call("contact_number", contact_id="people/c1", name="Dana Example")
+    assert reply == {"status": "written", "link": link()}
