@@ -33,12 +33,15 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" files show --design '2026
  "designs": [{"design_id": "2026-12-01-dragon-lamp", "title": "Dragon lamp", "license": null,
    "links": [{"url": "https://example.com/m/1", "label": "Original", "role": "original"}],
    "final": [{"asset_id": 7, "path": "exports/2026-12-01-dragon-lamp/final.3mf"}],
-   "candidates": [], "missing": ["photo"], "ready": false}]}
+   "candidates": [], "missing": ["photo"], "ready": false,
+   "sell": {"answer": "not_checked", "checked_on": null, "note": null, "recheck": false}}]}
 ```
 
 - `final`: every marked 3MF, broken ones too. `candidates`: the design's unmarked 3MF files.
 - `missing`: `design`, `final model`, `print settings`, `photo`. `ready` is true when it is empty.
 - `print settings` appears only when a marked, readable model has none.
+- `sell`: the owner's answer on selling the design (`yes`, `no`, `needs_license` or `not_checked`), its date and
+  reason. `recheck` is true when the license or source changed since. It is null for an unknown design.
 
 ## Open
 
