@@ -138,6 +138,7 @@ def isolated_inventory(monkeypatch, tmp_path):
     monkeypatch.setenv("CTA_INVENTORY_DIR", str(tmp_path / "no-local-inventory"))
     monkeypatch.setenv("CTA_FABRICATION_DIR", str(tmp_path / "no-local-fabrication"))
     monkeypatch.setenv("CTA_LOGISTICS_DIR", str(tmp_path / "no-local-logistics"))
+    monkeypatch.setenv("CTA_ORDERS_DIR", str(tmp_path / "no-local-orders"))
     monkeypatch.setattr(backup_mod, "RETRY_SECONDS", 0)
     monkeypatch.setenv("CTA_CONFIG", str(tmp_path / "no-config.toml"))
 
