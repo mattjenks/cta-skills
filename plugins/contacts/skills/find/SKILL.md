@@ -43,6 +43,9 @@ For each candidate show the full name, company, labels and the last two phone di
 When the owner asked for more than whether the person exists, call `contact_get` with the candidate's
 `contact_id` and `display_name`, and its `customer_number`, which may be empty.
 
+In a plain lookup, `ok` or `ok_unnumbered` gives the details. `ok_unnumbered` is normal there, so offer no number.
+Treat `ask` as in step 3.
+
 Give each value with its type, such as mobile or home. Name each value in `missing`: "Google has no address for
 them". Never guess one.
 
@@ -57,6 +60,8 @@ three.
 | `ok_unnumbered` | Use it. Say the contact holds no number from this link, and offer `/contacts:update`. |
 | `moved` | Use it, and say the order must save the new contact ID from `link`. |
 | `ask` | Show the candidates and ask. Keep the saved link until the owner chooses. |
+
+An order with no number that gets `ok` must save the number in `link`.
 
 `name_changed` true means the order should save the new display name from `link`.
 

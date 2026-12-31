@@ -30,12 +30,15 @@ Run `contact_find` with the person's name before any write.
 - `one`, `several` or `close`: show the candidates. Ask whether one of them is the person. Never pick.
 - `more` true, also with `none`: ask for more of the name.
 - `none`: the person can be added.
-- `unavailable`: say the `message` and stop.
+- `unavailable`: say the `message`, keep any saved link and go on. Write nothing without a lookup first.
 
 ## 2. Read back, then call once
 
 Say each value you are about to write, one per line. Then call the tool once. Do not ask "shall I?" first: the
 prompt asks.
+
+Send each value on one line, and write an address with commas. A line break gets the call blocked with no reason
+given.
 
 - **Add:** `contact_add` with `name`, and any of `phone`, `email`, `address` and `label`. The new contact also gets
   a customer number.
@@ -52,7 +55,7 @@ prompt asks.
 
 | `status` | Do |
 |---|---|
-| `added` | Say so. A `label` of `failed` means the contact exists without it: offer `contact_label`. |
+| `added` | Say so. A `label` of `failed` means the contact exists and the label was not confirmed: offer `contact_label`. |
 | `duplicate` | Nothing was written. Show the candidates and ask. |
 | `written`, `labelled` | Say so. |
 | `already` | Say it was there, and nothing changed. |

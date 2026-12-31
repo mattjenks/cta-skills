@@ -50,6 +50,9 @@ A request that is not valid comes back as a tool error: one sentence that holds 
 3. **Save the new `contact_id` on `moved`.**
 
 On `ok_unnumbered`, an order that has a number passes it to `contact_number` as `customer_number`. An order with
-none saves the number that comes back.
+none saves the number that comes back. An order with no number that gets `ok` must save the number in `link`.
+
+Send each value on one line, and write an address with commas. A value with a line break is blocked, and the
+message gives no reason.
 
 Save only the `link` values. Phone, email and address stay in Google Contacts and are read live.
