@@ -54,7 +54,7 @@
     },
     {
       "name": "learn",
-      "version": "1.3.0",
+      "version": "1.4.0",
       "displayName": "CTA Learn",
       "source": "./plugins/learn",
       "description": "Chief Technology Assistant learn stage: a weekly report on how your skills perform, with recommendations you accept or reject.",
@@ -97,7 +97,7 @@
     },
     {
       "name": "fabrication",
-      "version": "0.20.1",
+      "version": "0.21.0",
       "displayName": "CTA Fabrication",
       "source": "./plugins/fabrication",
       "description": "Chief Technology Assistant fabrication: a local database for 3D-printing designs, prints, assets and lessons, kept outside git.",
@@ -182,7 +182,7 @@
     },
     {
       "name": "research",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "displayName": "CTA Research",
       "source": "./plugins/research",
       "description": "Chief Technology Assistant research: a local database for the articles worth reading, kept outside git.",
@@ -203,7 +203,7 @@
     },
     {
       "name": "orders",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "displayName": "CTA Orders",
       "source": "./plugins/orders",
       "description": "Chief Technology Assistant orders: a local database for print orders and their lists, kept outside git.",

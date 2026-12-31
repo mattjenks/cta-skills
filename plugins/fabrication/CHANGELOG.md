@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.21.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.20.1...fabrication-v0.21.0) (2026-12-31)
+
+
+### Features
+
+* **fabrication:** add the files skill ([2a12c85](https://github.com/mattjenks/cta-skills/commit/2a12c85168d8b7d8d743d9ff2ffc7a8d665cb947))
+* **fabrication:** mark, check and open final files ([1c7810f](https://github.com/mattjenks/cta-skills/commit/1c7810fe36eb85006850c36513ef6f4eb2b9be51))
+* **orders:** track 3D print orders, with final files, zipped backups and masked telemetry ([cbc5ae8](https://github.com/mattjenks/cta-skills/commit/cbc5ae8240f0539feccd6f812becb06b61bd5560))
+
+
+### Bug Fixes
+
+* **fabrication:** keep the final photos wording the contract needs ([f8afbac](https://github.com/mattjenks/cta-skills/commit/f8afbac55f4b438160c3bc5826951737986b44c8))
+
 ## [0.20.1](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.20.0...fabrication-v0.20.1) (2026-12-29)
 
 

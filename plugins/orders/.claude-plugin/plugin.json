@@ -1,7 +1,7 @@
 {
   "name": "orders",
   "displayName": "CTA Orders",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Chief Technology Assistant orders: a local database for print orders and their lists, kept outside git.",
   "author": {
     "name": "Matt Jenks",
