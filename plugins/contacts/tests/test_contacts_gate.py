@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from conftest import ACTIVATED
+from conftest import NAMED
 
 from contacts_core import WRITE_TOOLS, check_write, prompt_text
 
@@ -136,10 +136,10 @@ def run_wired(root):
                           env={**os.environ, **settings, "CLAUDE_PLUGIN_ROOT": str(root)}, timeout=120)
 
 
-@ACTIVATED
-def test_a_project_folder_cannot_run_its_code_in_the_hook(planted, activated):
+@NAMED
+def test_a_project_folder_cannot_run_its_code_in_the_hook(planted, named):
     settings, (_, *arguments) = wired(planted.installed)
-    result = planted.run(arguments, stdin=call("contact_add", PERSON).encode(), activated=activated,
+    result = planted.run(arguments, stdin=call("contact_add", PERSON).encode(), named=named,
                          settings=settings)
     assert decision(result)["permissionDecision"] == "ask"
     assert not planted.marker.exists()

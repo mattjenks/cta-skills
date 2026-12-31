@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from conftest import ACTIVATED
+from conftest import NAMED
 
 from contacts_google import ERRORS, GoogleContacts, SignIn, encode_signin
 from fake_google import FakeGoogle
@@ -381,6 +381,18 @@ def test_a_name_stored_with_runs_of_spaces_can_be_labelled(call, fake, stored):
     assert reply == {"status": "labelled"}
 
 
+@pytest.mark.parametrize("lost", [set(), {"members:modify"}], ids=["answered", "reply lost"])
+@pytest.mark.parametrize("stored", ["VIP Buyer", "VIP  Buyer"], ids=["one space", "two spaces"])
+def test_a_label_asked_with_two_spaces_finds_the_group(call, fake, stored, lost):
+    fake.add("people/c1", "Dana Example")
+    fake.groups["contactGroups/g1"] = stored
+    fake.lose_reply = lost
+    reply = call("contact_label", contact_id="people/c1", name="Dana Example", label="VIP  Buyer")
+    assert reply == {"status": "labelled"}
+    assert fake.groups == {"contactGroups/g1": stored}
+    assert [url.rsplit("/", 1)[1] for url in posts(fake, "contactGroups")] == ["members:modify"]
+
+
 def test_a_lost_label_reply_is_settled_by_one_read(call, fake):
     fake.add("people/c1", "Dana Example")
     fake.lose_reply = {"members:modify"}
@@ -639,13 +651,13 @@ def test_the_plugin_starts_the_server():
         "--script", "${CLAUDE_PLUGIN_ROOT}/scripts/" + NAME + ".py"]}
 
 
-@ACTIVATED
-def test_a_project_folder_cannot_run_its_code_in_the_server(planted, activated):
+@NAMED
+def test_a_project_folder_cannot_run_its_code_in_the_server(planted, named):
     """Standard input ends at once, so the server does too. With no call, it reads nothing from the Keychain."""
     entry = server_entry()
     assert entry["command"] == "uv"
     arguments = [part.replace("${CLAUDE_PLUGIN_ROOT}", str(planted.installed)) for part in entry["args"]]
-    result = planted.run(arguments, activated=activated, settings=entry.get("env"))
+    result = planted.run(arguments, named=named, settings=entry.get("env"))
     assert (result.returncode, result.stdout, result.stderr) == (0, b"", b"")
     assert not planted.marker.exists()
 

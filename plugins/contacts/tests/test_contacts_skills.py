@@ -58,6 +58,8 @@ def test_the_contract_names_every_tool():
     "customer_label",
     "2.1.295",
     "six months",
+    "code in a `.venv` of your current folder, or in the one that `VIRTUAL_ENV` names, does not run",
+    "Do not run the sign-in from a terminal where a downloaded project's environment is active.",
 ])
 def test_the_readme_holds(needed):
     assert needed in text("README.md")

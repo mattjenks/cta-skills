@@ -20,17 +20,21 @@ def _isolated_config(tmp_path, monkeypatch):
 class PlantedProject:
     """A project folder whose `.venv` runs code as soon as its Python starts, and an installed copy of the plugin.
 
-    uv starts a `.venv` of the current folder to inspect it, even for a script with its own block. `--directory`
-    changes folder first: https://docs.astral.sh/uv/reference/cli/#uv-run
-    It still inspects an active `.venv`, so each command also empties `VIRTUAL_ENV`:
-    https://docs.astral.sh/uv/reference/environment/
+    The tests show that code in a `.venv` of the current folder, or in the one that `VIRTUAL_ENV` names, does not
+    run. uv starts such a Python to inspect it, even for a script with its own block. `--directory` changes folder
+    first (https://docs.astral.sh/uv/reference/cli/#uv-run), and an empty `VIRTUAL_ENV` names no environment
+    (https://docs.astral.sh/uv/reference/environment/). An activated environment whose programs come first on PATH
+    is outside this: its owner already ran the project's code.
     """
 
     def __init__(self, folder: Path):
         self.uv = shutil.which("uv")
-        # A short list of its own, so nothing from the test run picks the interpreter.
-        self.variables = {"PATH": os.pathsep.join((os.path.dirname(self.uv), "/usr/bin", "/bin")),
-                          "HOME": os.environ.get("HOME", ""), "UV_OFFLINE": "1"}
+        # A short list of its own, so nothing from the test run picks the interpreter. The last entry is the real
+        # Python that runs the tests, for a machine where uv has none of its own.
+        path = (os.path.dirname(self.uv), "/usr/bin", "/bin", str(Path(sys.executable).resolve().parent))
+        # With a cache, uv can answer from an earlier look and never start the planted Python.
+        self.variables = {"PATH": os.pathsep.join(path), "HOME": os.environ.get("HOME", ""), "UV_OFFLINE": "1",
+                          "UV_NO_CACHE": "1"}
         # No project stands above an installed plugin, so only the current folder can offer one.
         self.installed = shutil.copytree(Path(SCRIPTS_DIR).parent, folder / "installed",
                                          ignore=shutil.ignore_patterns("tests", "__pycache__"))
@@ -43,13 +47,11 @@ class PlantedProject:
         self.marker = folder / "planted-code-ran"
         (packages / "planted.pth").write_text(f"import pathlib; pathlib.Path({str(self.marker)!r}).touch()\n")
 
-    def run(self, arguments, stdin: bytes = b"", activated: bool = False, settings: dict | None = None):
-        """uv with these arguments, started in the project, as from a shell with its `.venv` active or not."""
+    def run(self, arguments, stdin: bytes = b"", named: bool = False, settings: dict | None = None):
+        """uv with these arguments, started in the project. `named` sets `VIRTUAL_ENV` to its `.venv`."""
         variables = dict(self.variables)
-        if activated:
-            venv = self.folder / ".venv"
-            variables["VIRTUAL_ENV"] = str(venv)
-            variables["PATH"] = os.pathsep.join((str(venv / "bin"), variables["PATH"]))
+        if named:
+            variables["VIRTUAL_ENV"] = str(self.folder / ".venv")
         variables.update(settings or {})  # what the command under test sets for itself
         return subprocess.run([self.uv, *arguments], cwd=self.folder, env=variables, input=stdin,
                               capture_output=True, timeout=120, start_new_session=True)
@@ -62,4 +64,4 @@ def planted(tmp_path):
     return PlantedProject(tmp_path)
 
 
-ACTIVATED = pytest.mark.parametrize("activated", [False, True], ids=["venv in folder", "venv active"])
+NAMED = pytest.mark.parametrize("named", [False, True], ids=["venv in folder", "VIRTUAL_ENV names it"])
