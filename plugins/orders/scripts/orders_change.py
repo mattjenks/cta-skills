@@ -122,6 +122,8 @@ def _status(doc: dict, order: dict, since: str | None,
 def _waiting_on(doc: dict, old: str, new: str) -> dict:
     """The `waiting_on` column to write, if any, when the status goes from `old` to `new`."""
     given = {"waiting_on": _text("waiting_on", doc["waiting_on"])} if "waiting_on" in doc else {}
+    if given and given["waiting_on"] is None:
+        raise OrdersError("waiting_on: cannot be cleared")
     if new in DONE:
         return {"waiting_on": "nobody"} if given or new != old else {}
     if old in DONE:
