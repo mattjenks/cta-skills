@@ -104,6 +104,8 @@ SECRET = f"{PHONE} {EMAIL} {STREET}"
     "hook (555) 123\n4567",
     "hook www.example.com/?e=sam@example.com",
     "hook HTTPS://WA.ME/15551234567",
+    "hook 555\u200b-123-4567 sam\u200b@example.com",
+    "hook ht\u200btps://wa.me/15551234567 sam\x00@example.com",
 ])
 def test_no_contact_detail_or_note_leaves_the_database(conn, capsys, tmp_path, text):
     # Straight into the tables: `write` would refuse these.

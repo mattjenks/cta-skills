@@ -268,7 +268,9 @@ def run_list(conn, kind: str, given: dict, *, show_all: bool = False) -> dict:
 
 def _plain(text: str) -> str:
     """One line with no web address and no contact details, for text that goes into an email."""
-    text = _ADDRESS_RE.sub(orders_db.LEFT_OUT, " ".join(text.split()))
+    # Hidden characters go first: they split a contact detail that the email would show joined again.
+    text = "".join(c for c in " ".join(text.split()) if c.isprintable())
+    text = _ADDRESS_RE.sub(orders_db.LEFT_OUT, text)
     return orders_db.strip_contacts(text)[0]
 
 
