@@ -32,8 +32,8 @@ def test_no_test_can_reach_the_real_folders(tmp_path):
     assert Path(os.environ["CTA_STATE_DIR"]).is_relative_to(tmp_path)
 
 
-def test_listing_a_folder_outside_the_test_folder_is_refused(monkeypatch):
-    monkeypatch.delenv("CTA_FABRICATION_WORKSPACE")
+def test_listing_a_folder_outside_the_test_folder_is_refused(monkeypatch, tmp_path):
+    monkeypatch.setenv("CTA_FABRICATION_WORKSPACE", str(tmp_path.parent / "outside"))
     with pytest.raises(AssertionError, match="outside the test folder"):
         backup_mod.group_files(backup_mod.local_workspace())
 
@@ -153,6 +153,24 @@ def test_changed_design_gets_a_new_zip_and_keeps_the_old_for_seven_days(shop):
     assert names(dest) == [zip_name(OWL, later)]
 
 
+def test_a_new_time_alone_means_a_new_zip(shop):
+    ws, dest = shop
+    run_designs(ws, dest)
+    source = ws / "exports" / OWL / "a.stl"
+    change(source, b"v9")  # the same size as v1
+    os.utime(source, ns=(10**18, 10**18))
+    assert run_designs(ws, dest, DAY + timedelta(days=1)) == []
+    assert unzipped(dest / zip_name(OWL, DAY + timedelta(days=1))) == {f"exports/{OWL}/a.stl": b"v9"}
+
+
+def test_a_rename_alone_means_a_new_zip(shop):
+    ws, dest = shop
+    run_designs(ws, dest)
+    (ws / "exports" / OWL / "a.stl").rename(ws / "exports" / OWL / "b.stl")  # same size and time
+    assert run_designs(ws, dest, DAY + timedelta(days=1)) == []
+    assert unzipped(dest / zip_name(OWL, DAY + timedelta(days=1))) == {f"exports/{OWL}/b.stl": b"v1"}
+
+
 def test_zip_missing_at_the_destination_is_made_again(shop):
     ws, dest = shop
     run_designs(ws, dest)
@@ -256,10 +274,13 @@ def test_deleted_design_keeps_its_last_zip(shop):
     ws, dest = shop
     put(ws, f"exports/{LAMP}/b.stl")
     run_designs(ws, dest)
+    old = [zip_name(OWL, DAY - timedelta(days=d)) for d in (40, 30)]
+    for n in old:
+        (dest / n).write_bytes(b"old")
     shutil.rmtree(ws / "exports" / OWL)
     for days in (1, 30):
         assert run_designs(ws, dest, DAY + timedelta(days=days)) == []
-    assert names(dest) == [zip_name(OWL), zip_name(LAMP)]
+    assert names(dest) == [*old, zip_name(OWL), zip_name(LAMP)]
 
 
 class FakeRun:
