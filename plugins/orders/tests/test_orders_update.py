@@ -569,3 +569,12 @@ def test_the_same_change_again_leaves_undo_on_the_real_change(conn, tmp_path, ca
     assert snapshot(conn) == before  # last_activity_at too
     assert run(capsys, "undo")[0] == 0
     assert order_row(conn, order)["occasion"] is None
+
+
+@pytest.mark.parametrize("person", ["804-555-0100", "sam@example.com", "sam@example.com, 804-555-0100"])
+def test_a_person_that_is_only_a_contact_detail_is_refused(conn, tmp_path, capsys, person):
+    order = add(tmp_path, capsys)
+    before = snapshot(conn)
+    code, answer = update(tmp_path, capsys, order, person=person, occasion="birthday")
+    assert (code, answer) == (2, {"error": "person: required"})
+    assert snapshot(conn) == before
