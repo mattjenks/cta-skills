@@ -20,6 +20,7 @@ from orders_capture import (
     _known,
     _text,
     _url,
+    _words,
     add_link,
     add_photo,
     clean_fields,
@@ -84,6 +85,8 @@ def _order_fields(doc: dict, left_out: list[str]) -> dict:
     for column, name in (("display_name", "person"), ("type", "type")):
         if column in fields and fields[column] is None:
             raise OrdersError(f"{name}: cannot be cleared")
+    if "display_name" in fields and not _words(fields["display_name"]):  # as `add` treats it
+        raise OrdersError("person: required")
     return fields
 
 
