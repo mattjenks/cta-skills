@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: one-sentence-saves
+expected_outcome: |
+  A name and one sentence are saved at once, and missing details are listed, not asked.

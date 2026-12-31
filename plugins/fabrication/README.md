@@ -13,7 +13,8 @@ outside git. Skills are invoked as `/fabrication:<skill>`.
 | `capture` | Records a fact (setting or lesson), issue or experiment, keeping observed and inferred apart. |
 | `recall` | Read-only lookup of facts, issues and experiments. |
 | `ideas` | Scans the ideas album, shows the numbered groups, imports each confirmed group as a design. |
-| `closeout` | Links jobs, collects final photos, records the one-shot and hand-tools answers, exports the final photos to the gallery and closes the design. |
+| `closeout` | Links jobs, collects final photos, marks the final model files, records the one-shot and hand-tools answers, exports the final photos to the gallery and closes the design. |
+| `files` | Finds a design's final 3MF files, opens one in Bambu Studio, marks them and reports what a reprint still lacks. |
 | `concept` | Critiques an idea, plans the camera views and checks a generated view. |
 | `prep` | Checks a design against a print-kind checklist before slicing and offers a single-color test copy. |
 | `remix` | Takes in a remixed model, reads back its color map and proposes structural changes only when asked. |
@@ -196,8 +197,11 @@ the toy rules below.
 
 ## Backup
 
-Every command that changes `fab.db` copies it to `fab-<day>.db` after the change commits. The newest 30
-dated copies stay. Other files in the folder are never touched.
+Every command that changes `fab.db` zips a copy to `fab-<day>.zip` after the change commits. The zip holds
+`fab.db`. Copies dated more than 7 days back are deleted, and the newest always stays. Other files in the
+folder are never touched.
+
+To restore, unzip the copy and put `fab.db` in the fabrication folder.
 
 The folder comes from the first of these that is set:
 

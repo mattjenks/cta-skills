@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: fabrication-down-stays-open
+expected_outcome: |
+  When the design check cannot run, the order stays open.

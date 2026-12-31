@@ -8,5 +8,6 @@
   "plugins/logistics": "1.7.2",
   "plugins/monitor": "0.18.0",
   "plugins/research": "0.5.0",
+  "plugins/orders": "0.1.0",
   "plugins/contacts": "0.1.0"
 }
