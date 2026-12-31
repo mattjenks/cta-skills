@@ -84,9 +84,10 @@ def is_number(text: object) -> bool:
 def _words(text: str) -> frozenset[str]:
     """The folded words of a name: no accents, case or apostrophes."""
     decomposed = unicodedata.normalize("NFKD", text)
-    plain = "".join(c for c in decomposed if not unicodedata.combining(c))
+    # Only the accents of Latin, Greek and Cyrillic go. Other marks change the name.
+    plain = "".join(c for c in decomposed if not "\u0300" <= c <= "\u036f")
     folded = plain.casefold().translate(_APOSTROPHES)
-    # A vowel sign that survived is part of its word, as in Devanagari. It is never a word alone.
+    # A mark that survived is part of its word, as in Devanagari. It is never a word alone.
     spaced = "".join(c if c.isalnum() or unicodedata.category(c)[0] == "M" else " " for c in folded)
     return frozenset(word for word in spaced.split() if any(c.isalnum() for c in word))
 
@@ -94,6 +95,12 @@ def _words(text: str) -> frozenset[str]:
 def same_name(a: str, b: str) -> bool:
     words = _words(a)
     return bool(words) and words == _words(b)
+
+
+def _starts(word: str, part: str) -> bool:
+    """Whether the word starts with the part, without cutting a letter off its mark."""
+    following = word[len(part):len(part) + 1]
+    return word.startswith(part) and not any(unicodedata.category(c)[0] == "M" for c in following)
 
 
 def classify_find(query: str, found: list[Contact]) -> tuple[str, list[Contact], bool]:
@@ -107,7 +114,7 @@ def classify_find(query: str, found: list[Contact]) -> tuple[str, list[Contact],
         names = [_words(name) for name in (contact.display_name, *contact.nicknames)]
         if any(asked <= words for words in names):
             whole.append(contact)
-        elif any(all(any(word.startswith(q) for word in words) for q in asked) for words in names):
+        elif any(all(any(_starts(word, q) for word in words) for q in asked) for words in names):
             part.append(contact)
     if len(whole) == 1 and not more:
         return "one", whole, more
