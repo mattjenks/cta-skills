@@ -54,7 +54,7 @@ telemetry/launchd/install.sh
 | Job | When | What it does |
 |---|---|---|
 | Drift enrichment | 02:00 | Marks each skill run as a success, drifted or abandoned. |
-| Backup | 02:30 | Copies telemetry, reports and the plugin databases to your backup folder. |
+| Backup | 02:30 | Copies telemetry, reports, plugin databases, design files and order photos to your backup folder. |
 | Health check | Login | Runs the smoke test and notifies you only when it fails. |
 
 ## Read the dashboard
