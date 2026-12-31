@@ -346,7 +346,8 @@ def update(conn, order_id: int, doc: dict, created: list[Path]) -> dict:
                 changed.append(name)
         if did_remove:
             changed.append("remove")
-        orders_db.touch(conn, order_id)
+        if changed:  # a write that changes nothing would take the place of the change `undo` reverts
+            orders_db.touch(conn, order_id)
     return {"order": order_id, "changed": changed, "missing": missing_details(conn, order_id),
             "left_out": list(dict.fromkeys(left_out)), "safety": safety_notes(conn, order_id)}
 
@@ -438,7 +439,7 @@ def design(conn, order_id: int, item_id: int | None, doc: dict) -> dict:
     if any(isinstance(e.get("missing"), list) and "design" in e["missing"] for e in entries):
         raise OrdersError("designs.design_id: unknown design")
 
-    linked, left_out = 0, []
+    linked, retitled, left_out = 0, False, []
     with orders_db.write_group(conn):
         for entry in entries:
             design_id = _design_id(entry)
@@ -451,7 +452,9 @@ def design(conn, order_id: int, item_id: int | None, doc: dict) -> dict:
                 linked += 1
             elif row["title"] not in (None, have["title"]):
                 orders_db.write(conn, "item_design", "update", row, have["id"])
-        orders_db.touch(conn, order_id)
+                retitled = True
+        if linked or retitled:
+            orders_db.touch(conn, order_id)
     return {"order": order_id, "item": item_id, "linked": linked, "left_out": list(dict.fromkeys(left_out))}
 
 
