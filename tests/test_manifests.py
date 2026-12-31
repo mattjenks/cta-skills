@@ -115,7 +115,7 @@ def test_hooks_json_commands_exist():
 def test_no_bare_python_in_hooks():
     for _, _, hook in _hook_entries():
         assert not hook["command"].startswith("python"), hook["command"]
-        assert hook["command"].startswith("uv run --script "), hook["command"]
+        assert hook["command"].startswith('uv tool run --isolated --python ">=3.12" python "'), hook["command"]
 
 
 def _run_wired_guard(tool_name, tool_input):
