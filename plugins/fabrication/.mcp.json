@@ -2,11 +2,11 @@
   "mcpServers": {
     "meshy": {
       "command": "uv",
-      "args": ["run", "--script", "${CLAUDE_PLUGIN_ROOT}/scripts/meshy_server.py"]
+      "args": ["tool", "run", "--isolated", "--python", ">=3.12", "python", "${CLAUDE_PLUGIN_ROOT}/scripts/meshy_server.py"]
     },
     "printer": {
       "command": "uv",
-      "args": ["run", "--script", "${CLAUDE_PLUGIN_ROOT}/scripts/printer_server.py"]
+      "args": ["tool", "run", "--isolated", "--python", ">=3.12", "python", "${CLAUDE_PLUGIN_ROOT}/scripts/printer_server.py"]
     }
   }
 }

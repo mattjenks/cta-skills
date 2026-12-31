@@ -92,7 +92,8 @@ def test_hooks_json_shape():
         assert block["matcher"] == "mcp__.*meshy.*"
         cmd = block["hooks"][0]
         assert cmd["timeout"] == 15
-        assert cmd["command"].startswith(f'uv run --script "${{CLAUDE_PLUGIN_ROOT}}/hooks/{script}"')
+        assert cmd["command"].startswith(
+            f'uv tool run --isolated --python ">=3.12" python "${{CLAUDE_PLUGIN_ROOT}}/hooks/{script}"')
     assert hooks["PreToolUse"][0]["hooks"][0]["command"].endswith("|| exit 2")
 
 
