@@ -64,6 +64,20 @@ such as `approve q3`.
 | See what a printer is doing or has loaded | `/fabrication:printer` |
 | Tune flow for a filament | `/fabrication:calibrate` |
 
+## Keep the final files
+
+Save the finished project from Bambu Studio as a 3MF in your workspace, with its print settings. Then CTA can
+find it, check it and open it again.
+
+| You want to | Say | Skill |
+|---|---|---|
+| Mark the file you print | "mark this 3MF as final" | `/fabrication:files` |
+| Check a design is ready to reprint | "is the dragon ready to reprint?" | `/fabrication:files` |
+| Print it again | "open the dragon file" | `/fabrication:files` |
+
+A design is ready to reprint when it has a final model, print settings and a final photo. `/fabrication:closeout`
+records the photos.
+
 ## Learn from each print
 
 | When | Say | Skill |
