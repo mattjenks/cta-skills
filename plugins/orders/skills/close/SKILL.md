@@ -47,7 +47,7 @@ No design: close it.
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/orders.py" close '<order>'
 ```
 
-With designs, call this once with every id, and a new path in the temporary folder:
+With designs, call this once with every id, and a new `.json` path in the temporary folder:
 
 `/fabrication:files show as a collector --designs '<id>,<id>' --out '<designs file>'`
 
@@ -65,7 +65,8 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/orders.py" close '<order>' --desi
 
 ## 4. Answer
 
-`closed` true: say the order is closed, with the number of designs checked.
+`closed` true: say the order is closed, with the number of designs checked. When `designs` is 0, say no design
+is linked.
 
 `closed` false: say the order stays open. Name each design by its title, and what it lacks:
 

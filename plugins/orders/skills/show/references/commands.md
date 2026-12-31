@@ -1,7 +1,8 @@
 # Commands the show skill runs
 
 All are read only. `<filter file>` is a new `.json` file in the session's temporary folder, and `<designs file>`
-is a new path there that `fabrication:files` writes. Both are absolute. `<order>` is an order number.
+is a new `.json` path there that `fabrication:files`
+writes. Both are absolute. `<order>` is an order number.
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/orders.py" list open

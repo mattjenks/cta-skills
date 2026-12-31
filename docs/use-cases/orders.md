@@ -41,6 +41,7 @@ An order with a design stays open until the design has a final model, print sett
 | You want to | Say |
 |---|---|
 | See the open work | "what do I need to do?" |
+| See your open sales | "what orders do I have?" |
 | See what is due | "what is due this week?" |
 | See gifts or R&D | "show me my gifts" or "show me my R&D" |
 | See finished work | "what did I finish last month?" or "what have I finished for Dana?" |

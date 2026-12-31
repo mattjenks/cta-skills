@@ -1,7 +1,8 @@
 # Commands the close skill runs
 
 `<order>` is an order number. `<filter file>` is a new `.json` file in the session's temporary folder.
-`<designs file>` is a new path there that `fabrication:files` writes. All are absolute. `<date>` is
+`<designs file>` is a new `.json` path there that `fabrication:files`
+writes. All are absolute. `<date>` is
 `YYYY-MM-DD`.
 
 ```

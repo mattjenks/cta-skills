@@ -1,7 +1,7 @@
 # Commands the update skill runs
 
 `<order>` is an order number and `<item id>` an item's `id` from `show`. `<request file>` and `<filter file>` are
-new `.json` files in the session's temporary folder. `<designs file>` is a new path there that
+new `.json` files in the session's temporary folder. `<designs file>` is a new `.json` path there that
 `fabrication:files` writes. All are absolute.
 
 ```
@@ -13,6 +13,7 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/orders.py" design '<order>' --des
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/orders.py" split '<order>' --items '<item id>,<item id>'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/orders.py" split '<order>' --items '<item id>' --waiting-on 'them'
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/orders.py" undo
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/orders.py" list open
 ```
 
 ## The filter file
@@ -41,12 +42,12 @@ Every key except `schema` is optional. An unknown key is refused.
 ```
 
 - **Order fields:** `person`, `type`, `arrived_by`, `passed_on_by`, `occasion`, `notes`, `asked_on`, `due_on`,
-  `due_estimated`. `null` clears one. `person` and `type` cannot be cleared.
+  `due_estimated`. `null` clears one. `person`, `type` and `asked_on` cannot be cleared.
 - **Items:** with `id` it changes that item, and without one it adds an item. Item fields: `description`,
   `quantity`, `width_mm`, `depth_mm`, `height_mm`, `size_estimated`, `material`, `finish`, `intended_use`,
   `special_requirements`, `for_child`, `colors`.
-- **`item`** is an item id. Leave it out when the order has one item. For links, photos and `not_needed` on
-  several items, leaving it out means the whole order. A job always needs one item.
+- **`item`** is an item id. For links, photos and `not_needed`, leaving it out means the whole order. For jobs,
+  leave it out only when the order has one item.
 - **`remove.table`:** `item`, `link`, `photo`, `item_design`, `item_job`, `not_needed`. `show` gives the `id` of
   each row. An order keeps at least one item. A removed photo's file stays.
 
