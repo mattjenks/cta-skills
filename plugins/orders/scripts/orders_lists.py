@@ -36,6 +36,8 @@ DIGEST_SCHEMA = "cta.orders.digest"
 DIGEST_NEXT = 3  # later orders fill the digest up to this many rows
 # `strip_contacts` leaves addresses alone, so the digest removes them first, in any letter case.
 _ADDRESS_RE = re.compile(orders_db._URL_RE.pattern, re.IGNORECASE)
+# Joiners, fillers and variation selectors: they draw nothing, but `isprintable` says they do.
+_INVISIBLE_RE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]")
 DESIGNS_SCHEMA = "cta.fabrication.files"
 DESIGNS_AGE = timedelta(minutes=10)
 # Fabrication's own link roles, which are not in `link_role`.
@@ -269,7 +271,8 @@ def run_list(conn, kind: str, given: dict, *, show_all: bool = False) -> dict:
 def _plain(text: str) -> str:
     """One line with no web address and no contact details, for text that goes into an email."""
     # Hidden characters go first: they split a contact detail that the email would show joined again.
-    text = "".join(c for c in " ".join(text.split()) if c.isprintable())
+    text = "".join(c for c in _INVISIBLE_RE.sub("", text) if c.isprintable() or c.isspace())
+    text = " ".join(text.split())
     text = _ADDRESS_RE.sub(orders_db.LEFT_OUT, text)
     return orders_db.strip_contacts(text)[0]
 
