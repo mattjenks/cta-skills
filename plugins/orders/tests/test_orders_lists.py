@@ -220,7 +220,7 @@ def test_search_covers_names_items_notes_and_links(conn, capsys, tmp_path):
     make(conn)                                               # 4 order link
     make(conn)                                               # 5 item link label
     make(conn)                                               # 6 no match
-    make(conn, items=("cancelled lamp",), status="cancelled")        # 7 left out
+    make(conn, items=("cancelled lamp",), status="cancelled")        # 7 counted, not listed
     put(conn, "link", order_id=4, url="https://example.com/lamp")
     put(conn, "link", item_id=item_of(conn, 5), url="https://example.com/1", label="Lamp idea")
     assert numbers(listed(capsys, tmp_path, "search", text="lamp")) == [5, 4, 3, 2, 1]
@@ -472,3 +472,16 @@ def test_show_gives_each_row_the_id_that_remove_needs(conn, capsys, tmp_path, li
                                 "remove": [{"table": table, "id": found[0]["id"]} for table, found in rows]}))
     code, answer = run(capsys, "update", str(linked), "--file", str(path))
     assert code == 0 and answer["changed"] == ["remove"], answer
+
+
+def test_search_counts_the_cancelled_orders_that_match(conn, capsys, tmp_path):
+    make(conn, items=("lamp",))                                      # 1
+    make(conn, items=("lamp",), status="cancelled")                  # 2
+    make(conn, "Dana Lee", items=("lamp",), status="cancelled")      # 3
+    make(conn, items=("stand",), status="cancelled")                 # 4
+    answer = listed(capsys, tmp_path, "search", text="lamp")
+    assert (numbers(answer), answer["total"], answer["cancelled"]) == ([1], 1, 2)
+    answer = listed(capsys, tmp_path, "search", text="lamp", person="Dana")
+    assert (numbers(answer), answer["total"], answer["cancelled"]) == ([], 0, 1)
+    assert listed(capsys, tmp_path, "search", person="Sam")["cancelled"] == 2
+    assert listed(capsys, tmp_path, "search", text="vase")["cancelled"] == 0

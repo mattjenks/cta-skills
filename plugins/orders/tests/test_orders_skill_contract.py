@@ -180,9 +180,10 @@ def test_each_skill_states_its_rules(skill, phrases):
 
 @pytest.mark.parametrize("skill,phrases", [
     ("show", ("`gifts`: the occasion", "`rnd`: the last activity date", "`finished`: the finished date and the designs",
-              "the dates you used", "the `cancelled` count", "`design`: the type and the asked date",
+              "the dates you used", "the `cancelled` count",
+              "`search`: the `cancelled` count, also when the total is 0", "`show` opens one by number", "`design`: the type and the asked date",
               "pass each `safety` note on", "a `design_id` came from fabrication", "a new `.json` path")),
-    ("update", ("send `due_estimated` with every `due_on`", "`size_estimated` with every size",
+    ("update", ("say the `cancelled` count", "send `due_estimated` with every `due_on`", "`size_estimated` with every size",
                 "true for a guess, false for a firm value", "convert inches", "`yyyy-mm-dd`",
                 "say in the reply when you left any out", "a new `.json` path",
                 "say the newest change was undone", "old `url`, `item`, `label` and `role`")),
