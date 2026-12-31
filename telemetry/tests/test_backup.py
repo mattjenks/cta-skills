@@ -4,6 +4,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import zipfile
 from datetime import date, datetime
 from pathlib import Path
 
@@ -22,6 +23,25 @@ def make(path, content: bytes, day: date):
     return path
 
 
+def rotated(d: str) -> str:
+    return f"otel-{d}T01-00-00.000.jsonl"
+
+
+def names(path):
+    return sorted(p.name for p in path.iterdir())
+
+
+def unzipped(path):
+    with zipfile.ZipFile(path) as z:
+        return {n: z.read(n) for n in z.namelist()}
+
+
+def opened(path, member, tmp_path):
+    """The database held in a backup zip, extracted and opened."""
+    with zipfile.ZipFile(path) as z:
+        return sqlite3.connect(z.extract(member, tmp_path / "unzipped"))
+
+
 @pytest.fixture
 def dirs(tmp_path):
     src = tmp_path / "archive"
@@ -32,18 +52,18 @@ def dirs(tmp_path):
 
 def test_copies_day_and_backfills(dirs):
     src, dest = dirs
-    make(src / "otel-20260308T010000.jsonl", b"old", date(2026, 3, 8))
-    make(src / "otel-20260310T010000.jsonl", b"today", DAY)
-    make(src / "otel-20260311T010000.jsonl", b"future", date(2026, 3, 11))
+    make(src / rotated("2026-03-08"), b"old", date(2026, 3, 8))
+    make(src / rotated("2026-03-10"), b"today", DAY)
+    make(src / rotated("2026-03-11"), b"future", date(2026, 3, 11))
     assert backup(src, dest, DAY) == 2
-    assert (dest / "otel-20260308T010000.jsonl").read_bytes() == b"old"
-    assert (dest / "otel-20260310T010000.jsonl").read_bytes() == b"today"
-    assert not (dest / "otel-20260311T010000.jsonl").exists()
+    assert unzipped(dest / f"{rotated('2026-03-08')}.zip") == {rotated("2026-03-08"): b"old"}
+    assert unzipped(dest / f"{rotated('2026-03-10')}.zip") == {rotated("2026-03-10"): b"today"}
+    assert names(dest) == [f"{rotated(d)}.zip" for d in ("2026-03-08", "2026-03-10")]
 
 
 def test_skips_already_copied(dirs):
     src, dest = dirs
-    make(src / "otel-20260308T010000.jsonl", b"old", date(2026, 3, 8))
+    make(src / rotated("2026-03-08"), b"old", date(2026, 3, 8))
     assert backup(src, dest, DAY) == 1
     assert backup(src, dest, DAY) == 0
 
@@ -59,34 +79,52 @@ def test_no_files_returns_zero_and_exits_0(dirs, capsys, monkeypatch):
 
 def test_checksum_mismatch_raises(dirs, monkeypatch):
     src, dest = dirs
-    make(src / "otel-20260308T010000.jsonl", b"0123456789", date(2026, 3, 8))
+    make(src / "otel.jsonl", b"012345678\n", DAY)
     real = shutil.copy2
 
-    def truncating(s, d, **kw):
+    def corrupting(s, d, **kw):
         real(s, d, **kw)
         with open(d, "r+b") as fh:
-            fh.truncate(4)
+            fh.write(b"XXXX")
         return d
 
-    monkeypatch.setattr(backup_mod.shutil, "copy2", truncating)
+    monkeypatch.setattr(backup_mod.shutil, "copy2", corrupting)
     with pytest.raises(backup_mod.BackupError):
         backup(src, dest, DAY)
-    assert [p.name for p in dest.iterdir()] == []  # no partial file left
-    assert (src / "otel-20260308T010000.jsonl").read_bytes() == b"0123456789"
+    assert not dest.exists()  # nothing was written
+    assert (src / "otel.jsonl").read_bytes() == b"012345678\n"
+
+
+def test_a_zip_that_fails_its_check_replaces_nothing(tmp_path, monkeypatch):
+    (tmp_path / "a").write_bytes(b"new")
+    target = tmp_path / "out.zip"
+    target.write_bytes(b"earlier")
+    monkeypatch.setattr(backup_mod.zipfile.ZipFile, "testzip", lambda self: "a")
+    with pytest.raises(backup_mod.BackupError):
+        backup_mod.write_zip(target, [(tmp_path / "a", "a")])
+    assert target.read_bytes() == b"earlier"
+    assert names(tmp_path) == ["a", "out.zip"]
+
+
+def test_zip_takes_a_file_dated_before_1980(tmp_path):
+    src = make(tmp_path / "a", b"x", date(1975, 1, 1))
+    backup_mod.write_zip(tmp_path / "a.zip", [(src, "a")])
+    with zipfile.ZipFile(tmp_path / "a.zip") as z:
+        assert z.getinfo("a").compress_type == zipfile.ZIP_DEFLATED
 
 
 def test_live_snapshot_dated_and_replaced(dirs):
     src, dest = dirs
     live = make(src / "otel.jsonl", b"v1\n", DAY)
     assert backup(src, dest, DAY) == 1
-    snap = dest / "otel-live-2026-03-10.jsonl"
-    assert snap.read_bytes() == b"v1\n"
+    snap = dest / "otel-live-2026-03-10.jsonl.zip"
+    assert unzipped(snap) == {"otel-live-2026-03-10.jsonl": b"v1\n"}
     live.write_bytes(b"v2-longer\n")
     assert backup(src, dest, DAY) == 1  # same day re-run replaces the snapshot
-    assert snap.read_bytes() == b"v2-longer\n"
+    assert unzipped(snap) == {"otel-live-2026-03-10.jsonl": b"v2-longer\n"}
     assert live.read_bytes() == b"v2-longer\n"  # source untouched
     assert backup(src, dest, date(2026, 3, 11)) == 1
-    assert (dest / "otel-live-2026-03-11.jsonl").exists() and snap.exists()
+    assert (dest / "otel-live-2026-03-11.jsonl.zip").exists() and snap.exists()
 
 
 def test_cli_without_backup_dir_exits_1(monkeypatch, capsys, tmp_path):
@@ -107,16 +145,28 @@ def test_live_snapshot_tolerates_append_during_copy(dirs, monkeypatch):
 
     monkeypatch.setattr(backup_mod.shutil, "copy2", copy_then_append)
     assert backup(src, dest, DAY) == 1
-    snap = (dest / "otel-live-2026-03-10.jsonl").read_bytes()
-    assert snap == b'{"a":1}\n{"b":2}\n'
+    snap = unzipped(dest / "otel-live-2026-03-10.jsonl.zip")
+    assert snap == {"otel-live-2026-03-10.jsonl": b'{"a":1}\n{"b":2}\n'}
     assert live.read_bytes().endswith(b'{"d":')
 
 
-def test_live_snapshot_trims_partial_trailing_line(dirs):
+def test_live_snapshot_zip_ends_on_a_whole_line(dirs):
     src, dest = dirs
     make(src / "otel.jsonl", b'{"a":1}\n{"b"', DAY)
     backup(src, dest, DAY)
-    assert (dest / "otel-live-2026-03-10.jsonl").read_bytes() == b'{"a":1}\n'
+    snap = unzipped(dest / "otel-live-2026-03-10.jsonl.zip")
+    assert snap == {"otel-live-2026-03-10.jsonl": b'{"a":1}\n'}
+
+
+def test_live_file_without_a_whole_line_deletes_nothing(dirs):
+    src, dest = dirs
+    dest.mkdir()
+    old = ["otel-live-2026-02-01.jsonl", "otel-live-2026-02-02.jsonl.zip"]
+    for n in old:
+        (dest / n).write_bytes(b"x\n")
+    make(src / "otel.jsonl", b'{"a"', DAY)
+    assert backup(src, dest, DAY) == 0
+    assert names(dest) == old
 
 
 @pytest.fixture(autouse=True)
@@ -175,7 +225,8 @@ def test_copy_failure_notifies_with_reason(dirs, monkeypatch):
     monkeypatch.setattr(backup_mod, "backup", boom)
     run = FakeRun()
     assert backup_mod.main(["--day", "2026-03-10"], run=run) == 1
-    assert "CTA telemetry backup failed: checksum mismatch copying x" in run.calls[0][0][2]
+    assert ("CTA telemetry backup failed: telemetry backup failed: BackupError: "
+            "checksum mismatch copying x") in run.calls[0][0][2]
 
 
 def test_failure_off_macos_does_not_notify(monkeypatch, tmp_path):
@@ -205,32 +256,93 @@ def test_config_notes_go_to_stderr(monkeypatch, tmp_path, capsys):
     assert "backup_dir not configured" in err
 
 
-def test_prunes_live_snapshots_keeping_newest_seven(dirs):
+def test_prunes_telemetry_copies_older_than_seven_days(dirs):
     src, dest = dirs
     dest.mkdir()
-    for d in range(1, 10):  # 2026-03-01 .. 2026-03-09
-        (dest / f"otel-live-2026-03-{d:02d}.jsonl").write_bytes(b"x\n")
-    rotated = dest / "otel-20260301T010000.jsonl"
-    rotated.write_bytes(b"rotated\n")
-    other = dest / "notes.txt"
-    other.write_bytes(b"keep\n")
+    old = ["otel-live-2026-03-01.jsonl", "otel-live-2026-03-02.jsonl.zip",
+           rotated("2026-03-01"), rotated("2026-03-02") + ".zip"]
+    kept = ["otel-live-2026-03-03.jsonl", "otel-live-2026-03-04.jsonl.zip",
+            rotated("2026-03-03"), rotated("2026-03-08") + ".zip",
+            "notes.txt", "otel-20260101T010000.jsonl", "otel-live-2026-13-01.jsonl"]
+    for n in old + kept:
+        (dest / n).write_bytes(b"x\n")
+    make(src / "otel.jsonl", b"live\n", DAY)
+    make(src / rotated("2026-03-09"), b"x\n", date(2026, 3, 9))
+    backup(src, dest, DAY)
+    assert names(dest) == sorted(kept + ["otel-live-2026-03-10.jsonl.zip",
+                                         rotated("2026-03-09") + ".zip"])
+
+
+def test_old_local_archive_file_is_not_copied_then_deleted(dirs, monkeypatch):
+    src, dest = dirs
+    make(src / rotated("2026-03-01"), b"old", date(2026, 3, 9))  # the name carries the date
+    written = []
+    real = backup_mod.write_zip
+    monkeypatch.setattr(backup_mod, "write_zip", lambda t, m: (written.append(t), real(t, m)))
+    assert backup(src, dest, DAY) == 0
+    assert written == []
+
+
+def test_existing_plain_copy_is_not_zipped_again(dirs):
+    src, dest = dirs
+    dest.mkdir()
+    name = rotated("2026-03-08")
+    make(src / name, b"same", date(2026, 3, 8))
+    (dest / name).write_bytes(b"same")
+    assert backup(src, dest, DAY) == 0
+    assert names(dest) == [name]
+
+
+def test_rotated_copies_stay_when_no_rotated_file_was_copied(dirs):
+    src, dest = dirs
+    dest.mkdir()
+    old = [rotated("2026-02-01") + ".zip", rotated("2026-02-02") + ".zip"]
+    for n in old:
+        (dest / n).write_bytes(b"x")
     make(src / "otel.jsonl", b"live\n", DAY)
     backup(src, dest, DAY)
-    lives = sorted(p.name for p in dest.glob("otel-live-*.jsonl"))
-    assert lives == [f"otel-live-2026-03-{d:02d}.jsonl" for d in range(4, 11)]
-    assert rotated.exists() and other.exists()
+    assert set(old) <= set(names(dest))
 
 
 def test_failed_run_does_not_prune(dirs, monkeypatch):
     src, dest = dirs
     dest.mkdir()
-    for d in range(1, 10):
-        (dest / f"otel-live-2026-03-{d:02d}.jsonl").write_bytes(b"x\n")
+    old = [f"otel-live-2026-02-{d:02d}.jsonl" for d in range(1, 10)]
+    old += [rotated(f"2026-02-{d:02d}") for d in range(1, 10)]
+    for n in old:
+        (dest / n).write_bytes(b"x\n")
     make(src / "otel.jsonl", b"live\n", DAY)
-    monkeypatch.setattr(backup_mod.shutil, "copy2", lambda s, d, **kw: (_ for _ in ()).throw(OSError("disk")))
+    make(src / rotated("2026-03-09"), b"x\n", date(2026, 3, 9))
+
+    def full(*a, **kw):
+        raise OSError("disk")
+
+    monkeypatch.setattr(backup_mod, "write_zip", full)
     with pytest.raises(OSError):
         backup(src, dest, DAY)
-    assert len(list(dest.glob("otel-live-*.jsonl"))) == 9
+    assert names(dest) == sorted(old)
+
+
+def test_an_unexpected_telemetry_error_never_stops_the_databases(dirs, monkeypatch, tmp_path, capsys):
+    src, dest = dirs
+    make(src / rotated("2026-03-08"), b"old", date(2026, 3, 8))
+    local = tmp_path / "research-local"
+    local.mkdir()
+    make_inv_db(local / "research.db", rows=1)
+    monkeypatch.setenv("CTA_RESEARCH_DIR", str(local))
+    monkeypatch.setattr(backup_mod, "configured_dest", lambda: dest)
+    monkeypatch.setattr(backup_mod, "ARCHIVE", src)
+    real = backup_mod.write_zip
+
+    def broken_for_telemetry(target, members):
+        if target.name.startswith("otel-"):
+            raise zipfile.BadZipFile("bad telemetry zip")
+        real(target, members)
+
+    monkeypatch.setattr(backup_mod, "write_zip", broken_for_telemetry)
+    assert backup_mod.main(["--day", "2026-03-10"], run=FakeRun()) == 1
+    assert (tmp_path / "research" / "research-2026-03-10.zip").is_file()
+    assert "bad telemetry zip" in capsys.readouterr().err
 
 
 def test_unexpected_error_notifies(monkeypatch):
@@ -245,7 +357,7 @@ def test_unexpected_error_notifies(monkeypatch):
     assert "CTA telemetry backup failed: RuntimeError: config loader exploded" in run.calls[0][0][2]
 
 
-# ---- learn reports backup ----
+# ---- learn backup ----
 
 KINDS = ("json", "md", "html", "delivery.json")
 
@@ -259,83 +371,171 @@ def make_reports(src, dates, index=None):
         json.dumps([{"date": d} for d in dates] if index is None else index), encoding="utf-8")
 
 
-def names(path):
-    return sorted(p.name for p in path.iterdir())
+def members(dates):
+    return sorted([f"reports/{d}.{k}" for d in dates for k in KINDS] + ["reports/index.json"])
 
 
-def test_reports_backup_keeps_newest_five(tmp_path):
-    src, dest = tmp_path / "reports", tmp_path / "out"
-    dates = [f"2026-01-{d:02d}" for d in range(1, 8)]
-    make_reports(src, dates)
-    n = backup_mod.backup_reports(src, dest)
-    assert n == 5 * 4 + 1
-    expected = sorted([f"{d}.{k}" for d in dates[2:] for k in KINDS] + ["index.json"])
-    assert names(dest) == expected
-    assert (dest / "2026-01-07.md").read_text() == "2026-01-07 md"
-    assert backup_mod.backup_reports(src, dest) == 0  # same size and hash: skipped
+@pytest.fixture
+def learn(tmp_path):
+    """(local reports folder, local verdict log, learn backup folder)."""
+    (tmp_path / "local").mkdir()
+    return (tmp_path / "local" / "reports", tmp_path / "local" / "verdicts.jsonl",
+            tmp_path / "CTA" / "learn")
 
 
-def test_reports_backup_prunes_older_dates_at_dest(tmp_path):
-    src, dest = tmp_path / "reports", tmp_path / "out"
-    local = ["2026-02-01", "2026-02-08", "2026-02-15", "2026-02-22", "2026-03-01"]
-    make_reports(src, local)
-    dest.mkdir()
-    for k in KINDS:
-        (dest / f"2025-12-01.{k}").write_text("old")
-    (dest / "notes.txt").write_text("keep")
-    backup_mod.backup_reports(src, dest)
-    assert names(dest) == sorted([f"{d}.{k}" for d in local for k in KINDS]
-                                 + ["index.json", "notes.txt"])
-
-
-def test_reports_backup_keeps_older_backups_when_local_has_fewer_than_keep(tmp_path):
-    """A reset local folder (new Mac, changed reports_dir) must not wipe the iCloud history."""
-    src, dest = tmp_path / "reports", tmp_path / "out"
-    make_reports(src, ["2026-03-01"])
-    dest.mkdir()
-    older = ["2026-01-04", "2026-01-11", "2026-01-18", "2026-01-25"]
-    for d in older:
-        for k in KINDS:
-            (dest / f"{d}.{k}").write_text("old")
-    backup_mod.backup_reports(src, dest)
-    assert names(dest) == sorted([f"{d}.{k}" for d in older + ["2026-03-01"] for k in KINDS]
-                                 + ["index.json"])
-
-
-def test_reports_backup_never_prunes_newer_dates_than_kept(tmp_path):
-    src, dest = tmp_path / "reports", tmp_path / "out"
-    local = ["2026-02-01", "2026-02-08", "2026-02-15", "2026-02-22", "2026-03-01"]
-    make_reports(src, local)
-    dest.mkdir()
-    (dest / "2026-04-05.md").write_text("newer than anything local")
-    backup_mod.backup_reports(src, dest)
-    assert (dest / "2026-04-05.md").exists()
-
-
-def test_reports_backup_with_fewer_than_five(tmp_path):
-    src, dest = tmp_path / "reports", tmp_path / "out"
-    make_reports(src, ["2026-02-01", "2026-02-08"])
-    (src / "2026-02-15.delivery.json").write_text("orphan")
-    (src / "index.json").write_text(
-        json.dumps([{"date": d} for d in ("2026-02-01", "2026-02-08", "2026-02-15")]))
-    assert backup_mod.backup_reports(src, dest) == 2 * 4 + 1
-    assert not (dest / "2026-02-15.delivery.json").exists()
-
-
-def test_reports_backup_missing_source_is_success(dirs, monkeypatch, tmp_path):
-    src, dest = dirs
-    assert backup_mod.backup_reports(tmp_path / "absent", tmp_path / "out") == 0
+def run_main(monkeypatch, tmp_path, day=DAY):
+    """main() over the `learn` fixture's folders. Returns (exit code, notifications)."""
     monkeypatch.setattr(backup_mod.platform, "system", lambda: "Darwin")
-    monkeypatch.setattr(backup_mod, "configured_dest", lambda: dest)
-    monkeypatch.setattr(backup_mod, "ARCHIVE", src)
+    monkeypatch.setattr(backup_mod, "local_reports_dir", lambda: tmp_path / "local" / "reports")
+    monkeypatch.setattr(backup_mod, "configured_dest", lambda: tmp_path / "CTA" / "telemetry")
+    monkeypatch.setattr(backup_mod, "ARCHIVE", tmp_path / "no-archive")
     run = FakeRun()
-    assert backup_mod.main(["--day", "2026-03-10"], run=run) == 0
-    assert run.calls == []
+    code = backup_mod.main(["--day", day.isoformat()], run=run)
+    return code, [c[0][2] for c in run.calls]
 
 
-def test_reports_failure_does_not_stop_telemetry(dirs, monkeypatch):
+def old_learn_zips(dest, log=b'{"n":0}\n'):
+    dest.mkdir(parents=True, exist_ok=True)
+    for d in ("2026-02-01", "2026-02-02"):
+        with zipfile.ZipFile(dest / f"learn-{d}.zip", "w") as z:
+            z.writestr("reports/2026-02-01.json", "old")
+            if log is not None:
+                z.writestr("verdicts.jsonl", log)
+    return contents(dest)
+
+
+def contents(path):
+    return {p.name: p.read_bytes() for p in path.iterdir() if p.is_file()}
+
+
+def test_learn_zip_holds_every_report_and_the_log(learn):
+    reports, log, dest = learn
+    dates = [f"2026-01-{d:02d}" for d in range(1, 8)]
+    make_reports(reports, dates)
+    log.write_bytes(b'{"a":1}\n')
+    out = backup_mod.backup_learn(reports, log, dest, DAY)
+    assert out == dest / "learn-2026-03-10.zip"
+    assert sorted(unzipped(out)) == members(dates) + ["verdicts.jsonl"]
+    assert unzipped(out)["verdicts.jsonl"] == b'{"a":1}\n'
+    assert out.stat().st_mode & 0o777 == 0o600
+    assert names(dest) == [out.name]
+
+
+def test_old_learn_copies_go_after_tonights_zip(learn):
+    reports, log, dest = learn
+    make_reports(reports, ["2026-03-01"])
+    log.write_bytes(b'{"n":0}\n')
+    old_learn_zips(dest)
+    (dest / "verdicts.jsonl").write_bytes(b'{"n":0}\n')
+    (dest / "notes.txt").write_text("keep")
+    backup_mod.backup_learn(reports, log, dest, DAY)
+    assert names(dest) == ["learn-2026-03-10.zip", "notes.txt", "verdicts.jsonl"]
+
+
+def test_shorter_verdict_log_stops_the_learn_zip(learn, monkeypatch, tmp_path, capsys):
+    reports, log, dest = learn
+    make_reports(reports, ["2026-03-01"])
+    log.write_bytes(b'{"n":0}\n')
+    before = old_learn_zips(dest, log=b'{"n":0}\n{"n":1}\n')
+    code, notes = run_main(monkeypatch, tmp_path)
+    reason = "local decision log is missing or shorter than the backup; restore it"
+    assert code == 1 and reason in notes[0]
+    assert reason in capsys.readouterr().err
+    assert contents(dest) == before
+
+
+def test_verdict_log_is_compared_with_the_old_plain_copy(learn):
+    reports, log, dest = learn
+    make_reports(reports, ["2026-03-01"])
+    log.write_bytes(b'{"n":0}\n')
+    dest.mkdir(parents=True)
+    (dest / "verdicts.jsonl").write_bytes(b'{"n":0}\n{"n":1}\n')
+    with pytest.raises(backup_mod.BackupError, match="decision log"):
+        backup_mod.backup_learn(reports, log, dest, DAY)
+    assert names(dest) == ["verdicts.jsonl"]
+
+
+def test_reports_are_compared_with_the_old_plain_copy(learn):
+    reports, log, dest = learn
+    log.write_bytes(b'{"n":0}\n')
+    make_reports(dest / "reports", ["2026-02-01"])
+    with pytest.raises(backup_mod.BackupError, match="learn report"):
+        backup_mod.backup_learn(reports, log, dest, DAY)
+    assert names(dest) == ["reports"]
+
+
+def test_empty_reports_and_no_log_writes_no_zip(learn, monkeypatch, tmp_path):
+    reports, log, dest = learn
+    reports.mkdir()
+    assert run_main(monkeypatch, tmp_path) == (0, [])
+    assert not dest.exists()
+
+
+def test_missing_log_never_replaces_a_backed_up_log(learn, monkeypatch, tmp_path):
+    reports, log, dest = learn
+    make_reports(reports, ["2026-03-01"])
+    before = old_learn_zips(dest)
+    for day in (DAY, date(2026, 3, 11)):
+        code, notes = run_main(monkeypatch, tmp_path, day)
+        assert code == 1 and "decision log" in notes[0]
+        assert contents(dest) == before
+
+
+@pytest.mark.parametrize("bad_index", ["not json", "[]", '{"date": "2026-02-01"}', '[{"date": "../x"}]'])
+def test_unreadable_index_never_replaces_backed_up_reports(learn, monkeypatch, tmp_path, bad_index):
+    reports, log, dest = learn
+    reports.mkdir()
+    (reports / "index.json").write_text(bad_index, encoding="utf-8")
+    (reports / "2026-02-01.json").write_text("plain, not in the index")
+    log.write_bytes(b'{"n":0}\n')
+    before = old_learn_zips(dest)
+    for day in (DAY, date(2026, 3, 11)):
+        code, notes = run_main(monkeypatch, tmp_path, day)
+        assert code == 1 and "learn report" in notes[0]
+        assert contents(dest) == before
+
+
+@pytest.mark.parametrize("has_reports", [True, False])
+def test_new_mac_with_only_reports_or_only_a_log_succeeds(learn, monkeypatch, tmp_path, has_reports):
+    reports, log, dest = learn
+    if has_reports:
+        make_reports(reports, ["2026-03-01"])
+    else:
+        log.write_bytes(b'{"n":0}\n')
+    assert run_main(monkeypatch, tmp_path) == (0, [])
+    want = members(["2026-03-01"]) if has_reports else ["verdicts.jsonl"]
+    assert sorted(unzipped(dest / "learn-2026-03-10.zip")) == want
+
+
+def test_unreadable_last_learn_zip_deletes_nothing(learn):
+    reports, log, dest = learn
+    make_reports(reports, ["2026-03-01"])
+    old_learn_zips(dest, log=None)
+    (dest / "learn-2026-02-03.zip").write_bytes(b"not a zip")
+    before = contents(dest)
+    with pytest.raises(backup_mod.BackupError, match="cannot read"):
+        backup_mod.backup_learn(reports, log, dest, DAY)
+    assert contents(dest) == before
+
+
+def test_learn_zip_skips_bad_index_dates_and_symlinks(learn, tmp_path):
+    reports, log, dest = learn
+    make_reports(reports, ["2026-02-01"], index=[
+        {"date": "../x"}, {"date": "2026-13-01"}, {"date": 5}, {"date": "2026-02-01\n"},
+        {"date": "2026-02-01"}, {"date": "2026-02-15"}])
+    (reports / "2026-02-15.delivery.json").write_text("orphan")
+    secret = tmp_path / "secret.txt"
+    secret.write_text("secret")
+    (reports / "2026-02-01.md").unlink()
+    (reports / "2026-02-01.md").symlink_to(secret)
+    log.symlink_to(secret)
+    out = backup_mod.backup_learn(reports, log, dest, DAY)
+    assert sorted(unzipped(out)) == [m for m in members(["2026-02-01"]) if not m.endswith(".md")]
+
+
+def test_learn_failure_does_not_stop_telemetry(dirs, monkeypatch):
     src, dest = dirs
-    make(src / "otel-20260308T010000.jsonl", b"old", date(2026, 3, 8))
+    make(src / rotated("2026-03-08"), b"old", date(2026, 3, 8))
     monkeypatch.setattr(backup_mod.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(backup_mod, "configured_dest", lambda: dest)
     monkeypatch.setattr(backup_mod, "ARCHIVE", src)
@@ -343,12 +543,12 @@ def test_reports_failure_does_not_stop_telemetry(dirs, monkeypatch):
     def boom(*a, **kw):
         raise OSError("icloud offline")
 
-    monkeypatch.setattr(backup_mod, "backup_reports", boom)
+    monkeypatch.setattr(backup_mod, "backup_learn", boom)
     run = FakeRun()
     assert backup_mod.main(["--day", "2026-03-10"], run=run) == 1
-    assert (dest / "otel-20260308T010000.jsonl").read_bytes() == b"old"
+    assert (dest / f"{rotated('2026-03-08')}.zip").is_file()
     assert len(run.calls) == 1
-    assert "reports" in run.calls[0][0][2] and "icloud offline" in run.calls[0][0][2]
+    assert "learn backup failed" in run.calls[0][0][2] and "icloud offline" in run.calls[0][0][2]
 
 
 def test_both_failures_in_one_notification(dirs, monkeypatch):
@@ -361,47 +561,11 @@ def test_both_failures_in_one_notification(dirs, monkeypatch):
         raise OSError("nope")
 
     monkeypatch.setattr(backup_mod, "backup", lambda *a, **kw: (_ for _ in ()).throw(backup_mod.BackupError("tele bad")))
-    monkeypatch.setattr(backup_mod, "backup_reports", boom)
+    monkeypatch.setattr(backup_mod, "backup_learn", boom)
     run = FakeRun()
     assert backup_mod.main(["--day", "2026-03-10"], run=run) == 1
     assert len(run.calls) == 1
-    assert "tele bad" in run.calls[0][0][2] and "reports" in run.calls[0][0][2]
-
-
-def test_reports_dest_is_sibling_of_backup_dir(dirs, monkeypatch, tmp_path):
-    src, _ = dirs
-    local = tmp_path / "local" / "reports"
-    make_reports(local, ["2026-02-01"])
-    backup_dir = tmp_path / "CTA" / "telemetry"
-    monkeypatch.setattr(backup_mod, "local_reports_dir", lambda: local)
-    monkeypatch.setattr(backup_mod, "configured_dest", lambda: backup_dir)
-    monkeypatch.setattr(backup_mod, "ARCHIVE", src)
-    assert backup_mod.main(["--day", "2026-03-10"], run=FakeRun()) == 0
-    assert (tmp_path / "CTA" / "learn" / "reports" / "2026-02-01.json").exists()
-    assert (tmp_path / "CTA" / "learn" / "reports" / "index.json").exists()
-
-
-def test_reports_backup_skips_bad_index_dates(tmp_path):
-    src, dest = tmp_path / "reports", tmp_path / "out"
-    make_reports(src, ["2026-02-01"], index=[
-        {"date": "../x"}, {"date": "2026-13-01"}, {"date": 5}, {"date": "2026-02-01\n"},
-        {"date": "2026-02-01"}])
-    (tmp_path / "x.json").write_text("outside")
-    backup_mod.backup_reports(src, dest)
-    assert names(dest) == sorted([f"2026-02-01.{k}" for k in KINDS] + ["index.json"])
-    assert names(tmp_path) == ["out", "reports", "x.json"]
-
-
-def test_reports_backup_skips_symlinks(tmp_path):
-    src, dest = tmp_path / "reports", tmp_path / "out"
-    make_reports(src, ["2026-02-01"])
-    secret = tmp_path / "secret.txt"
-    secret.write_text("secret")
-    (src / "2026-02-01.md").unlink()
-    (src / "2026-02-01.md").symlink_to(secret)
-    backup_mod.backup_reports(src, dest)
-    assert not (dest / "2026-02-01.md").exists()
-    assert (dest / "2026-02-01.json").exists() and (dest / "2026-02-01.html").exists()
+    assert "tele bad" in run.calls[0][0][2] and "learn" in run.calls[0][0][2]
 
 
 def test_local_reports_dir_follows_config(monkeypatch, tmp_path):
@@ -416,112 +580,11 @@ def test_local_reports_dir_follows_config(monkeypatch, tmp_path):
         assert backup_mod.local_reports_dir() == backup_mod.DEFAULT_REPORTS_DIR / "reports"
 
 
-@pytest.mark.parametrize("bad_index", ["not json", "[]", '{"date": "2026-02-01"}', '[{"date": "../x"}]'])
-def test_reports_backup_keeps_dest_when_index_unreadable(tmp_path, bad_index):
-    src, dest = tmp_path / "reports", tmp_path / "out"
-    make_reports(dest, ["2026-01-05"])  # a prior good backup, with its index
-    before = {p.name: p.read_text() for p in dest.iterdir()}
-    src.mkdir()
-    (src / "index.json").write_text(bad_index, encoding="utf-8")
-    (src / "2026-02-01.json").write_text("plain, not in the index")
-    assert backup_mod.backup_reports(src, dest) == 0
-    assert {p.name: p.read_text() for p in dest.iterdir()} == before
-
-
-# ---- decision log backup ----
-
-
-def test_decisions_copied(tmp_path):
-    src, dest = tmp_path / "decisions.jsonl", tmp_path / "out" / "decisions.jsonl"
-    src.write_text('{"a":1}\n{"b":2}\n')
-    assert backup_mod.backup_decisions(src, dest) == 1
-    assert dest.read_text() == '{"a":1}\n{"b":2}\n'
-    assert backup_mod.backup_decisions(src, dest) == 0  # unchanged: skipped
-
-
-def test_decisions_grown_local_replaces_backup(tmp_path):
-    src, dest = tmp_path / "decisions.jsonl", tmp_path / "decisions-backup.jsonl"
-    dest.write_text('{"a":1}\n')
-    src.write_text('{"a":1}\n{"b":2}\n')
-    assert backup_mod.backup_decisions(src, dest) == 1
-    assert dest.read_text() == '{"a":1}\n{"b":2}\n'
-
-
-def test_decisions_missing_local_leaves_backup(tmp_path):
-    dest = tmp_path / "decisions.jsonl"
-    dest.write_text("kept\n")
-    assert backup_mod.backup_decisions(tmp_path / "absent.jsonl", dest) == 0
-    assert dest.read_text() == "kept\n"
-
-
-def test_decisions_symlink_not_copied(tmp_path):
-    real = tmp_path / "real.jsonl"
-    real.write_text("x\n")
-    link = tmp_path / "decisions.jsonl"
-    link.symlink_to(real)
-    dest = tmp_path / "out" / "decisions.jsonl"
-    assert backup_mod.backup_decisions(link, dest) == 0
-    assert not dest.exists()
-
-
-def test_decisions_shorter_local_does_not_overwrite(tmp_path):
-    src, dest = tmp_path / "decisions.jsonl", tmp_path / "backup.jsonl"
-    full = "".join(f'{{"n":{i}}}\n' for i in range(5))
-    dest.write_text(full)
-    src.write_text('{"n":0}\n{"n":1}\n')
-    assert backup_mod.backup_decisions(src, dest) == 0
-    assert dest.read_text() == full
-
-
-def test_decisions_failure_does_not_stop_telemetry_copy(dirs, monkeypatch):
-    src, dest = dirs
-    make(src / "otel-20260308T010000.jsonl", b"old", date(2026, 3, 8))
-    monkeypatch.setattr(backup_mod.platform, "system", lambda: "Darwin")
-    monkeypatch.setattr(backup_mod, "configured_dest", lambda: dest)
-    monkeypatch.setattr(backup_mod, "ARCHIVE", src)
-
-    def boom(*a, **kw):
-        raise OSError("icloud offline")
-
-    monkeypatch.setattr(backup_mod, "backup_decisions", boom)
-    run = FakeRun()
-    assert backup_mod.main(["--day", "2026-03-10"], run=run) == 1
-    assert (dest / "otel-20260308T010000.jsonl").read_bytes() == b"old"
-    assert len(run.calls) == 1
-    assert "decision" in run.calls[0][0][2] and "icloud offline" in run.calls[0][0][2]
-
-
-def test_decisions_dest_is_in_learn_folder_beside_backup_dir(dirs, monkeypatch, tmp_path):
-    src, _ = dirs
-    local = tmp_path / "local" / "reports"
-    local.mkdir(parents=True)
-    (tmp_path / "local" / "verdicts.jsonl").write_text('{"a":1}\n')
-    monkeypatch.setattr(backup_mod, "local_reports_dir", lambda: local)
-    monkeypatch.setattr(backup_mod, "configured_dest", lambda: tmp_path / "CTA" / "telemetry")
-    monkeypatch.setattr(backup_mod, "ARCHIVE", src)
-    assert backup_mod.main(["--day", "2026-03-10"], run=FakeRun()) == 0
-    assert (tmp_path / "CTA" / "learn" / "verdicts.jsonl").read_text() == '{"a":1}\n'
-
-
-def test_shorter_local_decision_log_is_reported_and_backup_kept(dirs, monkeypatch, tmp_path, capsys):
-    src, _ = dirs
-    local = tmp_path / "local" / "reports"
-    local.mkdir(parents=True)
-    (tmp_path / "local" / "verdicts.jsonl").write_text('{"n":0}\n')
-    kept = tmp_path / "CTA" / "learn" / "verdicts.jsonl"
-    kept.parent.mkdir(parents=True)
-    full = "".join(f'{{"n":{i}}}\n' for i in range(5))
-    kept.write_text(full)
-    monkeypatch.setattr(backup_mod.platform, "system", lambda: "Darwin")
-    monkeypatch.setattr(backup_mod, "local_reports_dir", lambda: local)
-    monkeypatch.setattr(backup_mod, "configured_dest", lambda: tmp_path / "CTA" / "telemetry")
-    monkeypatch.setattr(backup_mod, "ARCHIVE", src)
-    run = FakeRun()
-    assert backup_mod.main(["--day", "2026-03-10"], run=run) == 1
-    assert kept.read_text() == full
-    reason = "local decision log is shorter than the backup; restore it"
-    assert reason in capsys.readouterr().err
-    assert reason in run.calls[0][0][2]
+def test_old_named_decision_log_is_backed_up_as_verdicts(learn, monkeypatch, tmp_path):
+    _, log, dest = learn
+    log.with_name("decisions.jsonl").write_bytes(b'{"old":1}\n')
+    assert run_main(monkeypatch, tmp_path) == (0, [])
+    assert unzipped(dest / "learn-2026-03-10.zip") == {"verdicts.jsonl": b'{"old":1}\n'}
 
 
 def make_inv_db(path, rows=3):
@@ -534,29 +597,111 @@ def make_inv_db(path, rows=3):
     return path
 
 
-def test_inv_backup_copies_and_verifies(tmp_path):
-    src = make_inv_db(tmp_path / "inventory.db")
-    dest = tmp_path / "inventory"
-    assert backup_mod.backup_inventory(src, dest, DAY) is True
-    out = dest / "inventory-2026-03-10.db"
-    conn = sqlite3.connect(out)
+def test_database_copy_is_a_private_zip(tmp_path):
+    src = make_inv_db(tmp_path / "src.db")
+    dest = tmp_path / "out"
+    assert backup_mod.backup_sqlite(src, dest, "x", DAY) is True
+    out = dest / "x-2026-03-10.zip"
+    assert names(dest) == [out.name]  # no .db and no temporary file left
+    assert list(unzipped(out)) == ["x.db"]
+    assert out.stat().st_mode & 0o777 == 0o600
+    conn = opened(out, "x.db", tmp_path)
     assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 3
     assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     conn.close()
-    assert [p.name for p in dest.iterdir()] == ["inventory-2026-03-10.db"]
-    assert backup_mod.backup_inventory(src, dest, DAY) is True  # same day replaces
+
+
+def test_same_day_run_replaces_the_zip(tmp_path):
+    src = make_inv_db(tmp_path / "src.db", rows=1)
+    dest = tmp_path / "out"
+    dest.mkdir()
+    week_old = dest / "x-2026-03-03.db"  # exactly KEEP_DAYS before DAY
+    week_old.write_bytes(b"x")
+    backup_mod.backup_sqlite(src, dest, "x", DAY)
+    assert week_old.exists()
+    conn = sqlite3.connect(src)
+    conn.execute("INSERT INTO t (v) VALUES ('more')")
+    conn.commit()
+    conn.close()
+    assert backup_mod.backup_sqlite(src, dest, "x", DAY) is True
+    assert names(dest) == [week_old.name, "x-2026-03-10.zip"]
+    conn = opened(dest / "x-2026-03-10.zip", "x.db", tmp_path)
+    assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 2
+    conn.close()
+
+
+def test_copies_older_than_seven_days_go(tmp_path):
+    src = make_inv_db(tmp_path / "src.db")
+    dest = tmp_path / "out"
+    dest.mkdir()
+    for n in ("x-2026-03-02.db", "x-2026-03-03.db", "x-2026-03-09.zip", "x-old.db", "y-2026-01-01.db"):
+        (dest / n).write_bytes(b"x")
+    assert backup_mod.backup_sqlite(src, dest, "x", DAY) is True
+    assert names(dest) == ["x-2026-03-03.db", "x-2026-03-09.zip", "x-2026-03-10.zip",
+                           "x-old.db", "y-2026-01-01.db"]
+
+
+def test_a_failed_copy_deletes_nothing(dirs, monkeypatch, tmp_path):
+    src, dest = dirs
+    local = tmp_path / "inv-local"
+    local.mkdir()
+    (local / "inventory.db").write_bytes(b"not a database " * 500)
+    monkeypatch.setenv("CTA_INVENTORY_DIR", str(local))
+    out = tmp_path / "inventory"
+    out.mkdir()
+    old = [f"inventory-2026-01-{i + 1:02d}.db" for i in range(30)]
+    for n in old:
+        (out / n).write_bytes(b"old")
+    monkeypatch.setattr(backup_mod.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(backup_mod, "configured_dest", lambda: dest)
+    monkeypatch.setattr(backup_mod, "ARCHIVE", src)
+    run = FakeRun()
+    assert backup_mod.main(["--day", "2026-03-10"], run=run) == 1
+    assert names(out) == old  # no new copy, no temporary file, nothing gone
+    assert len(run.calls) == 1 and "inventory" in run.calls[0][0][2]
+
+
+def test_the_newest_copy_stays_however_old(tmp_path):
+    only = tmp_path / "only"
+    only.write_bytes(b"x")
+    for replaced in (False, True):
+        backup_mod.prune([(date(2026, 1, 9), only)], DAY, replaced=replaced)
+        assert only.exists()
+
+
+def test_replaced_copies_count_from_the_newer_one(tmp_path):
+    def copies(*days):
+        out = []
+        for d in days:
+            (tmp_path / d.isoformat()).write_bytes(b"x")
+            out.append((d, tmp_path / d.isoformat()))
+        return out
+
+    old, recent = date(2026, 1, 9), date(2026, 3, 7)  # 60 and 3 days before DAY
+    backup_mod.prune(copies(old, recent), DAY, replaced=True)
+    assert names(tmp_path) == ["2026-01-09", "2026-03-07"]
+    backup_mod.prune(copies(old, recent), DAY)
+    assert names(tmp_path) == ["2026-03-07"]
+    # replaced more than seven days ago: it goes; a copy dated after the day stays
+    backup_mod.prune(copies(old, date(2026, 3, 2), date(2026, 3, 7), date(2026, 3, 20)),
+                     DAY, replaced=True)
+    assert names(tmp_path) == ["2026-03-02", "2026-03-07", "2026-03-20"]
 
 
 def test_inv_backup_missing_db_is_silent(dirs, monkeypatch, tmp_path):
     src, dest = dirs
-    assert backup_mod.backup_inventory(tmp_path / "none.db", tmp_path / "inventory", DAY) is False
+    out = tmp_path / "inventory"
+    out.mkdir()
+    old = ["inventory-2026-01-01.db", "inventory-2026-01-02.zip"]
+    for n in old:
+        (out / n).write_bytes(b"x")
     monkeypatch.setattr(backup_mod.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(backup_mod, "configured_dest", lambda: dest)
     monkeypatch.setattr(backup_mod, "ARCHIVE", src)
     run = FakeRun()
     assert backup_mod.main(["--day", "2026-03-10"], run=run) == 0
     assert run.calls == []
-    assert not (tmp_path / "inventory").exists()
+    assert names(out) == old
 
 
 def test_inv_backup_during_write(tmp_path):
@@ -577,11 +722,11 @@ def test_inv_backup_during_write(tmp_path):
         conn = sqlite3.connect(plain)
         assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 3
         conn.close()
-        assert backup_mod.backup_inventory(src, dest, DAY) is True
+        assert backup_mod.backup_sqlite(src, dest, "inventory", DAY) is True
     finally:
         writer.execute("ROLLBACK")
         writer.close()
-    conn = sqlite3.connect(dest / "inventory-2026-03-10.db")
+    conn = opened(dest / "inventory-2026-03-10.zip", "inventory.db", tmp_path)
     assert sorted(r[0] for r in conn.execute("SELECT v FROM t")) == ["in-wal-1", "in-wal-2", "r0", "r1", "r2"]
     assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     conn.close()
@@ -600,59 +745,17 @@ def test_inv_backup_end_to_end_path(dirs, monkeypatch, tmp_path):
     run = FakeRun()
     assert backup_mod.main(["--day", "2026-03-10"], run=run) == 0
     assert run.calls == []
-    out = backup_dir.parent / "inventory" / "inventory-2026-03-10.db"
-    assert out.is_file()
-    conn = sqlite3.connect(out)
+    out = backup_dir.parent / "inventory" / "inventory-2026-03-10.zip"
+    conn = opened(out, "inventory.db", tmp_path)
     assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 4
     conn.close()
     assert not (backup_dir / "inventory").exists()
 
 
-def test_inv_backup_corrupt_fails_and_keeps_old(dirs, monkeypatch, tmp_path):
-    src, dest = dirs
-    inv_dir = tmp_path / "inv-local"
-    inv_dir.mkdir()
-    (inv_dir / "inventory.db").write_bytes(b"not a database " * 500)
-    monkeypatch.setenv("CTA_INVENTORY_DIR", str(inv_dir))
-    out = tmp_path / "inventory"
-    out.mkdir()
-    old = []
-    for i in range(30):
-        p = out / f"inventory-2026-02-{i + 1:02d}.db"
-        p.write_bytes(b"old")
-        old.append(p)
-    monkeypatch.setattr(backup_mod.platform, "system", lambda: "Darwin")
-    monkeypatch.setattr(backup_mod, "configured_dest", lambda: dest)
-    monkeypatch.setattr(backup_mod, "ARCHIVE", src)
-    run = FakeRun()
-    reason = backup_mod._run_backup(DAY)
-    assert reason and "inventory" in reason
-    assert all(p.exists() for p in old)
-    assert not (out / "inventory-2026-03-10.db").exists()
-    assert not list(out.glob(".*tmp"))
-    assert backup_mod.main(["--day", "2026-03-10"], run=run) == 1
-    assert len(run.calls) == 1 and "inventory" in run.calls[0][0][2]
-
-
-def test_inv_backup_keeps_newest_30(tmp_path):
-    src = make_inv_db(tmp_path / "inventory.db")
-    dest = tmp_path / "inventory"
-    dest.mkdir()
-    (dest / "inventory-old.db").write_bytes(b"stray")
-    for i in range(35):
-        (dest / f"inventory-2026-01-{i + 1:02d}.db" if i < 31 else dest / f"inventory-2026-02-{i - 30:02d}.db").write_bytes(b"x")
-    assert backup_mod.backup_inventory(src, dest, DAY) is True
-    dated = sorted(p.name for p in dest.iterdir() if p.name != "inventory-old.db")
-    assert len(dated) == 30
-    assert dated[-1] == "inventory-2026-03-10.db"
-    assert "inventory-2026-01-01.db" not in dated
-    assert (dest / "inventory-old.db").exists()
-
-
 def test_inv_failure_does_not_stop_telemetry(dirs, monkeypatch):
     src, dest = dirs
-    make(src / "otel-20260308T010000.jsonl", b"old", date(2026, 3, 8))
+    make(src / rotated("2026-03-08"), b"old", date(2026, 3, 8))
     monkeypatch.setattr(backup_mod.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(backup_mod, "configured_dest", lambda: dest)
     monkeypatch.setattr(backup_mod, "ARCHIVE", src)
@@ -660,10 +763,10 @@ def test_inv_failure_does_not_stop_telemetry(dirs, monkeypatch):
     def boom(*a, **kw):
         raise OSError("icloud offline")
 
-    monkeypatch.setattr(backup_mod, "backup_inventory", boom)
+    monkeypatch.setattr(backup_mod, "backup_sqlite", boom)
     run = FakeRun()
     assert backup_mod.main(["--day", "2026-03-10"], run=run) == 1
-    assert (dest / "otel-20260308T010000.jsonl").read_bytes() == b"old"
+    assert (dest / f"{rotated('2026-03-08')}.zip").is_file()
     assert len(run.calls) == 1
     assert "inventory" in run.calls[0][0][2] and "icloud offline" in run.calls[0][0][2]
 
@@ -680,23 +783,10 @@ def test_local_inventory_db_follows_rules(monkeypatch, tmp_path):
     assert backup_mod.local_inventory_db() == backup_mod.Path.home() / ".local/share/cta/inventory/inventory.db"
 
 
-def test_old_named_decision_log_is_backed_up_as_verdicts(dirs, monkeypatch, tmp_path):
-    src, _ = dirs
-    local = tmp_path / "local" / "reports"
-    local.mkdir(parents=True)
-    (tmp_path / "local" / "decisions.jsonl").write_text('{"old":1}\n')
-    monkeypatch.setattr(backup_mod, "local_reports_dir", lambda: local)
-    monkeypatch.setattr(backup_mod, "configured_dest", lambda: tmp_path / "CTA" / "telemetry")
-    monkeypatch.setattr(backup_mod, "ARCHIVE", src)
-    assert backup_mod.main(["--day", "2026-03-10"], run=FakeRun()) == 0
-    assert (tmp_path / "CTA" / "learn" / "verdicts.jsonl").read_text() == '{"old":1}\n'
-
-
 # ---- fabrication database backup ----
 
 
 def test_fabrication_db_backed_up_and_pruned(dirs, monkeypatch, tmp_path, capsys):
-    src, _ = dirs
     fab_local = tmp_path / "fab-local"
     fab_local.mkdir()
     make_inv_db(fab_local / "fab.db", rows=2)
@@ -704,19 +794,14 @@ def test_fabrication_db_backed_up_and_pruned(dirs, monkeypatch, tmp_path, capsys
     backup_dir = tmp_path / "CTA" / "telemetry"
     out = tmp_path / "CTA" / "fabrication"
     out.mkdir(parents=True)
-    for i in range(30):  # 30 older copies; today's makes 31, so the oldest goes
-        (out / f"fab-2026-01-{i + 1:02d}.db").write_bytes(b"x")
+    (out / "fab-2026-01-01.db").write_bytes(b"x")
     (out / "inventory-2026-01-01.db").write_bytes(b"inventory copy")
     monkeypatch.setattr(backup_mod, "configured_dest", lambda: backup_dir)
     monkeypatch.setattr(backup_mod, "ARCHIVE", dirs[0])
     assert backup_mod.main(["--day", "2026-03-10"], run=FakeRun()) == 0
     assert "backed up the fabrication database" in capsys.readouterr().out
-    names_out = sorted(p.name for p in out.iterdir())
-    assert "fab-2026-01-01.db" not in names_out
-    assert "fab-2026-03-10.db" in names_out
-    assert len([n for n in names_out if n.startswith("fab-")]) == 30
-    assert (out / "inventory-2026-01-01.db").read_bytes() == b"inventory copy"
-    conn = sqlite3.connect(out / "fab-2026-03-10.db")
+    assert names(out) == ["fab-2026-03-10.zip", "inventory-2026-01-01.db"]
+    conn = opened(out / "fab-2026-03-10.zip", "fab.db", tmp_path)
     assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 2
     assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     conn.close()
@@ -726,7 +811,7 @@ def test_missing_fabrication_db_skipped(dirs, monkeypatch, tmp_path):
     src, dest = dirs
     monkeypatch.setenv("CTA_FABRICATION_DIR", str(tmp_path / "absent"))
     assert backup_mod.backup_sqlite(tmp_path / "absent" / "fab.db", tmp_path / "fabrication",
-                                    "fab", DAY, 30) is False
+                                    "fab", DAY) is False
     monkeypatch.setattr(backup_mod.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(backup_mod, "configured_dest", lambda: dest)
     monkeypatch.setattr(backup_mod, "ARCHIVE", src)
@@ -759,16 +844,13 @@ def test_logistics_db_backed_up_and_pruned(dirs, monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("CTA_LOGISTICS_DIR", str(local))
     out = tmp_path / "CTA" / "logistics"
     out.mkdir(parents=True)
-    for i in range(30):
-        (out / f"logistics-2026-01-{i + 1:02d}.db").write_bytes(b"x")
+    (out / "logistics-2026-01-01.db").write_bytes(b"x")
     monkeypatch.setattr(backup_mod, "configured_dest", lambda: tmp_path / "CTA" / "telemetry")
     monkeypatch.setattr(backup_mod, "ARCHIVE", dirs[0])
     assert backup_mod.main(["--day", "2026-03-10"], run=FakeRun()) == 0
     assert "backed up the logistics database" in capsys.readouterr().out
-    names = sorted(p.name for p in out.iterdir())
-    assert "logistics-2026-01-01.db" not in names and "logistics-2026-03-10.db" in names
-    assert len(names) == 30
-    conn = sqlite3.connect(out / "logistics-2026-03-10.db")
+    assert names(out) == ["logistics-2026-03-10.zip"]
+    conn = opened(out / "logistics-2026-03-10.zip", "logistics.db", tmp_path)
     assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 3
     conn.close()
 
@@ -795,7 +877,7 @@ def test_research_db_backed_up(dirs, monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(backup_mod, "ARCHIVE", dirs[0])
     assert backup_mod.main(["--day", "2026-03-10"], run=FakeRun()) == 0
     assert "backed up the research database" in capsys.readouterr().out
-    assert (tmp_path / "CTA" / "research" / "research-2026-03-10.db").is_file()
+    assert (tmp_path / "CTA" / "research" / "research-2026-03-10.zip").is_file()
 
 
 def test_grafana_db_backed_up(dirs, monkeypatch, tmp_path, capsys):
@@ -807,7 +889,7 @@ def test_grafana_db_backed_up(dirs, monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(backup_mod, "ARCHIVE", archive)
     assert backup_mod.main(["--day", "2026-03-10"], run=FakeRun()) == 0
     assert "backed up the grafana database" in capsys.readouterr().out
-    assert (tmp_path / "CTA" / "grafana" / "grafana-2026-03-10.db").is_file()
+    assert (tmp_path / "CTA" / "grafana" / "grafana-2026-03-10.zip").is_file()
 
 
 def test_a_failed_database_never_stops_the_others(dirs, monkeypatch, tmp_path):
@@ -822,7 +904,7 @@ def test_a_failed_database_never_stops_the_others(dirs, monkeypatch, tmp_path):
     monkeypatch.setattr(backup_mod, "configured_dest", lambda: tmp_path / "CTA" / "telemetry")
     monkeypatch.setattr(backup_mod, "ARCHIVE", dirs[0])
     assert backup_mod.main(["--day", "2026-03-10"], run=FakeRun()) == 1
-    assert (tmp_path / "CTA" / "logistics" / "logistics-2026-03-10.db").is_file()
+    assert (tmp_path / "CTA" / "logistics" / "logistics-2026-03-10.zip").is_file()
 
 
 def test_every_plugin_database_is_backed_up():
@@ -838,13 +920,6 @@ def test_every_plugin_database_is_backed_up():
     assert found <= listed, f"not backed up: {sorted(found - listed)}"
 
 
-def test_backup_copies_are_private(tmp_path):
-    make_inv_db(tmp_path / "src.db", rows=1)
-    assert backup_mod.backup_sqlite(tmp_path / "src.db", tmp_path / "out", "x", DAY, 30)
-    mode = (tmp_path / "out" / f"x-{DAY.isoformat()}.db").stat().st_mode & 0o777
-    assert mode == 0o600
-
-
 def test_a_failed_copy_is_retried_once(monkeypatch, tmp_path):
     make_inv_db(tmp_path / "src.db", rows=1)
     real = backup_mod.backup_sqlite
@@ -857,7 +932,7 @@ def test_a_failed_copy_is_retried_once(monkeypatch, tmp_path):
         return real(*args, **kw)
 
     monkeypatch.setattr(backup_mod, "backup_sqlite", flaky)
-    assert backup_mod.backup_with_retry(tmp_path / "src.db", tmp_path / "out", "x", DAY, 30)
+    assert backup_mod.backup_with_retry(tmp_path / "src.db", tmp_path / "out", "x", DAY)
     assert len(calls) == 2
 
 
@@ -874,3 +949,21 @@ def test_misconfigured_plugin_dir_fails_instead_of_default(dirs, monkeypatch, tm
     monkeypatch.setattr(backup_mod, "configured_dest", lambda: tmp_path / "CTA" / "telemetry")
     monkeypatch.setattr(backup_mod, "ARCHIVE", dirs[0])
     assert backup_mod.main(["--day", "2026-03-10"], run=FakeRun()) == 1
+
+
+def test_an_error_with_no_message_still_fails_the_run(dirs, monkeypatch, tmp_path, capsys):
+    src, dest = dirs
+    local = tmp_path / "research-local"
+    local.mkdir()
+    make_inv_db(local / "research.db", rows=1)
+    monkeypatch.setenv("CTA_RESEARCH_DIR", str(local))
+    monkeypatch.setattr(backup_mod, "configured_dest", lambda: dest)
+    monkeypatch.setattr(backup_mod, "ARCHIVE", src)
+
+    def short_data(*a, **kw):
+        raise EOFError()
+
+    monkeypatch.setattr(backup_mod, "backup", short_data)
+    assert backup_mod.main(["--day", "2026-03-10"], run=FakeRun()) == 1
+    assert (tmp_path / "research" / "research-2026-03-10.zip").is_file()
+    assert "telemetry backup failed: EOFError" in capsys.readouterr().err

@@ -80,7 +80,27 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" photos selection --design
 
 Answer: `{"design_id", "written": [{"asset_id", "path", "photos_id"}], "skipped", "failed"}`.
 
-## 4. Accept the gaps
+## 4. Final model files
+
+Read the design's marked and unmarked 3MF files:
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" files show --design '2026-12-08-small-dragon'
+```
+
+Answer: `{"designs": [{"final": [{"asset_id", "path"}], "candidates": [{"asset_id", "path"}], "missing", "ready",
+...}]}`. Mark only when `final` is empty. The list replaces the whole set, so name every final file at once. Paths go on stdin:
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" files final --design '2026-12-08-small-dragon' --stdin-json <<'FAB_EOF'
+{"paths": ["exports/2026-12-08-small-dragon/small-dragon.3mf"]}
+FAB_EOF
+```
+
+Answer: `{"design_id", "final": [{"asset_id", "path"}]}`. Exit 2: the error says why. For a 3MF with no
+model or print settings, ask the owner to save the project from Bambu Studio.
+
+## 5. Accept the gaps
 
 Stores the views still missing, plus `job` when none is linked, as accepted. Exit 2 when nothing is missing
 or the design is dropped or closed. The note is optional.
@@ -93,7 +113,7 @@ FAB_EOF
 
 Answer: `{"design": {...}, "accepted_missing": ["back", "job"]}`.
 
-## 5. One-shot and hand tools
+## 6. One-shot and hand tools
 
 Never ask. Record what the owner has said, only the answer the owner spoke to (`yes` or `no`; `note` is optional free
 text). Leave the other key out; it stays as it is:
@@ -115,7 +135,7 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" closeout default '2026-12
 Answer: `{"design", "one_shot", "hand_tools", "defaulted": ["one_shot", "hand_tools"], "rule"}`.
 `closeout record` removes each answer it sets from `defaulted`, also after the design is closed.
 
-## 6. Gallery export
+## 7. Gallery export
 
 Run it without asking when the design has a final photo. Skip it only when the owner said not to export.
 
@@ -128,7 +148,7 @@ is the design's final photos only. Work-in-progress (`prototype_photo`), idea, r
 stay in the database.
 One file is imported per call and each is stamped at once, so after a failure part-way a rerun resumes.
 
-## 7. Close
+## 8. Close
 
 ```
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" closeout close '2026-12-08-small-dragon'
