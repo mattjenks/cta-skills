@@ -1,7 +1,7 @@
 ---
 name: show
 description: 'Answers questions about print orders, changing nothing. Use when asked "what do I need to do", "what orders do I have", "show me my gifts", "show me my R&D", "what is due this week", "what have I finished for Dana", "what did I finish last month", "what do I still need to ask Dana", "open the magnet in Bambu Studio", "what link inspired this", "who has asked for this design".'
-argument-hint: "<the question>"
+argument-hint: "<the question> | digest as a collector --out '<path>'"
 ---
 
 # Show
@@ -112,6 +112,18 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/orders.py" links '<order>'
 ```
 
 For "who has asked for this design", a design given by name needs its id: `/fabrication:files find <words>`.
+
+## 4. As a collector
+
+The daily digest calls this. `/orders:show digest as a collector --out '<path>'` runs:
+
+```
+uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/orders.py" digest --out '<out file>'
+```
+
+`<out file>` is the path from the call. As a collector, ask nothing and print no order. Never open the output
+file. Report one line: `ok`, or `failed:` and the error. A path that holds a `'` is a failure: report it and
+run nothing.
 
 ## Errors
 

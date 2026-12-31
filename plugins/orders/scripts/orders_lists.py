@@ -1,15 +1,18 @@
-"""`list`, `show` and `links`: read orders back. Nothing here writes to the database."""
+"""`list`, `show`, `links` and `digest`: read orders back. Nothing here writes to the database."""
 from __future__ import annotations
 
 import contextlib
 import json
+import os
+import re
+import sqlite3
 import statistics
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import orders_capture
 import orders_db
-from orders_db import OrdersError
+from orders_db import OrdersDbError, OrdersError
 
 FILTER_SCHEMA = "cta.orders.filter"
 FILTER_KEYS = ("person", "type", "since", "until", "design", "text")
@@ -29,6 +32,10 @@ KINDS = {
 ONE_TYPE = {"sales": "sale", "gifts": "gift", "rnd": "rnd"}
 PAGE = 25
 DUE_DAYS = 7
+DIGEST_SCHEMA = "cta.orders.digest"
+DIGEST_NEXT = 3  # later orders fill the digest up to this many rows
+# `strip_contacts` leaves addresses alone, so the digest removes them first, in any letter case.
+_ADDRESS_RE = re.compile(orders_db._URL_RE.pattern, re.IGNORECASE)
 DESIGNS_SCHEMA = "cta.fabrication.files"
 DESIGNS_AGE = timedelta(minutes=10)
 # Fabrication's own link roles, which are not in `link_role`.
@@ -257,6 +264,39 @@ def run_list(conn, kind: str, given: dict, *, show_all: bool = False) -> dict:
     return {"list": kind, "total": len(found), "shown": len(rows), "rows": rows, **extra}
 
 
+# ---------------------------------------------------------------- the digest file
+
+def _plain(text: str) -> str:
+    """One line with no web address and no contact details, for text that goes into an email."""
+    text = _ADDRESS_RE.sub(orders_db.LEFT_OUT, " ".join(text.split()))
+    return orders_db.strip_contacts(text)[0]
+
+
+def _counted(item) -> str:
+    name, quantity = _plain(item["description"]), item["quantity"]
+    return f"{name} ({quantity})" if quantity and quantity > 1 else name
+
+
+def digest(conn) -> dict:
+    """Overdue orders and those due within `DUE_DAYS`, then later ones up to `DIGEST_NEXT` rows."""
+    current = [o for o in conn.execute(_ORDERS_SQL) if _is_open(o)]
+    dated = sorted((o for o in current if o["status"] != "delivered" and o["due_on"]), key=_urgency)
+    last = (date.today() + timedelta(days=DUE_DAYS)).isoformat()
+    due = [o for o in dated if o["due_on"] <= last]
+    found = due + [o for o in dated if o["due_on"] > last][:max(0, DIGEST_NEXT - len(due))]
+    page = found[:PAGE]
+    items = _by_order(conn, _ITEMS_SQL, [o["id"] for o in page])
+    labels = dict(conn.execute("SELECT code, label FROM order_status"))
+    rows = [{"when": "overdue" if _overdue(o) else "week" if o["due_on"] <= last else "next", "order": o["id"],
+             "person": _plain(o["display_name"]), "items": [_counted(i) for i in items.get(o["id"], [])],
+             "due_on": o["due_on"], "due_estimated": bool(o["due_estimated"]),
+             "status": labels.get(o["status"], "")} for o in page]
+    return {"schema": DIGEST_SCHEMA, "version": 1, "ok": True, "errors": [], "rows": rows,
+            "more": len(found) - len(page), "open": len(current),
+            "undated": sum(o["due_on"] is None for o in current),
+            "waiting_on_them": sum(o["waiting_on"] == "them" for o in current)}
+
+
 # ---------------------------------------------------------------- one order
 
 _ORDER_SQL = "SELECT * FROM print_order WHERE id=?"
@@ -377,6 +417,24 @@ def cmd_links(args) -> dict:
         return links(conn, args.order, designs)
 
 
+def cmd_digest(args) -> dict:
+    out = Path(args.out)
+    if not out.is_absolute() or out.suffix != ".json":
+        raise OrdersError("out: must be an absolute path to a new .json file")
+    try:
+        with contextlib.closing(_reader()) as conn:
+            data = json.dumps(digest(conn))
+    except (sqlite3.Error, OSError):  # their messages can hold a path or a stored value
+        raise OrdersDbError("database: cannot be read") from None
+    try:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        with os.fdopen(os.open(out, flags, 0o600), "w", encoding="utf-8") as fh:
+            fh.write(data + "\n")
+    except OSError:
+        raise OrdersError("out: cannot create the file; it must be new, in a folder that exists") from None
+    return {"ok": True, "out": args.out}
+
+
 def register(sub) -> None:
     parser = sub.add_parser("list", help="list or search orders")
     parser.add_argument("kind", choices=tuple(KINDS), metavar="kind")
@@ -392,3 +450,7 @@ def register(sub) -> None:
     parser.add_argument("order", type=int)
     parser.add_argument("--designs-file", help="a result file from fabrication")
     parser.set_defaults(func=cmd_links)
+
+    parser = sub.add_parser("digest", help="write the file for the daily digest")
+    parser.add_argument("--out", required=True, help="a new .json file")
+    parser.set_defaults(func=cmd_digest)
