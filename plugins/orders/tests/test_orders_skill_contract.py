@@ -208,6 +208,9 @@ def test_a_sale_names_designs_not_cleared_to_sell(skill):
                    "could not check", "/fabrication:sell", "never block or ask"):
         assert phrase in body, f"{skill}: missing {phrase!r}"
     assert '"sell"' in text(skill), skill
+    assert "say the answer's phrase first, then add \"check again\" when `recheck` is true" in body, skill
+    assert 'for `yes`, say "check again" only' in body, skill
+    assert "| `recheck` true |" not in body, skill
 
 
 @pytest.mark.parametrize("skill", ["show", "update", "close"])
