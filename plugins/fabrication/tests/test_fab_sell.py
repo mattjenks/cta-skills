@@ -10,6 +10,7 @@ import pytest
 
 import fab
 import fab_db
+import fab_sell
 
 DID = "2026-12-01-dragon-lamp"
 OTHER = "2026-12-02-desk-tray"
@@ -212,3 +213,18 @@ def test_undo_restores_the_earlier_answer(design, capsys, monkeypatch):
     sell(capsys, monkeypatch, "no", note="second")
     ok(capsys, monkeypatch, "undo")
     assert shown(capsys, monkeypatch) == first
+
+
+def test_basis_trims_and_sorts_the_source_links(design):
+    execute("UPDATE design SET license='  CC-BY  ', source_url='   ' WHERE design_id=?", (DID,))
+    for role, url in (("remix_of", "https://example.com/m/4"), ("part", "https://example.com/m/3"),
+                      ("original", "https://example.com/m/2"), ("reference", "https://example.com/m/1")):
+        execute("INSERT INTO design_link (design_id, url, role) VALUES (?, ?, ?)", (DID, url, role))
+    conn = fab_db.connect()
+    try:
+        found = fab_sell.basis(conn, dict(conn.execute("SELECT * FROM design").fetchone()))
+    finally:
+        conn.close()
+    assert found == {"license": "CC-BY", "source_url": None, "links": [
+        ["original", "https://example.com/m/2"], ["part", "https://example.com/m/3"],
+        ["remix_of", "https://example.com/m/4"]]}
