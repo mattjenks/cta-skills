@@ -23,8 +23,9 @@ only.
 Add the `env` block from the [telemetry reference](../../telemetry/README.md#enable-claude-code-telemetry-export)
 to `~/.claude/settings.json`. Then start a new session.
 
-**Privacy:** `OTEL_LOG_USER_PROMPTS` records the text of your prompts on this machine. Leave that key out to
-record prompt lengths only.
+**Privacy:** `OTEL_LOG_USER_PROMPTS` records the text of your prompts on this machine. Email addresses, phone
+numbers and street addresses are masked, and replies and tool inputs are deleted. Names stay, and an unusual
+address or phone number can get through. Leave that key out to record prompt lengths only.
 
 ### 3. Test it
 
@@ -32,7 +33,8 @@ record prompt lengths only.
 uv run telemetry/smoke_test.py
 ```
 
-It exits with 0 when a log, a metric and the archive all arrived.
+It exits with 0 when a log, a trace, a metric and the archive all
+arrived, with the made-up phone number and reply removed.
 
 ### 4. Set up the nightly jobs
 

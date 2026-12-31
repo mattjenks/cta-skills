@@ -9,7 +9,7 @@ plus a rotating JSONL archive of every signal, and Grafana with a provisioned **
 ```sh
 docker compose -f telemetry/compose.yaml up -d      # start (Colima or Docker Desktop must be running)
 docker compose -f telemetry/compose.yaml down       # stop; data is kept
-uv run telemetry/smoke_test.py                      # exit 0 if a log, a metric and the archive all landed
+uv run telemetry/smoke_test.py                      # exit 0 if log, trace, metric and archive landed, with no private text
 ```
 
 If the stack is down, Claude Code behaves normally; it just exports nothing.
@@ -36,9 +36,9 @@ Claude Code exports nothing until telemetry is turned on. Add these keys under `
 }
 ```
 
-**Privacy:** `OTEL_LOG_USER_PROMPTS=1` records the text of your prompts. It stays on this machine,
-but it is kept in Loki for 90 days and in the archive and its backups indefinitely. It is optional:
-drop the key to log prompt lengths only. Without `OTEL_LOG_TOOL_DETAILS=1`, skill names from
+**Privacy:** `OTEL_LOG_USER_PROMPTS=1` records the text of your prompts, with contact details
+masked (see [Privacy](#privacy)). Loki keeps it for 90 days and backups keep it for 7 days. It is
+optional: drop the key to log prompt lengths only. Without `OTEL_LOG_TOOL_DETAILS=1`, skill names from
 third-party plugins are anonymized, so the dashboard cannot tell those skills apart.
 
 ## Ports (all bound to 127.0.0.1 only)
@@ -100,6 +100,16 @@ or the file has been idle for 5 minutes.
 **The archive contains prompt text** (`claude_code.user_prompt`) and is private. Never commit it,
 share it or sync it to a shared location. Loki holds the same content.
 
+Before anything is stored, the collector (`transform/private` in `otelcol.yaml`):
+
+- masks email addresses, phone numbers and street addresses in prompts as `[email]`, `[phone]` and
+  `[address]`;
+- deletes replies, tool inputs, full commands, file paths and error text. It keeps skill, subagent
+  and MCP tool names.
+
+Names stay. An unusual address or phone number can get through. `smoke_test.py` fails when its
+made-up phone number or reply is stored.
+
 ## Nightly backup and schedules (launchd)
 
 Set the destination in `~/.config/cta/config.toml` (no personal path lives in the repo):
@@ -126,43 +136,55 @@ Logs: `~/.local/share/cta/logs/<label>.log`.
 **Login autostart for containers:** run Colima at login with `brew services start colima`
 (containers already have `restart: unless-stopped`).
 
-**What the backup does:** `uv run --script telemetry/backup.py [--day YYYY-MM-DD]` copies rotated
-archive files dated on or before the day that are not yet at the destination, plus a snapshot of the
-live file as `otel-live-<YYYY-MM-DD>.jsonl` (replaced on a same-day re-run). Each copy goes to a temp
-file, is verified by size and SHA-256, then renamed, so a failed copy leaves no partial file. The
-source is never modified. After a successful run only the 7 newest `otel-live-*.jsonl` snapshots
-are kept at the destination; rotated copies are never pruned. With nothing to copy it logs
-"nothing to back up" and exits 0. With `backup_dir` unset, a copy failure or any other error it
-exits 1, prints the cause (including any problem reading `config.toml`) to stderr, and raises a
-macOS notification "CTA telemetry backup failed: <reason>".
+**What the backup does:** `uv run --script telemetry/backup.py [--day YYYY-MM-DD]` writes one zip of
+each thing below. Each zip has mode 600. It is built as a temporary file, checked, then renamed into
+place, so a failed copy leaves no partial file. A same-day re-run replaces that day's zips. Sources are
+never modified.
 
-**Learn reports:** after the telemetry copy the same run mirrors the 5 newest weekly learn reports
-(`<date>.json`, `.md`, `.html`, `.delivery.json`, plus `index.json`) from the local reports folder
-(`[learn] reports_dir`, default `~/.local/share/cta/learn/reports`) to `learn/reports/` beside
-`backup_dir` (for `~/Backups/CTA/telemetry`, that is `~/Backups/CTA/learn/reports`). Dates come from
-`index.json` and must be real `YYYY-MM-DD` dates; symlinks are never copied. Report-named files at the
-destination for older dates are deleted; other files there are left alone. A missing local folder is
-success. A failure here notifies but never stops the telemetry copy or its pruning, and the run exits 1.
+| What | Zip, relative to `backup_dir` |
+|---|---|
+| Rotated telemetry | `<name>.jsonl.zip`, written once |
+| Live telemetry | `otel-live-<day>.jsonl.zip`, cut at the last whole line |
+| Learn reports and decision log | `../learn/learn-<day>.zip`, holding `reports/` and `verdicts.jsonl` |
+| Plugin and Grafana databases | `../<folder>/<stem>-<day>.zip`, holding `<stem>.db` |
 
-**Verdict log:** the same run copies `verdicts.jsonl` (the learn decisions, beside `reports/` in
-the local folder; `decisions.jsonl` until learn renames it) to `learn/verdicts.jsonl` beside
-`backup_dir`. Only a plain file is copied, and only
-when it is at least as large as the backup; the log is append-only, so a shorter local file (a reset
-folder or a new Mac) never overwrites it. A missing local file is success, the backup is never
-deleted, and a failure notifies without stopping the other copies.
+**How long copies stay:** 7 days. A copy dated more than 7 days before the run is deleted, only after
+that night's copy of the same thing succeeds. The newest copy always stays. The same rule covers older
+plain `.jsonl` and `.db` copies. Files with other names are never deleted, including the plain
+`learn/reports/` and `learn/verdicts.jsonl` that earlier versions wrote. Older rotated copies stay until the
+archive holds a rotated file from the last 7 days.
 
-**Databases:** the same run copies every SQLite database with SQLite's online backup, checks each
-copy with `PRAGMA integrity_check`, and keeps the newest 30 dated copies of each beside
-`backup_dir`: `inventory/inventory-<day>.db`, `fabrication/fab-<day>.db`,
-`logistics/logistics-<day>.db`, `research/research-<day>.db` and `grafana/grafana-<day>.db`. Each plugin database is found with the
-plugin's own `[<plugin>] dir` rule. A missing database is skipped; a corrupt one notifies and exits 1
-without stopping the others. `DATABASES` in `backup.py` lists them, and a test fails when a plugin
-opens a database the list lacks. The fabrication plugin also backs up `fab.db` after each write.
+With nothing new in the telemetry archive it logs "nothing to back up". With `backup_dir` unset, a
+copy failure or any other error it exits 1, prints the cause (including any problem reading
+`config.toml`) to stderr, and raises a macOS notification "CTA telemetry backup failed: <reason>". One
+failed backup never stops the others.
 
-**Restore:** to restore the verdict log on a new Mac, copy `learn/verdicts.jsonl` from the backup
-folder to `<[learn] reports_dir>/verdicts.jsonl` (default `~/.local/share/cta/learn/verdicts.jsonl`;
-an older backup named `learn/decisions.jsonl` restores the same way)
-before the first learn run, so dismissed items stay dismissed. The telemetry files are plain JSONL (OTLP JSON from the collector's file exporter). Copy the
-needed `otel-*.jsonl` / `otel-live-*.jsonl` files from the backup folder back into
-`~/.local/share/cta/telemetry/archive/` for reference or `jq` analysis. Re-ingesting into Loki or
-Prometheus is a manual step; the archive is the raw record, not a database dump.
+**Learn:** the zip holds the files for every report date in `index.json` (in `[learn] reports_dir`,
+default `~/.local/share/cta/learn/reports`) and the decision log beside that folder (`verdicts.jsonl`,
+or `decisions.jsonl` until learn renames it). Symlinks are never copied. The run writes no learn zip,
+deletes no learn copy and reports why when:
+
+- the last backup has a decision log, and the local one is missing, not a plain file or shorter
+- the last backup has reports, and no report date is found locally
+
+**Databases:** each SQLite database is copied with SQLite's online backup and checked with
+`PRAGMA integrity_check`. Each plugin database is found with the plugin's own `[<plugin>] dir` rule. A
+missing database is skipped; a corrupt one notifies and exits 1. `DATABASES` in `backup.py` lists them,
+and a test fails when a plugin opens a database the list lacks. The fabrication plugin also backs up
+`fab.db` after each write.
+
+**Restore:** unzip the copy you want, then copy the file to the plugin's folder. For example, unzip
+`research/research-<day>.zip` and copy `research.db` to `~/.local/share/cta/research/`.
+
+On a new Mac:
+
+- Restore databases before the first nightly run. A new, empty database is backed up like any other,
+  and older copies are deleted after 7 days.
+- Restore both `reports/` and `verdicts.jsonl` from the newest `learn/learn-<day>.zip` to
+  `<[learn] reports_dir>/reports/` and `<[learn] reports_dir>/verdicts.jsonl` (default
+  `~/.local/share/cta/learn`) before the first learn run, so dismissed items stay dismissed.
+
+The telemetry files are plain JSONL (OTLP JSON from the collector's file exporter). Unzip the needed
+`otel-*.jsonl.zip` files into `~/.local/share/cta/telemetry/archive/` for reference or `jq` analysis.
+Re-ingesting into Loki or Prometheus is a manual step; the archive is the raw record, not a database
+dump.
