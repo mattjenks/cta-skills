@@ -200,6 +200,27 @@
         "sqlite",
         "claude-code"
       ]
+    },
+    {
+      "name": "orders",
+      "version": "0.1.0",
+      "displayName": "CTA Orders",
+      "source": "./plugins/orders",
+      "description": "Chief Technology Assistant orders: a local database for print orders and their lists, kept outside git.",
+      "author": {
+        "name": "Matt Jenks",
+        "url": "https://github.com/mattjenks"
+      },
+      "homepage": "https://github.com/mattjenks/cta-skills",
+      "repository": "https://github.com/mattjenks/cta-skills",
+      "license": "MIT",
+      "category": "productivity",
+      "keywords": [
+        "orders",
+        "printing",
+        "sqlite",
+        "claude-code"
+      ]
     }
   ]
 }
