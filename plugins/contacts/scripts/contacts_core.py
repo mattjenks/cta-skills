@@ -86,7 +86,9 @@ def _words(text: str) -> frozenset[str]:
     decomposed = unicodedata.normalize("NFKD", text)
     plain = "".join(c for c in decomposed if not unicodedata.combining(c))
     folded = plain.casefold().translate(_APOSTROPHES)
-    return frozenset("".join(c if c.isalnum() else " " for c in folded).split())
+    # A vowel sign that survived is part of its word, as in Devanagari. It is never a word alone.
+    spaced = "".join(c if c.isalnum() or unicodedata.category(c)[0] == "M" else " " for c in folded)
+    return frozenset(word for word in spaced.split() if any(c.isalnum() for c in word))
 
 
 def same_name(a: str, b: str) -> bool:
