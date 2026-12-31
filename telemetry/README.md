@@ -9,7 +9,7 @@ plus a rotating JSONL archive of every signal, and Grafana with a provisioned **
 ```sh
 docker compose -f telemetry/compose.yaml up -d      # start (Colima or Docker Desktop must be running)
 docker compose -f telemetry/compose.yaml down       # stop; data is kept
-uv run telemetry/smoke_test.py                      # exit 0 if a log, a metric and the archive all landed
+uv run telemetry/smoke_test.py                      # exit 0 if log, trace, metric and archive landed, with no private text
 ```
 
 If the stack is down, Claude Code behaves normally; it just exports nothing.

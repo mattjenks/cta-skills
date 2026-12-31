@@ -33,7 +33,8 @@ address or phone number can get through. Leave that key out to record prompt len
 uv run telemetry/smoke_test.py
 ```
 
-It exits with 0 when a log, a metric and the archive all arrived.
+It exits with 0 when a log, a trace, a metric and the archive all
+arrived, with the made-up phone number and reply removed.
 
 ### 4. Set up the nightly jobs
 
