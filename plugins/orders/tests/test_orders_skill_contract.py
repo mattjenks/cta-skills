@@ -185,7 +185,7 @@ def test_each_skill_states_its_rules(skill, phrases):
     ("update", ("send `due_estimated` with every `due_on`", "`size_estimated` with every size",
                 "true for a guess, false for a firm value", "convert inches", "`yyyy-mm-dd`",
                 "say in the reply when you left any out", "a new `.json` path",
-                "say the newest change was undone", "old `url`, `item` and `label`")),
+                "say the newest change was undone", "old `url`, `item`, `label` and `role`")),
     ("add", ("say in the reply when you left any out",)),
     ("close", ("`designs` is 0", "no design is linked", "a new `.json` path")),
 ])

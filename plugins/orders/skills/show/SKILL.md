@@ -69,6 +69,7 @@ also needs:
 - `rnd`: the last activity date.
 - `finished`: the finished date and the designs. Also give the dates you used and the `cancelled` count.
 - `design`: the type and the asked date.
+- `missing`: each order's missing details.
 
 Then, for any answer:
 
@@ -99,7 +100,10 @@ item's `designs`.
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/orders.py" links '<order>' --designs-file '<designs file>'
 ```
 
-A row with a `design_id` came from fabrication: say so. With no design, or when that call fails, run it plain. An answer with `"designs": "not checked"` lacks the
+Give each link with its role. A row with a `design_id` came from fabrication: say so. For a design named by title,
+run `/fabrication:files find <words>`, then `list design` with its id, then `links` for each order.
+
+With no design, or when the collector call fails, run it plain. An answer with `"designs": "not checked"` lacks the
 designs' own links: say the designs were not checked.
 
 ```

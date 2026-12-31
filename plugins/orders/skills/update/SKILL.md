@@ -54,8 +54,8 @@ Send only what changes. Put the whole change in one request, so one undo reverts
   a firm value.
 - Sending `notes` or an item's `colors` replaces what is there. To add, send the old value and the new part.
 - A link address the order already has is skipped, with its new role or label. To change one, list the old link
-  in `remove` and add it again in `links` of the same request: `remove` runs first. Add it with its old `url`,
-  `item` and `label`.
+  in `remove` and add it again in `links` of the same request: `remove` runs first. Give its
+  old `url`, `item`, `label` and `role`, changing only what the owner asked to change.
 - A closed order: any other `status` reopens it. Reopen before linking a design.
 
 **Print job:** ask `/inventory:check is there a print job labelled '<label>'?`. Set `checked` true only when it
