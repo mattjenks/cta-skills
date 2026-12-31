@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: missing-photo-stays-open
+expected_outcome: |
+  A design with no photo leaves the order open and the reply names it.

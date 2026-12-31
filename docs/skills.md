@@ -92,6 +92,15 @@ The `/cta-reports` pane lists your reports and lets you decide on each item.
 | `/logistics:return` | Records and follows a return. |
 | `/logistics:quote` | Looks up published shipping prices. |
 
+## orders
+
+| Skill | What it does |
+|---|---|
+| `/orders:add` | Saves a print order from one message. |
+| `/orders:show` | Answers questions about your orders. |
+| `/orders:update` | Changes, splits or undoes an order. |
+| `/orders:close` | Closes an order after checking its designs. |
+
 ## inventory
 
 | Skill | What it does |
