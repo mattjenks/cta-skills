@@ -37,7 +37,7 @@ A list refuses a filter it does not use.
 | `finished` | `person`, `type`, `since`, `until`, `design` | Closed orders, newest first |
 | `missing` | `person`, `type` | Open orders with missing details, by person |
 | `design` | `design` (required) | Every order with that design |
-| `search` | `text`, `person` (one or both) | Names, items, notes and links. Cancelled orders are counted, not listed |
+| `search` | `text`, `person` (one or both) | Names, notes, links, and each item's description, material and special requirements. Cancelled orders are counted, not listed |
 | `health` | none | Items with prototypes or reprints, and the figures |
 
 `person` matches when every word of the shorter name is in the longer. `type` is `sale`, `gift` or `rnd`.

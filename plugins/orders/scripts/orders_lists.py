@@ -58,7 +58,8 @@ _DESIGNS_SQL = ("SELECT i.order_id, d.design_id, d.title FROM item_design d JOIN
 # `?1` is the pattern, with `\` before each `%`, `_` and `\` of the text.
 _SEARCH_SQL = r"""
 SELECT id FROM print_order WHERE display_name LIKE ?1 ESCAPE '\' OR notes LIKE ?1 ESCAPE '\'
-UNION SELECT order_id FROM item WHERE description LIKE ?1 ESCAPE '\'
+UNION SELECT order_id FROM item WHERE description LIKE ?1 ESCAPE '\' OR material LIKE ?1 ESCAPE '\'
+  OR special_requirements LIKE ?1 ESCAPE '\'
 UNION SELECT COALESCE(l.order_id, i.order_id) FROM link l LEFT JOIN item i ON i.id = l.item_id
   WHERE l.url LIKE ?1 ESCAPE '\' OR l.label LIKE ?1 ESCAPE '\'
 """
