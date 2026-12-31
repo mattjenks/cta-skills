@@ -21,7 +21,7 @@ PRIVATE_FIELDS = (
     "system_prompt", "system_prompt_preview", "user_system_prompt", "system_reminders",
     "new_context", "response", "response.model_output", "tool_input", "full_command",
     "bash_command", "file_path", "content", "output", "diff", "body", "body_ref",
-    "hook_definitions", "error", "exception.message", "exception.stacktrace",
+    "hook_definitions", "error", "exception.message", "exception.stacktrace", "user.email",
 )
 # (text sent, text stored)
 ROWS = [
@@ -78,8 +78,15 @@ def test_reply_tool_and_command_fields_are_deleted(config):
     for context, statements in _contexts(config).items():
         for name in PRIVATE_FIELDS:
             assert _deleted(statements, name), (context, name)
-        for name in ("prompt.id", "prompt_length", "skill.name"):
+        for name in ("prompt.id", "prompt_length", "skill.name", "user.id"):
             assert not _deleted(statements, name), (context, name)
+
+
+def test_metrics_lose_the_account_address_before_anything_else(config):
+    assert config["service"]["pipelines"]["metrics"]["processors"][0] == "transform/private"
+    statements = _statements(config, "metric_statements")["datapoint"]
+    assert _deleted(statements, "user.email")
+    assert not _deleted(statements, "user.id")
 
 
 def test_each_prompt_field_is_masked_in_logs_and_spans(config):
@@ -129,13 +136,14 @@ def test_collector_masks_and_drops(config):
         "receivers": {"otlp": {"protocols": {"http": {"endpoint": "0.0.0.0:4318"}}}},
         "processors": {"transform/private": config["processors"]["transform/private"]},
         "exporters": {"debug": {"verbosity": "detailed"}},
-        "service": {"pipelines": {"logs": pipeline, "traces": pipeline}},
+        "service": {"pipelines": {"logs": pipeline, "traces": pipeline, "metrics": pipeline}},
     }
     private = {f: "Zelda Quill" for f in ("response", "tool_input", "full_command",
                                           "file_path", "error")}
     private["tool_parameters"] = json.dumps(
         {"skill_name": "orders:add", "full_command": "Zelda Quill"})
-    records = [{field: sent} for sent, _ in ROWS for field in PROMPT_FIELDS] + [private]
+    account = {"user.email": "zelda.quill@example.com", "user.id": "made-up-user-id"}
+    records = [{field: sent} for sent, _ in ROWS for field in PROMPT_FIELDS] + [{**private, **account}]
     now = str(time.time_ns())
     spans = [{
         "traceId": uuid.uuid4().hex, "spanId": uuid.uuid4().hex[:16], "name": "privacy",
@@ -143,11 +151,16 @@ def test_collector_masks_and_drops(config):
     } for r in records]
     spans[-1]["status"] = {"code": 2, "message": "Zelda Quill"}
     spans[-1]["events"] = [{"name": "privacy", "timeUnixNano": now, "attributes": _attrs({
-        "exception.message": "Zelda Quill", **{f: "Zelda Quill" for f in PROMPT_FIELDS}})}]
+        "exception.message": "Zelda Quill", **account, **{f: "Zelda Quill" for f in PROMPT_FIELDS}})}]
     bodies = {
         "/v1/logs": {"resourceLogs": [{"scopeLogs": [{"logRecords": [
             {"timeUnixNano": now, "attributes": _attrs(r)} for r in records]}]}]},
         "/v1/traces": {"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]},
+        "/v1/metrics": {"resourceMetrics": [{"scopeMetrics": [{"metrics": [{
+            "name": "cta.privacy.count", "sum": {
+                "aggregationTemporality": 1, "isMonotonic": True,
+                "dataPoints": [{"startTimeUnixNano": now, "timeUnixNano": now, "asInt": "1",
+                                "attributes": _attrs(account)}]}}]}]}]},
     }
     name = f"cta-privacy-test-{uuid.uuid4().hex[:12]}"
     _docker("run", "-d", "--name", name, "-p", "127.0.0.1::4318", "-e", "CFG", IMAGE,
@@ -176,7 +189,7 @@ def test_collector_masks_and_drops(config):
         while True:
             out = _docker("logs", name).stderr
             lines = Counter(line.strip() for line in out.splitlines())
-            if not expected - lines and out.count("orders:add") >= 1:
+            if not expected - lines and "orders:add" in out and "cta.privacy.count" in out:
                 break
             if time.time() > deadline:
                 break
@@ -186,6 +199,10 @@ def test_collector_masks_and_drops(config):
     assert not expected - lines, expected - lines
     assert "Zelda Quill" not in out
     assert "orders:add" in out
+    assert "zelda.quill@example.com" not in out
+    assert "-> user.email" not in out
+    assert "cta.privacy.count" in out
+    assert lines["-> user.id: Str(made-up-user-id)"] == 4  # log, span, span event, data point
 
 
 class Stores:
