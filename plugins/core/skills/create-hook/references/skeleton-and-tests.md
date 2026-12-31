@@ -79,4 +79,4 @@ pitfall 1). Also test the wiring: run the command from `hooks.json` with `${CLAU
 `tests/test_manifests.py` does for the secrets guard.
 
 A new hook's start also needs a planted-project test. It shows that the start never runs the Python of the open
-project. Use `tests/planted_project.py`, and follow `plugins/core/tests/test_safe_start.py`.
+project. Use `tests/planted_project.py`, and follow `plugins/core/tests/test_core_safe_start.py`.
