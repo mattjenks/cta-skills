@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.22.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.21.0...fabrication-v0.22.0) (2026-12-31)
+
+
+### Features
+
+* **fabrication,orders,monitor:** selling answers on designs and print orders in the digest ([dd0c9e3](https://github.com/mattjenks/cta-skills/commit/dd0c9e3c1c708373666a712c051183a0cd8af465))
+* **fabrication:** record whether a design may be sold ([6dd17b1](https://github.com/mattjenks/cta-skills/commit/6dd17b197d3dfb15bd6ed18e14476595664fa68b))
+* **fabrication:** sell skill and closeout question ([f8366c6](https://github.com/mattjenks/cta-skills/commit/f8366c6a03e1b3044eca0d5af582ca541a17fe07))
+
+
+### Bug Fixes
+
+* **fabrication:** never let one reply answer two closeout questions ([148afff](https://github.com/mattjenks/cta-skills/commit/148afffdb0135b5ea705979e54fad05e88841108))
+* **fabrication:** start hooks and servers without the open project's Python ([bfeb7af](https://github.com/mattjenks/cta-skills/commit/bfeb7af7449a4ec7759aae4de8aa9447a1dc6bb2))
+* **hooks:** start hooks and MCP servers on a Python the project cannot choose ([139f3fc](https://github.com/mattjenks/cta-skills/commit/139f3fc1ed5a5ea353c1875d029b4b05d2e5fc96))
+
 ## [0.21.0](https://github.com/mattjenks/cta-skills/compare/fabrication-v0.20.1...fabrication-v0.21.0) (2026-12-31)
 
 
