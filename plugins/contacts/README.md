@@ -10,7 +10,7 @@ contact, or edit a name, phone, email or address. It never reads contact notes.
 ## Needs
 
 - macOS. The sign-in lives in your Keychain.
-- [uv](https://docs.astral.sh/uv/) on your `PATH`.
+- [uv](https://docs.astral.sh/uv/) 0.5.26 or later on your `PATH`.
 - Claude Code 2.1.295 or later. The hook that asks you before a change uses the `onFailure` setting, which needs
   that version.
 
@@ -52,11 +52,11 @@ The sign-in command:
 
 ```bash
 scripts="$(ls -td ~/.claude/plugins/cache/cta/contacts/*/ | head -1)scripts"
-VIRTUAL_ENV= uv run --directory "$scripts" --script contacts_signin.py
+uv tool run --isolated --python ">=3.12" python "${scripts}/contacts_signin.py"
 ```
 
-Keep both settings. With them,
-code in a `.venv` of your current folder, or in the one that `VIRTUAL_ENV` names, does not run.
+Run it in this form. It keeps uv apart from the project in your current folder.
+Code in a project's `.venv`, or in an environment that `VIRTUAL_ENV` or `CONDA_PREFIX` names, does not run.
 
 Do not run the sign-in from a terminal where a downloaded project's environment is active.
 

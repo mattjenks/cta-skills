@@ -2,8 +2,7 @@
   "mcpServers": {
     "contacts": {
       "command": "uv",
-      "env": {"VIRTUAL_ENV": ""},
-      "args": ["run", "--directory", "${CLAUDE_PLUGIN_ROOT}/scripts", "--script", "${CLAUDE_PLUGIN_ROOT}/scripts/contacts_server.py"]
+      "args": ["tool", "run", "--isolated", "--python", ">=3.12", "python", "${CLAUDE_PLUGIN_ROOT}/scripts/contacts_server.py"]
     }
   }
 }

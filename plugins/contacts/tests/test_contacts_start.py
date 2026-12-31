@@ -12,8 +12,11 @@ PLUGIN = Path(__file__).resolve().parent.parent
 SCRIPTS = {"server": "scripts/" + "contacts_" + "server.py",
            "hook": "hooks/contacts_gate.py",
            "sign-in": "scripts/" + "contacts_" + "signin.py"}
-# What each script does with empty standard input and no terminal. None of them reaches the Keychain or Google.
-EXIT_CODES = {"server": 0, "hook": 2, "sign-in": 2}
+# The server ends with its input, and the sign-in ends with no terminal. The hook is asked about a change. None of
+# the three reaches the Keychain or Google.
+WRITE = {"tool_name": "mcp__contacts__contact_add", "tool_input": {"name": "Dana Example"}}
+INPUT = {"server": b"", "hook": json.dumps(WRITE).encode(), "sign-in": b""}
+EXIT_CODES = {"server": 0, "hook": 0, "sign-in": 2}
 
 
 def start(name: str, root: Path = PLUGIN) -> list[str]:
@@ -32,6 +35,11 @@ def start(name: str, root: Path = PLUGIN) -> list[str]:
             for word in words]
 
 
+def assert_ran(name: str, result) -> None:
+    assert result.returncode == EXIT_CODES[name], result.stderr
+    assert name != "hook" or b'"ask"' in result.stdout
+
+
 @pytest.mark.parametrize("name", SCRIPTS)
 def test_each_start_asks_for_the_python_its_script_requires(name):
     words = start(name)
@@ -45,8 +53,8 @@ def test_each_start_asks_for_the_python_its_script_requires(name):
 def test_a_project_folder_cannot_run_its_code(planted, named, name):
     uv, *arguments = start(name, planted.installed)
     assert uv == "uv"
-    result = planted.run(arguments, named=named)
-    assert result.returncode == EXIT_CODES[name], result.stderr
+    result = planted.run(arguments, INPUT[name], named)
+    assert_ran(name, result)
     assert not planted.marker.exists()
 
 
@@ -62,6 +70,6 @@ def test_a_module_in_the_current_folder_is_not_imported(planted, name):
     """The start keeps the current folder, and all three scripts import `json`."""
     imported = planted.folder.parent / "planted-module-ran"
     (planted.folder / "json.py").write_text(f"import pathlib; pathlib.Path({str(imported)!r}).touch()\n")
-    result = planted.run(start(name, planted.installed)[1:])
-    assert result.returncode == EXIT_CODES[name], result.stderr
+    result = planted.run(start(name, planted.installed)[1:], INPUT[name])
+    assert_ran(name, result)
     assert not imported.exists()

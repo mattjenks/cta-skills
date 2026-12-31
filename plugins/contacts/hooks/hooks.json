@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "VIRTUAL_ENV= uv run --directory \"${CLAUDE_PLUGIN_ROOT}/hooks\" --script \"${CLAUDE_PLUGIN_ROOT}/hooks/contacts_gate.py\" || exit 2",
+            "command": "uv tool run --isolated --python \">=3.12\" python \"${CLAUDE_PLUGIN_ROOT}/hooks/contacts_gate.py\" || exit 2",
             "timeout": 15,
             "onFailure": "block"
           }
