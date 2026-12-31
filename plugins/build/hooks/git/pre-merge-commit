@@ -38,5 +38,5 @@ if [ ! -f "$dir/_gate.py" ]; then
   }
 fi
 command -v uv >/dev/null 2>&1 || { echo "cta commit gate (build $version): uv not found (run /build:doctor)" >&2; exit 1; }
-[ -n "$gate" ] && exec uv run --script "$gate" "$name" "$@"
-exec uv run --script "$dir/_gate.py" "$name" "$@"
+[ -n "$gate" ] && exec uv tool run --isolated --python ">=3.12" python "$gate" "$name" "$@"
+exec uv tool run --isolated --python ">=3.12" python "$dir/_gate.py" "$name" "$@"
