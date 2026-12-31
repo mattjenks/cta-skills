@@ -241,6 +241,27 @@ def test_run_hook_unix_runs_path_directly(monkeypatch):
     assert calls == [[str(Path("/x/pre-commit")), "a"]]
 
 
+@pytest.mark.parametrize("name,folder", [("linux", "bin"), ("win32", "Scripts")])
+def test_run_hook_leaves_its_own_environment_off_path(monkeypatch, tmp_path, name, folder):
+    set_system(monkeypatch, name)
+    monkeypatch.setattr(platform_env, "git_sh", lambda: "sh")
+    seen = []
+
+    def fake_run(argv, **kw):
+        seen.append(kw["env"]["PATH"])
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(platform_env.subprocess, "run", fake_run)
+    own, other = str(tmp_path / "own" / folder), str(tmp_path / "other" / folder)
+    monkeypatch.setenv("PATH", os.pathsep.join([own, other]))
+    monkeypatch.setattr(sys, "base_prefix", str(tmp_path / "base"))
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "own"))
+    platform_env.run_hook(Path("hook"), [])
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "base"))  # a system Python has no environment to leave out
+    platform_env.run_hook(Path("hook"), [])
+    assert seen == [other, os.pathsep.join([own, other])]
+
+
 def test_run_hook_windows_uses_sh(monkeypatch):
     set_system(monkeypatch, "win32")
     calls = []

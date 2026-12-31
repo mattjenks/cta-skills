@@ -707,6 +707,23 @@ def test_chained_hook_success_lets_commit_through(gated, env, tmp_path):
     assert marker.exists()
 
 
+@POSIX_FAKE_SCANNERS
+def test_chained_hook_gets_the_active_environments_python(gated, env, tmp_path):
+    """The repo's hook finds the packages of the environment its owner activated, as with plain git."""
+    active = tmp_path / "active"
+    subprocess.run([shutil.which("uv"), "venv", "-q", "--python", ">=3.12", str(active)], check=True)
+    [packages] = active.glob("lib/python*/site-packages")
+    (packages / "projpkg.py").write_text("")
+    env = {**env, "VIRTUAL_ENV": str(active), "PATH": f"{active / 'bin'}{os.pathsep}{env['PATH']}"}
+    hooks = gated / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    _exe(hooks / "pre-commit", "#!/bin/sh\nexec python -c 'import projpkg'\n")
+    (gated / "a.py").write_text("x = 1\n")
+    git(gated, env, "add", "a.py")
+    done = git(gated, env, "commit", "-q", "-m", "x", check=False)
+    assert done.returncode == 0, done.stderr
+
+
 def test_chained_hook_not_run_when_gate_blocks(gated, env, tmp_path):
     marker = tmp_path / "marker"
     chained_hook(gated / ".git" / "hooks", "pre-commit", 0, marker)

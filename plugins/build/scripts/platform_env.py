@@ -226,13 +226,27 @@ def install_hint(tools: list[str], managers: list[str] | None = None) -> str:
     return "; ".join(parts)
 
 
+def _env_without_own_python() -> dict:
+    """A copy of the environment whose PATH leaves out the virtual environment this process runs in.
+
+    `uv tool run` puts that environment first on PATH. The repo's own hook must find the `python` its owner has."""
+    env = dict(os.environ)
+    if sys.prefix != sys.base_prefix:
+        own = os.path.join(sys.prefix, "Scripts" if system() == "windows" else "bin")
+        key = os.path.normcase(os.path.realpath(own))
+        env["PATH"] = os.pathsep.join(e for e in env.get("PATH", "").split(os.pathsep)
+                                      if not e or os.path.normcase(os.path.realpath(e)) != key)
+    return env
+
+
 def run_hook(path: Path, args: list[str]) -> int:
+    env = _env_without_own_python()
     if system() == "windows":
         sh = git_sh()
         if not sh:
             raise FileNotFoundError("sh")
-        return subprocess.run([sh, str(path), *args]).returncode
-    return subprocess.run([str(path), *args]).returncode
+        return subprocess.run([sh, str(path), *args], env=env).returncode
+    return subprocess.run([str(path), *args], env=env).returncode
 
 
 if system() == "windows":
