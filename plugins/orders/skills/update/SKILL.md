@@ -73,6 +73,18 @@ uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/orders.py" design '<order>' --des
 
 When either call fails, link nothing and say why.
 
+For a sale, the answer can hold `sell`: the designs not cleared to sell. Say one line for each, by title.
+Say the answer's phrase first, then add "check again" when `recheck` is true. For `yes`, say "check again" only.
+
+| `answer` | Say |
+|---|---|
+| `not_checked` | not checked for selling |
+| `no` | marked not for sale |
+| `needs_license` | needs a license |
+| `unknown` | could not check |
+
+Name `/fabrication:sell <design name>`. Never block or ask: the design stays linked.
+
 **Split** some items onto a new order:
 
 ```

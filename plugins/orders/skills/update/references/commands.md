@@ -69,6 +69,7 @@ Every key except `schema` is optional. An unknown key is refused.
 ```
 
 - `design`: `{"order", "item", "linked", "left_out"}`. It refuses a closed order ("reopen it first"), a design
-  id fabrication does not know, and a designs file older than 10 minutes.
+  id fabrication does not know, and a designs file older than 10 minutes. For a sale it adds `"sell"`, a list of
+  `{"design_id", "title", "answer", "recheck"}` for designs not cleared to sell.
 - `split`: `{"order": 12, "new_order": 31}`. Photos keep their file under the old order's folder.
 - `undo`: `{"batch", "rows"}`.

@@ -80,6 +80,18 @@ is linked.
 | `photo` | No final photo is recorded. `fabrication:closeout` records it. |
 | `could not check the designs` | The check did not run or is out of date. Say why the call failed, if it did. |
 
+For a sale, the answer can hold `sell`: the designs not cleared to sell. Say one line for each, by title.
+Say the answer's phrase first, then add "check again" when `recheck` is true. For `yes`, say "check again" only.
+
+| `answer` | Say |
+|---|---|
+| `not_checked` | not checked for selling |
+| `no` | marked not for sale |
+| `needs_license` | needs a license |
+| `unknown` | could not check |
+
+Name `/fabrication:sell <design name>`. Never block or ask: the order is closed.
+
 ## Errors
 
 `{"error": ...}` on stderr. Exit 2 is bad input, and the order is unchanged: say why. Exit 1 is a database or

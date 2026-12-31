@@ -34,6 +34,7 @@ DESIGNS_SCHEMA = "cta.fabrication.files"
 DESIGNS_AGE = timedelta(minutes=10)
 MISSING = ("design", "final model", "print settings", "photo")
 UNCHECKED = "could not check the designs"
+SELL_ANSWERS = ("yes", "no", "needs_license", "not_checked")  # the codes fabrication writes
 ORDER_TEXT = ("type", "arrived_by", "passed_on_by", "occasion", "notes")
 ORDER_KEYS = ("person", *ORDER_TEXT, "asked_on", "due_on", "due_estimated")
 UPDATE_KEYS = ("schema", *ORDER_KEYS, "status", "status_on", "status_note", "waiting_on", "items", "links",
@@ -431,9 +432,31 @@ def _design_id(entry) -> str:
     return value
 
 
+def _sell_answer(entry: dict) -> tuple[str, bool]:
+    """One entry's answer and `recheck`. Anything unreadable is `unknown`, never a yes."""
+    sell = entry.get("sell")
+    if isinstance(sell, dict):
+        answer, recheck = sell.get("answer"), sell.get("recheck")
+        if answer in SELL_ANSWERS and isinstance(recheck, bool):
+            return answer, recheck
+    return "unknown", False
+
+
+def _sell(entries: list[dict], titles: dict[str, str]) -> list[dict]:
+    """The designs not cleared to sell: every entry for a design must say yes, with no recheck."""
+    found = []
+    for design_id, title in titles.items():
+        answers = [_sell_answer(e) for e in entries if e.get("design_id") == design_id] or [("unknown", False)]
+        doubt = next((a for a in answers if a != ("yes", False)), None)
+        if doubt:
+            found.append({"design_id": design_id, "title": title, "answer": doubt[0], "recheck": doubt[1]})
+    return found
+
+
 def design(conn, order_id: int, item_id: int | None, doc: dict) -> dict:
     """Link every design in the result file to one item. The caller commits."""
-    if _order(conn, order_id)["status"] == "closed":
+    order = _order(conn, order_id)
+    if order["status"] == "closed":
         raise OrdersError("order: closed; reopen it first")
     item_id = _item_id("--item", item_id, _ids(conn, order_id))
     if not _fresh(doc):
@@ -444,7 +467,7 @@ def design(conn, order_id: int, item_id: int | None, doc: dict) -> dict:
     if any(isinstance(e.get("missing"), list) and "design" in e["missing"] for e in entries):
         raise OrdersError("designs.design_id: unknown design")
 
-    linked, retitled, left_out = 0, False, []
+    linked, retitled, left_out, titles = 0, False, [], {}
     with orders_db.write_group(conn):
         for entry in entries:
             design_id = _design_id(entry)
@@ -452,6 +475,7 @@ def design(conn, order_id: int, item_id: int | None, doc: dict) -> dict:
             left_out += names
             have = conn.execute("SELECT id, title FROM item_design WHERE item_id=? AND design_id=?",
                                 (item_id, design_id)).fetchone()
+            titles[design_id] = row.get("title") or (have["title"] if have else None)
             if have is None:
                 orders_db.write(conn, "item_design", "insert", {"item_id": item_id, "design_id": design_id, **row})
                 linked += 1
@@ -460,7 +484,10 @@ def design(conn, order_id: int, item_id: int | None, doc: dict) -> dict:
                 retitled = True
         if linked or retitled:
             orders_db.touch(conn, order_id)
-    return {"order": order_id, "item": item_id, "linked": linked, "left_out": list(dict.fromkeys(left_out))}
+    done = {"order": order_id, "item": item_id, "linked": linked, "left_out": list(dict.fromkeys(left_out))}
+    if order["type"] == "sale":
+        done["sell"] = _sell(entries, titles)
+    return done
 
 
 def _problems(entries: list[dict]) -> list[str]:
@@ -494,11 +521,10 @@ def close(conn, order_id: int, doc: dict | None, on: str) -> dict:
         return done
 
     entries = doc.get("designs") if doc and _fresh(doc) else None
-    if not isinstance(entries, list):
-        entries = []
+    entries = [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
     missing = []
     for design_id, title in titles.items():
-        what = _problems([e for e in entries if isinstance(e, dict) and e.get("design_id") == design_id])
+        what = _problems([e for e in entries if e.get("design_id") == design_id])
         if what:
             missing.append({"design_id": design_id, "title": title, "what": what})
     if missing:
@@ -507,6 +533,8 @@ def close(conn, order_id: int, doc: dict | None, on: str) -> dict:
     with orders_db.write_group(conn):
         orders_db.write(conn, "print_order", "update", {"waiting_on": "nobody"}, order_id)
         orders_db.set_status(conn, order_id, "closed", on)  # also touches the order
+    if order["type"] == "sale":
+        done["sell"] = _sell(entries, titles)
     return done
 
 

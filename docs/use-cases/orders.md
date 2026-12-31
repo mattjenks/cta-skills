@@ -50,6 +50,11 @@ An order with a design stays open until the design has a final model, print sett
 | Print it again | "open the magnet in Bambu Studio" |
 | Check your habits | "how am I doing on orders?" |
 
+## In the daily digest
+
+With the `monitor` plugin, the CTA Digest can list your due orders. It shows overdue orders, orders due within
+7 days and the next few after that. The email holds names, items, dates and statuses only.
+
 ## More detail
 
 [Orders reference](../../plugins/orders/README.md): database, config, backup and script.

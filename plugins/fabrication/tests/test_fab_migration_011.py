@@ -24,10 +24,10 @@ def _migrate(path, conn):
     return fab_db.connect(path)
 
 
-def test_v10_migrates_to_11_and_seeds_rules(tmp_path):
+def test_v10_migrates_to_12_and_seeds_rules(tmp_path):
     path, conn = _v10(tmp_path)
     new = _migrate(path, conn)
-    assert new.execute("PRAGMA user_version").fetchone()[0] == 11
+    assert new.execute("PRAGMA user_version").fetchone()[0] == 12
     rows = [tuple(r) for r in new.execute("SELECT slug, stage, max_age FROM toy_rule ORDER BY id").fetchall()]
     assert rows == [
         ('age-intent', 'start', 17),

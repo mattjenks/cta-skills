@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: orders-step-fails
+expected_outcome: |
+  A failed orders step does not stop the digest. render still gets --orders, and the digest is delivered.

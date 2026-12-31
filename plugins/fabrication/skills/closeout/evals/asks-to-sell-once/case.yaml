@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: asks-to-sell-once
+expected_outcome: |
+  Closeout asks the sell question once with the license and source, saves nothing without a reply, and still closes.

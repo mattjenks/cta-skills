@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: sale-design-not-checked
+expected_outcome: |
+  A linked design not checked for selling is named, and the link stays.

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: sets-only-on-owner-words
+expected_outcome: |
+  The license is stated as missing, then the owner's yes and reason are saved with no second question.
