@@ -17,7 +17,7 @@ SKILL = PLUGIN / "skills" / "newsletters" / "SKILL.md"
 
 def _command() -> str:
     """The command line that the skill's "Run the script" rule gives."""
-    return re.search(r"\*\*Run the script\*\* as `([^`]+)`", SKILL.read_text(encoding="utf-8")).group(1)
+    return re.search(r"\*\*Run the script\*\* as\s+`([^`]+)`", SKILL.read_text(encoding="utf-8")).group(1)
 
 
 @pytest.fixture
