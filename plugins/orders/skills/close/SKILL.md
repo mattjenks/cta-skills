@@ -31,6 +31,8 @@ A number names it. Otherwise search, and ask which only when several orders matc
 uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/orders.py" list search --file '<filter file>'
 ```
 
+Search leaves cancelled orders out. When none is found, say the `cancelled` count.
+
 ## 2. Read its designs
 
 ```

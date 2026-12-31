@@ -190,7 +190,7 @@ def test_each_skill_states_its_rules(skill, phrases):
                 "say in the reply when you left any out", "a new `.json` path",
                 "say the newest change was undone", "old `url`, `item`, `label` and `role`")),
     ("add", ("say in the reply when you left any out",)),
-    ("close", ("`designs` is 0", "no design is linked", "a new `.json` path")),
+    ("close", ("say the `cancelled` count", "`designs` is 0", "no design is linked", "a new `.json` path")),
 ])
 def test_each_skill_keeps_what_an_answer_needs(skill, phrases):
     body = norm(skill_md(skill))

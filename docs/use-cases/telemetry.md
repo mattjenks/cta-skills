@@ -25,7 +25,8 @@ to `~/.claude/settings.json`. Then start a new session.
 
 **Privacy:** `OTEL_LOG_USER_PROMPTS` records the text of your prompts on this machine. Email addresses, phone
 numbers and street addresses are masked, and replies and tool inputs are deleted. Your account's email address
-is deleted from every event, span and metric. Names stay, and an unusual address or phone number can get through. Leave that key out to record prompt lengths only.
+is deleted from every event, span and metric. Names stay, and an unusual address or phone number can get
+through. Leave that key out to record prompt lengths only.
 
 ### 3. Test it
 

@@ -589,3 +589,11 @@ def test_waiting_on_cannot_be_cleared(conn, tmp_path, capsys, status):
     code, answer = update(tmp_path, capsys, order, waiting_on=None)
     assert (code, answer) == (2, {"error": "waiting_on: cannot be cleared"})
     assert snapshot(conn) == before
+
+
+def test_a_real_change_moves_the_last_activity(conn, tmp_path, capsys):
+    order = add(tmp_path, capsys)
+    conn.execute("UPDATE print_order SET last_activity_at='2026-01-01T00:00:00'")
+    conn.commit()
+    assert update(tmp_path, capsys, order, occasion="birthday")[0] == 0
+    assert order_row(conn, order)["last_activity_at"] > "2026-01-02"

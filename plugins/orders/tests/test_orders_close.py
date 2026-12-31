@@ -228,3 +228,12 @@ def test_design_that_changes_nothing_leaves_undo_on_the_link(conn, tmp_path, cap
     assert (state(conn), linked(conn)) == before  # last_activity_at too
     assert run(capsys, "undo")[0] == 0
     assert linked(conn) == []
+
+
+def test_a_new_design_title_alone_moves_the_last_activity(conn, tmp_path, capsys):
+    order = add(tmp_path, capsys)
+    design(tmp_path, capsys, order)
+    conn.execute("UPDATE print_order SET last_activity_at='2026-01-01T00:00:00'")
+    conn.commit()
+    design(tmp_path, capsys, order, design_entry(title="Lamp"))
+    assert state(conn)[0][0]["last_activity_at"] > "2026-01-02"
