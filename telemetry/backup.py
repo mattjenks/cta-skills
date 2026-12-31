@@ -473,7 +473,7 @@ def _run_backup(day: date | None) -> str | None:
         n = backup(ARCHIVE, dest, day)
         print(f"backed up {n} file(s) to {dest}" if n else "nothing to back up")
     except Exception as exc:  # anything a zip can raise; the other copies still run
-        reasons.append(str(exc))
+        reasons.append(f"telemetry backup failed: {type(exc).__name__}: {exc}")
     try:  # a learn failure never stops the other copies
         reports = local_reports_dir()
         log = reports.parent / "verdicts.jsonl"
