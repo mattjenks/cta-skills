@@ -15,7 +15,7 @@ INSERT INTO waiting_on (code, label, sort) VALUES ('me', 'Me', 1), ('them', 'The
 CREATE TABLE arrival (code TEXT PRIMARY KEY NOT NULL, label TEXT NOT NULL, sort INTEGER NOT NULL, retired_on TEXT);
 INSERT INTO arrival (code, label, sort) VALUES
   ('text', 'Text', 1), ('in_person', 'In person', 2), ('phone', 'Phone', 3), ('email', 'Email', 4),
-  ('passed_on', 'Passed on', 5), ('own_idea', 'Own idea', 6);
+  ('passed_on', 'Passed on by someone', 5), ('own_idea', 'My own idea', 6);
 
 CREATE TABLE link_role (code TEXT PRIMARY KEY NOT NULL, label TEXT NOT NULL, sort INTEGER NOT NULL, retired_on TEXT);
 INSERT INTO link_role (code, label, sort) VALUES
