@@ -71,7 +71,7 @@ UNIT_COLUMNS = ("Item", "Qty", "Store", "Order", "Status", "Shipment", "When", "
 RESOLVE_COLUMNS = ("Store", "Order", "Item", "Qty", "Reason", "Held status", "Created")
 COLUMNS = ("For", "Arrives", "Where", "Carrier", "Tracking")
 OUT_COLUMNS = ("To", "Arrives", "Where", "Carrier", "Tracking")
-ORDER_COLUMNS = ("When", "Order", "For", "Item", "Due", "Status")
+ORDER_COLUMNS = ("When", "For", "Item", "Due", "Status")
 ORDER_WHEN = {"overdue": "Overdue", "week": "This week", "next": "Next"}
 CARRIER_NAMES = {"ups": "UPS", "fedex": "FedEx", "usps": "USPS", "dhl": "DHL", "ontrac": "OnTrac", "amazon": "Amazon"}
 BLOCKED_LISTED = 5
@@ -373,7 +373,7 @@ def order_row(item) -> dict:
         raise ValueError("a row when is not overdue, week or next")
     due = clean(item.get("due_on"), 20)
     return {
-        "When": ORDER_WHEN[when], "Order": clean(item.get("order"), 20), "For": clean(item.get("person")),
+        "When": ORDER_WHEN[when], "For": clean(item.get("person")),
         "Item": ", ".join(clean(i) for i in as_list(item.get("items"), "items")),
         "Due": f"{due} (estimated)" if item.get("due_estimated") is True else due,
         "Status": clean(item.get("status"), 40),

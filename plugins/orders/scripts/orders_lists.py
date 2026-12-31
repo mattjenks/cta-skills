@@ -287,7 +287,7 @@ def digest(conn) -> dict:
     page = found[:PAGE]
     items = _by_order(conn, _ITEMS_SQL, [o["id"] for o in page])
     labels = dict(conn.execute("SELECT code, label FROM order_status"))
-    rows = [{"when": "overdue" if _overdue(o) else "week" if o["due_on"] <= last else "next", "order": o["id"],
+    rows = [{"when": "overdue" if _overdue(o) else "week" if o["due_on"] <= last else "next",
              "person": _plain(o["display_name"]), "items": [_counted(i) for i in items.get(o["id"], [])],
              "due_on": o["due_on"], "due_estimated": bool(o["due_estimated"]),
              "status": labels.get(o["status"], "")} for o in page]

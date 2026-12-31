@@ -52,7 +52,7 @@ that exists. The file holds no note, link, photo, web address or contact detail.
 
 ```json
 {"schema": "cta.orders.digest", "version": 1, "ok": true, "errors": [],
- "rows": [{"when": "overdue", "order": 12, "person": "Sam Rivera", "items": ["wall hook (2)"],
+ "rows": [{"when": "overdue", "person": "Sam Rivera", "items": ["wall hook (2)"],
            "due_on": "2027-01-03", "due_estimated": false, "status": "Printing"}],
  "more": 0, "open": 8, "undated": 1, "waiting_on_them": 0}
 ```

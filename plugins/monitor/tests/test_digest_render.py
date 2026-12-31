@@ -929,7 +929,7 @@ COUNTS = "8 open orders. 1 has no due date. 0 are waiting on someone else."
 
 
 def order_row(**extra):
-    return {"when": "week", "order": 14, "person": "Dana Lee", "items": ["wall hook (2)", "clip"],
+    return {"when": "week", "person": "Dana Lee", "items": ["wall hook (2)", "clip"],
             "due_on": "2027-01-09", "due_estimated": False, "status": "Requested", **extra}
 
 
@@ -958,21 +958,21 @@ def test_orders_section_sits_after_packages(status_reply, last, tmp_path, capsys
 
 
 def test_orders_table_and_count_line(tmp_path, capsys):
-    rows = [order_row(when="overdue", order=12, person="Sam Rivera", items=["dragon lamp"], due_on="2027-01-03",
+    rows = [order_row(when="overdue", person="Sam Rivera", items=["dragon lamp"], due_on="2027-01-03",
                       status="Printing"),
             order_row(due_estimated=True),
-            order_row(when="next", order=9, person="Alex Kim", items=["plant stand"], due_on="2027-02-01",
+            order_row(when="next", person="Alex Kim", items=["plant stand"], due_on="2027-02-01",
                       status="Designing")]
     result, html, md = render(tmp_path, capsys, orders_doc=orders_doc(rows))
     assert result["problems"] == 1  # status: no reply
     assert orders_of(md, False) == (
-        "| When | Order | For | Item | Due | Status |\n|---|---|---|---|---|---|\n"
-        "| Overdue | 12 | Sam Rivera | dragon lamp | 2027-01-03 | Printing |\n"
-        "| This week | 14 | Dana Lee | wall hook \\(2\\), clip | 2027-01-09 \\(estimated\\) | Requested |\n"
-        f"| Next | 9 | Alex Kim | plant stand | 2027-02-01 | Designing |\n\n{COUNTS}")
+        "| When | For | Item | Due | Status |\n|---|---|---|---|---|\n"
+        "| Overdue | Sam Rivera | dragon lamp | 2027-01-03 | Printing |\n"
+        "| This week | Dana Lee | wall hook \\(2\\), clip | 2027-01-09 \\(estimated\\) | Requested |\n"
+        f"| Next | Alex Kim | plant stand | 2027-02-01 | Designing |\n\n{COUNTS}")
     body = orders_of(html, True)
     assert [c.split("</th>")[0].rsplit(">", 1)[1] for c in body.split("<th ")[1:]] == [
-        "When", "Order", "For", "Item", "Due", "Status"]
+        "When", "For", "Item", "Due", "Status"]
     assert ">2027-01-09 (estimated)</td>" in body and body.endswith(f"<p>{COUNTS}</p>") and "<a " not in body
 
 
@@ -1008,9 +1008,9 @@ def test_order_text_is_escaped(tmp_path, capsys):
     bad = "<script>x</script> a|b [a](https://example.com)"
     _, html, md = render(tmp_path, capsys, orders_doc=orders_doc([order_row(person=bad, items=[bad], status=bad)]))
     body_html, body_md = orders_of(html, True), orders_of(md, False)
-    assert "<script" not in body_html and "<a " not in body_html and body_html.count("<td ") == 6
+    assert "<script" not in body_html and "<a " not in body_html and body_html.count("<td ") == 5
     assert "<script" not in body_md and "](https://example.com)" not in body_md
-    assert body_md.splitlines()[2].replace("\\|", "").count("|") == 7
+    assert body_md.splitlines()[2].replace("\\|", "").count("|") == 6
 
 
 @pytest.mark.parametrize("doc", [
@@ -1053,5 +1053,5 @@ def test_real_orders_file_renders(tmp_path, capsys, monkeypatch):
     capsys.readouterr()
     result, _, md = render(tmp_path, capsys, orders_doc=path.read_text())
     assert result["problems"] == 1  # status: no reply
-    assert "| Overdue | 1 | Sam Rivera | widget \\(2\\) | 2026-12-03 | Requested |" in md
+    assert "| Overdue | Sam Rivera | widget \\(2\\) | 2026-12-03 | Requested |" in md
     assert "1 open order. 0 have no due date." in md

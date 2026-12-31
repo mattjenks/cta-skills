@@ -7,7 +7,7 @@ import pytest
 import orders_db
 from test_orders_lists import day, make, run
 
-ROW_KEYS = {"when", "order", "person", "items", "due_on", "due_estimated", "status"}
+ROW_KEYS = {"when", "person", "items", "due_on", "due_estimated", "status"}
 KEYS = {"schema", "version", "ok", "errors", "rows", "more", "open", "undated", "waiting_on_them"}
 
 
@@ -18,8 +18,8 @@ def digest(capsys, tmp_path) -> dict:
     return json.loads(out.read_text())
 
 
-def whens(doc: dict) -> list[tuple[int, str]]:
-    return [(row["order"], row["when"]) for row in doc["rows"]]
+def whens(doc: dict) -> list[tuple[str, str]]:
+    return [(row["due_on"], row["when"]) for row in doc["rows"]]
 
 
 def test_rows_run_overdue_then_week_then_next(conn, capsys, tmp_path):
@@ -33,15 +33,15 @@ def test_rows_run_overdue_then_week_then_next(conn, capsys, tmp_path):
     doc = digest(capsys, tmp_path)
     assert set(doc) == KEYS
     assert (doc["schema"], doc["version"], doc["ok"], doc["errors"]) == ("cta.orders.digest", 1, True, [])
-    assert whens(doc) == [(4, "overdue"), (3, "week"), (2, "week")]  # three due rows: no `next`
+    assert whens(doc) == [(day(-1), "overdue"), (day(0), "week"), (day(7), "week")]  # three due rows: no `next`
     assert doc["rows"][2] == {
-        "when": "week", "order": 2, "person": "Sam Rivera", "items": ["wall hook", "clip (2)", "tag"],
+        "when": "week", "person": "Sam Rivera", "items": ["wall hook", "clip (2)", "tag"],
         "due_on": day(7), "due_estimated": True, "status": "Printing"}
 
 
 def test_today_plus_eight_is_next(conn, capsys, tmp_path):
     make(conn, due=8)
-    assert whens(digest(capsys, tmp_path)) == [(1, "next")]
+    assert whens(digest(capsys, tmp_path)) == [(day(8), "next")]
 
 
 @pytest.mark.parametrize("due,later", [(0, 3), (1, 2), (2, 1), (3, 0), (4, 0)])
