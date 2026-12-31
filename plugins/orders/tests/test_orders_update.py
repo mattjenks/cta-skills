@@ -578,3 +578,14 @@ def test_a_person_that_is_only_a_contact_detail_is_refused(conn, tmp_path, capsy
     code, answer = update(tmp_path, capsys, order, person=person, occasion="birthday")
     assert (code, answer) == (2, {"error": "person: required"})
     assert snapshot(conn) == before
+
+
+@pytest.mark.parametrize("status", [None, "cancelled"])
+def test_waiting_on_cannot_be_cleared(conn, tmp_path, capsys, status):
+    order = add(tmp_path, capsys)
+    if status:
+        assert update(tmp_path, capsys, order, status=status)[0] == 0
+    before = snapshot(conn)
+    code, answer = update(tmp_path, capsys, order, waiting_on=None)
+    assert (code, answer) == (2, {"error": "waiting_on: cannot be cleared"})
+    assert snapshot(conn) == before
