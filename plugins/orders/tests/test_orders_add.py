@@ -35,9 +35,9 @@ def today(days_ago: int = 0) -> str:
 # ---- saving
 
 def test_name_and_sentence_are_enough(conn, tmp_path, capsys):
-    code, answer = add(tmp_path, capsys, request("Sam", type="gift"))
+    code, answer = add(tmp_path, capsys, request("Sam"))
     assert code == 0 and answer["saved"] is True
-    assert answer["left_out"] == [] and answer["assumed"] == []
+    assert answer["left_out"] == [] and answer["assumed"] == ["type"]
     order = rows(conn, "SELECT * FROM print_order WHERE id=?", answer["order"])[0]
     assert (order["display_name"], order["status"], order["waiting_on"], order["asked_on"]) == (
         "Sam", "requested", "me", today())
