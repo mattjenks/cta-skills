@@ -202,7 +202,7 @@ def test_build_hooks_json_commands_exist_and_run_through_uv():
     assert {Path(h["command"]).name.rstrip('"') for _, _, h in entries} == {
         "gate_guard.py", "compact_resume.py", "gate_session.py"}
     for _, _, hook in entries:
-        assert hook["command"].startswith("uv run --script "), hook["command"]
+        assert hook["command"].startswith('uv tool run --isolated --python ">=3.12" python "'), hook["command"]
         match = re.search(r'"\$\{CLAUDE_PLUGIN_ROOT\}/([^"]+)"', hook["command"])
         assert match, hook["command"]
         path = BUILD_DIR / match.group(1)
@@ -250,6 +250,8 @@ def test_build_git_hooks_are_executable_sh_launchers_of_a_uv_script():
             assert os.access(path, os.X_OK), path
         text = path.read_text(encoding="utf-8")
         assert text.startswith("#!/bin/sh\n"), path
-        assert 'exec uv run --script "$dir/_gate.py"' in text, path
+        start = 'exec uv tool run --isolated --python ">=3.12" python'
+        assert text.endswith(f'[ -n "$gate" ] && {start} "$gate" "$name" "$@"\n'
+                             f'{start} "$dir/_gate.py" "$name" "$@"\n'), path
     gate = (BUILD_DIR / "hooks" / "git" / "_gate.py").read_text(encoding="utf-8")
     assert gate.startswith("#!/usr/bin/env -S uv run --script\n")
