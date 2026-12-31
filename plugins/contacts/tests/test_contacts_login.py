@@ -124,9 +124,20 @@ def test_the_script_declares_its_own_environment():
     assert SCRIPT.read_text().startswith("#!/usr/bin/env -S uv run --script\n" + block)
 
 
+def test_the_readme_command_leaves_the_current_folder_first():
+    readme = (SCRIPT.parent.parent / "README.md").read_text()
+    [command] = [line for line in readme.splitlines() if line.startswith("uv run ")]
+    assert command == f'uv run --directory "$scripts" --script {SCRIPT.name}'
+    assert 'scripts="$(ls -td ~/.claude/plugins/cache/cta/contacts/*/ | head -1)scripts"' in readme
+
+
 @pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
-def test_a_project_folder_cannot_put_code_into_the_sign_in(tmp_path):
-    """Run it as the README says, from inside a project that plants code in its environment."""
+def test_a_project_folder_cannot_run_its_code_at_sign_in(tmp_path):
+    """Run it as the README says, from inside a project that plants code in its environment.
+
+    uv starts a `.venv` in the current folder to inspect it, even for a script with its own block. `--directory`
+    changes folder first: https://docs.astral.sh/uv/reference/cli/#uv-run
+    """
     uv = shutil.which("uv")
     # A small environment of its own, so nothing from the test run picks the interpreter.
     env = {"PATH": os.pathsep.join((os.path.dirname(uv), "/usr/bin", "/bin")), "HOME": os.environ.get("HOME", ""),
@@ -148,7 +159,7 @@ def test_a_project_folder_cannot_put_code_into_the_sign_in(tmp_path):
     marker = tmp_path / "planted-code-ran"
     (packages / "planted.pth").write_text(f"import pathlib; pathlib.Path({str(marker)!r}).touch()\n")
     # With no terminal, the script ends before it reads, sends or stores anything.
-    result = run("run", "--script", str(installed / SCRIPT.name))
+    result = run("run", "--directory", str(installed), "--script", SCRIPT.name)
     assert result.returncode == 2, result.stderr
     assert not marker.exists()
 

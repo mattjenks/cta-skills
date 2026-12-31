@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# ///
 """One-time sign-in to Google Contacts. The owner runs it in a terminal.
 
 Google's installed-app flow with PKCE and a loopback address (RFC 8252, RFC 7636, RFC 9207).
@@ -164,7 +167,8 @@ def store(signin: SignIn, keychain: str = "", ask: bool = True, run=subprocess.r
 
     def security(args, text=None):
         try:
-            return run(["security", *args], input=text, capture_output=True, text=True,
+            # By full path, so no `security` program on PATH can receive the sign-in.
+            return run(["/usr/bin/security", *args],input=text, capture_output=True, text=True,
                        timeout=_KEYCHAIN_SECONDS).returncode
         except (OSError, subprocess.SubprocessError):
             raise SignInError("The Keychain tool did not finish. Run the sign-in again.") from None
