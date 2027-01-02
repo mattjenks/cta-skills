@@ -1546,6 +1546,28 @@ def test_opted_in_raises_when_git_cannot_read_the_index(tmp_path, env):
         gitgate.opted_in(repo)
 
 
+@pytest.mark.parametrize("on_disk", [False, True], ids=["no-folder", "folder"])
+def test_opted_in_raises_for_a_missing_tree(on_disk, tmp_path):
+    repo = tmp_path / "partial"
+    missing_tree_repo(repo, on_disk=on_disk)
+    with pytest.raises(gitgate.GateError):
+        gitgate.opted_in(repo)
+
+
+def test_opted_in_reads_an_ordinary_sparse_repository(tmp_path, env):
+    """A folder left out of the checkout, with its tree present, is an answer and not an error."""
+    repo = tmp_path / "sparse"
+    missing_tree_repo(repo)
+    tree = next(tmp_path.glob("sparse-tree"))
+    name = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD:.cta"], capture_output=True, text=True,
+                          env=env, check=True).stdout.strip()
+    tree.rename(repo / ".git" / "objects" / name[:2] / name[2:])
+    assert gitgate.opted_in(repo) is True
+    subprocess.run(["git", "-C", str(repo), "rm", "-q", "--cached", "--sparse", ".cta/security.toml"],
+                   check=True, env=env)
+    assert gitgate.opted_in(repo) is False
+
+
 @pytest.mark.parametrize("fetchable", [True, False], ids=["fetchable", "unfetchable"])
 def test_the_commit_gate_still_fetches_a_missing_tree(fetchable, tmp_path, env):
     repo = tmp_path / "partial"

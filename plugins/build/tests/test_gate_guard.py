@@ -611,13 +611,17 @@ def test_a_project_git_config_starts_nothing(opted, code, tmp_path):
     assert not marker.exists()
 
 
-def test_a_missing_tree_refuses_and_fetches_nothing(tmp_path):
+@pytest.mark.parametrize("on_disk", [False, True], ids=["no-folder", "folder"])
+@pytest.mark.parametrize("fetchable", [True, False], ids=["fetchable", "unfetchable"])
+def test_a_missing_tree_refuses_and_fetches_nothing(fetchable, on_disk, tmp_path):
     repo = tmp_path / "partial"
-    marker = missing_tree_repo(repo)
-    control(repo, marker, ".cta/security.toml")
-    done = run_hook("Bash", {"command": SKIPPING}, repo)
-    assert done.returncode == 2, done.stderr
-    assert not marker.exists()
+    marker = missing_tree_repo(repo, fetchable, on_disk)
+    if marker:
+        control(repo, marker, ".cta/security.toml")
+    for command in (SKIPPING, "git config core.hooksPath /x"):
+        done = run_hook("Bash", {"command": command}, repo)
+        assert done.returncode == 2, (command, done.stderr)
+    assert marker is None or not marker.exists()
 
 
 def test_ordinary_folders_get_the_same_answer(tmp_path):
@@ -634,10 +638,11 @@ def test_ordinary_folders_get_the_same_answer(tmp_path):
 
 
 @pytest.mark.parametrize("path", EDITED)
+@pytest.mark.parametrize("on_disk", [False, True], ids=["no-folder", "folder"])
 @pytest.mark.parametrize("fetchable", [True, False], ids=["fetchable", "unfetchable"])
-def test_edits_are_refused_when_git_cannot_read_the_repository(path, fetchable, tmp_path):
+def test_edits_are_refused_when_git_cannot_read_the_repository(path, fetchable, on_disk, tmp_path):
     repo = tmp_path / "partial"
-    marker = missing_tree_repo(repo, fetchable)
+    marker = missing_tree_repo(repo, fetchable, on_disk)
     done = run_hook("Write", {"file_path": str(repo / path), "content": ""}, repo)
     assert done.returncode == 2, done.stderr
     assert marker is None or not marker.exists()

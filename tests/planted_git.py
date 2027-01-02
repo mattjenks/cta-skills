@@ -36,9 +36,10 @@ def plant_fsmonitor(repo: Path) -> Path:
     return marker
 
 
-def missing_tree_repo(repo: Path, fetchable: bool = False) -> Path | None:
+def missing_tree_repo(repo: Path, fetchable: bool = False, on_disk: bool = False) -> Path | None:
     """A partial clone whose collapsed index entry `.cta/` has no tree object. `fetchable`: a real
-    remote has the tree. Else git's fetch starts the marker program; returns its marker."""
+    remote has the tree. Else git's fetch starts the marker program; returns its marker.
+    `on_disk`: an empty `.cta` folder is there, and then `ls-files` exits 1 instead of crashing."""
     (repo / ".cta").mkdir(parents=True)
     (repo / ".cta" / "security.toml").write_text("[gate]\n", encoding="utf-8")
     (repo / "keep").mkdir()
@@ -62,4 +63,6 @@ def missing_tree_repo(repo: Path, fetchable: bool = False) -> Path | None:
         settings.append(("remote.origin.uploadpack", command))
     for key, value in settings:
         _git(repo, "config", key, value)
+    if on_disk:
+        (repo / ".cta").mkdir(exist_ok=True)
     return marker

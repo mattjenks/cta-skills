@@ -12,7 +12,7 @@ import gitgate
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 
-from planted_git import control, plant_fsmonitor  # noqa: E402
+from planted_git import control, missing_tree_repo, plant_fsmonitor  # noqa: E402
 
 HOOK = Path(__file__).resolve().parent.parent / "hooks" / "gate_session.py"
 
@@ -103,6 +103,18 @@ def test_a_project_git_config_starts_nothing(pinned):
     assert done.returncode == 0, done.stderr
     assert "to the shared launchers" in json.loads(done.stdout)["systemMessage"]
     assert not marker.exists()
+
+
+@pytest.mark.parametrize("fetchable", [True, False], ids=["fetchable", "unfetchable"])
+def test_a_repo_with_a_missing_tree_is_moved_and_fetches_nothing(fetchable, tmp_path):
+    repo = tmp_path / "partial"
+    marker = missing_tree_repo(repo, fetchable)
+    pin(repo, tmp_path / "gone" / "1.0.0" / "hooks" / "git")
+    done = run(repo)
+    assert done.returncode == 0, done.stderr
+    assert "to the shared launchers" in json.loads(done.stdout)["systemMessage"]
+    assert gitgate.gate_installed(repo)
+    assert marker is None or not marker.exists()
 
 
 def test_current_repo_prints_nothing(tmp_path):

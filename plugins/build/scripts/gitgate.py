@@ -317,8 +317,12 @@ def install_gate(repo: Path) -> None:
         chain = _effective_hooks_path(top)
         if is_gate_dir(chain):
             chain = None
+    try:
+        permanent = opted_in(top)
+    except GateError:  # the install goes on: a gate left on a missing folder checks nothing
+        permanent = True
     record = {"hooks_path": target, "previous": previous, "chain": chain,
-              "build": (top / POINTER).exists(), "opted_in": opted_in(top)}
+              "build": (top / POINTER).exists(), "opted_in": permanent}
     path = state_path(top)
     try:
         if current == target:
@@ -396,8 +400,11 @@ def opted_in(repo: Path, fetch: bool = False) -> bool:
         return _git(Path(repo), "ls-files", "--error-unmatch", "--", OPT_IN).returncode == 0
     # no fetching: for a missing tree `ls-files` would start the transfer program the config names
     proc = _git(Path(repo), "ls-files", "--error-unmatch", "--", OPT_IN,
-                env=git_env(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL=""))
-    if proc.returncode not in (0, 1):
+                env=git_env(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", LC_ALL="C"))
+    # exit 1 means "not tracked", but git also gives it for a tree it could not read
+    errors = [line for line in proc.stderr.splitlines()
+              if line.startswith(("error:", "fatal:")) and not line.startswith("error: pathspec ")]
+    if proc.returncode not in (0, 1) or errors:
         raise GateError(f"git cannot read the index of {repo}")
     return proc.returncode == 0
 

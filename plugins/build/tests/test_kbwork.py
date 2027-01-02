@@ -1,4 +1,5 @@
 import json
+import sys
 import tomllib
 import subprocess
 from datetime import date
@@ -8,6 +9,10 @@ import pytest
 
 import kbwork
 from kbwork import KbError
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+
+from planted_git import missing_tree_repo  # noqa: E402
 
 
 def q(path) -> str:
@@ -763,3 +768,18 @@ def test_clear_keeps_the_gate_of_a_repository_git_cannot_read(tmp_path, kb, caps
     assert "warning: commit gate not removed" in capsys.readouterr().err
     assert _hooks_path(repo) == str(gitgate.launcher_dir())
     assert gitgate.state_path(repo).exists()
+
+
+@pytest.mark.parametrize("fetchable", [True, False], ids=["fetchable", "unfetchable"])
+def test_a_build_opens_and_clears_when_the_tree_is_missing(fetchable, tmp_path, kb, capsys):
+    """The repository opted in for good, so its gate stays when the build ends."""
+    import gitgate
+
+    repo = tmp_path / "partial"
+    missing_tree_repo(repo, fetchable)
+    b = kbwork.open_build(kb, "projects", "app", "login", TODAY, tmp_path / "wt")
+    kbwork.write_pointer(repo, b)
+    assert gitgate.gate_installed(repo)
+    assert kbwork.main(["clear", "--repo", str(repo)]) == 0
+    assert "warning: commit gate not removed" in capsys.readouterr().err
+    assert gitgate.gate_installed(repo)
