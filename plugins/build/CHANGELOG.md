@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.15.2](https://github.com/mattjenks/cta-skills/compare/build-v1.15.1...build-v1.15.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* **build:** a project's git config starts no program from a hook ([8e68dd9](https://github.com/mattjenks/cta-skills/commit/8e68dd9eee14f4cf121fb6353c81ab0b6c5864e1))
+* **build:** a tree git could not read is an error, not an answer ([4ce6017](https://github.com/mattjenks/cta-skills/commit/4ce6017866f6f4f7918e2d373504c9fcca516b55))
+* **build:** only an unread tree makes a repository unreadable ([7ab0e76](https://github.com/mattjenks/cta-skills/commit/7ab0e76453b740e0944a4af3311ac2f58053a423))
+* **build:** the commit gate keeps its own answer for a missing tree ([9e4deb2](https://github.com/mattjenks/cta-skills/commit/9e4deb261d5f071504e817a4bc51649c90ce4d57))
+* **hooks:** a project's git config starts no program from a hook ([c6de62f](https://github.com/mattjenks/cta-skills/commit/c6de62f79d6fe1bd5db1b48a4f2648c46eb47389))
+
 ## [1.15.1](https://github.com/mattjenks/cta-skills/compare/build-v1.15.0...build-v1.15.1) (2026-12-31)
 
 
