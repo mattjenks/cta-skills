@@ -20,6 +20,10 @@ import platform_env
 import waivers
 from findings import Finding
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+
+from planted_git import missing_tree_repo  # noqa: E402
+
 PLUGIN = Path(__file__).resolve().parent.parent
 HOOK_DIR = PLUGIN / "hooks" / "git"
 HOOK_NAMES = ("pre-commit", "pre-merge-commit", "pre-applypatch")
@@ -1540,3 +1544,16 @@ def test_opted_in_raises_when_git_cannot_read_the_index(tmp_path, env):
     (repo / ".git" / "index").write_bytes(b"not an index")
     with pytest.raises(gitgate.GateError):
         gitgate.opted_in(repo)
+
+
+@pytest.mark.parametrize("fetchable", [True, False], ids=["fetchable", "unfetchable"])
+def test_the_commit_gate_still_fetches_a_missing_tree(fetchable, tmp_path, env):
+    repo = tmp_path / "partial"
+    missing_tree_repo(repo, fetchable)
+    (repo / "keep" / "g.py").write_text("x = 1\n")
+    subprocess.run(["git", "-C", str(repo), "add", "keep/g.py"], check=True, env=env)
+    scanned = []
+    answer = gitgate.check(repo, None, scan_fn=lambda top, index: scanned.append(top) or [],
+                           which_fn=lambda name, **_: name)
+    assert answer == (0, "")
+    assert bool(scanned) is fetchable
