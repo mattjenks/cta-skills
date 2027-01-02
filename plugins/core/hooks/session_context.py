@@ -3,7 +3,7 @@
 # requires-python = ">=3.12"
 # ///
 # Adapted from coleam00/skills hooks/session_start_context.py (MIT)
-"""SessionStart hook: inject the persona, configured context files, and git state.
+"""SessionStart hook: inject the persona and configured context files.
 
 A configured persona file that is missing is reported with `[cta] missing: <path>` and
 the bundled default persona is injected in its place.
@@ -12,7 +12,6 @@ the bundled default persona is injected in its place.
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 from pathlib import Path
 
@@ -30,31 +29,6 @@ def _read(path: Path) -> str | None:
         return None
 
 
-def _git(cwd: Path, *args: str) -> str | None:
-    try:
-        r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return r.stdout if r.returncode == 0 else None
-
-
-def _git_block(cwd: Path) -> str | None:
-    branch = _git(cwd, "rev-parse", "--abbrev-ref", "HEAD")
-    if branch is None:
-        return None
-    status = (_git(cwd, "status", "--short") or "").splitlines()
-    log = (_git(cwd, "log", "-5", "--oneline") or "").strip()
-    shown = status[:20]
-    if len(status) > 20:
-        shown.append(f"... {len(status) - 20} more")
-    return (
-        "===== git state =====\n"
-        f"branch: {branch.strip()}\n"
-        f"status:\n{chr(10).join(shown) or '(clean)'}\n"
-        f"recent commits:\n{log or '(none)'}"
-    )
-
-
 def _render(blocks: list[str], dropped: list[str]) -> str:
     out = OPEN + "\n" + "\n".join(blocks) + "\n" + CLOSE
     if dropped:
@@ -62,7 +36,7 @@ def _render(blocks: list[str], dropped: list[str]) -> str:
     return out
 
 
-def build_context(cfg, cwd: Path, cap: int = CAP) -> str:
+def build_context(cfg, cap: int = CAP) -> str:
     fixed: list[str] = []  # missing lines and notes: always kept
     # (name, text, protected)
     items: list[tuple[str, str, bool]] = []
@@ -87,15 +61,10 @@ def build_context(cfg, cwd: Path, cap: int = CAP) -> str:
         items.append((path.name, f"{head}\n{text.rstrip()}", protected))
 
     fixed.extend(f"[cta] note: {n}" for n in cfg.notes)
-    git = _git_block(cwd)
-    if git:
-        items.append(("git state", git, False))
 
     def assemble(entries):
-        # file blocks first, then missing/notes, git last
-        files = [t for n, t, _ in entries if n != "git state"]
-        gits = [t for n, t, _ in entries if n == "git state"]
-        return files + fixed + gits
+        # file blocks first, then missing/notes
+        return [t for _, t, _ in entries] + fixed
 
     kept = list(items)
     dropped: list[str] = []
@@ -121,17 +90,16 @@ def _fallback(note: str) -> str:
 def main() -> int:
     try:
         try:
-            data = json.loads(sys.stdin.read() or "{}")
-            cwd = Path(data["cwd"]) if isinstance(data, dict) and data.get("cwd") else Path.cwd()
-        except (ValueError, OSError):
-            cwd = Path.cwd()
+            sys.stdin.buffer.read()  # drained and ignored
+        except OSError:
+            pass
         try:
             import cta_config
             cfg = cta_config.load_config()
         except Exception as exc:  # includes unresolvable HOME at import time
             _emit(_fallback(f"config could not be loaded: {type(exc).__name__}"))
             return 0
-        _emit(build_context(cfg, cwd))
+        _emit(build_context(cfg))
     except Exception:
         try:
             _emit(_fallback("session-context hook failed"))
