@@ -20,6 +20,10 @@ import platform_env
 import waivers
 from findings import Finding
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+
+from planted_git import missing_tree_repo  # noqa: E402
+
 PLUGIN = Path(__file__).resolve().parent.parent
 HOOK_DIR = PLUGIN / "hooks" / "git"
 HOOK_NAMES = ("pre-commit", "pre-merge-commit", "pre-applypatch")
@@ -1532,3 +1536,49 @@ def test_gate_body_without_a_hook_name_names_the_version(tmp_path, env):
     done = _run_gate_body(plug, env)
     assert done.returncode == 1
     assert done.stderr.startswith("cta commit gate (build 99.0.0) error: no hook name")
+
+
+def test_opted_in_raises_when_git_cannot_read_the_index(tmp_path, env):
+    repo = make_repo(tmp_path / "repo", env)
+    assert gitgate.opted_in(repo) is False
+    (repo / ".git" / "index").write_bytes(b"not an index")
+    with pytest.raises(gitgate.GateError):
+        gitgate.opted_in(repo)
+
+
+@pytest.mark.parametrize("on_disk", [False, True], ids=["no-folder", "folder"])
+def test_opted_in_raises_for_a_missing_tree(on_disk, tmp_path):
+    repo = tmp_path / "partial"
+    missing_tree_repo(repo, on_disk=on_disk)
+    with pytest.raises(gitgate.GateError):
+        gitgate.opted_in(repo)
+
+
+def test_opted_in_reads_an_ordinary_sparse_repository(tmp_path, env):
+    """A folder left out of the checkout, with its tree present, is an answer and not an error."""
+    repo = tmp_path / "sparse"
+    missing_tree_repo(repo)
+    tree = next(tmp_path.glob("sparse-tree"))
+    name = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD:.cta"], capture_output=True, text=True,
+                          env=env, check=True).stdout.strip()
+    tree.rename(repo / ".git" / "objects" / name[:2] / name[2:])
+    assert gitgate.opted_in(repo) is True
+    subprocess.run(["git", "-C", str(repo), "rm", "-q", "--cached", "--sparse", ".cta/security.toml"],
+                   check=True, env=env)
+    assert gitgate.opted_in(repo) is False
+    # git also prints an error here, for a shared object folder that is gone, and it can read the repository
+    (repo / ".git" / "objects" / "info" / "alternates").write_text((tmp_path / "gone").as_posix() + "\n")
+    assert gitgate.opted_in(repo) is False
+
+
+@pytest.mark.parametrize("fetchable", [True, False], ids=["fetchable", "unfetchable"])
+def test_the_commit_gate_still_fetches_a_missing_tree(fetchable, tmp_path, env):
+    repo = tmp_path / "partial"
+    missing_tree_repo(repo, fetchable)
+    (repo / "keep" / "g.py").write_text("x = 1\n")
+    subprocess.run(["git", "-C", str(repo), "add", "keep/g.py"], check=True, env=env)
+    scanned = []
+    answer = gitgate.check(repo, None, scan_fn=lambda top, index: scanned.append(top) or [],
+                           which_fn=lambda name, **_: name)
+    assert answer == (0, "")
+    assert bool(scanned) is fetchable

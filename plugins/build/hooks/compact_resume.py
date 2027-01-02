@@ -7,8 +7,8 @@
 Reads `.cta/active-build` (found from the payload `cwd`) and `<folder>/progress.md`, and emits one
 `additionalContext` line with paths and the number, title and status of the next task, or of every
 task in progress when several run at once. Read-only: it writes
-nothing, runs only `git rev-parse` and `git ls-files`, never exits non-zero, and prints nothing
-when no build is active or on any error.
+nothing, runs only `git rev-parse` and `git ls-files` (file monitor and fetching off), never exits
+non-zero, and prints nothing when no build is active or on any error.
 
 Both inputs are untrusted (a cloned repo can commit a pointer; ledger titles can trace to issue
 text), so every injected field is validated first and ledger notes are never injected. A pointer
@@ -16,6 +16,7 @@ that git tracks prints nothing: a real pointer is always untracked.
 """
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -34,7 +35,10 @@ PREFIX = "[cta build] Context was compacted during build"
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
+    # the project's config can name programs: no file monitor, and no fetch for a missing object
+    return subprocess.run(["git", "-c", "core.fsmonitor=", "-C", str(root), *args], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=5,
+                          env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""})
 
 
 def find_root(cwd: Path) -> Path | None:

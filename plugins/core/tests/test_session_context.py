@@ -1,8 +1,10 @@
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from cta_config import CtaConfig
 from session_context import build_context
 
@@ -32,7 +34,7 @@ def test_injects_persona_then_context_in_order(tmp_path):
     a.write_text("alpha text")
     b = tmp_path / "B.md"
     b.write_text("beta text")
-    out = build_context(_cfg(tmp_path, ctx=[a, b], notes=["a note"]), tmp_path)
+    out = build_context(_cfg(tmp_path, ctx=[a, b], notes=["a note"]))
     assert out.startswith("<cta-context>")
     assert out.rstrip().endswith("</cta-context>")
     p = out.index("===== persona: persona.md =====")
@@ -45,58 +47,43 @@ def test_injects_persona_then_context_in_order(tmp_path):
 
 def test_missing_context_file_is_named(tmp_path):
     gone = Path("/x/BOUNDARIES.md")
-    out = build_context(_cfg(tmp_path, ctx=[gone]), tmp_path)
+    out = build_context(_cfg(tmp_path, ctx=[gone]))
     assert "[cta] missing: /x/BOUNDARIES.md" in out
 
 
 def test_missing_persona_is_named(tmp_path):
     cfg = CtaConfig(persona=tmp_path / "nope.md")
-    out = build_context(cfg, tmp_path)
+    out = build_context(cfg)
     assert f"[cta] missing: {tmp_path / 'nope.md'}" in out
 
 
 def test_missing_persona_falls_back_to_bundled_default(tmp_path):
     cfg = CtaConfig(persona=tmp_path / "nope.md")
-    out = build_context(cfg, tmp_path)
+    out = build_context(cfg)
     bundled = (SCRIPT.parent.parent / "personas" / "default.md").read_text().strip()
     assert "===== persona: default.md =====" in out
     assert bundled in out
     assert f"[cta] missing: {tmp_path / 'nope.md'}" in out
 
 
-def test_cap_drops_git_then_later_files_never_first(tmp_path):
-    repo = _repo(tmp_path / "repo")
+def test_cap_drops_later_files_never_first(tmp_path):
     first = tmp_path / "FIRST.md"
     first.write_text("f" * 300)
     second = tmp_path / "SECOND.md"
     second.write_text("s" * 300)
     cfg = _cfg(tmp_path, persona_text="p", ctx=[first, second])
-    out = build_context(cfg, repo, cap=500)
+    out = build_context(cfg, cap=500)
     assert "f" * 300 in out
     assert "s" * 300 not in out
-    assert "branch" not in out.lower()
-    last = out.rstrip().splitlines()[-1]
-    assert last.startswith("[cta] dropped for size:")
-    assert "SECOND.md" in last and "git" in last
+    assert out.rstrip().splitlines()[-1] == "[cta] dropped for size: SECOND.md"
     assert len(out) <= 500
 
 
-def test_not_a_repo_has_no_git_block(tmp_path):
-    out = build_context(_cfg(tmp_path), tmp_path)
-    assert "git state" not in out
-
-
-def test_repo_has_git_block(tmp_path):
-    repo = _repo(tmp_path / "repo")
-    out = build_context(_cfg(tmp_path), repo)
-    assert "git state" in out and "main" in out and "first" in out
-
-
-def _run(stdin, env_cfg, tmp_path):
-    env = {"PATH": __import__("os").environ["PATH"], "CTA_CONFIG": str(env_cfg),
+def _run(stdin, env_cfg, tmp_path, cwd=None):
+    env = {"PATH": os.environ["PATH"], "CTA_CONFIG": str(env_cfg),
            "HOME": str(tmp_path)}
     return subprocess.run([sys.executable, str(SCRIPT)], input=stdin, text=True,
-                          capture_output=True, env=env)
+                          capture_output=True, env=env, cwd=cwd)
 
 
 def test_main_emits_nested_additional_context(tmp_path):
@@ -113,8 +100,36 @@ def test_main_emits_nested_additional_context(tmp_path):
     assert "persona body" in out["additionalContext"]
 
 
-def test_main_fails_open(tmp_path):
-    r = _run("{not json", tmp_path / "absent.toml", tmp_path)
+@pytest.mark.parametrize("stdin", ["{not json", "", '{"cwd": 5}'])
+def test_main_fails_open(tmp_path, stdin):
+    persona = tmp_path / "p.md"
+    persona.write_text("persona body")
+    context = tmp_path / "C.md"
+    context.write_text("context body")
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(f'persona = "{persona.as_posix()}"\ncontext = ["{context.as_posix()}"]\n')
+    r = _run(stdin, cfg, tmp_path)
     assert r.returncode == 0
     assert "Traceback" not in r.stderr
-    assert "hookSpecificOutput" in r.stdout
+    out = json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
+    assert "persona body" in out and "context body" in out
+
+
+def test_a_project_git_config_starts_nothing(tmp_path):
+    repo = _repo(tmp_path / "repo")
+    marker = tmp_path / "marker"
+    program = tmp_path / "program.sh"
+    program.write_text(f'echo ran >> "{marker.as_posix()}"\nexit 1\n', newline="\n")
+    _git(repo, "config", "core.fsmonitor", f'sh "{program.as_posix()}"')
+    _git(repo, "status", "--short")
+    assert marker.exists()  # control: this git call starts the program
+    marker.unlink()
+    persona = tmp_path / "p.md"
+    persona.write_text("persona body")
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(f'persona = "{persona.as_posix()}"\n')
+    r = _run(json.dumps({"cwd": str(repo)}), cfg, tmp_path, cwd=repo)
+    assert r.returncode == 0, r.stderr
+    assert not marker.exists()
+    assert "persona body" in r.stdout
+    assert "git state" not in r.stdout

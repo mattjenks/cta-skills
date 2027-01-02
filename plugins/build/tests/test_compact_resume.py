@@ -11,6 +11,10 @@ import pytest
 
 import compact_resume
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+
+from planted_git import control, missing_tree_repo, plant_fsmonitor  # noqa: E402
+
 HOOK = Path(__file__).resolve().parent.parent / "hooks" / "compact_resume.py"
 ENV = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
        "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
@@ -334,3 +338,22 @@ def test_hook_reads_utf8_payload_bytes_under_cp1252(tmp_path):
                             env=env, cwd=elsewhere, timeout=60)
     assert result.returncode == 0, result.stderr
     assert "next task 1: First" in json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+
+
+def test_a_project_git_config_starts_nothing(active, folder):
+    write_ledger(folder, "| 1 | First | todo | |\n")
+    marker = plant_fsmonitor(active)
+    control(active, marker, ".cta/active-build")
+    result = run_script(active)
+    assert result.returncode == 0 and "next task 1: First" in result.stdout
+    assert not marker.exists()
+
+
+def test_a_missing_tree_fetches_nothing(tmp_path, folder):
+    repo = tmp_path / "partial"
+    marker = missing_tree_repo(repo)
+    control(repo, marker, ".cta/security.toml")
+    write_pointer(repo, folder)
+    result = run_script(repo)
+    assert result.returncode == 0, result.stderr
+    assert not marker.exists()

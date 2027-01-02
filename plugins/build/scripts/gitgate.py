@@ -212,8 +212,10 @@ def is_gate_dir(path: str | Path | None) -> bool:
 
 
 def _git(repo: Path, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8",
-                          stdin=subprocess.DEVNULL, env=git_env() if env is None else env)
+    # `core.fsmonitor=`: the repository's config can name a program there, which git would start
+    return subprocess.run(["git", "-c", "core.fsmonitor=", "-C", str(repo), *args], capture_output=True,
+                          text=True, encoding="utf-8", stdin=subprocess.DEVNULL,
+                          env=git_env() if env is None else env)
 
 
 def _toplevel(repo: Path) -> Path:
@@ -315,8 +317,12 @@ def install_gate(repo: Path) -> None:
         chain = _effective_hooks_path(top)
         if is_gate_dir(chain):
             chain = None
+    try:
+        permanent = opted_in(top)
+    except GateError:  # the install goes on: a gate left on a missing folder checks nothing
+        permanent = True
     record = {"hooks_path": target, "previous": previous, "chain": chain,
-              "build": (top / POINTER).exists(), "opted_in": opted_in(top)}
+              "build": (top / POINTER).exists(), "opted_in": permanent}
     path = state_path(top)
     try:
         if current == target:
@@ -386,9 +392,20 @@ def gate_installed(repo: Path) -> bool:
     return saved is not None and _gate_file(saved[1]).is_file()
 
 
-def opted_in(repo: Path) -> bool:
-    """`.cta/security.toml` is tracked: the repo keeps the gate permanently."""
-    return _git(Path(repo), "ls-files", "--error-unmatch", "--", OPT_IN).returncode == 0
+def opted_in(repo: Path, fetch: bool = False) -> bool:
+    """`.cta/security.toml` is tracked: the repo keeps the gate permanently. Raises GateError when git
+    cannot tell. `fetch` is for the commit gate, which runs inside the owner's own `git commit`: git may
+    fetch a missing tree, and a repository it cannot read is not opted in."""
+    if fetch:
+        return _git(Path(repo), "ls-files", "--error-unmatch", "--", OPT_IN).returncode == 0
+    # no fetching: for a missing tree `ls-files` would start the transfer program the config names
+    proc = _git(Path(repo), "ls-files", "--error-unmatch", "--", OPT_IN,
+                env=git_env(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", LC_ALL="C"))
+    # exit 1 means "not tracked", but git also gives it for a tree it could not read
+    unread = any(line.startswith("error: Could not read ") for line in proc.stderr.splitlines())
+    if proc.returncode not in (0, 1) or unread:
+        raise GateError(f"git cannot read the index of {repo}")
+    return proc.returncode == 0
 
 
 def _gate_version(folder: Path) -> str | None:
@@ -416,11 +433,12 @@ def status(repo: Path) -> dict:
             "stale": stale}
 
 
-def is_gated(top: Path) -> bool:
-    """A gate record in the git common dir, `.cta/active-build`, or a tracked security.toml."""
+def is_gated(top: Path, fetch: bool = False) -> bool:
+    """A gate record in the git common dir, `.cta/active-build`, or a tracked security.toml
+    (`fetch`: see `opted_in`)."""
     if (Path(top) / POINTER).exists() or state_path(top).exists():
         return True
-    return opted_in(top)
+    return opted_in(top, fetch)
 
 
 # ------------------------------------------------------------------- check
@@ -539,7 +557,7 @@ def check(top: Path, index_file: str | None, scan_fn=None, which_fn=None) -> tup
         import scan
 
         top = Path(top)
-        if not is_gated(top):
+        if not is_gated(top, fetch=True):
             return 0, ""
         names = _staged(top, index_file)
         if not names or all(n.lower().endswith(".md") for n in names):
