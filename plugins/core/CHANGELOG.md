@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.19.1](https://github.com/mattjenks/cta-skills/compare/core-v0.19.0...core-v0.19.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **core:** the session start runs no git in the open project ([1bf04f9](https://github.com/mattjenks/cta-skills/commit/1bf04f9bc0bdc817c489666ac12c0ff9e80f107e))
+* **hooks:** a project's git config starts no program from a hook ([c6de62f](https://github.com/mattjenks/cta-skills/commit/c6de62f79d6fe1bd5db1b48a4f2648c46eb47389))
+
 ## [0.19.0](https://github.com/mattjenks/cta-skills/compare/core-v0.18.0...core-v0.19.0) (2026-12-31)
 
 
