@@ -402,9 +402,8 @@ def opted_in(repo: Path, fetch: bool = False) -> bool:
     proc = _git(Path(repo), "ls-files", "--error-unmatch", "--", OPT_IN,
                 env=git_env(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", LC_ALL="C"))
     # exit 1 means "not tracked", but git also gives it for a tree it could not read
-    errors = [line for line in proc.stderr.splitlines()
-              if line.startswith(("error:", "fatal:")) and not line.startswith("error: pathspec ")]
-    if proc.returncode not in (0, 1) or errors:
+    unread = any(line.startswith("error: Could not read ") for line in proc.stderr.splitlines())
+    if proc.returncode not in (0, 1) or unread:
         raise GateError(f"git cannot read the index of {repo}")
     return proc.returncode == 0
 

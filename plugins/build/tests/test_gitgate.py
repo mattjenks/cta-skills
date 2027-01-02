@@ -1566,6 +1566,9 @@ def test_opted_in_reads_an_ordinary_sparse_repository(tmp_path, env):
     subprocess.run(["git", "-C", str(repo), "rm", "-q", "--cached", "--sparse", ".cta/security.toml"],
                    check=True, env=env)
     assert gitgate.opted_in(repo) is False
+    # git also prints an error here, for a shared object folder that is gone, and it can read the repository
+    (repo / ".git" / "objects" / "info" / "alternates").write_text((tmp_path / "gone").as_posix() + "\n")
+    assert gitgate.opted_in(repo) is False
 
 
 @pytest.mark.parametrize("fetchable", [True, False], ids=["fetchable", "unfetchable"])
