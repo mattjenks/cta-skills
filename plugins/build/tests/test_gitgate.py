@@ -1532,3 +1532,11 @@ def test_gate_body_without_a_hook_name_names_the_version(tmp_path, env):
     done = _run_gate_body(plug, env)
     assert done.returncode == 1
     assert done.stderr.startswith("cta commit gate (build 99.0.0) error: no hook name")
+
+
+def test_opted_in_raises_when_git_cannot_read_the_index(tmp_path, env):
+    repo = make_repo(tmp_path / "repo", env)
+    assert gitgate.opted_in(repo) is False
+    (repo / ".git" / "index").write_bytes(b"not an index")
+    with pytest.raises(gitgate.GateError):
+        gitgate.opted_in(repo)

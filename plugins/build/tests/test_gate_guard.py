@@ -13,6 +13,10 @@ import gate_guard
 import gitgate
 from gate_guard import check
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+
+from planted_git import control, missing_tree_repo, plant_fsmonitor  # noqa: E402
+
 HOOK = Path(__file__).resolve().parent.parent / "hooks" / "gate_guard.py"
 HOOK_DIR = Path(__file__).resolve().parent.parent / "hooks" / "git"
 ENV = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
@@ -571,3 +575,79 @@ def test_launcher_lookup_error_keeps_the_waiver_answer(plain, monkeypatch):
     assert isinstance(waive(plain), gate_guard.Ask)
     refused = waive(plain, mode="plan")
     assert refused and not isinstance(refused, gate_guard.Ask)
+
+
+# ---- git calls on a project that names a program ----------------------------------------
+
+SKIPPING = "git commit --no-verify -m x"
+EDITED = (".git/config", ".git/hooks/pre-commit")
+
+
+def run_hook(tool, tool_input, cwd):
+    payload = json.dumps({"tool_name": tool, "tool_input": tool_input, "cwd": str(cwd)})
+    env = {**ENV, "CTA_GATE_DIR": os.environ["CTA_GATE_DIR"]}
+    return subprocess.run([sys.executable, str(HOOK)], input=payload, capture_output=True, text=True,
+                          encoding="utf-8", env=env, cwd=str(cwd), timeout=60)
+
+
+def opted_repo(path: Path) -> Path:
+    make_repo(path, False)
+    (path / ".cta").mkdir()
+    (path / ".cta" / "security.toml").write_text("[gate]\n")
+    subprocess.run(["git", "-C", str(path), "add", ".cta/security.toml"], check=True, env=ENV)
+    return path
+
+
+@pytest.mark.parametrize("opted,code", [(False, 0), (True, 2)])
+def test_a_project_git_config_starts_nothing(opted, code, tmp_path):
+    repo = opted_repo(tmp_path / "repo") if opted else make_repo(tmp_path / "repo", False)
+    (repo / "f").write_text("f\n")
+    subprocess.run(["git", "-C", str(repo), "add", "f"], check=True, env=ENV)
+    marker = plant_fsmonitor(repo)
+    control(repo, marker, "f")
+    done = run_hook("Bash", {"command": SKIPPING}, repo)
+    assert done.returncode == code, done.stderr
+    assert ("--no-verify" in done.stderr) is opted
+    assert not marker.exists()
+
+
+def test_a_missing_tree_refuses_and_fetches_nothing(tmp_path):
+    repo = tmp_path / "partial"
+    marker = missing_tree_repo(repo)
+    control(repo, marker, ".cta/security.toml")
+    done = run_hook("Bash", {"command": SKIPPING}, repo)
+    assert done.returncode == 2, done.stderr
+    assert not marker.exists()
+
+
+def test_ordinary_folders_get_the_same_answer(tmp_path):
+    folders = {"ungated": make_repo(tmp_path / "ungated", False), "gated": opted_repo(tmp_path / "gated"),
+               "no git": tmp_path / "nogit"}
+    folders["no git"].mkdir()
+    for name, folder in folders.items():
+        for command in (SKIPPING, "git commit -m x"):
+            done = run_hook("Bash", {"command": command}, folder)
+            if name == "gated" and command == SKIPPING:
+                assert done.returncode == 2, done.stderr
+            else:
+                assert (done.returncode, done.stdout, done.stderr) == (0, "", ""), (name, command)
+
+
+@pytest.mark.parametrize("path", EDITED)
+@pytest.mark.parametrize("fetchable", [True, False], ids=["fetchable", "unfetchable"])
+def test_edits_are_refused_when_git_cannot_read_the_repository(path, fetchable, tmp_path):
+    repo = tmp_path / "partial"
+    marker = missing_tree_repo(repo, fetchable)
+    done = run_hook("Write", {"file_path": str(repo / path), "content": ""}, repo)
+    assert done.returncode == 2, done.stderr
+    assert marker is None or not marker.exists()
+
+
+@pytest.mark.parametrize("path", EDITED)
+def test_ordinary_folders_get_the_same_answer_for_an_edit(path, tmp_path):
+    broken = tmp_path / "broken"
+    (broken / ".git" / "hooks").mkdir(parents=True)
+    for folder, code in ((make_repo(tmp_path / "ungated", False), 0), (broken, 0),
+                         (opted_repo(tmp_path / "gated"), 2)):
+        done = run_hook("Write", {"file_path": str(folder / path), "content": ""}, folder)
+        assert done.returncode == code, (folder.name, done.stderr)

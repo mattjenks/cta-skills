@@ -436,11 +436,11 @@ def clear_pointer(repo: Path) -> None:
     (Path(repo) / POINTER).unlink(missing_ok=True)
     import gitgate
 
-    if not gitgate.opted_in(repo) and not _other_worktree_builds(repo):
-        try:
+    try:
+        if not gitgate.opted_in(repo) and not _other_worktree_builds(repo):
             gitgate.uninstall_gate(repo)
-        except gitgate.GateError as exc:  # the gate stays on: the safe side
-            print(f"warning: commit gate not removed from {repo}: {exc}", file=sys.stderr)
+    except gitgate.GateError as exc:  # the gate stays on: the safe side
+        print(f"warning: commit gate not removed from {repo}: {exc}", file=sys.stderr)
 
 
 def ensure_gate(repo: Path) -> str:

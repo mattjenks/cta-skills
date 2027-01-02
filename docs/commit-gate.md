@@ -3,6 +3,7 @@
 The `build` plugin's commit gate scans each commit for secrets and security findings, and stops the commit when it
 finds one. It turns on when a build starts and turns off after the build's PRs open. To keep it on for a repo,
 track a file named `.cta/security.toml` in that repo.
+When git cannot read a repository, the gate guard treats it as gated.
 
 The gate runs as git hooks. Each gated repository points at fixed launchers in
 `~/.config/cta/hooks/git/`. The launchers run the plugin folder named in `plugin-root` there.

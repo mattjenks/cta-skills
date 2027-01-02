@@ -10,6 +10,10 @@ import pytest
 
 import gitgate
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+
+from planted_git import control, plant_fsmonitor  # noqa: E402
+
 HOOK = Path(__file__).resolve().parent.parent / "hooks" / "gate_session.py"
 
 
@@ -90,6 +94,15 @@ def test_pinned_repo_is_moved(where, pinned, tmp_path):
         f"cta commit gate (build {gitgate.plugin_version()}): moved {name} to the shared launchers")}
     assert hooks_path(pinned) == str(gitgate.launcher_dir())
     assert gitgate.gate_installed(pinned)
+
+
+def test_a_project_git_config_starts_nothing(pinned):
+    marker = plant_fsmonitor(pinned)
+    control(pinned, marker, ".cta/security.toml")
+    done = run(pinned)
+    assert done.returncode == 0, done.stderr
+    assert "to the shared launchers" in json.loads(done.stdout)["systemMessage"]
+    assert not marker.exists()
 
 
 def test_current_repo_prints_nothing(tmp_path):

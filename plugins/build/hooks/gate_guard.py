@@ -49,7 +49,8 @@ echo that contains `--no-verify`, ` -n` after `git commit`, a `git push --no-ver
 Write / Edit / MultiEdit: refused for any `cta/gate.json` (the gate record in the git common
 dir), any file under this plugin's git-hook directory and any file in the launcher folder
 (symlinks resolved), in any repository;
-for `.git/config`, `.git/config.worktree` and files under `.git/hooks` of a gated repository.
+for `.git/config`, `.git/config.worktree` and files under `.git/hooks` of a gated repository, or of
+one git cannot read.
 Deleting `.cta/` (rm -rf .cta, git clean -fdx) does not ungate: the gate record lives in the
 git common dir.
 
@@ -66,7 +67,8 @@ program. The git hooks still run in all of these unless the hooks themselves are
 
 Exit 2 with the reason on stderr refuses. Exit 0 with a `permissionDecision: ask` JSON on stdout
 asks. Malformed input exits 0. An error while deciding
-whether a repository is gated, after a refusal rule matched, refuses (fail closed).
+whether a repository is gated, after a refusal rule matched, refuses (fail closed). A repository git
+cannot read is such an error.
 """
 
 from __future__ import annotations
@@ -718,6 +720,21 @@ def _waiver_reason(tool_input: dict, path: str) -> str:
     return GENERAL
 
 
+def _edit_gated(top: Path) -> bool:
+    """`is_gated` for a file edit. A repository git cannot read counts as gated; a folder that is
+    not a repository does not."""
+    import gitgate
+
+    try:
+        return gitgate.is_gated(top)
+    except gitgate.GateError:
+        try:
+            gitgate._toplevel(top)
+        except gitgate.GateError:
+            return False
+        return True
+
+
 def _file(tool_input: dict, cwd: Path, permission_mode=None) -> str | None:
     raw = tool_input.get("file_path")
     if not isinstance(raw, str) or not raw:
@@ -734,14 +751,12 @@ def _file(tool_input: dict, cwd: Path, permission_mode=None) -> str | None:
         except Exception:
             pass  # an error here must not reach main, which allows on error
         return PREFIX + _BY_HAND
-    import gitgate
-
     norm = real.replace("\\", "/")
-    if norm.endswith(("/.git/config", "/.git/config.worktree")) and gitgate.is_gated(Path(real).parent.parent):
+    if norm.endswith(("/.git/config", "/.git/config.worktree")) and _edit_gated(Path(real).parent.parent):
         return PREFIX + ".git/config holds core.hooksPath for the commit gate." + TAIL
     if "/.git/hooks/" in norm:
         top = Path(norm.split("/.git/hooks/")[0])
-        if gitgate.is_gated(top):
+        if _edit_gated(top):
             return PREFIX + ".git/hooks is chained by the commit gate; leave it alone." + TAIL
     return None
 

@@ -212,8 +212,10 @@ def is_gate_dir(path: str | Path | None) -> bool:
 
 
 def _git(repo: Path, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8",
-                          stdin=subprocess.DEVNULL, env=git_env() if env is None else env)
+    # `core.fsmonitor=`: the repository's config can name a program there, which git would start
+    return subprocess.run(["git", "-c", "core.fsmonitor=", "-C", str(repo), *args], capture_output=True,
+                          text=True, encoding="utf-8", stdin=subprocess.DEVNULL,
+                          env=git_env() if env is None else env)
 
 
 def _toplevel(repo: Path) -> Path:
@@ -387,8 +389,14 @@ def gate_installed(repo: Path) -> bool:
 
 
 def opted_in(repo: Path) -> bool:
-    """`.cta/security.toml` is tracked: the repo keeps the gate permanently."""
-    return _git(Path(repo), "ls-files", "--error-unmatch", "--", OPT_IN).returncode == 0
+    """`.cta/security.toml` is tracked: the repo keeps the gate permanently. Raises GateError when git
+    cannot tell."""
+    # no fetching: for a missing tree `ls-files` would start the transfer program the config names
+    proc = _git(Path(repo), "ls-files", "--error-unmatch", "--", OPT_IN,
+                env=git_env(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL=""))
+    if proc.returncode not in (0, 1):
+        raise GateError(f"git cannot read the index of {repo}")
+    return proc.returncode == 0
 
 
 def _gate_version(folder: Path) -> str | None:
